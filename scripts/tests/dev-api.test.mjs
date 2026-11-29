@@ -151,8 +151,10 @@ test('two runs give subscriber 1 different Idempotency-Keys', async () => {
   const b = await signUpOnce(ALLOWED);
   for (const x of [a, b]) assert.match(x.call.headers['idempotency-key'], /^dev-[0-9a-z]+-nl-confirm-1-/);
   assert.notEqual(a.call.headers['idempotency-key'], b.call.headers['idempotency-key']);
-  // the part after the prefix is the Worker's own key, unchanged
-  const tail = (k) => k.replace(/^dev-[0-9a-z]+-/, '');
+  // the part after the prefix is the Worker's own key, unchanged: nl-confirm-<subscriber>-<day>-<10 hex of this mail's token hash>. The dev API adds
+  // only its run prefix; the token part differs from mail to mail on purpose (a second confirmation the same day must not reuse the first one's key)
+  for (const x of [a, b]) assert.match(x.call.headers['idempotency-key'], /-[0-9a-f]{10}$/);
+  const tail = (k) => k.replace(/^dev-[0-9a-z]+-/, '').replace(/-[0-9a-f]{10}$/, '');
   assert.equal(tail(a.call.headers['idempotency-key']), tail(b.call.headers['idempotency-key']));
 });
 

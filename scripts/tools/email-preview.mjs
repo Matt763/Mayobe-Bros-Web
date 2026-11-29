@@ -61,12 +61,24 @@ function article(slug) {
     video: HEX8.test(e.w) ? { image: pic('video', e.w), url: `${url}#video-1` } : null,
   };
 }
+// Combination guides: the real ones when the build has them, else the newest articles standing in under the guide names.
+const GUIDE_NAMES = [['PCM', 'Physics, Chemistry and Mathematics'], ['PCB', 'Physics, Chemistry and Biology'], ['HGL', 'History, Geography and Language'], ['EGM', 'Economics, Geography and Mathematics'], ['HKL', 'History, Kiswahili and Language'], ['CBG', 'Chemistry, Biology and Geography']];
+const GUIDE_POSTS = GUIDE_NAMES.map(([code, subjects], i) => {
+  const real = article(`jobs-for-${code.toLowerCase()}-combination`);
+  const stand = SEARCH.length ? article(SEARCH[i % SEARCH.length].s) : {};
+  return { title: real.excerpt ? real.title : `Jobs and degrees for the ${code} combination in Tanzania`, excerpt: real.excerpt || `Which degrees and jobs ${subjects} can lead to, and what to check in the TCU admission guidebook.`, url: real.excerpt ? real.url : P(`jobs-for-${code.toLowerCase()}-combination`), image: real.thumb || stand.thumb || '', imageAlt: real.imageAlt || stand.imageAlt || `${code} combination` };
+});
 const VIDEO_POST = article('how-to-find-an-internship-in-tanzania-real-or-fake');
 const LATEST = [article('ajira-portal-how-to-apply-public-service-jobs'), VIDEO_POST, article('back-up-your-phone-and-move-to-a-new-phone')];
 
 // A launch-sized batch of results pages (one per exam and year), as the cron would list them.
 const DIGEST_YEARS = { csee: [2003, 2025], acsee: [2004, 2025], psle: [2013, 2025], ftna: [2014, 2025], sfna: [2015, 2021], dsee: [2014, 2026], qt: [2015, 2023], dte: [2019, 2020], dpee: [2026, 2026], dppee: [2026, 2026], dspee: [2026, 2026] };
 const DIGEST_POSTS = Object.entries(DIGEST_YEARS).flatMap(([exam, [a, b]]) => Array.from({ length: b - a + 1 }, (_, i) => ({ exam, year: a + i, url: `https://mayobebros.com/post/educational/results/necta-${exam}-results-${a + i}/` })));
+
+// Past papers: the real posts of data/search.json when the build has them, else sample ranges (the real ranges of the owner's index)
+const PAPER_RANGES = { psle: [2004, 2024], ftna: [1986, 2025], csee: [1988, 2025], qt: [2011, 2017], acsee: [1990, 2025], gatce: [1999, 2024], dsee: [1999, 2024], dtee: [2000, 2020] };
+const REAL_PAPERS = SEARCH.map((x) => /^necta-([a-z]+)-past-papers-(\d{4})$/.exec(x.s || '') && { exam: RegExp.$1, year: Number(RegExp.$2), url: `https://mayobebros.com${x.u}` }).filter(Boolean);
+const PAPER_POSTS = REAL_PAPERS.length > 100 ? REAL_PAPERS : Object.entries(PAPER_RANGES).flatMap(([exam, [a, b]]) => Array.from({ length: b - a + 1 }, (_, i) => ({ exam, year: a + i, url: `https://mayobebros.com/post/educational/examination-past-papers/necta-${exam}-past-papers-${a + i}/` })));
 
 const SAMPLES = [
   ['manage-link', 'manageLinkEmail', { name: 'Amani', commentExcerpt: 'Thanks', postTitle: AJIRA.title, postUrl: AJIRA.url, manageUrl: 'https://mayobebros.com/manage/#l=3f9a2c71b0d84e56', notifyWanted: true }],
@@ -86,6 +98,8 @@ const SAMPLES = [
   ['new-post-video', 'newPostEmail', { post: VIDEO_POST, unsubscribeUrl: 'https://mayobebros.com/v1/newsletter/unsubscribe?t=91aa' }],
   ['new-post-long', 'newPostEmail', { post: { title: 'Application Letter for a Job in Tanzania: How to Write One That Gets Read, With a Full Example and a Checklist', url: P('application-letter-for-a-job-tanzania-how-to-write'), excerpt: LONG_EXCERPT, category: 'Jobs and internships' }, unsubscribeUrl: 'https://mayobebros.com/v1/newsletter/unsubscribe?t=91aa' }],
   ['results-digest', 'resultsDigestEmail', { posts: DIGEST_POSTS, unsubscribeUrl: 'https://mayobebros.com/v1/newsletter/unsubscribe?t=91aa' }],
+  ['guides-digest', 'guidesDigestEmail', { posts: GUIDE_POSTS, unsubscribeUrl: 'https://mayobebros.com/v1/newsletter/unsubscribe?t=91aa' }],
+  ['papers-digest', 'papersDigestEmail', { posts: PAPER_POSTS, unsubscribeUrl: 'https://mayobebros.com/v1/newsletter/unsubscribe?t=91aa' }],
   ['farewell', 'farewellEmail', { resubscribeUrl: 'https://mayobebros.com/newsletter/' }],
 ].filter(([name]) => !only.length || only.includes(name));
 

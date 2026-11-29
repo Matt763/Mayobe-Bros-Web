@@ -1,0 +1,747 @@
+<!doctype html>
+<!-- Hero pictures of the Results sub-menu sections that used to share a drawing (assets/img/heroes/results-<section>.webp), and the
+     hero of the "Classic Games" label (assets/img/topics/classic-games-*.webp). Written 2026-11-29 (prefix "hero-res-").
+     Open with ?scene=<name> (?scene=list prints the names). Render 1920x1080 with `node scripts/tools/hero-res-make.mjs [scene ...]`.
+     Same family as results-hero-art.html (deep gradient, soft glow, glass, dotted paths, nodes, fine grain, a calm middle for the title), but
+     every scene has its own motif, layout and palette. The four older scenes (csee, acsee, psle, guides) stay in results-hero-art.html.
+       ftna      Form Two: graph sheet with a plotted line (top left) and a protractor with an angle (bottom right). Lime + coral on forest.
+       sfna      Standard Four: iso building blocks that count 1 to 4 (a stair) and a number line with hops. Bricks + primary colours.
+       dsee      Teachers' college diploma (secondary): a lecture hall seen from above, seat rows fanning out, a lectern, a board. Wine + gold.
+       dpee      Teachers' college diploma: the whole picture is a chalkboard with chalk doodles, a ledge with chalk, duster and apple. Slate.
+       dppee     Teachers' college diploma: a big timetable dial and a week planner, a bell. Mocha + peach + teal.
+       dspee     Teachers' college diploma: a marking desk under a lamp's cone of light, exercise books, red pen, ticks. Ink + lemon + red.
+       dte       Technical education: meshing gears, drafting tools, blueprint dimension lines. Graphite + safety orange.
+       qt        Qualifying Test (private candidates): night hills, a winding path to a lit doorway, a moon. Dusk indigo to apricot.
+       classic   Label "Classic Games": original pixel-art arcade scene (no game art, no logos). Neon on indigo, scanlines.
+     Everything is drawn in code from original shapes: no photographs, no logos, crests or flags, no words. Letters and numerals are stroked
+     paths (they never depend on a font). Nothing is requested from the network. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hero art for the Results sections</title>
+<style>html,body{margin:0;background:#070b14}svg{display:block;width:1920px;height:1080px}</style>
+</head>
+<body>
+<div id="stage"></div>
+<script>
+/* ---------- small helpers ---------- */
+function f(n) { return Math.round(n * 10) / 10; }
+function R(x, y, w, h, r, a) { return '<rect x="' + f(x) + '" y="' + f(y) + '" width="' + f(w) + '" height="' + f(h) + '" rx="' + f(r) + '" ' + (a || '') + '/>'; }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function mix(c1, c2, t) {
+  var a = [1, 3, 5].map(function (i) { return parseInt(c1.substr(i, 2), 16); }), b = [1, 3, 5].map(function (i) { return parseInt(c2.substr(i, 2), 16); });
+  return '#' + a.map(function (v, i) { var h = Math.round(lerp(v, b[i], t)).toString(16); return h.length < 2 ? '0' + h : h; }).join('');
+}
+function spline(p) {
+  var d = 'M' + f(p[0][0]) + ' ' + f(p[0][1]);
+  for (var i = 0; i < p.length - 1; i++) {
+    var p0 = p[i - 1] || p[i], p1 = p[i], p2 = p[i + 1], p3 = p[i + 2] || p2;
+    d += ' C' + f(p1[0] + (p2[0] - p0[0]) / 6) + ' ' + f(p1[1] + (p2[1] - p0[1]) / 6) + ' ' + f(p2[0] - (p3[0] - p1[0]) / 6) + ' ' + f(p2[1] - (p3[1] - p1[1]) / 6) + ' ' + f(p2[0]) + ' ' + f(p2[1]);
+  }
+  return d;
+}
+function starPts(cx, cy, Ro, Ri) {
+  var a = [];
+  for (var k = 0; k < 10; k++) { var ang = (-90 + k * 36) * Math.PI / 180, rad = k % 2 ? Ri : Ro; a.push(f(cx + rad * Math.cos(ang)) + ',' + f(cy + rad * Math.sin(ang))); }
+  return a.join(' ');
+}
+function sparkle(cx, cy, s, col, op) {
+  return '<path d="M' + cx + ' ' + (cy - s) + ' Q' + (cx + s * 0.12) + ' ' + (cy - s * 0.12) + ' ' + (cx + s) + ' ' + cy + ' Q' + (cx + s * 0.12) + ' ' + (cy + s * 0.12) + ' ' + cx + ' ' + (cy + s) + ' Q' + (cx - s * 0.12) + ' ' + (cy + s * 0.12) + ' ' + (cx - s) + ' ' + cy + ' Q' + (cx - s * 0.12) + ' ' + (cy - s * 0.12) + ' ' + cx + ' ' + (cy - s) + 'Z" fill="' + col + '" opacity="' + (op || 0.8) + '"/>';
+}
+function node(x, y, r, col) { return '<circle cx="' + f(x) + '" cy="' + f(y) + '" r="' + f(r * 2.6) + '" fill="' + col + '" opacity=".18"/><circle cx="' + f(x) + '" cy="' + f(y) + '" r="' + r + '" fill="' + col + '"/>'; }
+function pol(cx, cy, r, deg) { var a = deg * Math.PI / 180; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; }
+function arc(cx, cy, r, a0, a1) { // svg arc from angle a0 to a1 (degrees, y down, clockwise when a1 > a0)
+  var p0 = pol(cx, cy, r, a0), p1 = pol(cx, cy, r, a1);
+  return 'M' + f(p0[0]) + ' ' + f(p0[1]) + ' A' + r + ' ' + r + ' 0 ' + (Math.abs(a1 - a0) > 180 ? 1 : 0) + ' ' + (a1 > a0 ? 1 : 0) + ' ' + f(p1[0]) + ' ' + f(p1[1]);
+}
+function rng(seed) { var s = seed >>> 0; return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+function poly(pts, a) { return '<polygon points="' + pts.map(function (p) { return f(p[0]) + ',' + f(p[1]); }).join(' ') + '" ' + a + '/>'; }
+
+/* Letters, numerals and marks drawn as stroked paths in a box 13 high, centred on 0,0 */
+var GL = {
+  A: 'M-4.5 6.5 L0 -6.5 L4.5 6.5 M-2.7 2.2 H2.7',
+  B: 'M-3 -6.5 V6.5 M-3 -6.5 H1.2 A2.9 2.9 0 0 1 1.2 -0.7 H-3 M-3 -0.7 H1.8 A3.6 3.6 0 0 1 1.8 6.5 H-3',
+  C: 'M5.2 -3.8 A6 6 0 1 0 5.2 3.8',
+  1: 'M-2.6 -3.6 L1.2 -6.5 V6.5',
+  2: 'M-3.8 -3.4 A4 3.9 0 1 1 3.6 -1 L-4 6.5 H4.4',
+  3: 'M-3.6 -5.6 H3.4 L-0.8 -0.9 C3.6 -1.1 4.6 1.6 4.2 3.4 C3.6 6.8 -1.6 7.2 -4 4.6',
+  4: 'M2.6 6.5 V-6.5 L-4.6 2.8 H5',
+  5: 'M3.8 -6.5 H-2.8 L-3.6 -0.8 C0.4 -2.6 4.6 -0.6 4.4 2.8 C4.2 6.6 -1.6 7.2 -4 4.8',
+  6: 'M3.6 -5.4 C0 -7.4 -4.4 -4 -4.4 1.6 C-4.4 7.4 4.4 7.4 4.4 2.6 C4.4 -1.8 -3.6 -2.2 -4.4 1.6',
+  7: 'M-4 -6.5 H4.4 L-1.4 6.5',
+  8: 'M0 -0.2 C-4 -0.2 -4.2 -6.5 0 -6.5 C4.2 -6.5 4 -0.2 0 -0.2 C-4.8 -0.2 -4.8 6.7 0 6.7 C4.8 6.7 4.8 -0.2 0 -0.2',
+  9: 'M-3.6 5.4 C0 7.4 4.4 4 4.4 -1.6 C4.4 -7.4 -4.4 -7.4 -4.4 -2.6 C-4.4 1.8 3.6 2.2 4.4 -1.6',
+  0: 'M0 -6.5 C-5 -6.5 -5 6.5 0 6.5 C5 6.5 5 -6.5 0 -6.5'
+};
+function glyph(ch, cx, cy, h, sw, col, op) {
+  return '<g transform="translate(' + f(cx) + ' ' + f(cy) + ') scale(' + f(h / 13 * 1000) / 1000 + ')" fill="none" stroke="' + col + '" stroke-width="' + sw + '" stroke-linecap="round" stroke-linejoin="round"' + (op ? ' opacity="' + op + '"' : '') + '><path d="' + GL[ch] + '"/></g>';
+}
+function tick(cx, cy, s, col, sw) {
+  return '<path d="M' + f(cx - s * 0.5) + ' ' + f(cy + s * 0.02) + ' L' + f(cx - s * 0.14) + ' ' + f(cy + s * 0.38) + ' L' + f(cx + s * 0.5) + ' ' + f(cy - s * 0.34) + '" fill="none" stroke="' + col + '" stroke-width="' + sw + '" stroke-linecap="round" stroke-linejoin="round"/>';
+}
+
+/* ---------- shared layers (same ids and look as results-hero-art.html) ---------- */
+function defs(S) {
+  var b = S.bg;
+  return '<defs>' +
+    '<linearGradient id="bg" x1="' + (S.bgDir ? S.bgDir[0] : 0) + '" y1="' + (S.bgDir ? S.bgDir[1] : 0) + '" x2="' + (S.bgDir ? S.bgDir[2] : 1) + '" y2="' + (S.bgDir ? S.bgDir[3] : 1) + '"><stop offset="0" stop-color="' + b[0] + '"/><stop offset=".55" stop-color="' + b[1] + '"/><stop offset="1" stop-color="' + b[2] + '"/></linearGradient>' +
+    ['A', 'B', 'C'].map(function (k, i) { var c = [S.a, S.b, S.c][i]; return '<radialGradient id="blob' + k + '" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="' + c + '" stop-opacity=".62"/><stop offset="1" stop-color="' + c + '" stop-opacity="0"/></radialGradient>'; }).join('') +
+    '<linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset="1" stop-color="#fff" stop-opacity=".05"/></linearGradient>' +
+    '<linearGradient id="glassHi" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset="1" stop-color="#fff" stop-opacity=".09"/></linearGradient>' +
+    '<linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".42"/><stop offset=".55" stop-color="#fff" stop-opacity=".04"/><stop offset="1" stop-color="#000" stop-opacity=".12"/></linearGradient>' +
+    '<linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="' + S.a + '"/><stop offset="1" stop-color="' + S.b + '"/></linearGradient>' +
+    '<pattern id="dots" width="40" height="40" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.6" fill="#fff"/></pattern>' +
+    '<radialGradient id="fade" cx=".5" cy=".5" r=".62"><stop offset=".25" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="1"/></radialGradient>' +
+    '<mask id="dotmask"><rect width="1920" height="1080" fill="url(#fade)"/></mask>' +
+    '<radialGradient id="calm" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="' + S.calm + '" stop-opacity="' + (S.calmOp || 0.42) + '"/><stop offset=".6" stop-color="' + S.calm + '" stop-opacity="' + ((S.calmOp || 0.42) * 0.45).toFixed(2) + '"/><stop offset="1" stop-color="' + S.calm + '" stop-opacity="0"/></radialGradient>' +
+    '<filter id="grain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="4" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter>' +
+    '<filter id="blur30" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="26"/></filter>' +
+    '<filter id="blur14" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="12"/></filter>' +
+    '<filter id="blur6" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5"/></filter>' +
+    '<filter id="shadow" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity=".42"/></filter>' +
+    '<filter id="shadowS" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#000" flood-opacity=".38"/></filter>' +
+    '<filter id="shadowSoft" x="-40%" y="-40%" width="180%" height="190%"><feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#021018" flood-opacity=".4"/></filter>' +
+    '</defs>';
+}
+/* a small round emblem near the top centre: it is what a narrow phone crop of the picture still shows */
+function emblem(cx, cy, S, inner) {
+  return '<g transform="translate(' + cx + ' ' + cy + ')"><circle r="118" fill="' + S.a + '" opacity=".26" filter="url(#blur30)"/>' +
+    '<g filter="url(#shadowS)"><circle r="66" fill="rgba(6,10,20,.55)"/><circle r="66" fill="url(#glass)" stroke="rgba(255,255,255,.34)" stroke-width="1.5"/></g>' +
+    '<circle r="88" fill="none" stroke="' + S.b + '" stroke-width="5" stroke-linecap="round" stroke-dasharray="0.1 13" opacity=".8"/><circle r="104" fill="none" stroke="#fff" stroke-opacity=".12" stroke-width="2"/>' +
+    inner + '</g>';
+}
+
+/* =====================================================================
+   FTNA (Form Two): a graph sheet with a plotted line (top left), a protractor with an angle (bottom right)
+   ===================================================================== */
+function protractor(S) {
+  var Ro = 316, ri = 132, g = '', i, a, p0, p1, len;
+  g += '<defs><linearGradient id="protG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9f99d" stop-opacity=".3"/><stop offset="1" stop-color="#65a30d" stop-opacity=".1"/></linearGradient></defs>';
+  var body = 'M' + (-Ro) + ' 0 A' + Ro + ' ' + Ro + ' 0 0 1 ' + Ro + ' 0 L' + ri + ' 0 A' + ri + ' ' + ri + ' 0 0 0 ' + (-ri) + ' 0 Z';
+  g += '<g filter="url(#shadow)"><path d="' + body + '" fill="rgb(9,32,14)"/>' + R(-Ro - 14, 0, 2 * Ro + 28, 56, 16, 'fill="rgb(9,32,14)"') + '</g>';
+  g += '<path d="' + body + '" fill="url(#protG)" stroke="rgba(255,255,255,.46)" stroke-width="2.5" stroke-linejoin="round"/>';
+  g += R(-Ro - 14, 0, 2 * Ro + 28, 56, 16, 'fill="url(#protG)" stroke="rgba(255,255,255,.4)" stroke-width="2.5"');
+  // faint radial guide lines
+  for (a = 30; a < 180; a += 30) { p0 = pol(0, 0, ri, -a); p1 = pol(0, 0, Ro - 66, -a); g += '<path d="M' + f(p0[0]) + ' ' + f(p0[1]) + ' L' + f(p1[0]) + ' ' + f(p1[1]) + '" stroke="#fff" stroke-opacity=".12" stroke-width="1.6"/>'; }
+  // the angle: a wedge from the base line up to 52 degrees, in coral
+  var ra = Ro - 8, w0 = pol(0, 0, ra, -52);
+  g += '<path d="M0 0 L' + ra + ' 0 A' + ra + ' ' + ra + ' 0 0 0 ' + f(w0[0]) + ' ' + f(w0[1]) + ' Z" fill="' + S.b + '" opacity=".3"/>';
+  g += '<path d="M' + ra + ' 0 L0 0 L' + f(w0[0]) + ' ' + f(w0[1]) + '" fill="none" stroke="' + S.b + '" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>';
+  g += '<path d="' + arc(0, 0, 96, -52, 0) + '" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-dasharray="0.1 11" opacity=".9"/>';
+  g += node(w0[0], w0[1], 9, S.b);
+  // tick marks, every 2 degrees
+  var t = '';
+  for (a = 0; a <= 180; a += 2) { len = a % 10 === 0 ? 40 : a % 5 === 0 ? 28 : 17; p0 = pol(0, 0, Ro - 8, -a); p1 = pol(0, 0, Ro - 8 - len, -a); t += 'M' + f(p0[0]) + ' ' + f(p0[1]) + ' L' + f(p1[0]) + ' ' + f(p1[1]); }
+  g += '<path d="' + t + '" stroke="#fff" stroke-opacity=".82" stroke-width="2.6" stroke-linecap="round" fill="none"/>';
+  t = '';
+  for (a = 0; a <= 180; a += 10) { p0 = pol(0, 0, ri + 8, -a); p1 = pol(0, 0, ri + 8 + (a % 30 === 0 ? 22 : 12), -a); t += 'M' + f(p0[0]) + ' ' + f(p0[1]) + ' L' + f(p1[0]) + ' ' + f(p1[1]); }
+  g += '<path d="' + t + '" stroke="' + S.a + '" stroke-opacity=".8" stroke-width="2.6" stroke-linecap="round" fill="none"/>';
+  // the centre hole and a base notch
+  g += '<circle r="12" fill="rgba(5,20,9,.8)" stroke="#fff" stroke-opacity=".8" stroke-width="3"/><path d="M-12 0 H12 M0 -12 V12" stroke="#fff" stroke-opacity=".6" stroke-width="2"/>';
+  g += R(-Ro + 20, 28, 2 * Ro - 40, 6, 3, 'fill="#fff" opacity=".18"');
+  return g;
+}
+function setSquare(S) {
+  var o = 'M-130 150 L150 150 L-130 -170 Z', n = 'M-92 114 L82 114 L-92 -86 Z';
+  return '<g filter="url(#shadowS)"><path d="' + o + ' ' + n + '" fill-rule="evenodd" fill="rgba(163,230,53,.14)" stroke="rgba(255,255,255,.4)" stroke-width="2.5" stroke-linejoin="round"/></g>' +
+    '<path d="' + n + '" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="2" stroke-linejoin="round"/>' +
+    '<path d="M-130 120 H-100 V150" fill="none" stroke="' + S.a + '" stroke-width="3" opacity=".8"/>' +
+    (function () { var s = ''; for (var i = 0; i < 12; i++) { var x = -118 + i * 22; s += 'M' + x + ' 150 v' + (i % 5 === 0 ? 18 : 10); } return '<path d="' + s + '" stroke="#fff" stroke-opacity=".5" stroke-width="2" fill="none"/>'; })();
+}
+function graphSheet(S) {
+  var g = '<g transform="translate(236 380) rotate(-7) scale(.92)"><g filter="url(#shadow)">' + R(-290, -215, 580, 430, 24, 'fill="rgb(9,32,14)"') + R(-290, -215, 580, 430, 24, 'fill="url(#glass)" stroke="rgba(255,255,255,.32)" stroke-width="1.5"') + '</g>';
+  var i, grid = '';
+  for (i = 0; i < 14; i++) grid += 'M' + (-250 + i * 40) + ' -185 V175';
+  for (i = 0; i < 10; i++) grid += 'M-250 ' + (-185 + i * 40) + ' H270';
+  g += '<path d="' + grid + '" stroke="#fff" stroke-opacity=".1" stroke-width="1.6"/>';
+  g += '<path d="M-210 160 V-190 M-218 -176 L-210 -192 L-202 -176 M-210 160 H268 M254 152 L270 160 L254 168" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>';
+  g += '<path d="M-210 130 H-196 V160" fill="none" stroke="' + S.a + '" stroke-width="2.6" opacity=".8"/>';
+  var pts = [[-170, 112], [-110, 84], [-50, 96], [10, 40], [70, 16], [130, -36], [190, -84]];
+  g += '<path d="' + spline(pts) + ' L190 160 L-170 160 Z" fill="' + S.a + '" opacity=".1"/>';
+  g += '<path d="M-210 134 L232 -112" fill="none" stroke="' + S.b + '" stroke-width="4" stroke-linecap="round" stroke-dasharray="0.1 13" opacity=".9"/>';
+  g += '<path d="' + spline(pts) + '" fill="none" stroke="' + S.a + '" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>';
+  pts.forEach(function (p, k) { g += k === pts.length - 1 ? node(p[0], p[1], 9, S.a) : '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="6.5" fill="#d9f99d"/>'; });
+  g += R(-262, -196, 120, 14, 7, 'fill="#fff" opacity=".7"') + R(-262, -172, 70, 9, 4.5, 'fill="#fff" opacity=".26"');
+  g += '</g>';
+  return g;
+}
+function ftna(S) {
+  var o = [], i;
+  o.push('<defs><pattern id="gridp" width="64" height="64" patternUnits="userSpaceOnUse"><path d="M64 0 H0 V64" fill="none" stroke="#fff" stroke-width="1.5"/></pattern></defs>');
+  o.push('<rect width="1920" height="1080" fill="url(#gridp)" opacity=".07" mask="url(#dotmask)"/>');
+  // rings and angle lines around the protractor's centre
+  [470, 640, 830].forEach(function (r, k) { o.push('<circle cx="1590" cy="930" r="' + r + '" fill="none" stroke="#fff" stroke-opacity="' + (0.14 - k * 0.03).toFixed(2) + '" stroke-width="2"' + (k === 1 ? ' stroke-dasharray="3 16"' : '') + '/>'); });
+  [138, 115, 164, 98].forEach(function (a, k) { var p = pol(1590, 930, 1500, -a); o.push('<path d="M1590 930 L' + f(p[0]) + ' ' + f(p[1]) + '" stroke="#fff" stroke-opacity="' + (0.1 - k * 0.012).toFixed(2) + '" stroke-width="2" stroke-dasharray="2 14"/>'); });
+  o.push('<ellipse cx="1590" cy="800" rx="560" ry="380" fill="' + S.a + '" opacity=".13" filter="url(#blur30)" style="mix-blend-mode:screen"/>');
+  // whisper: a set square at the top right
+  o.push('<g transform="translate(1706 268) rotate(19) scale(.98)" opacity=".85">' + setSquare(S) + '</g>');
+  // supporting: the graph sheet
+  o.push(graphSheet(S));
+  // hero: the protractor with its angle
+  o.push('<g transform="translate(1590 930) rotate(-7)">' + protractor(S) + '</g>');
+  // dotted thread from the line's last point to the angle
+  o.push('<path d="M560 300 C760 190 1010 170 1176 360" fill="none" stroke="' + S.a + '" stroke-width="4" stroke-linecap="round" stroke-dasharray="0.1 15" opacity=".5"/>');
+  // emblem: a drawing compass
+  o.push(emblem(960, 160, S, '<g fill="none" stroke="' + S.a + '" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"><path d="M0 -26 L-24 30 M0 -26 L24 30"/><path d="M-13 4 H13" stroke-width="3"/><path d="M0 -26 V-42"/></g><circle cy="-28" r="7" fill="' + S.a + '"/><path d="M-24 30 L-24 40" stroke="' + S.b + '" stroke-width="4" stroke-linecap="round"/><path d="' + arc(0, 30, 38, 30, 150) + '" fill="none" stroke="' + S.b + '" stroke-width="3" stroke-linecap="round" stroke-dasharray="0.1 8" opacity=".9"/>'));
+  o.push(sparkle(1160, 150, 15, '#fff', 0.55), sparkle(250, 130, 13, '#d9f99d', 0.6), sparkle(1760, 700, 12, '#fff', 0.5), sparkle(120, 900, 11, '#d9f99d', 0.45), sparkle(1010, 960, 10, '#fecdd3', 0.5));
+  o.push(node(60, 760, 6, S.b), node(1280, 220, 6, S.a));
+  return o.join('');
+}
+
+/* =====================================================================
+   SFNA (Standard Four): iso building blocks that count 1 to 4, and a number line with hops (weight at the bottom)
+   ===================================================================== */
+function cube(cx, cy, s, c, dg) {
+  var w = s * 0.866, hs = s / 2;
+  var cT = mix(c, '#ffffff', 0.4), cR = mix(c, '#2a0e06', 0.36);
+  var top = [[cx, cy - s], [cx + w, cy - hs], [cx, cy], [cx - w, cy - hs]];
+  var lf = [[cx - w, cy - hs], [cx, cy], [cx, cy + s], [cx - w, cy + hs]];
+  var rt = [[cx, cy], [cx + w, cy - hs], [cx + w, cy + hs], [cx, cy + s]];
+  var g = poly(lf, 'fill="' + c + '" stroke="' + c + '" stroke-width="7" stroke-linejoin="round"') +
+    poly(rt, 'fill="' + cR + '" stroke="' + cR + '" stroke-width="7" stroke-linejoin="round"') +
+    poly(top, 'fill="' + cT + '" stroke="' + cT + '" stroke-width="7" stroke-linejoin="round"');
+  g += '<path d="M' + f(cx - w) + ' ' + f(cy - hs) + ' L' + cx + ' ' + cy + ' L' + f(cx + w) + ' ' + f(cy - hs) + ' M' + cx + ' ' + cy + ' V' + (cy + s) + '" fill="none" stroke="#fff" stroke-opacity=".34" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>';
+  g += poly([[cx - w + 8, cy - hs + 14], [cx - 8, cy + 4], [cx - 8, cy + 26], [cx - w + 8, cy - hs + 36]], 'fill="#fff" opacity=".13"');
+  if (dg) g += '<g transform="translate(' + f(cx - w / 2) + ' ' + f(cy + s / 4) + ') matrix(.866 .5 0 1 0 0)">' + glyph(dg, 0, 0, s * 0.56, 2.3, '#3a1507', 0.92) + '</g>';
+  return g;
+}
+function isoStack(x0, y0, s, cells) {
+  var w = s * 0.866, h = s / 2;
+  cells.sort(function (a, b) { return (a[0] + a[1] + a[2]) - (b[0] + b[1] + b[2]) || a[2] - b[2]; });
+  return cells.map(function (c) { return cube(x0 + (c[0] - c[1]) * w, y0 + (c[0] + c[1]) * h - c[2] * s, s, c[3], c[4]); }).join('');
+}
+function sfna(S) {
+  var o = [], i, YEL = '#ffd84a', MINT = '#5eead4', SKY = '#7cc7ff', PINK = '#ff8fb1';
+  // soft sun behind the stair and a few round clouds
+  o.push('<circle cx="1700" cy="540" r="360" fill="' + YEL + '" opacity=".16" filter="url(#blur30)" style="mix-blend-mode:screen"/>');
+  [[300, 190, 260, 60], [1560, 150, 220, 50], [760, 960, 300, 60]].forEach(function (c) { o.push('<ellipse cx="' + c[0] + '" cy="' + c[1] + '" rx="' + c[2] + '" ry="' + c[3] + '" fill="#fff" opacity=".05" filter="url(#blur30)"/>'); });
+  // confetti
+  var rd = rng(7), cols = [YEL, MINT, SKY, PINK];
+  for (i = 0; i < 18; i++) {
+    var cx = 60 + rd() * 1800, cy = 90 + rd() * 800, k = Math.floor(rd() * 3), rot = Math.floor(rd() * 180), sz = 9 + rd() * 9, col = cols[i % 4];
+    if (cx > 440 && cx < 1480 && cy > 330 && cy < 780) continue;
+    o.push('<g transform="translate(' + f(cx) + ' ' + f(cy) + ') rotate(' + rot + ')" opacity=".7">' + (k === 0 ? R(-sz / 2, -sz / 2, sz, sz, 3, 'fill="' + col + '"') : k === 1 ? '<circle r="' + f(sz / 2) + '" fill="' + col + '"/>' : poly([[0, -sz * 0.7], [sz * 0.65, sz * 0.5], [-sz * 0.65, sz * 0.5]], 'fill="' + col + '"')) + '</g>');
+  }
+  // left: a pyramid of blocks (2 by 2 base and one on top) over a short number line with two hops
+  o.push('<g filter="url(#shadowSoft)">' + isoStack(262, 566, 88, [[0, 0, 0, SKY], [1, 0, 0, PINK], [0, 1, 0, MINT], [1, 1, 0, YEL], [0.5, 0.5, 1, '#ffb04a']]) + '</g>');
+  // right: the counting stair, 1 to 4 blocks
+  var cells = [], cs = [YEL, MINT, SKY, PINK];
+  for (i = 0; i < 4; i++) for (var k2 = 0; k2 <= i; k2++) cells.push([i, 0, k2, cs[i], k2 === i ? i + 1 : 0]);
+  o.push('<g filter="url(#shadowSoft)">' + isoStack(1594, 604, 88, cells) + '</g>');
+  o.push('<g transform="translate(1820 316)"><circle r="70" fill="' + PINK + '" opacity=".3" filter="url(#blur14)"/>' + '<polygon points="' + starPts(0, 0, 34, 15) + '" fill="' + YEL + '" stroke="' + YEL + '" stroke-width="10" stroke-linejoin="round"/></g>');
+  var y = 268, x0 = 96, st = 70, tx = function (n) { return x0 + n * st; };
+  o.push('<g filter="url(#shadowS)">' + R(x0 - 40, y - 8, st * 5 + 80, 16, 8, 'fill="rgba(60,20,10,.7)"') + '</g>' + R(x0 - 40, y - 8, st * 5 + 80, 16, 8, 'fill="url(#glassHi)" stroke="rgba(255,255,255,.5)" stroke-width="2"'));
+  for (i = 0; i <= 5; i++) o.push(R(tx(i) - 3, y - 24, 6, 48, 3, 'fill="#fff" opacity="' + (i % 2 ? 0.7 : 0.92) + '"'));
+  [[0, 2, YEL], [2, 4, MINT]].forEach(function (h) {
+    var xa = tx(h[0]), xb = tx(h[1]);
+    o.push('<path d="M' + xa + ' ' + (y - 30) + ' Q' + (xa + xb) / 2 + ' ' + (y - 30 - 110) + ' ' + xb + ' ' + (y - 30) + '" fill="none" stroke="' + h[2] + '" stroke-width="8" stroke-linecap="round" stroke-dasharray="0.1 16" opacity=".95"/>');
+    o.push(node(xa, y - 30, 6, h[2]));
+  });
+  o.push('<g transform="translate(' + tx(4) + ' ' + (y - 70) + ')"><circle r="34" fill="' + PINK + '" opacity=".3" filter="url(#blur14)"/><polygon points="' + starPts(0, 0, 20, 9) + '" fill="' + PINK + '" stroke="' + PINK + '" stroke-width="7" stroke-linejoin="round"/></g>');
+  o.push(emblem(960, 160, S, glyph(4, 0, 0, 50, 2.6, YEL)));
+  o.push(sparkle(1180, 170, 15, '#fff', 0.6), sparkle(220, 150, 14, YEL, 0.6), sparkle(1830, 560, 12, '#fff', 0.5), sparkle(700, 760, 10, MINT, 0.5));
+  return o.join('');
+}
+
+/* =====================================================================
+   DSEE (teachers' college diploma, secondary): a lecture hall seen from above, seat rows fanning out from a lectern (symmetric, bottom centre)
+   ===================================================================== */
+function dsee(S) {
+  var o = [], F = [960, 1190], rd = rng(11), rows = [340, 440, 540, 640, 740, 840, 940, 1040, 1140], bounds = [-172, -135, -90, -45, -8];
+  o.push('<ellipse cx="960" cy="1010" rx="620" ry="280" fill="' + S.b + '" opacity=".24" filter="url(#blur30)" style="mix-blend-mode:screen"/>');
+  o.push('<ellipse cx="960" cy="640" rx="900" ry="520" fill="' + S.a + '" opacity=".08" filter="url(#blur30)"/>');
+  // the stage
+  o.push('<path d="M' + (F[0] - 262) + ' ' + F[1] + ' A262 262 0 0 1 ' + (F[0] + 262) + ' ' + F[1] + ' Z" fill="rgba(245,199,106,.16)" stroke="rgba(245,199,106,.55)" stroke-width="3"/>');
+  o.push('<path d="' + arc(F[0], F[1], 292, -176, -4) + '" fill="none" stroke="' + S.b + '" stroke-width="5" stroke-linecap="round" stroke-dasharray="0.1 16" opacity=".8"/>');
+  // aisles
+  [-135, -90, -45].forEach(function (a) {
+    var p0 = pol(F[0], F[1], 300, a), p1 = pol(F[0], F[1], 1260, a);
+    o.push('<path d="M' + f(p0[0]) + ' ' + f(p0[1]) + ' L' + f(p1[0]) + ' ' + f(p1[1]) + '" stroke="#fff" stroke-opacity=".1" stroke-width="2" stroke-dasharray="2 12"/>');
+  });
+  // the seats (small rounded pieces, back to the stage, a few lit)
+  rows.forEach(function (r, ri) {
+    var t = ri / (rows.length - 1), col = mix(S.b, S.a, Math.min(1, t * 1.2)), op = 0.52 - t * 0.3, seats = '';
+    for (var w = 0; w < 4; w++) {
+      var gap = 34 / r * 180 / Math.PI, a0 = bounds[w] + gap / 2, a1 = bounds[w + 1] - gap / 2, step = 46 / r * 180 / Math.PI, n = Math.floor((a1 - a0) / step), off = ((a1 - a0) - n * step) / 2 + step / 2;
+      for (var k = 0; k < n; k++) {
+        var ang = a0 + off + k * step, p = pol(F[0], F[1], r, ang), hot = rd() < 0.06;
+        seats += '<g transform="translate(' + f(p[0]) + ' ' + f(p[1]) + ') rotate(' + f(ang + 90) + ')">' + R(-18, -16, 36, 32, 11, 'fill="' + (hot ? '#ffe3a1' : col) + '" opacity="' + (hot ? 0.92 : op.toFixed(2)) + '"') + R(-18, -16, 36, 10, 5, 'fill="#fff" opacity="' + (hot ? 0.5 : 0.17) + '"') + '</g>';
+      }
+    }
+    o.push(seats);
+  });
+  // the lectern, with a microphone
+  o.push('<g transform="translate(960 1004)" filter="url(#shadowS)">' + R(-52, -4, 104, 90, 10, 'fill="rgba(255,214,160,.26)" stroke="rgba(255,226,180,.7)" stroke-width="3"') + poly([[-88, -44], [88, -44], [64, -4], [-64, -4]], 'fill="#ffe3a1" stroke="#ffe3a1" stroke-width="6" stroke-linejoin="round"') + poly([[-88, -44], [88, -44], [64, -4], [-64, -4]], 'fill="url(#shine)"') + '<path d="M30 -46 V-88 q0 -14 -16 -14" fill="none" stroke="#ffe3a1" stroke-width="6" stroke-linecap="round"/><circle cx="12" cy="-102" r="9" fill="#ffe3a1"/></g>');
+  // emblem: a board on a stand
+  o.push(emblem(960, 160, S, '<g fill="none" stroke="' + S.b + '" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><rect x="-32" y="-26" width="64" height="42" rx="6"/><path d="M-18 8 V-2 M-6 8 V-12 M6 8 V-6 M18 8 V-16"/><path d="M0 16 V32 M-16 34 L0 22 L16 34" stroke="' + S.a + '"/></g>'));
+  o.push(sparkle(400, 180, 14, '#ffe3a1', 0.6), sparkle(1540, 150, 16, '#fff', 0.55), sparkle(180, 560, 11, '#ffb3c6', 0.5), sparkle(1780, 470, 12, '#ffe3a1', 0.55));
+  return o.join('');
+}
+
+/* =====================================================================
+   DPEE (teachers' college diploma): the whole picture is a chalkboard with chalk doodles; a wooden ledge with chalk, duster, apple and books
+   ===================================================================== */
+function chalkDefs() {
+  return '<defs><filter id="chalk" filterUnits="userSpaceOnUse" x="0" y="0" width="1920" height="1080">' +
+    '<feTurbulence type="fractalNoise" baseFrequency=".03" numOctaves="2" seed="3" result="w"/>' +
+    '<feDisplacementMap in="SourceGraphic" in2="w" scale="6" xChannelSelector="R" yChannelSelector="G" result="d"/>' +
+    '<feTurbulence type="fractalNoise" baseFrequency=".75" numOctaves="2" seed="9" result="n"/>' +
+    '<feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  3.2 0 0 0 -0.95" result="m"/>' +
+    '<feComposite in="d" in2="m" operator="in"/></filter>' +
+    '<linearGradient id="wood" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b98251"/><stop offset=".12" stop-color="#8a5a32"/><stop offset="1" stop-color="#4a2a15"/></linearGradient>' +
+    '<linearGradient id="woodV" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6d4424"/><stop offset=".5" stop-color="#8f5d33"/><stop offset="1" stop-color="#5b3519"/></linearGradient></defs>';
+}
+function dpee(S) {
+  var o = [], W = '#f4f1e6', Y = '#f7df78', SK = '#8cc8f2', PK = '#f4a7b9', i;
+  o.push(chalkDefs());
+  // eraser smudges and dust
+  [[430, 300, 520, 90, -14], [1500, 580, 480, 80, 10], [900, 760, 700, 70, -4], [1700, 210, 420, 70, 18], [260, 700, 360, 70, 8]].forEach(function (m) {
+    o.push('<ellipse cx="' + m[0] + '" cy="' + m[1] + '" rx="' + m[2] + '" ry="' + m[3] + '" transform="rotate(' + m[4] + ' ' + m[0] + ' ' + m[1] + ')" fill="#fff" opacity=".05" filter="url(#blur30)"/>');
+  });
+  o.push('<ellipse cx="960" cy="560" rx="880" ry="420" fill="#9fe3c8" opacity=".05" filter="url(#blur30)"/>');
+  var g = '<g fill="none" stroke-linecap="round" stroke-linejoin="round" filter="url(#chalk)">';
+  // 1. heading scribble, top left
+  g += '<path d="M100 150 q20 -18 40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0" stroke="' + W + '" stroke-width="7" opacity=".9"/>';
+  g += '<path d="M100 196 q16 -14 32 0 t32 0 t32 0 t32 0 t32 0" stroke="' + W + '" stroke-width="6" opacity=".7"/>';
+  g += '<path d="M100 238 H400 M112 256 H350" stroke="' + Y + '" stroke-width="6" opacity=".9"/>';
+  // 2. right triangle with the right angle and an angle arc, left middle
+  g += '<path d="M120 600 L450 600 L120 326 Z" stroke="' + W + '" stroke-width="7" opacity=".92"/>';
+  g += '<path d="M120 564 H156 V600" stroke="' + Y + '" stroke-width="6"/>';
+  g += '<path d="' + arc(450, 600, 86, 180, 219.6) + '" stroke="' + Y + '" stroke-width="6"/>';
+  g += '<path d="M280 586 v28 M294 586 v28" stroke="' + W + '" stroke-width="5" opacity=".8"/><path d="M104 470 h32 M104 484 h32" stroke="' + W + '" stroke-width="5" opacity=".8"/>';
+  g += '<path d="M120 600 L346 464" stroke="' + SK + '" stroke-width="4" stroke-dasharray="2 14" opacity=".8"/>';
+  // 3. bar chart, lower left
+  g += '<path d="M110 806 V664 M110 806 H430" stroke="' + W + '" stroke-width="6" opacity=".85"/>';
+  [[140, 70], [208, 118], [276, 92], [344, 150]].forEach(function (b) {
+    g += '<rect x="' + b[0] + '" y="' + (806 - b[1]) + '" width="46" height="' + b[1] + '" stroke="' + SK + '" stroke-width="5"/>';
+    for (var h = 14; h < b[1]; h += 18) g += '<path d="M' + (b[0] + 6) + ' ' + (806 - h + 8) + ' l30 -14" stroke="' + SK + '" stroke-width="3" opacity=".7"/>';
+  });
+  // 4. circle with a wedge, top right
+  g += '<circle cx="1640" cy="206" r="88" stroke="' + W + '" stroke-width="7" opacity=".9"/><circle cx="1646" cy="200" r="86" stroke="' + W + '" stroke-width="3" opacity=".4"/>';
+  g += '<path d="M1640 206 L1640 118 M1640 206 L1716 250" stroke="' + Y + '" stroke-width="7"/>';
+  for (i = 0; i < 6; i++) g += '<path d="M' + (1652 + i * 11) + ' ' + (136 + i * 8) + ' L' + (1700 + i * 3) + ' ' + (170 + i * 14) + '" stroke="' + Y + '" stroke-width="3" opacity=".7"/>';
+  g += '<path d="M1500 360 q20 -18 40 0 t40 0 t40 0 t40 0 t40 0 t40 0" stroke="' + W + '" stroke-width="6" opacity=".7"/>';
+  // 5. a parabola on axes, right middle
+  g += '<path d="M1500 660 V420 M1500 660 H1850" stroke="' + W + '" stroke-width="6" opacity=".85"/>';
+  g += '<path d="M1530 440 Q1664 820 1800 450" stroke="' + SK + '" stroke-width="7"/>';
+  g += '<path d="M1560 626 H1770" stroke="' + Y + '" stroke-width="5" stroke-dasharray="2 14"/><circle cx="1665" cy="626" r="9" stroke="' + Y + '" stroke-width="5"/>';
+  g += '<g transform="translate(960 150) scale(.82) translate(-960 -248)">';
+  // 6. a tick in a circle and a star, either side of the emblem
+  g += '<circle cx="760" cy="262" r="40" stroke="' + PK + '" stroke-width="6"/><path d="M742 264 L756 280 L784 244" stroke="' + PK + '" stroke-width="7"/>';
+  g += '<polygon points="' + starPts(1150, 258, 50, 22) + '" stroke="' + Y + '" stroke-width="6"/>';
+  g += '<path d="M1230 330 q50 -50 110 -22 M1326 306 l14 -4 l-8 -14" stroke="' + W + '" stroke-width="5" opacity=".8"/>';
+  // top-centre emblem: a chalk circle round an open book
+  g += '<circle cx="960" cy="248" r="76" stroke="' + W + '" stroke-width="7" opacity=".92"/><circle cx="964" cy="244" r="82" stroke="' + W + '" stroke-width="3" opacity=".4"/>';
+  g += '<path d="M960 270 V222 M960 222 C940 208 916 208 898 216 V268 C916 260 940 260 960 274 C980 260 1004 260 1022 268 V216 C1004 208 980 208 960 222" stroke="' + Y + '" stroke-width="6"/>';
+  g += '<path d="M940 160 l-8 -18 M960 156 V136 M980 160 l8 -18" stroke="' + W + '" stroke-width="5" opacity=".8"/>';
+  g += '</g></g>';
+  o.push(g);
+  // the wooden frame and the ledge
+  o.push(R(0, 0, 1920, 26, 0, 'fill="url(#woodV)"') + R(0, 26, 1920, 3, 0, 'fill="#000" opacity=".35"') + R(0, 0, 22, 1080, 0, 'fill="url(#woodV)"') + R(1898, 0, 22, 1080, 0, 'fill="url(#woodV)"'));
+  o.push('<g filter="url(#shadow)">' + R(0, 886, 1920, 220, 0, 'fill="url(#wood)"') + '</g>' + R(0, 886, 1920, 8, 0, 'fill="#e3b686" opacity=".5"') + R(0, 894, 1920, 3, 0, 'fill="#000" opacity=".35"'));
+  o.push('<path d="M0 960 H1920 M0 1018 H1920" stroke="#000" stroke-opacity=".16" stroke-width="2"/>');
+  // chalk sticks
+  [[1010, 862, -8, W], [1066, 868, 6, Y], [1120, 860, -3, PK]].forEach(function (c) {
+    o.push('<g transform="translate(' + c[0] + ' ' + c[1] + ') rotate(' + c[2] + ')" filter="url(#shadowS)">' + R(-40, -11, 80, 22, 8, 'fill="' + c[3] + '"') + R(-40, -11, 80, 8, 4, 'fill="#fff" opacity=".4"') + '</g>');
+  });
+  // the duster
+  o.push('<g transform="translate(760 852) rotate(-3)" filter="url(#shadow)">' + R(-84, -40, 168, 60, 12, 'fill="#8a5a32"') + R(-84, -40, 168, 14, 7, 'fill="#c18a56"') + R(-78, -8, 156, 32, 8, 'fill="#3d4a52"') + '<path d="M-60 -2 V22 M-36 -2 V22 M-12 -2 V22 M12 -2 V22 M36 -2 V22 M60 -2 V22" stroke="#59686f" stroke-width="3"/><ellipse cx="0" cy="-8" rx="30" ry="6" fill="#fff" opacity=".18"/></g>');
+  // a stack of books and the apple, right side
+  o.push('<g transform="translate(1690 878)" filter="url(#shadow)">' + R(-130, -40, 260, 40, 8, 'fill="#2f8f83"') + R(-122, -30, 244, 10, 4, 'fill="#fff" opacity=".6"') + R(-110, -82, 232, 40, 8, 'fill="#e0a52f"') + R(-102, -72, 216, 10, 4, 'fill="#fff" opacity=".6"') + R(-118, -122, 220, 38, 8, 'fill="#d9644e"') + R(-110, -112, 204, 10, 4, 'fill="#fff" opacity=".6"') + '</g>');
+  o.push('<g transform="translate(1448 842)" filter="url(#shadow)"><path d="M0 -34 C-12 -50 -30 -48 -34 -46 C-52 -40 -52 -8 -42 12 C-34 30 -18 44 0 38 C18 44 34 30 42 12 C52 -8 52 -40 34 -46 C30 -48 12 -50 0 -34 Z" fill="#d2392f"/><path d="M0 -34 C-12 -50 -30 -48 -34 -46 C-52 -40 -52 -8 -42 12" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="5" stroke-linecap="round"/><path d="M2 -36 C4 -50 10 -58 18 -62" stroke="#5a3a1e" stroke-width="5" stroke-linecap="round" fill="none"/><path d="M8 -52 C22 -66 40 -60 44 -52 C30 -42 16 -44 8 -52Z" fill="#4caf50"/></g>');
+  // chalk dust on the ledge
+  o.push('<ellipse cx="900" cy="880" rx="260" ry="12" fill="#fff" opacity=".1" filter="url(#blur14)"/>');
+  return o.join('');
+}
+
+/* =====================================================================
+   DPPEE (teachers' college diploma): a big timetable dial (top left) and a week planner (top right); the weight is at the top
+   ===================================================================== */
+function dial(S, cx, cy, r) {
+  var g = '<g transform="translate(' + cx + ' ' + cy + ')">', i, p0, p1, len;
+  g += '<circle r="' + (r + 70) + '" fill="' + S.a + '" opacity=".1" filter="url(#blur30)"/>';
+  g += '<g filter="url(#shadow)"><circle r="' + r + '" fill="rgb(34,20,13)"/></g><circle r="' + r + '" fill="url(#glass)" stroke="rgba(255,255,255,.34)" stroke-width="2"/>';
+  g += '<circle r="' + (r - 22) + '" fill="none" stroke="#fff" stroke-opacity=".1" stroke-width="2"/>';
+  // lesson periods as arcs on a ring
+  var per = [[-96, -44, S.a], [-36, 6, S.b], [14, 64, '#ffe0a8'], [84, 128, '#ff9db8'], [140, 196, '#8fd3ff'], [208, 248, S.a]];
+  per.forEach(function (p) { g += '<path d="' + arc(0, 0, r - 56, p[0], p[1]) + '" fill="none" stroke="' + p[2] + '" stroke-width="30" stroke-linecap="round" opacity=".9"/><path d="' + arc(0, 0, r - 66, p[0] + 6, p[1] - 6) + '" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".28"/>'; });
+  var t = '';
+  for (i = 0; i < 60; i++) { len = i % 5 === 0 ? 30 : 14; p0 = pol(0, 0, r - 112, i * 6); p1 = pol(0, 0, r - 112 - len, i * 6); t += 'M' + f(p0[0]) + ' ' + f(p0[1]) + ' L' + f(p1[0]) + ' ' + f(p1[1]); }
+  g += '<path d="' + t + '" stroke="#fff" stroke-opacity=".8" stroke-width="3.4" stroke-linecap="round"/>';
+  for (i = 0; i < 12; i++) { p0 = pol(0, 0, r - 190, i * 30); g += '<circle cx="' + f(p0[0]) + '" cy="' + f(p0[1]) + '" r="' + (i % 3 === 0 ? 8 : 5) + '" fill="' + (i % 3 === 0 ? S.a : '#ffe9d2') + '"/>'; }
+  // hands (ten past ten) and a thin second hand
+  var hh = pol(0, 0, r * 0.4, -60), mh = pol(0, 0, r * 0.62, -30), sh = pol(0, 0, r * 0.7, 100), st = pol(0, 0, -r * 0.14, 100);
+  g += '<g filter="url(#shadowS)"><path d="M0 0 L' + f(hh[0]) + ' ' + f(hh[1]) + '" stroke="#ffe9d2" stroke-width="20" stroke-linecap="round"/><path d="M0 0 L' + f(mh[0]) + ' ' + f(mh[1]) + '" stroke="' + S.a + '" stroke-width="13" stroke-linecap="round"/></g>';
+  g += '<path d="M' + f(st[0]) + ' ' + f(st[1]) + ' L' + f(sh[0]) + ' ' + f(sh[1]) + '" stroke="' + S.b + '" stroke-width="5" stroke-linecap="round"/><circle r="22" fill="#ffe9d2"/><circle r="9" fill="' + S.b + '"/>';
+  return g + '</g>';
+}
+function planner(S) {
+  var g = '<g transform="translate(1700 262) rotate(3) scale(.78)"><g filter="url(#shadow)">' + R(-290, -226, 580, 452, 32, 'fill="rgba(34,19,12,.78)"') + R(-290, -226, 580, 452, 32, 'fill="url(#glass)" stroke="rgba(255,255,255,.3)" stroke-width="1.5"') + '</g>', i, j;
+  g += R(-254, -196, 160, 16, 8, 'fill="#fff" opacity=".82"') + R(-254, -170, 96, 10, 5, 'fill="#fff" opacity=".3"');
+  var cx0 = -254, cw = 100, chead = -128, today = 2;
+  g += R(cx0 + today * cw - 8, chead - 14, cw - 4 + 16, 328, 20, 'fill="' + S.b + '" opacity=".1" stroke="' + S.b + '" stroke-width="3"');
+  for (i = 0; i < 5; i++) g += R(cx0 + i * cw, chead, cw - 12, 28, 10, 'fill="' + (i === today ? S.b : '#fff') + '" opacity="' + (i === today ? 0.9 : 0.18) + '"');
+  var cols = [S.a, S.b, '#ffe0a8', '#ff9db8', '#8fd3ff'], plan = [[0, 0, 1, 0], [1, 0, 2, 1], [2, 0, 1, 2], [3, 0, 1, 3], [4, 0, 2, 4], [0, 2, 1, 4], [1, 2, 1, 0], [2, 1, 2, 3], [3, 2, 1, 1], [4, 2, 1, 2], [0, 3, 1, 3], [3, 3, 1, 0]];
+  for (j = 0; j < 4; j++) for (i = 0; i < 5; i++) g += R(cx0 + i * cw, chead + 44 + j * 74, cw - 12, 62, 12, 'fill="#fff" opacity=".05"');
+  plan.forEach(function (p) {
+    var x = cx0 + p[0] * cw, y = chead + 44 + p[1] * 74, h = 62 + (p[2] - 1) * 74;
+    g += R(x, y, cw - 12, h, 12, 'fill="' + cols[p[3]] + '" opacity=".88"') + R(x + 10, y + 12, 44, 8, 4, 'fill="#2a160c" opacity=".55"') + R(x + 10, y + 28, 28, 6, 3, 'fill="#2a160c" opacity=".28"');
+  });
+  // a bookmark ribbon hanging from the top edge
+  g += '<g transform="translate(224 -228)" filter="url(#shadowS)"><path d="M-14 0 H14 V96 L0 80 L-14 96 Z" fill="' + S.a + '"/><path d="M-14 0 H14 V96 L0 80 L-14 96 Z" fill="url(#shine)" opacity=".5"/></g>';
+  return g + '</g>';
+}
+function bell(S) {
+  return '<g fill="none" stroke="' + S.a + '" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"><path d="M-28 22 C-22 12 -22 -2 -20 -14 C-18 -30 -8 -34 0 -34 C8 -34 18 -30 20 -14 C22 -2 22 12 28 22 Z"/><path d="M-10 32 C-8 38 8 38 10 32"/><path d="M0 -34 V-42"/></g><path d="M-38 -10 C-42 -2 -42 6 -40 12 M38 -10 C42 -2 42 6 40 12" fill="none" stroke="' + S.b + '" stroke-width="3.4" stroke-linecap="round" opacity=".9"/>';
+}
+function hourglass(S, cx, cy) {
+  var g = '<g transform="translate(' + cx + ' ' + cy + ') rotate(-6)">';
+  g += '<circle r="170" fill="' + S.a + '" opacity=".12" filter="url(#blur30)"/>';
+  g += '<g filter="url(#shadow)">' + R(-86, -150, 172, 24, 12, 'fill="#ffb88a"') + R(-86, 126, 172, 24, 12, 'fill="#ffb88a"') + '</g>' + R(-86, -150, 172, 24, 12, 'fill="url(#shine)"') + R(-86, 126, 172, 24, 12, 'fill="url(#shine)"');
+  g += R(-72, -126, 10, 252, 5, 'fill="#e8a272"') + R(62, -126, 10, 252, 5, 'fill="#e8a272"');
+  var glass = 'M-58 -126 H58 C58 -60 14 -26 8 0 C14 26 58 60 58 126 H-58 C-58 60 -14 26 -8 0 C-14 -26 -58 -60 -58 -126 Z';
+  g += '<path d="' + glass + '" fill="rgba(255,233,210,.12)" stroke="rgba(255,255,255,.55)" stroke-width="3" stroke-linejoin="round"/>';
+  g += '<path d="M-40 -108 H40 C38 -64 10 -40 0 -26 C-10 -40 -38 -64 -40 -108 Z" fill="' + S.b + '" opacity=".85"/>';
+  g += '<path d="M0 -26 V70" stroke="' + S.b + '" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="1 7"/>';
+  g += '<path d="M-44 118 H44 C40 96 24 82 0 66 C-24 82 -40 96 -44 118 Z" fill="' + S.b + '" opacity=".85"/>';
+  g += '<path d="M-44 -110 C-46 -70 -24 -48 -18 -34" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="5" stroke-linecap="round"/>';
+  return g + '</g>';
+}
+function dppee(S) {
+  var o = [];
+  [360, 460, 580].forEach(function (r, k) { o.push('<circle cx="120" cy="250" r="' + r + '" fill="none" stroke="#fff" stroke-opacity="' + (0.13 - k * 0.03).toFixed(2) + '" stroke-width="2"' + (k === 1 ? ' stroke-dasharray="3 16"' : '') + '/>'); });
+  o.push(hourglass(S, 1716, 790));
+  o.push(dial(S, 120, 250, 300));
+  o.push(planner(S));
+  o.push(emblem(960, 160, S, bell(S)));
+  o.push(sparkle(760, 150, 14, '#ffe9d2', 0.6), sparkle(1250, 130, 16, '#fff', 0.55), sparkle(640, 640, 11, S.b, 0.55), sparkle(1180, 830, 12, '#ffe9d2', 0.5), sparkle(1850, 760, 12, '#fff', 0.5), sparkle(110, 860, 12, '#ffe9d2', 0.45));
+  return o.join('');
+}
+
+/* =====================================================================
+   DSPEE (teachers' college diploma): a marking desk under a hanging lamp's cone of light, exercise books, a red pen, marked sheets
+   ===================================================================== */
+function dspee(S) {
+  var o = [], i, LEM = S.a, RED = S.b, LX = 430, DY = 760;
+  o.push('<defs><linearGradient id="cone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + LEM + '" stop-opacity=".5"/><stop offset=".5" stop-color="' + LEM + '" stop-opacity=".16"/><stop offset="1" stop-color="' + LEM + '" stop-opacity=".07"/></linearGradient>' +
+    '<linearGradient id="desk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2f6b"/><stop offset=".05" stop-color="#171a45"/><stop offset="1" stop-color="#080a22"/></linearGradient>' +
+    '<linearGradient id="shade" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#e9edff"/><stop offset=".5" stop-color="#b8c1f0"/><stop offset="1" stop-color="#6f7cc4"/></linearGradient></defs>');
+  // the cone of light
+  o.push('<g filter="url(#blur14)"><polygon points="' + (LX - 60) + ',262 ' + (LX + 60) + ',262 ' + (LX + 800) + ',' + (DY + 40) + ' ' + (LX - 800) + ',' + (DY + 40) + '" fill="url(#cone)"/></g>');
+  o.push('<ellipse cx="' + LX + '" cy="262" rx="150" ry="60" fill="' + LEM + '" opacity=".55" filter="url(#blur30)" style="mix-blend-mode:screen"/>');
+  var rd = rng(5);
+  for (i = 0; i < 34; i++) { var t = rd(), x = lerp(LX, LX + (rd() - 0.5) * 900, t), y = 270 + t * 470; o.push('<circle cx="' + f(x) + '" cy="' + f(y) + '" r="' + f(1.5 + rd() * 2.2) + '" fill="#fff6c8" opacity="' + (0.25 + rd() * 0.4).toFixed(2) + '"/>'); }
+  // the desk
+  o.push('<rect x="0" y="' + DY + '" width="1920" height="400" fill="url(#desk)"/><rect x="0" y="' + DY + '" width="1920" height="3" fill="#fff" opacity=".14"/>');
+  o.push('<ellipse cx="' + (LX + 160) + '" cy="' + (DY + 28) + '" rx="780" ry="60" fill="' + LEM + '" opacity=".34" filter="url(#blur30)" style="mix-blend-mode:screen"/>');
+  // the hanging lamp
+  o.push('<path d="M' + LX + ' 0 V196" stroke="#8d97d6" stroke-width="5"/>');
+  o.push('<g transform="translate(' + (LX - 620) + ' 0)"><g filter="url(#shadowS)"><path d="M548 262 C556 214 590 194 620 194 C650 194 684 214 692 262 Z" fill="url(#shade)"/></g><path d="M560 250 C566 222 590 208 620 206" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="5" stroke-linecap="round"/><ellipse cx="620" cy="264" rx="72" ry="10" fill="#fff6c8"/></g>');
+  // a pile of exercise books on the desk
+  var bk = [['#4f7cff', 330, 0], ['#2fc4a8', 316, -2], ['#ff8aa8', 332, 1], ['#ffb347', 320, -1], ['#8f7bff', 306, 2]];
+  var yy = DY, pile = '<g transform="translate(236 0)" filter="url(#shadow)">';
+  bk.forEach(function (b) { var h = 52; yy -= h; pile += '<g transform="translate(' + b[2] * 6 + ' 0)">' + R(-b[1] / 2, yy, b[1], h, 12, 'fill="' + b[0] + '"') + R(-b[1] / 2, yy, b[1], 15, 8, 'fill="#fff" opacity=".28"') + R(-b[1] / 2 + 18, yy + 26, 90, 10, 5, 'fill="#fff" opacity=".7"') + R(b[1] / 2 - 40, yy + 24, 22, 14, 6, 'fill="#fff" opacity=".3"') + '</g>'; });
+  o.push(pile + '</g>');
+  // a sheet being marked, lying on the desk
+  var ln = '';
+  [-12, 0, 12].forEach(function (y) { ln += 'M' + f(lerp(-190, -138, (y + 26) / 48)) + ' ' + y + ' H' + f(lerp(190, 138, (y + 26) / 48)); });
+  o.push('<g transform="translate(860 ' + (DY - 2) + ')" filter="url(#shadow)">' + poly([[-150, -26], [150, -26], [210, 22], [-210, 22]], 'fill="#e9edff" opacity=".92"') + '<path d="' + ln + '" stroke="#7d89c9" stroke-width="2.4" opacity=".7"/>' + tick(-150, 6, 34, RED, 6) + '</g>');
+  // red pen
+  o.push('<g transform="translate(1110 ' + (DY - 26) + ') rotate(-14)" filter="url(#shadowS)">' + R(-170, -10, 290, 20, 10, 'fill="' + RED + '"') + R(-170, -10, 290, 8, 4, 'fill="#fff" opacity=".4"') + R(-176, -12, 54, 24, 10, 'fill="#c3243a"') + '<polygon points="120,-10 156,-3 156,3 120,10" fill="#2b2f4a"/><rect x="-96" y="-17" width="70" height="7" rx="3.5" fill="#dfe4ff" opacity=".9"/></g>');
+  // marked sheets, right
+  var sh = '';
+  [[1700, 540, 8], [1672, 520, -4], [1730, 500, 3]].forEach(function (s2, k) {
+    var last = k === 2;
+    sh += '<g transform="translate(' + s2[0] + ' ' + s2[1] + ') rotate(' + s2[2] + ') scale(.94)" filter="url(#shadow)">' + R(-150, -210, 300, 400, 20, 'fill="rgb(16,20,60)"') + R(-150, -210, 300, 400, 20, 'fill="url(#glass)" stroke="rgba(255,255,255,.28)" stroke-width="1.5"');
+    if (last) {
+      sh += R(-110, -176, 120, 14, 7, 'fill="#fff" opacity=".8"') + R(-110, -152, 70, 9, 4.5, 'fill="#fff" opacity=".28"');
+      for (i = 0; i < 5; i++) { var y = -100 + i * 56, ok = i !== 3; sh += R(-60, y - 7, 140 - (i % 3) * 22, 11, 5.5, 'fill="#fff" opacity=".5"') + R(-60, y + 12, 80, 7, 3.5, 'fill="#fff" opacity=".2"') + (ok ? tick(-96, y + 2, 34, RED, 6) : '<circle cx="-96" cy="' + (y + 2) + '" r="14" fill="none" stroke="' + RED + '" stroke-width="4" stroke-dasharray="2 8" stroke-linecap="round"/>'); }
+      sh += '<g transform="translate(96 150)"><circle r="40" fill="none" stroke="' + RED + '" stroke-width="6"/><circle r="30" fill="' + RED + '" opacity=".18"/>' + tick(0, 2, 34, RED, 7) + '</g>';
+    }
+    sh += '</g>';
+  });
+  o.push(sh);
+  o.push(emblem(960, 160, S, tick(0, 0, 56, RED, 9)));
+  o.push(sparkle(1300, 150, 15, '#fff', 0.55), sparkle(110, 380, 12, '#fff6c8', 0.5), sparkle(1800, 900, 12, '#ffd2d8', 0.45), sparkle(900, 640, 11, '#fff6c8', 0.45));
+  return o.join('');
+}
+
+/* =====================================================================
+   DTE (technical education): three meshing gears bleeding off the right edge, drafting dividers, blueprint dimension lines
+   ===================================================================== */
+function gearPath(Ro, n, rot) {
+  var Rr = Ro * 0.84, pitch = 360 / n, d = '', i, j, q, pts;
+  for (i = 0; i < n; i++) {
+    var a = rot + i * pitch;
+    pts = [[a - pitch * 0.27, Rr], [a - pitch * 0.15, Ro], [a + pitch * 0.15, Ro], [a + pitch * 0.27, Rr]];
+    for (j = 0; j < 4; j++) { q = pol(0, 0, pts[j][1], pts[j][0]); d += (i === 0 && j === 0 ? 'M' : 'L') + f(q[0]) + ' ' + f(q[1]); }
+  }
+  return d + 'Z';
+}
+function gear(cx, cy, Ro, n, rot, fillId, accent, holes) {
+  var g = '<g transform="translate(' + cx + ' ' + cy + ')"><g filter="url(#shadow)"><path d="' + gearPath(Ro, n, rot) + '" fill="#10131a"/></g>';
+  g += '<path d="' + gearPath(Ro, n, rot) + '" fill="url(#' + fillId + ')" stroke="rgba(255,255,255,.4)" stroke-width="2.5" stroke-linejoin="round"/>';
+  g += '<circle r="' + f(Ro * 0.72) + '" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="3"/><circle r="' + f(Ro * 0.66) + '" fill="none" stroke="#000" stroke-opacity=".18" stroke-width="6"/>';
+  for (var k = 0; k < holes; k++) { var p = pol(0, 0, Ro * 0.45, rot + k * 360 / holes + 360 / holes / 2); g += '<circle cx="' + f(p[0]) + '" cy="' + f(p[1]) + '" r="' + f(Ro * 0.13) + '" fill="rgba(8,10,16,.72)" stroke="rgba(255,255,255,.3)" stroke-width="2"/>'; }
+  g += '<circle r="' + f(Ro * 0.2) + '" fill="' + accent + '" stroke="rgba(255,255,255,.5)" stroke-width="2.5"/><circle r="' + f(Ro * 0.2) + '" fill="url(#shine)"/><circle r="' + f(Ro * 0.075) + '" fill="#0b0d12"/>';
+  return g + '</g>';
+}
+function dimH(x0, x1, y, col) { // a dimension line with arrowheads and extension lines, a gap in the middle where a number would go
+  var m = (x0 + x1) / 2;
+  return '<g stroke="' + col + '" stroke-width="2.4" fill="none" stroke-linecap="round" opacity=".7"><path d="M' + x0 + ' ' + (y - 34) + ' V' + (y + 20) + ' M' + x1 + ' ' + (y - 34) + ' V' + (y + 20) + ' M' + x0 + ' ' + y + ' H' + (m - 44) + ' M' + (m + 44) + ' ' + y + ' H' + x1 + '"/></g>' +
+    '<g fill="' + col + '" opacity=".7">' + poly([[x0, y], [x0 + 22, y - 7], [x0 + 22, y + 7]], '') + poly([[x1, y], [x1 - 22, y - 7], [x1 - 22, y + 7]], '') + '</g>';
+}
+function dimV(x, y0, y1, col) {
+  var m = (y0 + y1) / 2;
+  return '<g stroke="' + col + '" stroke-width="2.4" fill="none" stroke-linecap="round" opacity=".7"><path d="M' + (x - 20) + ' ' + y0 + ' H' + (x + 34) + ' M' + (x - 20) + ' ' + y1 + ' H' + (x + 34) + ' M' + x + ' ' + y0 + ' V' + (m - 44) + ' M' + x + ' ' + (m + 44) + ' V' + y1 + '"/></g>' +
+    '<g fill="' + col + '" opacity=".7">' + poly([[x, y0], [x - 7, y0 + 22], [x + 7, y0 + 22]], '') + poly([[x, y1], [x - 7, y1 - 22], [x + 7, y1 - 22]], '') + '</g>';
+}
+function dte(S) {
+  var o = [], OR = S.a, ST = S.b;
+  o.push('<defs><pattern id="bp" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0 H0 V40" fill="none" stroke="#fff" stroke-width="1.2"/></pattern><pattern id="bpM" width="200" height="200" patternUnits="userSpaceOnUse"><path d="M200 0 H0 V200" fill="none" stroke="#fff" stroke-width="2"/></pattern>' +
+    '<linearGradient id="gOr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb066"/><stop offset=".55" stop-color="#e8721c"/><stop offset="1" stop-color="#8f3d0a"/></linearGradient>' +
+    '<linearGradient id="gSt" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#cfe2fb"/><stop offset=".55" stop-color="#7f9fc9"/><stop offset="1" stop-color="#3d5478"/></linearGradient>' +
+    '<linearGradient id="gSt2" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e5edf8"/><stop offset=".6" stop-color="#9aaecb"/><stop offset="1" stop-color="#506282"/></linearGradient>' +
+    '<linearGradient id="leg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#e5edf8"/><stop offset=".5" stop-color="#97a9c6"/><stop offset="1" stop-color="#55657f"/></linearGradient></defs>');
+  o.push('<rect width="1920" height="1080" fill="url(#bp)" opacity=".05" mask="url(#dotmask)"/><rect width="1920" height="1080" fill="url(#bpM)" opacity=".08" mask="url(#dotmask)"/>');
+  o.push('<ellipse cx="1800" cy="580" rx="700" ry="700" fill="' + OR + '" opacity=".11" filter="url(#blur30)" style="mix-blend-mode:screen"/>');
+  // centre lines through the big gear
+  o.push('<path d="M1160 560 H1920 M1840 0 V1080" stroke="#fff" stroke-opacity=".16" stroke-width="2.4" stroke-dasharray="30 9 5 9"/>');
+  // gears: A (orange, bleeds off the right), B (steel, lower), C (small, upper)
+  o.push(gear(1736, 174, 112, 8, 30, 'gSt2', '#e8721c', 4));
+  o.push(gear(1604, 970, 190, 12, 15, 'gSt', '#ffb066', 6));
+  o.push(gear(1840, 560, 330, 20, 12, 'gOr', '#ffd7a8', 6));
+  // dividers (drafting compass) on the left and the circle they draw
+  o.push('<circle cx="430" cy="700" r="240" fill="none" stroke="' + OR + '" stroke-width="5" stroke-linecap="round" stroke-dasharray="0.1 15" opacity=".7" transform="rotate(-40 430 700)"/>');
+  o.push('<g filter="url(#shadow)">' + poly([[318, 296], [346, 296], [452, 692], [430, 700]], 'fill="url(#leg)" stroke="rgba(255,255,255,.45)" stroke-width="2" stroke-linejoin="round"') + poly([[314, 296], [342, 296], [214, 692], [190, 700]], 'fill="url(#leg)" stroke="rgba(255,255,255,.45)" stroke-width="2" stroke-linejoin="round"') + '</g>');
+  o.push('<polygon points="190,700 214,692 196,740" fill="' + OR + '"/><polygon points="430,700 452,692 436,744" fill="#cdd9ea"/>');
+  o.push('<circle cx="330" cy="292" r="26" fill="url(#gSt)" stroke="rgba(255,255,255,.6)" stroke-width="3"/><circle cx="330" cy="292" r="9" fill="#10131a"/>' + R(322, 196, 16, 70, 8, 'fill="url(#gSt)" stroke="rgba(255,255,255,.5)" stroke-width="2"') + '<circle cx="330" cy="188" r="18" fill="none" stroke="#cfe2fb" stroke-width="6"/>');
+  o.push('<path d="M262 520 Q330 548 398 520" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="3"/>');
+  // dimension lines
+  o.push(dimH(120, 780, 128, '#cfe2fb'));
+  o.push(dimV(78, 300, 800, '#cfe2fb'));
+  o.push(emblem(960, 160, S, '<g transform="scale(.58)"><path d="' + gearPath(60, 10, 0) + '" fill="none" stroke="' + OR + '" stroke-width="8" stroke-linejoin="round"/><circle r="26" fill="none" stroke="' + ST + '" stroke-width="7"/><circle r="8" fill="' + OR + '"/></g>'));
+  o.push(sparkle(1160, 160, 14, '#fff', 0.5), sparkle(700, 900, 12, '#ffd7a8', 0.5), sparkle(120, 960, 11, '#cfe2fb', 0.5), sparkle(1000, 700, 11, '#ffd7a8', 0.4));
+  o.push(node(1160, 560, 6, OR), node(190, 700, 7, OR));
+  return o.join('');
+}
+
+/* =====================================================================
+   QT (Qualifying Test, private candidates): night hills, a winding path to a lit doorway, a crescent moon (a landscape, weight low)
+   ===================================================================== */
+function ridge(pts, base) { return spline(pts) + ' L' + pts[pts.length - 1][0] + ' ' + base + ' L' + pts[0][0] + ' ' + base + ' Z'; }
+function ribbon(c, w0, w1) { // a path of width w0 at its start and w1 at its end, through the points c
+  var L = [], Rr = [], i, n = 60, pts = [];
+  // sample the spline numerically through a polyline of the points
+  for (i = 0; i <= n; i++) {
+    var t = i / n * (c.length - 1), k = Math.min(c.length - 2, Math.floor(t)), u = t - k;
+    var p0 = c[Math.max(0, k - 1)], p1 = c[k], p2 = c[k + 1], p3 = c[Math.min(c.length - 1, k + 2)];
+    var u2 = u * u, u3 = u2 * u;
+    pts.push([0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * u + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * u2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * u3), 0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * u + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * u2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * u3)]);
+  }
+  for (i = 0; i <= n; i++) {
+    var a = pts[Math.max(0, i - 1)], b = pts[Math.min(n, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.sqrt(dx * dx + dy * dy) || 1, w = lerp(w0, w1, i / n) / 2;
+    L.push([pts[i][0] - dy / l * w, pts[i][1] + dx / l * w]); Rr.push([pts[i][0] + dy / l * w, pts[i][1] - dx / l * w]);
+  }
+  return { d: 'M' + L.map(function (p) { return f(p[0]) + ' ' + f(p[1]); }).join(' L') + ' L' + Rr.reverse().map(function (p) { return f(p[0]) + ' ' + f(p[1]); }).join(' L') + ' Z', pts: pts };
+}
+function qt(S) {
+  var o = [], rd = rng(21), i, CREAM = '#fff1cf', APR = '#ffb48a';
+  o.push('<defs><linearGradient id="hillF" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a2a86"/><stop offset="1" stop-color="#2c1257"/></linearGradient><linearGradient id="hillM" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b1a69"/><stop offset="1" stop-color="#1d0c43"/></linearGradient><linearGradient id="hillN" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#241046"/><stop offset="1" stop-color="#0c0524"/></linearGradient>' +
+    '<linearGradient id="pathG" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ffc79a" stop-opacity=".3"/><stop offset="1" stop-color="#ffe2b8" stop-opacity=".95"/></linearGradient>' +
+    '<radialGradient id="doorGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffe2b0" stop-opacity=".95"/><stop offset=".35" stop-color="#ffb48a" stop-opacity=".35"/><stop offset="1" stop-color="#ffb48a" stop-opacity="0"/></radialGradient>' +
+    '<radialGradient id="moonGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff1cf" stop-opacity=".3"/><stop offset=".35" stop-color="#fff1cf" stop-opacity=".1"/><stop offset="1" stop-color="#fff1cf" stop-opacity="0"/></radialGradient><mask id="crescent"><rect width="400" height="400" fill="#fff"/><circle cx="250" cy="170" r="118" fill="#000"/></mask></defs>');
+  // stars
+  for (i = 0; i < 70; i++) { var sx = rd() * 1920, sy = 20 + rd() * 560; if (Math.abs(sx - 1560) < 150 && Math.abs(sy - 240) < 150) continue; o.push('<circle cx="' + f(sx) + '" cy="' + f(sy) + '" r="' + f(1.2 + rd() * 2.2) + '" fill="#fff" opacity="' + (0.25 + rd() * 0.55).toFixed(2) + '"/>'); }
+  // the moon
+  o.push('<ellipse cx="1560" cy="250" rx="420" ry="420" fill="url(#moonGlow)"/>');
+  o.push('<g transform="translate(1360 80)"><g filter="url(#shadowS)"><circle cx="200" cy="200" r="120" fill="' + CREAM + '" mask="url(#crescent)"/></g><circle cx="200" cy="200" r="120" fill="url(#shine)" mask="url(#crescent)" opacity=".5"/></g>');
+  o.push(sparkle(1790, 370, 16, '#fff', 0.7), sparkle(1380, 430, 12, '#ffd9b8', 0.6), sparkle(330, 190, 14, '#fff', 0.6), sparkle(760, 120, 12, '#ffd9b8', 0.55), sparkle(1180, 150, 11, '#fff', 0.5));
+  o.push('<g transform="translate(0 -100)">');
+  // glow on the horizon
+  o.push('<ellipse cx="960" cy="860" rx="1100" ry="260" fill="' + APR + '" opacity=".4" filter="url(#blur30)" style="mix-blend-mode:screen"/>');
+  // hills: far, middle, near
+  o.push('<path d="' + ridge([[-60, 700], [280, 640], [640, 700], [980, 628], [1320, 706], [1660, 648], [1990, 700]], 1300) + '" fill="url(#hillF)" opacity=".95"/>');
+  o.push('<path d="' + ridge([[-60, 836], [250, 770], [560, 806], [900, 744], [1240, 812], [1600, 764], [1990, 826]], 1300) + '" fill="url(#hillM)"/>');
+  // the path to the door
+  var path = ribbon([[1230, 1200], [1060, 1010], [760, 962], [520, 904], [380, 840], [300, 790], [262, 762]], 250, 22);
+  o.push('<path d="' + path.d + '" fill="url(#pathG)"/>');
+  for (i = 3; i < path.pts.length - 4; i += 5) o.push('<ellipse cx="' + f(path.pts[i][0]) + '" cy="' + f(path.pts[i][1]) + '" rx="' + f(lerp(11, 3, i / path.pts.length)) + '" ry="' + f(lerp(5, 1.5, i / path.pts.length)) + '" fill="#fff" opacity=".5"/>');
+  o.push('<path d="' + ridge([[-60, 968], [300, 912], [700, 968], [1100, 920], [1500, 976], [1990, 930]], 1300) + '" fill="url(#hillN)"/>');
+  // the doorway on the hill, with its light
+  o.push('<ellipse cx="262" cy="700" rx="360" ry="320" fill="url(#doorGlow)"/><circle cx="262" cy="728" r="110" fill="#fff1c0" opacity=".4" filter="url(#blur30)" style="mix-blend-mode:screen"/>');
+  o.push('<g transform="translate(262 770) scale(1.3) translate(-262 -770)"><path d="M232 770 H292 V722 C292 700 280 690 262 690 C244 690 232 700 232 722 Z" fill="#ffeab8"/><path d="M232 770 H292 V722 C292 700 280 690 262 690 C244 690 232 700 232 722 Z" fill="none" stroke="#ffb48a" stroke-width="5" stroke-linejoin="round"/><path d="M262 692 V770" stroke="#ffb48a" stroke-width="3" opacity=".7"/></g>');
+  o.push('<polygon points="226,774 298,774 400,850 130,850" fill="#ffe2b0" opacity=".3"/>');
+  // fireflies along the path
+  [[820, 930], [610, 880], [470, 820], [900, 1010], [350, 770]].forEach(function (p, k) { o.push(node(p[0], p[1], 4.5 - k * 0.3, k % 2 ? '#ffd98a' : '#ffe9b8')); });
+  o.push('</g>');
+  o.push(emblem(960, 160, S, '<polygon points="' + starPts(0, 0, 34, 14) + '" fill="' + CREAM + '" stroke="' + CREAM + '" stroke-width="8" stroke-linejoin="round"/>'));
+  return o.join('');
+}
+
+/* =====================================================================
+   CLASSIC (label "Classic Games"): original pixel art in a retro-wave setting: a controller, hearts, coins, a rocket and a robot over a neon
+   sun and grid. Drawn on pixel grids by a tiny engine (rects in rows). No game art, characters, logos or screenshots.
+   The clear zone is the upper right (the hero's dark shade for photographs covers the bottom and the left).
+   ===================================================================== */
+function Pix(w, h) { this.w = w; this.h = h; this.p = []; }
+Pix.prototype.set = function (x, y, c) { if (x >= 0 && y >= 0 && x < this.w && y < this.h) this.p[y * this.w + x] = c; };
+Pix.prototype.rect = function (x, y, w, h, c) { for (var j = 0; j < h; j++) for (var i = 0; i < w; i++) this.set(x + i, y + j, c); };
+Pix.prototype.disc = function (cx, cy, r, c) { for (var j = Math.floor(cy - r); j <= Math.ceil(cy + r); j++) for (var i = Math.floor(cx - r); i <= Math.ceil(cx + r); i++) if ((i - cx) * (i - cx) + (j - cy) * (j - cy) <= r * r) this.set(i, j, c); };
+Pix.prototype.rrect = function (x, y, w, h, r, c) { for (var j = 0; j < h; j++) for (var i = 0; i < w; i++) { var dx = Math.max(r - i, i - (w - 1 - r), 0), dy = Math.max(r - j, j - (h - 1 - r), 0); if (dx * dx + dy * dy <= r * r + 0.5) this.set(x + i, y + j, c); } };
+Pix.prototype.rows = function (rows, pal, ox, oy) { var self = this; rows.forEach(function (row, j) { for (var i = 0; i < row.length; i++) { var ch = row.charAt(i); if (ch !== '.' && pal[ch]) self.set((ox || 0) + i, (oy || 0) + j, pal[ch]); } }); return this; };
+Pix.prototype.svg = function (x0, y0, P) {
+  var out = '', i, j, k, c;
+  for (j = 0; j < this.h; j++) { i = 0; while (i < this.w) { c = this.p[j * this.w + i]; if (!c) { i++; continue; } k = i; while (k + 1 < this.w && this.p[j * this.w + k + 1] === c) k++; out += '<rect x="' + (x0 + i * P) + '" y="' + (y0 + j * P) + '" width="' + ((k - i + 1) * P) + '" height="' + P + '" fill="' + c + '"/>'; i = k + 1; } }
+  return '<g shape-rendering="crispEdges">' + out + '</g>';
+};
+var PK = '#0c0626';
+function pxHeart() { return new Pix(11, 10).rows(['..kkk.kkk..', '.kRRRkRRRk.', 'kRWWRRRRRRk', 'kRWRRRRRRRk', 'kRRRRRRRRRk', '.kRRRRRRRk.', '..kRRRRRk..', '...kRRRk...', '....kRk....', '.....k.....'], { k: PK, R: '#ff3d7f', W: '#ffd0e0' }); }
+function pxRobot() { return new Pix(12, 10).rows(['.....kk.....', '.....kY.....', '..kkkkkkkk..', '.kCCCCCCCCk.', 'kkCWWCCWWCkk', 'kCCWKCCWKCCk', 'kkCCCCCCCCkk', '.kCkkkkkkCk.', '.kCCCCCCCCk.', '..kkkkkkkk..'], { k: PK, C: '#46e0c8', W: '#ffffff', K: PK, Y: '#ffd23f' }); }
+function pxRocket() { return new Pix(11, 13).rows(['.....k.....', '....kRk....', '...kRRRk...', '...kRWRk...', '..kWWWWWk..', '..kWBBBWk..', '..kWBBBWk..', '..kWWWWWk..', '.kRkWWWkRk.', 'kRRkWWWkRRk', 'kRk.kkk.kRk', '....kYk....', '.....Y.....'], { k: PK, R: '#ff3d7f', W: '#e6e3f5', B: '#31e5ff', Y: '#ffd23f' }); }
+function pxStar() { return new Pix(11, 11).rows(['.....k.....', '....kYk....', '....kYk....', '...kYYYk...', 'kkkkYWYkkkk', 'kYYYYYYYYYk', '.kYYYYYYYk.', '..kYYYYYk..', '..kYYkYYk..', '.kYYk.kYYk.', '.kkk...kkk.'], { k: PK, Y: '#ffd23f', W: '#fff6c0' }); }
+function pxGem() { return new Pix(9, 8).rows(['..kkkkk..', '.kCCWCCk.', 'kCCCWCCCk', 'kkkkkkkkk', '.kCCCCCk.', '..kCCCk..', '...kCk...', '....k....'], { k: PK, C: '#31e5ff', W: '#e8fcff' }); }
+function pxCoin() { var c = new Pix(9, 9); c.disc(4, 4, 4.4, PK); c.disc(4, 4, 3.4, '#ffd23f'); c.rect(4, 2, 1, 5, '#e0a010'); c.set(2, 2, '#fff6c0'); c.set(2, 3, '#fff6c0'); c.set(3, 1, '#fff6c0'); return c; }
+function pxPad() {
+  var c = new Pix(42, 24), BODY = '#e6e3f5', SHADE = '#b3acd8', FACE = '#2b1d5e', i;
+  c.rrect(0, 2, 42, 21, 7, PK); c.rrect(1, 3, 40, 19, 6, SHADE); c.rrect(1, 3, 40, 15, 6, BODY); c.rect(7, 4, 28, 1, '#ffffff');
+  c.rrect(5, 7, 33, 12, 3, FACE);
+  c.rect(7, 12, 7, 3, PK); c.rect(9, 10, 3, 7, PK); c.rect(8, 12, 5, 1, '#9a8fe8'); c.rect(9, 11, 3, 3, '#9a8fe8'); c.rect(9, 14, 3, 2, '#7568d0'); c.rect(10, 11, 1, 1, '#e0dcff');
+  c.disc(29, 15, 3.2, PK); c.disc(29, 15, 2.4, '#ff3d7f'); c.set(28, 14, '#ffd0e0');
+  c.disc(34, 12, 3.2, PK); c.disc(34, 12, 2.4, '#ffd23f'); c.set(33, 11, '#fff6c0');
+  c.rrect(16, 16, 4, 2, 1, '#8f84e0'); c.rrect(22, 16, 4, 2, 1, '#8f84e0');
+  for (i = 0; i < 3; i++) c.set(17 + i * 2, 9, '#46e0c8');
+  return c;
+}
+function classic(S) {
+  var o = [], i, rd = rng(3), CY = '#31e5ff', PKH = '#ff3d7f', HY = 640;
+  o.push('<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b0330"/><stop offset=".5" stop-color="#34106a"/><stop offset=".85" stop-color="#8d1f86"/><stop offset="1" stop-color="#ff4d94"/></linearGradient>' +
+    '<linearGradient id="floor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2d0c5a"/><stop offset=".4" stop-color="#14052f"/><stop offset="1" stop-color="#07021a"/></linearGradient>' +
+    '<linearGradient id="sunG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe66d"/><stop offset=".55" stop-color="#ff8f5c"/><stop offset="1" stop-color="#ff3d8b"/></linearGradient>' +
+    '<linearGradient id="lineFade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".05"/><stop offset=".5" stop-color="#fff" stop-opacity=".7"/><stop offset="1" stop-color="#fff" stop-opacity="1"/></linearGradient>' +
+    '<mask id="lineMask"><rect x="0" y="' + HY + '" width="1920" height="' + (1080 - HY) + '" fill="url(#lineFade)"/></mask>' +
+    '<mask id="sunMask"><rect x="1300" y="120" width="720" height="560" fill="#fff"/>' + [[470, 8], [506, 12], [540, 16], [572, 20], [602, 24]].map(function (b) { return '<rect x="1300" y="' + b[0] + '" width="720" height="' + b[1] + '" fill="#000"/>'; }).join('') + '</mask></defs>');
+  o.push('<rect width="1920" height="' + HY + '" fill="url(#sky)"/><rect y="' + HY + '" width="1920" height="' + (1080 - HY) + '" fill="url(#floor)"/>');
+  // stars
+  for (i = 0; i < 70; i++) {
+    var sx = Math.floor(rd() * 160) * 12, sy = Math.floor(rd() * 44) * 12, sz = rd() < 0.2 ? 12 : 6, col = ['#ffffff', '#9df3ff', '#ffb3d4'][i % 3];
+    if (sx > 1360 && sy > 80 && sy < 460) continue;
+    o.push('<rect x="' + sx + '" y="' + sy + '" width="' + sz + '" height="' + sz + '" fill="' + col + '" opacity="' + (0.35 + rd() * 0.55).toFixed(2) + '"/>');
+    if (sz === 12 && rd() < 0.5) o.push('<path d="M' + (sx - 6) + ' ' + (sy + 6) + ' h24 M' + (sx + 6) + ' ' + (sy - 6) + ' v24" stroke="' + col + '" stroke-width="3" opacity=".5"/>');
+  }
+  // the neon sun, with its glow
+  o.push('<circle cx="1640" cy="400" r="330" fill="#ff3d8b" opacity=".28" filter="url(#blur30)"/>');
+  o.push('<g mask="url(#sunMask)"><circle cx="1640" cy="400" r="240" fill="url(#sunG)"/></g>');
+  // pixel mountains (stepped), drawn column by column
+  var step = 12, mt = '';
+  function ridge1(x, pts) { for (var k = 0; k < pts.length - 1; k++) if (x >= pts[k][0] && x <= pts[k + 1][0]) return lerp(pts[k][1], pts[k + 1][1], (x - pts[k][0]) / (pts[k + 1][0] - pts[k][0])); return HY; }
+  var L = [[0, 500], [120, 470], [300, 560], [420, 520], [600, HY]], Rr = [[1440, HY], [1560, 560], [1700, 520], [1820, 570], [1920, 540]];
+  for (var x = 0; x < 1920; x += step) {
+    var h1 = x < 620 ? ridge1(x + 6, L) : x >= 1440 ? ridge1(x + 6, Rr) : HY, top = Math.round(h1 / step) * step;
+    if (top < HY) mt += '<rect x="' + x + '" y="' + top + '" width="' + step + '" height="' + (HY - top) + '" fill="#1b0a45"/><rect x="' + x + '" y="' + top + '" width="' + step + '" height="4" fill="' + CY + '" opacity=".8"/>';
+  }
+  o.push(mt);
+  // horizon glow and the grid floor
+  o.push('<ellipse cx="960" cy="' + HY + '" rx="1000" ry="70" fill="' + PKH + '" opacity=".55" filter="url(#blur14)"/><rect y="' + (HY - 2) + '" width="1920" height="5" fill="#ff7ab8"/>');
+  var gl = '', k;
+  for (k = -24; k <= 24; k++) gl += 'M960 ' + HY + ' L' + (960 + k * 150) + ' 1080 ';
+  for (k = 1; k <= 10; k++) { var yy = HY + (1080 - HY) * Math.pow(k / 10, 2.1); gl += 'M0 ' + f(yy) + ' H1920 '; }
+  o.push('<g mask="url(#lineMask)"><path d="' + gl + '" stroke="' + CY + '" stroke-width="3" fill="none" opacity=".8"/></g>');
+  // pixel sprites
+  o.push('<g filter="url(#shadowS)">' + pxPad().svg(1200, 86, 12) + '</g>');
+  o.push(pxRobot().svg(150, 150, 10));
+  o.push(pxHeart().svg(440, 120, 8) + pxHeart().svg(540, 120, 8) + pxHeart().svg(640, 120, 8));
+  o.push(pxRocket().svg(880, 110, 9));
+  [[1010, 190], [1070, 140], [1130, 150], [1090, 236]].forEach(function (c) { o.push(pxCoin().svg(c[0], c[1], 7)); });
+  o.push(pxStar().svg(1200, 360, 8), pxGem().svg(300, 360, 9), pxGem().svg(960, 330, 6), pxStar().svg(70, 290, 6));
+  return o.join('');
+}
+function classicAfter() {
+  return '<defs><pattern id="scan" width="8" height="8" patternUnits="userSpaceOnUse"><rect width="8" height="3" fill="#000" opacity=".16"/></pattern><radialGradient id="vig" cx=".5" cy=".5" r=".75"><stop offset=".6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".38"/></radialGradient></defs>' +
+    '<rect width="1920" height="1080" fill="url(#scan)"/><rect width="1920" height="1080" fill="url(#vig)"/>';
+}
+
+/* =====================================================================
+   ALEVEL (label "A-Level Subjects"): glass tiles with one line icon per subject, on an orbit round the title, in the subject colours of the
+   combination guides. Weight on the top arc (the hero's dark shade for photographs covers the bottom and the left).
+   ===================================================================== */
+var ICON = {
+  physics: function () { return '<g fill="none"><ellipse rx="44" ry="16"/><ellipse rx="44" ry="16" transform="rotate(60)"/><ellipse rx="44" ry="16" transform="rotate(120)"/></g><circle r="8" fill="currentColor" stroke="none"/>'; },
+  chemistry: function () { return '<path d="M-12 -42 H12 M-8 -42 V-12 L-38 34 Q-42 44 -32 44 H32 Q42 44 38 34 L8 -12 V-42" fill="none"/><path d="M-27 16 H27 L37 34 Q40 40 32 40 H-32 Q-40 40 -37 34 Z" fill="currentColor" stroke="none" opacity=".45"/><circle cx="-6" cy="26" r="4" fill="currentColor" stroke="none"/><circle cx="10" cy="20" r="3" fill="currentColor" stroke="none"/>'; },
+  maths: function () { return '<path d="M26 -38 H-24 L8 0 L-24 38 H28" fill="none"/>'; },
+  biology: function () { return '<path d="M-22 -42 C30 -26 30 -6 0 0 C-30 6 -30 26 22 42 M22 -42 C-30 -26 -30 -6 0 0 C30 6 30 26 -22 42" fill="none"/><path d="M-12 -34 H12 M-22 -20 H22 M-22 20 H22 M-12 34 H12" fill="none" stroke-width="4"/>'; },
+  geography: function () { return '<circle r="38" fill="none"/><ellipse rx="16" ry="38" fill="none"/><path d="M-38 0 H38 M-33 -19 Q0 -9 33 -19 M-33 19 Q0 9 33 19" fill="none"/>'; },
+  history: function () { return '<path d="M-42 -18 L0 -42 L42 -18 Z M-36 -10 H36 M-24 -2 V28 M-8 -2 V28 M8 -2 V28 M24 -2 V28 M-40 36 H40 M-34 28 H34" fill="none"/>'; },
+  economics: function () { return '<rect x="-36" y="10" width="16" height="28" rx="3" fill="none"/><rect x="-8" y="-6" width="16" height="44" rx="3" fill="none"/><rect x="20" y="-24" width="16" height="62" rx="3" fill="none"/><path d="M-40 -14 L-10 -30 L8 -18 L38 -44 M24 -44 H38 V-30" fill="none"/>'; },
+  language: function () { return '<path d="M-40 -32 H40 V14 H-4 L-24 34 V14 H-40 Z" fill="none"/><path d="M-24 -14 H24 M-24 0 H8" fill="none"/>'; },
+  calculator: function () { return '<rect x="-30" y="-42" width="60" height="84" rx="10" fill="none"/><rect x="-21" y="-33" width="42" height="18" rx="4" fill="currentColor" stroke="none" opacity=".4"/><g fill="currentColor" stroke="none"><circle cx="-14" cy="0" r="4.5"/><circle cx="0" cy="0" r="4.5"/><circle cx="14" cy="0" r="4.5"/><circle cx="-14" cy="16" r="4.5"/><circle cx="0" cy="16" r="4.5"/><circle cx="14" cy="16" r="4.5"/><circle cx="-14" cy="32" r="4.5"/><circle cx="0" cy="32" r="4.5"/><circle cx="14" cy="32" r="4.5"/></g>'; }
+};
+function tile(cx, cy, s, rot, col, key) {
+  var k = s / 150;
+  return '<g transform="translate(' + cx + ' ' + cy + ') rotate(' + rot + ')">' +
+    '<circle r="' + f(s * 0.95) + '" fill="' + col + '" opacity=".2" filter="url(#blur30)"/>' +
+    '<g filter="url(#shadow)">' + R(-s / 2, -s / 2, s, s, s * 0.26, 'fill="rgba(7,13,43,.78)"') + '</g>' +
+    R(-s / 2, -s / 2, s, s, s * 0.26, 'fill="url(#glass)" stroke="' + col + '" stroke-opacity=".55" stroke-width="2.5"') +
+    R(-s / 2 + 8, -s / 2 + 8, s - 16, s * 0.3, s * 0.2, 'fill="#fff" opacity=".06"') +
+    '<g transform="scale(' + f(k) + ')" style="color:' + col + '" fill="none" stroke="' + col + '" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">' + ICON[key]() + '</g></g>';
+}
+function alevel(S) {
+  var o = [], cx = 960, cy = 520, rx = 800, ry = 400, i;
+  o.push('<ellipse cx="' + cx + '" cy="' + cy + '" rx="' + rx + '" ry="' + ry + '" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="2.5" stroke-dasharray="3 14"/>');
+  o.push('<ellipse cx="' + cx + '" cy="' + cy + '" rx="' + (rx - 170) + '" ry="' + (ry - 120) + '" fill="none" stroke="#fff" stroke-opacity=".08" stroke-width="2"/>');
+  o.push('<ellipse cx="' + cx + '" cy="' + cy + '" rx="' + (rx + 200) + '" ry="' + (ry + 140) + '" fill="none" stroke="#fff" stroke-opacity=".07" stroke-width="2" stroke-dasharray="2 18"/>');
+  var spec = [[-170, 'language', '#ff9ec7', 132, -6], [-150, 'physics', '#6fb1ff', 150, 5], [-128, 'chemistry', '#c29bff', 144, -5], [-105, 'maths', '#ffc766', 150, 4], [-75, 'biology', '#5fd68f', 150, -4], [-52, 'geography', '#4fd6c6', 144, 5], [-30, 'history', '#f4a27c', 150, -5], [-9, 'economics', '#f1d9a2', 138, 5], [14, 'calculator', '#8fd3ff', 128, -4]];
+  var pts = spec.map(function (t) { var p = pol(cx, cy, 1, t[0]); return [cx + rx * Math.cos(t[0] * Math.PI / 180), cy + ry * Math.sin(t[0] * Math.PI / 180)]; });
+  pts.forEach(function (p, k) { o.push(node(p[0], p[1] + 0, 5, spec[k][2])); });
+  spec.forEach(function (t, k) { o.push(tile(f(pts[k][0]), f(pts[k][1]), t[3], t[4], t[2], t[1])); });
+  // the emblem: an open book on the orbit's top
+  o.push(emblem(960, 160, S, '<g fill="none" stroke="' + S.b + '" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"><path d="M0 -14 C-14 -24 -30 -24 -42 -18 V26 C-30 20 -14 20 0 30 C14 20 30 20 42 26 V-18 C30 -24 14 -24 0 -14 Z M0 -14 V30"/></g>'));
+  o.push(sparkle(560, 380, 13, '#fff', 0.5), sparkle(1380, 360, 14, '#ffe3a1', 0.55), sparkle(1850, 150, 15, '#fff', 0.6), sparkle(110, 150, 13, '#a9b8ff', 0.5), sparkle(1000, 360, 10, '#fff', 0.4));
+  return o.join('');
+}
+
+/*@@SCENES@@*/
+
+var SCENES = {
+  ftna: { bg: ['#05130a', '#0f3418', '#1c5420'], a: '#a3e635', b: '#fb7185', c: '#2dd4bf', calm: '#04120a', calmOp: 0.42,
+          blobs: [['A', 300, 330, 760, 600, 0.5], ['C', 1500, 900, 820, 560, 0.5], ['C', 960, 1040, 900, 400, 0.35], ['A', 1760, 160, 520, 360, 0.3]], draw: ftna },
+  sfna: { bg: ['#230a08', '#561810', '#8e3314'], a: '#ff9a3d', b: '#ffd84a', c: '#ff6f91', calm: '#1a0905', calmOp: 0.42,
+          blobs: [['A', 300, 900, 900, 600, 0.55], ['B', 1620, 520, 640, 640, 0.35, 'screen'], ['C', 560, 80, 760, 320, 0.3], ['A', 1700, 1000, 640, 360, 0.4]], draw: sfna },
+  dsee: { bg: ['#1f0612', '#4d0f26', '#7c1b3a'], a: '#ff7a9c', b: '#f5c76a', c: '#b86bff', calm: '#16040c', calmOp: 0.58,
+          blobs: [['A', 960, 1040, 1100, 560, 0.55], ['B', 960, 120, 900, 300, 0.25], ['C', 100, 200, 520, 420, 0.3], ['A', 1860, 260, 520, 420, 0.3]], draw: dsee },
+  dpee: { bg: ['#08120f', '#142b25', '#21463b'], a: '#8fe3c1', b: '#f7e27a', c: '#7cc7ff', calm: '#06100d', calmOp: 0.3, dots: false,
+          blobs: [['A', 300, 300, 800, 600, 0.3], ['C', 1600, 700, 800, 600, 0.2], ['B', 960, 540, 900, 500, 0.08]], draw: dpee },
+  dppee: { bg: ['#1b110d', '#3b2418', '#5e3b25'], a: '#ffb88a', b: '#3dd6c0', c: '#ffd9a8', calm: '#150c08', calmOp: 0.42,
+          blobs: [['A', 230, 330, 800, 640, 0.55], ['B', 1560, 380, 760, 560, 0.4], ['C', 960, 1000, 900, 300, 0.3]], draw: dppee },
+  dspee: { bg: ['#05060f', '#0e1230', '#1a2155'], a: '#ffe066', b: '#ff4d5e', c: '#6b7bff', calm: '#04050d', calmOp: 0.4,
+          blobs: [['A', 620, 260, 700, 420, 0.45], ['C', 1500, 700, 800, 600, 0.45], ['C', 100, 900, 500, 400, 0.3]], draw: dspee },
+  dte: { bg: ['#0b0c10', '#1e2229', '#363c48'], a: '#ff8a2b', b: '#8fb8e8', c: '#ffd166', calm: '#08090c', calmOp: 0.45,
+          blobs: [['A', 1700, 560, 700, 700, 0.35], ['B', 300, 500, 800, 600, 0.3], ['C', 900, 1040, 900, 300, 0.2]], draw: dte },
+  qt: { bg: ['#0a0720', '#321458', '#a2476e'], bgDir: [0, 0, 0, 1], a: '#c9a0ff', b: '#ffb48a', c: '#ff7aa8', calm: '#0a0620', calmOp: 0.35, dots: false,
+          blobs: [['A', 1560, 250, 700, 520, 0.35], ['B', 960, 900, 1100, 400, 0.3], ['A', 300, 200, 640, 400, 0.3]], draw: qt },
+  classic: { bg: ['#0b0330', '#34106a', '#8d1f86'], a: '#ff3d8b', b: '#31e5ff', c: '#ffd23f', calm: '#07021a', calmOp: 0.05, dots: false, noGrain: true, blobs: [], after: classicAfter, draw: classic },
+  alevel: { bg: ['#060b26', '#0d1a52', '#1a2f86'], a: '#6fb1ff', b: '#ffc766', c: '#c29bff', calm: '#050a22', calmOp: 0.4,
+          blobs: [['A', 300, 260, 760, 520, 0.4], ['C', 1560, 220, 760, 520, 0.4], ['B', 960, 1000, 1000, 360, 0.18], ['A', 1700, 800, 600, 420, 0.3]], draw: alevel }
+};
+
+function draw(name) {
+  var S = SCENES[name], o = [];
+  o.push('<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">' + defs(S));
+  o.push('<rect width="1920" height="1080" fill="url(#bg)"/>');
+  S.blobs.forEach(function (b) { o.push('<ellipse cx="' + b[1] + '" cy="' + b[2] + '" rx="' + b[3] + '" ry="' + b[4] + '" fill="url(#blob' + b[0] + ')" opacity="' + b[5] + '"' + (b[6] ? ' style="mix-blend-mode:' + b[6] + '"' : '') + '/>'); });
+  if (S.dots !== false) o.push('<rect width="1920" height="1080" fill="url(#dots)" opacity=".14" mask="url(#dotmask)"/>');
+  o.push(S.draw(S));
+  // keep the middle band quiet for the title and the line of text that sit on it
+  o.push('<ellipse cx="960" cy="' + (S.calmY || 540) + '" rx="' + (S.calmRx || 760) + '" ry="' + (S.calmRy || 400) + '" fill="url(#calm)"/>');
+  if (S.after) o.push(S.after(S));
+  if (!S.noGrain) o.push('<rect width="1920" height="1080" filter="url(#grain)" opacity=".07" style="mix-blend-mode:overlay"/>');
+  o.push('<rect x="0" y="0" width="1920" height="2" fill="#fff" opacity=".18"/>');
+  o.push('</svg>');
+  return o.join('');
+}
+
+var q = new URLSearchParams(location.search).get('scene') || 'ftna';
+document.getElementById('stage').innerHTML = q === 'list' ? '<pre style="color:#fff;font:20px monospace">' + Object.keys(SCENES).join('\n') + '</pre>' : (SCENES[q] ? draw(q) : '');
+</script>
+</body>
+</html>

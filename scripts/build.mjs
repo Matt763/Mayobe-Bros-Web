@@ -25,6 +25,7 @@ import { decodeList } from '../js/results-codec.js';
 import { letterOf } from '../js/results-app.js';
 import { buildIndex as buildPapersIndex } from '../js/papers-core.js';
 import { EXAMS as PAPER_EXAMS, GROUPS as PAPER_GROUPS, SEARCH_ORDER as PAPER_ORDER } from './lib/papers-app.mjs';
+import { buildPaperPages, yearPostMeta, SECTION_OF as PAPER_SECTION } from './lib/papers-pages.mjs';
 import { makeShareCards } from './lib/share.mjs';
 import { makeEmailImages, emailSpec } from './lib/email-images.mjs';
 import { licenseXml } from './lib/ai-policy.mjs';
@@ -37,7 +38,7 @@ const NO_SAMPLES = args.has('--no-samples');
 const API_OVERRIDE = argv.includes('--api') ? argv[argv.indexOf('--api') + 1] : null;
 const NEWSLETTER_FLAG = args.has('--newsletter');
 
-const RESERVED_TOP = new Set(['post', 'category', 'label', 'popular', 'search', 'data', 'assets', 'css', 'js', 'content', 'scripts', 'worker', 'vendor', 'tag', 'results-data', 'results', 'author', '404', 'index', 'feed', 'sitemap']);
+const RESERVED_TOP = new Set(['past-papers', 'pdf', 'view', 'post', 'category', 'label', 'popular', 'search', 'data', 'assets', 'css', 'js', 'content', 'scripts', 'worker', 'vendor', 'tag', 'results-data', 'results', 'author', '404', 'index', 'feed', 'sitemap']);
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const errors = [];
@@ -165,6 +166,9 @@ function resultsDataset(id) {
    repository: config.pastPapers.pdfBase says where the reader fetches them from. */
 let papersManifest = {};
 try { papersManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'content/papers-manifest.json'), 'utf8')); } catch { papersManifest = {}; }
+// format v2 (docs/past-papers-publishing.md): only the owner's retyped papers; an exam year with none has no page yet (its post is skipped, see below)
+const papersYears = papersManifest.v === 2 ? papersManifest.years || {} : {};
+if (papersManifest.v !== undefined && papersManifest.v !== 2) fail('content/papers-manifest.json', 'unsupported format: run node scripts/papers-manifest.mjs');
 {
   const pp = config.pastPapers || {};
   if (pp.pdfBase !== undefined && !/^\/[a-z0-9/_-]*[a-z0-9_-]$|^https:\/\/[^\s/]+(\/[^\s]*[^\s/])?$/i.test(String(pp.pdfBase))) fail('site.config.json', '"pastPapers.pdfBase" must be a path such as "/pdf" or an https address without a trailing slash');
@@ -251,6 +255,7 @@ const posts = [];
 const seen = new Map();
 let drafts = 0;
 let skippedSamples = 0;
+let noPapers = 0;
 const now = Date.now();
 
 for (const file of postFiles) {
@@ -263,6 +268,11 @@ for (const file of postFiles) {
   if (NO_SAMPLES && data.sample === true) {
     skippedSamples++;
     continue;
+  }
+  // a past papers post whose exam year has no retyped paper yet is left out (no empty page); it appears by itself when the papers are published
+  if (String(data.app) === 'papers') {
+    const k = /^necta-([a-z]+)-past-papers-(\d{4})/.exec(file);
+    if (k && !papersYears[`${k[1]}-${k[2]}`]) { noPapers++; continue; }
   }
   const slug = String(data.slug || file.replace(/\.[^.]+$/, ''));
   if (!SLUG_RE.test(slug)) fail(where, `slug "${slug}" must be lowercase letters, numbers and hyphens`);
@@ -301,6 +311,13 @@ for (const file of postFiles) {
   } else if (excerpt.length > 190) warn(where, `excerpt is ${excerpt.length} characters; search engines cut it near 160`);
   if (!data.image) warn(where, 'no "image"; the category picture is shown instead');
   else if (/^\/?assets\//.test(String(data.image)) && !fs.existsSync(path.join(ROOT, String(data.image).replace(/^\//, '')))) fail(where, `image file not found: ${data.image}`);
+  // heroImage: a different picture for the article's own hero (the cover in `image` stays what cards, search, link previews and emails use);
+  // used by the combination guides, whose cover carries a badge that would sit under the title in the hero. A local file like image:
+  if (data.heroImage) {
+    if (!/^\/?assets\//.test(String(data.heroImage))) fail(where, `heroImage must be a picture in assets/ (got ${data.heroImage})`);
+    else if (!fs.existsSync(path.join(ROOT, String(data.heroImage).replace(/^\//, '')))) fail(where, `heroImage file not found: ${data.heroImage}`);
+    if (!data.heroImageAlt) warn(where, 'heroImage has no "heroImageAlt"; the hero picture is shown without a description');
+  }
   // emailImage: only when the cover cannot be used in email (for example it shows real company logos); a local file like image:
   if (data.emailImage) {
     if (!/^\/?assets\//.test(String(data.emailImage))) fail(where, `emailImage must be a picture in assets/ (got ${data.emailImage})`);
@@ -325,11 +342,11 @@ for (const file of postFiles) {
     const pm = /^necta-(csee|acsee|psle|ftna|qt|gatce|dsee|dtee)-past-papers-(\d{4})$/.exec(slug);
     if (!pm || data.label !== 'examination-past-papers') fail(where, '"app: papers" is only for necta-<csee|acsee|psle|ftna|qt|gatce|dsee|dtee>-past-papers-<year> posts with label: examination-past-papers');
     else {
-      const entry = papersManifest[`${pm[1]}-${pm[2]}`];
+      const entry = papersYears[`${pm[1]}-${pm[2]}`];
       if (!entry) fail(where, `no papers for ${pm[1]}-${pm[2]} in content/papers-manifest.json (run scripts/papers-manifest.mjs)`);
       else {
-        const flat = entry.subjects.flatMap((s) => s[1]);
-        app = { type: 'papers', cat: pm[1], year: Number(pm[2]), exam: `${pm[1]}-${pm[2]}`, dataset: { subjects: entry.subjects, nSubjects: entry.subjects.length, papers: flat.filter((x) => x[1]).length, solutions: flat.filter((x) => x[3]).length } };
+        const flat = entry.subjects.flatMap((s) => s.papers);
+        app = { type: 'papers', cat: pm[1], year: Number(pm[2]), exam: `${pm[1]}-${pm[2]}`, dataset: { subjects: entry.subjects, nSubjects: entry.subjects.length, papers: flat.length, pages: flat.reduce((n, x) => n + (x.pages || 0), 0) } };
       }
       if (body.trim()) fail(where, 'a past papers post has no body text: the page is made from the papers list');
     }
@@ -343,12 +360,17 @@ for (const file of postFiles) {
       if (body.trim()) fail(where, 'a results search post has no body text: the page is made by the app');
     }
   }
+  // the title, description and excerpt of a past papers post come from its papers (never stale, nothing about solutions): see yearPostMeta()
+  let paperMeta = null;
+  if (app && app.type === 'papers') { paperMeta = yearPostMeta(app.cat, app.year, { subjects: app.dataset.subjects, papers: app.dataset.papers, nSubjects: app.dataset.nSubjects }); excerpt = paperMeta.excerpt; }
   const post = {
     slug, file, app,
     title: String(data.title || ''),
     date, updated, category: cat, label, sections: sectionSlugs, excerpt,
     image: data.image ? String(data.image) : '',
     imageAlt: data.imageAlt ? String(data.imageAlt) : '',
+    heroImage: data.heroImage ? String(data.heroImage) : '',
+    heroImageAlt: data.heroImage && data.heroImageAlt ? String(data.heroImageAlt) : '',
     emailImage: data.emailImage ? String(data.emailImage) : '',
     emailImageAlt: data.emailImage && data.emailImageAlt ? String(data.emailImageAlt) : '',
     imageCredit: data.imageCredit ? String(data.imageCredit) : '',
@@ -358,8 +380,8 @@ for (const file of postFiles) {
     featured: data.featured === true,
     tags,
     aliases: Array.isArray(data.aliases) ? data.aliases.map(String) : data.aliases ? [String(data.aliases)] : [],
-    metaTitle: data.metaTitle ? String(data.metaTitle) : '',
-    metaDescription: data.metaDescription ? String(data.metaDescription) : '',
+    metaTitle: data.metaTitle ? String(data.metaTitle) : paperMeta ? paperMeta.title : '',
+    metaDescription: data.metaDescription ? String(data.metaDescription) : paperMeta ? paperMeta.description : '',
     sample: data.sample === true,
     html: withIds.html, toc: withIds.toc, text, words,
     videos: [...body.matchAll(/^\s{0,3}::(video|youtube)\[([^\]]*)\]\(([^)\s]+)\)(?:\{([^}]*)\})?\s*$/gm)].map((m) => ({ kind: m[1], caption: m[2].trim(), src: m[3], poster: /(?:^|\s)poster=(\S+)/.exec(m[4] || '')?.[1] || '' })),
@@ -478,7 +500,8 @@ try { qa = JSON.parse(fs.readFileSync(path.join(ROOT, 'content/qa.json'), 'utf8'
 let popularRanked = [];
 try { popularRanked = JSON.parse(fs.readFileSync(path.join(ROOT, 'content/popular.json'), 'utf8')).ranked || []; } catch { /* none saved yet: editor's picks first */ }
 const resultsLastmod = Object.values(resultsManifest).map((x) => x.verified).filter(Boolean).sort().pop() || '';
-const R = createRenderer({ papersSearch: Object.keys(papersManifest).length > 0, resultsLastmod, config, categories, posts, pages, authors, versions, heroSets, shareCards: share.cards, emailImages: email.images, qa, popularRanked });
+const paperPages = buildPaperPages({ years: papersYears });
+const R = createRenderer({ paperPages, papersSearch: Object.keys(papersYears).length > 0, resultsLastmod, config, categories, posts, pages, authors, versions, heroSets, shareCards: share.cards, emailImages: email.images, qa, popularRanked });
 
 const out = new Map();
 const emit = (relPath, content) => out.set(relPath, content);
@@ -533,6 +556,18 @@ posts.forEach((p, i) => {
     if (p.label) emit(pageFile(`/post/${p.category.slug}/${p.label.slug}/${a}/`), R.aliasStub(`/post/${p.category.slug}/${p.label.slug}/${a}/`, p.path, p.title, p));
   }
 });
+// /past-papers/<exam>/<subject>/ (hub) and /past-papers/<exam>/<subject>/<year>/ (the page a QR code opens); /past-papers/ and /past-papers/<exam>/ move to the label and section pages
+{
+  const hubOf = new Map(paperPages.hubs.map((h) => [`${h.exam}/${h.slug}`, h]));
+  for (const hub of paperPages.hubs) emit(pageFile(hub.path), R.papersSubjectHubPage(hub, paperPages.hubs.filter((h) => h.exam === hub.exam && h.slug !== hub.slug)));
+  for (const pg of paperPages.pages) emit(pageFile(pg.path), R.papersSubjectYearPage(pg, hubOf.get(`${pg.exam}/${pg.slug}`), paperPages.byExamYear.get(`${pg.exam}-${pg.year}`) || []));
+  const anyPost = posts.find((x) => x.app && x.app.type === 'papers');
+  if (anyPost) {
+    const lab = `/category/${anyPost.category.slug}/${anyPost.label.slug}/`;
+    emit(pageFile('/past-papers/'), R.aliasStub('/past-papers/', lab, 'Examination Past Papers'));
+    for (const exam of new Set(paperPages.hubs.map((h) => h.exam))) emit(pageFile(`/past-papers/${exam}/`), R.aliasStub(`/past-papers/${exam}/`, `${lab}${PAPER_SECTION(exam)}/`, `NECTA ${PAPER_EXAMS[exam].abbr} Past Papers`));
+  }
+}
 for (const pg of pages) emit(pageFile(`/${pg.slug}/`), R.staticPage(pg));
 for (const t of R.tagTopics) {
   const tp = chunk(t.list, per);
@@ -556,7 +591,7 @@ if (config.blockAiCrawlers) emit('license.xml', licenseXml({ abs: R.helpers.abs,
 emit('manifest.json', R.manifest());
 emit('data/search.json', R.searchIndex());
 emit('data/tags.json', JSON.stringify(R.tagsJson()));
-if (Object.keys(papersManifest).length) emit('data/papers-index.json', JSON.stringify(buildPapersIndex(papersManifest, PAPER_ORDER, Object.fromEntries(Object.entries(PAPER_EXAMS).map(([id, x]) => [id, x.who])), Object.fromEntries(Object.entries(PAPER_EXAMS).filter(([, x]) => x.group).map(([id, x]) => [id, x.group])), PAPER_GROUPS)));
+if (Object.keys(papersYears).length) emit('data/papers-index.json', JSON.stringify(buildPapersIndex(papersManifest, PAPER_ORDER, Object.fromEntries(Object.entries(PAPER_EXAMS).map(([id, x]) => [id, x.who])), Object.fromEntries(Object.entries(PAPER_EXAMS).filter(([, x]) => x.group).map(([id, x]) => [id, x.group])), PAPER_GROUPS)));
 
 if (CHECK_ONLY) {
   report(0, 0);
@@ -608,7 +643,7 @@ function report(w, r) {
   console.log(
     `\n✔ ${posts.length} post${posts.length === 1 ? '' : 's'}${sampleCount ? ` (${sampleCount} sample)` : ''}, ${categories.length} categories shown, ${pages.length} pages → ${out.size} files` +
       `${CHECK_ONLY ? '' : ` (${w} written, ${r} removed)`}` +
-      `${drafts ? ` · ${drafts} draft${drafts > 1 ? 's' : ''} skipped` : ''}${skippedSamples ? ` · ${skippedSamples} sample${skippedSamples > 1 ? 's' : ''} left out` : ''}` +
+      `${drafts ? ` · ${drafts} draft${drafts > 1 ? 's' : ''} skipped` : ''}${noPapers ? ` · ${noPapers} past-papers post${noPapers > 1 ? 's' : ''} left out (no retyped paper yet)` : ''}${skippedSamples ? ` · ${skippedSamples} sample${skippedSamples > 1 ? 's' : ''} left out` : ''}` +
       `${config.commentsApi ? '' : '\n  (comments and reactions are OFF: set "commentsApi" in site.config.json once the Worker is deployed)'}`,
   );
 }

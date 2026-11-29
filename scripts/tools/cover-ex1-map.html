@@ -1,0 +1,84 @@
+<!doctype html>
+<!--
+  Cover for "Studying at the Open University of Tanzania: How It Works" (studying-at-the-open-university-of-tanzania). NOT a page of the site:
+  scripts/tools/make-cover-ex1.mjs opens it in headless Chromium and saves assets/posts/studying-at-the-open-university-of-tanzania.webp.
+  Drawn in code. The outline of Tanzania comes from Natural Earth (1:50m admin-0, public domain), turned into a grid of dots by make-cover-ex1-prep.cjs
+  (data/cover-ex1/tza-dots.js, tza.json). Idea: open and distance study reaches the learner where they live, so the whole country is lit and a few thin lines
+  run from the biggest city to places across the map. The lines mark no campus and no centre: the post only says OUT describes itself as available in all regions.
+  No logo, no crest, no photograph. The map sits in the middle 788 px.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Cover: Open University map</title>
+<style>
+  :root { --navy: #070d2b; --gold: #f1d9a2; --green: #3f9b4d; --blue: #1e3a9e; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1400px; height: 788px; overflow: hidden; background: var(--navy); }
+  .art { position: relative; width: 1400px; height: 788px; overflow: hidden; font-family: "Lato", "Noto Sans", "Liberation Sans", Arial, sans-serif; color: #fff;
+    background:
+      radial-gradient(ellipse 34% 60% at 50% 50%, rgba(30, 58, 158, .55) 0, rgba(30, 58, 158, 0) 72%),
+      radial-gradient(ellipse 70% 40% at 50% 112%, rgba(63, 155, 77, .30) 0, rgba(63, 155, 77, 0) 70%),
+      linear-gradient(180deg, #0a1238, #070d2b 55%, #050a22); }
+  svg.draw { position: absolute; inset: 0; width: 1400px; height: 788px; }
+  .stripe { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: linear-gradient(90deg, var(--green), var(--blue)); }
+</style>
+<script src="data/cover-ex1/tza-dots.js"></script>
+</head>
+<body>
+<div class="art">
+  <svg class="draw" id="draw" viewBox="0 0 1400 788" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div class="stripe"></div>
+</div>
+<script>
+(function () {
+  var NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('draw');
+  function el(name, attrs, parent) { var e = document.createElementNS(NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); (parent || svg).appendChild(e); return e; }
+  var defs = el('defs', {});
+  var grad = el('linearGradient', { id: 'dotg', gradientUnits: 'userSpaceOnUse', x1: '430', y1: '120', x2: '980', y2: '660' }, defs);
+  el('stop', { offset: '0', 'stop-color': '#8cc2ff' }, grad); el('stop', { offset: '.55', 'stop-color': '#b9e6d3' }, grad); el('stop', { offset: '1', 'stop-color': '#7fe0a0' }, grad);
+  var arc = el('linearGradient', { id: 'arcg', gradientUnits: 'userSpaceOnUse', x1: '980', y1: '400', x2: '430', y2: '300' }, defs);
+  el('stop', { offset: '0', 'stop-color': '#f1d9a2' }, arc); el('stop', { offset: '1', 'stop-color': '#f1d9a2', 'stop-opacity': '.55' }, arc);
+  var gl = el('filter', { id: 'gl', x: '-100%', y: '-100%', width: '300%', height: '300%' }, defs); el('feGaussianBlur', { stdDeviation: '10' }, gl);
+
+  // projection: equirectangular, 47 px per degree, Tanzania's middle (35 E, 6.3 S) at the middle of the cover
+  var K = 47, LON0 = 35.0, LAT0 = -6.3, CX = 700, CY = 396;
+  function px(lon, lat) { return [CX + (lon - LON0) * K, CY - (lat - LAT0) * K]; }
+
+  // faint graticule: a map, not a diagram
+  for (var lon = 30; lon <= 40; lon += 2) { var a = px(lon, -0.2), b = px(lon, -12.6); el('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: '#fff', 'stroke-opacity': '.06', 'stroke-width': '1' }); }
+  for (var lat = -2; lat >= -12; lat -= 2) { var c = px(29.0, lat), d = px(41.2, lat); el('line', { x1: c[0], y1: c[1], x2: d[0], y2: d[1], stroke: '#fff', 'stroke-opacity': '.06', 'stroke-width': '1' }); }
+
+  // soft light behind the country
+  var halo = el('g', { opacity: '.5', filter: 'url(#gl)' });
+  window.TZA_DOTS.forEach(function (p, i) { if (i % 6) return; var q = px(p[0], p[1]); el('circle', { cx: q[0], cy: q[1], r: 9, fill: '#3f6fe0' }, halo); });
+
+  // the country as dots
+  var dots = el('g', { fill: 'url(#dotg)' });
+  var seed = 5; function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+  var STEP_PX = window.TZA_STEP * K;
+  window.TZA_DOTS.forEach(function (p) { var q = px(p[0], p[1]); el('circle', { cx: q[0].toFixed(1), cy: q[1].toFixed(1), r: (STEP_PX * (0.26 + rnd() * 0.08)).toFixed(2), 'fill-opacity': (0.62 + rnd() * 0.38).toFixed(2) }, dots); });
+
+  // the places: Dar es Salaam (the biggest city, gold) and seven others, joined by thin arcs
+  var dar = px(39.28, -6.82);
+  var places = [[32.90, -2.52], [36.68, -3.37], [35.74, -6.17], [33.46, -8.90], [29.63, -4.88], [40.18, -10.27], [35.66, -10.68]];
+  places.forEach(function (pl) {
+    var q = px(pl[0], pl[1]);
+    var mx = (dar[0] + q[0]) / 2, my = (dar[1] + q[1]) / 2, dist = Math.hypot(q[0] - dar[0], q[1] - dar[1]);
+    var cxp = mx, cyp = my - dist * 0.30;
+    el('path', { d: 'M' + dar[0] + ' ' + dar[1] + ' Q' + cxp + ' ' + cyp + ' ' + q[0] + ' ' + q[1], fill: 'none', stroke: 'url(#arcg)', 'stroke-width': '2.2', 'stroke-opacity': '.85', 'stroke-linecap': 'round', 'stroke-dasharray': '1 0' });
+    el('circle', { cx: q[0], cy: q[1], r: 10, fill: 'none', stroke: '#f1d9a2', 'stroke-opacity': '.9', 'stroke-width': '2.4' });
+    el('circle', { cx: q[0], cy: q[1], r: 4.2, fill: '#f1d9a2' });
+  });
+  // Dar es Salaam: glow, rings, solid dot
+  el('circle', { cx: dar[0], cy: dar[1], r: 34, fill: '#f1d9a2', 'fill-opacity': '.5', filter: 'url(#gl)' });
+  el('circle', { cx: dar[0], cy: dar[1], r: 30, fill: 'none', stroke: '#f1d9a2', 'stroke-opacity': '.35', 'stroke-width': '2' });
+  el('circle', { cx: dar[0], cy: dar[1], r: 20, fill: 'none', stroke: '#f1d9a2', 'stroke-opacity': '.6', 'stroke-width': '2.4' });
+  el('circle', { cx: dar[0], cy: dar[1], r: 21, fill: '#f1d9a2', stroke: '#fff', 'stroke-width': '3.2' });
+  var cap = el('g', { transform: 'translate(' + (dar[0] - 14.5) + ' ' + (dar[1] - 14.5) + ') scale(1.2)', fill: 'none', stroke: '#070d2b', 'stroke-width': '1.9', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+  el('path', { d: 'M12 5 L2 10 L12 15 L22 10 Z M6 12.5 V16.5 C6 18.2 9 19.6 12 19.6 C15 19.6 18 18.2 18 16.5 V12.5 M22 10 V15.5' }, cap);
+})();
+</script>
+</body>
+</html>

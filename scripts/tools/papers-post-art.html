@@ -1,0 +1,289 @@
+<!doctype html>
+<!-- Draws the cover pictures of the "Examination Past Papers" posts (assets/posts/necta-<exam>-past-papers-<year>.webp), 1400 x 788.
+     Serve this folder and open it:  python3 -m http.server 8011 --bind 127.0.0.1 --directory scripts/tools
+       http://127.0.0.1:8011/papers-post-art.html?scene=csee-2025
+     Options (all optional; scripts/tools/make-papers-posts.mjs always passes them so every year is different and the alt text is exact):
+       &palette=<name>   one of PALETTES (deep base colour + one metal, same family as the results covers)
+       &layout=<name>    left | right | centre | diagonal | frame | stage
+       &objs=a,b,c,d     objects in order, the first is the biggest (see OBJECTS)
+       &pattern=<name>   rosette | pinstripe | dots | arcs | chevrons
+     ?scene=sheet&list=csee-2025:midnight-champagne:left:paper-pencil-ruler-calc:rosette,...   a contact sheet of several covers
+     ?scene=objects    every object on a plain background (to check the drawings)
+     ?notext=1         (with any scene) the picture without its words: the exam-section heroes (scripts/tools/make-papers-heroes.mjs)
+     Everything is drawn here in code: no photograph, no logo and no text copied from an exam. The calculator shows the year. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Past papers post art</title>
+<style>html,body{margin:0;background:#111}svg{display:block;width:1400px;height:788px}#sheet svg{width:466px;height:262px;display:inline-block}#sheet{width:1400px;line-height:0}</style>
+</head>
+<body>
+<div id="stage"></div>
+<script>
+var W = 1400, H = 788;
+var QS = new URLSearchParams(location.search);
+var SERIF = "'Liberation Serif', 'DejaVu Serif', serif", SANS = 'Lato, sans-serif';
+var EXAMS = {
+  csee:  { abbr: 'CSEE',  level: 'FORM FOUR',      full: 'CERTIFICATE OF SECONDARY EDUCATION' },
+  acsee: { abbr: 'ACSEE', level: 'FORM SIX',       full: 'ADVANCED CERTIFICATE OF SECONDARY EDUCATION' },
+  psle:  { abbr: 'PSLE',  level: 'STANDARD SEVEN', full: 'PRIMARY SCHOOL LEAVING EXAMINATION' },
+  ftna:  { abbr: 'FTNA',  level: 'FORM TWO',       full: 'FORM TWO NATIONAL ASSESSMENT' },
+  gatce: { abbr: 'GATCE', level: 'TEACHERS EDUCATION', full: 'GRADE A TEACHER CERTIFICATE EXAMINATION' },
+  dsee:  { abbr: 'DSEE',  level: 'TEACHERS EDUCATION', full: 'DIPLOMA IN SECONDARY EDUCATION EXAMINATION' },
+  dtee:  { abbr: 'DTEE',  level: 'TEACHERS EDUCATION', full: 'DIPLOMA IN TECHNICAL EDUCATION EXAMINATION' },
+  qt:    { abbr: 'QT',    level: 'PRIVATE CANDIDATES', full: 'QUALIFYING TEST' }
+};
+var PALETTES = {
+  'midnight-champagne': { bg1: '#050818', bg2: '#131f4d', glow: '#3d51b0', hi: '#fff3cf', mid: '#d9b66b', lo: '#8a6424', ink: '#f7f1e3', soft: '#b8bfdc' },
+  'emerald-brass':      { bg1: '#03150f', bg2: '#0b3d2f', glow: '#1f8a68', hi: '#fbe9b0', mid: '#cfa64a', lo: '#855f1c', ink: '#f2f6f1', soft: '#a9cdbd' },
+  'burgundy-rose-gold': { bg1: '#1d0610', bg2: '#4a1226', glow: '#a03358', hi: '#ffe6dc', mid: '#e0b09b', lo: '#9a6552', ink: '#fcf1ef', soft: '#e0b9c2' },
+  'ink-platinum':       { bg1: '#070a10', bg2: '#1a2333', glow: '#4f77b3', hi: '#ffffff', mid: '#c7d1de', lo: '#7d8a9c', ink: '#ffffff', soft: '#aab6c8' },
+  'onyx-copper':        { bg1: '#0a0807', bg2: '#251913', glow: '#9a4a22', hi: '#ffd9bd', mid: '#d98a56', lo: '#8a4a22', ink: '#f9f0e8', soft: '#c9ab96' },
+  'teal-pearl':         { bg1: '#031a1f', bg2: '#0a4852', glow: '#1fa0a8', hi: '#fffaf0', mid: '#e6d6ad', lo: '#9b8650', ink: '#f4fbfa', soft: '#a8d2d4' },
+  'aubergine-gold':     { bg1: '#12061c', bg2: '#38174f', glow: '#8147b0', hi: '#fff1c4', mid: '#e6bd55', lo: '#a47a1c', ink: '#fbf3ea', soft: '#d6c0e8' },
+  'sapphire-silver':    { bg1: '#030c26', bg2: '#0b2d72', glow: '#2f79d8', hi: '#ffffff', mid: '#dbe0e8', lo: '#8d96a6', ink: '#ffffff', soft: '#cbd8f0' },
+  'olive-bronze':       { bg1: '#0b1206', bg2: '#26351a', glow: '#587a24', hi: '#faebc4', mid: '#e0b468', lo: '#9a6f2a', ink: '#f6f5e8', soft: '#d6e2b8' },
+  'sienna-sand':        { bg1: '#1c0a06', bg2: '#5a2514', glow: '#b4502a', hi: '#fff0d6', mid: '#efcd9e', lo: '#a97f4a', ink: '#fdf3e8', soft: '#f2d2bc' },
+  'graphite-gold':      { bg1: '#0b0b0d', bg2: '#2b2c31', glow: '#6d7078', hi: '#fff0bf', mid: '#e8c261', lo: '#9f7626', ink: '#f6f6f4', soft: '#cfd1d6' },
+  'indigo-amber':       { bg1: '#0a0624', bg2: '#2a1f78', glow: '#5b4fd0', hi: '#ffe9b5', mid: '#efb752', lo: '#a8741c', ink: '#f7f3ff', soft: '#c9c3f2' },
+  'mulberry-silver':    { bg1: '#1f0620', bg2: '#58144f', glow: '#b94aa6', hi: '#fff0fa', mid: '#e8cade', lo: '#a37e98', ink: '#fff5fb', soft: '#ebc4de' }
+};
+
+/* ---------- helpers ---------- */
+function rnd(seed) { var a = seed >>> 0; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function f(n) { return Math.round(n * 100) / 100; }
+function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+var cvs = document.createElement('canvas').getContext('2d');
+function measure(text, fam, wt) { cvs.font = wt + ' 100px ' + fam; return cvs.measureText(text).width / 100; }
+function fit(text, fam, wt, maxW) { return maxW / measure(text, fam, wt); }
+function T(x, y, text, o) {
+  return '<text x="' + f(x) + '" y="' + f(y) + '" font-family="' + (o.fam || SANS) + '" font-weight="' + (o.wt || 400) + '" font-size="' + f(o.size) + '" fill="' + o.fill + '"' +
+    (o.anchor ? ' text-anchor="' + o.anchor + '"' : '') + (o.sp ? ' letter-spacing="' + f(o.sp * o.size) + '"' : '') + (o.op ? ' fill-opacity="' + o.op + '"' : '') + '>' + esc(text) + '</text>';
+}
+function rosette(cx, cy, R, n, k, stroke, op) {
+  var out = '', j, a;
+  for (j = 0; j < n; j++) {
+    var d = '';
+    for (a = 0; a <= 360; a += 3) { var th = a * Math.PI / 180, rr = R * (0.6 + 0.24 * Math.sin(k * th + j * Math.PI * 2 / n) + 0.07 * Math.sin(2 * k * th - j * 0.4)); d += (a ? 'L' : 'M') + f(cx + rr * Math.cos(th)) + ' ' + f(cy + rr * Math.sin(th)); }
+    out += '<path d="' + d + 'Z" fill="none" stroke="' + stroke + '" stroke-opacity="' + op + '" stroke-width="1"/>';
+  }
+  return out;
+}
+
+/* ---------- the objects: each is drawn around (0,0) inside a box of size w x h ---------- */
+var P, R; // current palette and random generator while drawing
+var OBJECTS = {
+  /* an answer sheet: header rule, instruction bars, rows of answer bubbles (one filled in each row) and a red mark in the corner */
+  paper: { w: 300, h: 400, draw: function () {
+    var s = '<path d="M-150 -200H108L150 -158V200H-150Z" fill="url(#paper)"/><path d="M108 -200V-158H150Z" fill="#d8d0bd"/><path d="M-150 -200H108L150 -158V200H-150Z" fill="none" stroke="#000" stroke-opacity=".08"/>';
+    s += '<rect x="-118" y="-168" width="236" height="9" rx="2" fill="' + P.lo + '" fill-opacity=".85"/><rect x="-118" y="-146" width="150" height="5" rx="2.5" fill="#8d877a" fill-opacity=".55"/>';
+    for (var i = 0; i < 3; i++) s += '<rect x="-118" y="' + (-118 + i * 15) + '" width="' + (150 + R() * 86) + '" height="4" rx="2" fill="#8d877a" fill-opacity=".32"/>';
+    for (var r = 0; r < 6; r++) {
+      var y = -52 + r * 36, pick = Math.floor(R() * 4);
+      s += '<rect x="-118" y="' + (y - 3) + '" width="16" height="6" rx="3" fill="#8d877a" fill-opacity=".5"/>';
+      for (var c = 0; c < 4; c++) {
+        var cx = -52 + c * 44;
+        s += '<circle cx="' + cx + '" cy="' + y + '" r="10" fill="' + (c === pick ? '#23232e' : 'none') + '" stroke="#6f6a5d" stroke-opacity=".75" stroke-width="1.6"/>';
+      }
+    }
+    s += '<g transform="rotate(-12 96 160)"><ellipse cx="96" cy="160" rx="34" ry="24" fill="none" stroke="#c23b2e" stroke-width="4" stroke-opacity=".8"/><path d="M80 160l11 10l22 -24" fill="none" stroke="#c23b2e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-opacity=".85"/></g>';
+    return s;
+  } },
+  pencil: { w: 460, h: 40, draw: function () {
+    return '<path d="M156 -17L214 -3V3L156 17Z" fill="#ecd2a6"/><path d="M156 -17L214 -3L214 3L156 17Z" fill="url(#wood)"/><path d="M196 -7L214 -3V3L196 7Z" fill="#2b2b33"/>' +
+      '<rect x="-210" y="-17" width="366" height="34" fill="url(#pbody)"/><rect x="-210" y="-17" width="366" height="9" fill="#fff" fill-opacity=".18"/><rect x="-210" y="8" width="366" height="9" fill="#000" fill-opacity=".22"/>' +
+      '<rect x="-210" y="-1" width="366" height="2" fill="#000" fill-opacity=".18"/><rect x="-232" y="-17" width="24" height="34" fill="url(#foilv)"/><rect x="-226" y="-17" width="2" height="34" fill="#000" fill-opacity=".25"/><rect x="-216" y="-17" width="2" height="34" fill="#000" fill-opacity=".25"/>' +
+      '<path d="M-232 -17H-244a6 6 0 0 0 -6 6V11a6 6 0 0 0 6 6H-232Z" fill="#e69a9a"/>';
+  } },
+  ruler: { w: 460, h: 66, draw: function () {
+    var s = '<rect x="-230" y="-33" width="460" height="66" rx="6" fill="url(#foilh)"/><rect x="-230" y="-33" width="460" height="22" rx="6" fill="#fff" fill-opacity=".16"/><rect x="-230" y="-33" width="460" height="66" rx="6" fill="none" stroke="#000" stroke-opacity=".25"/>';
+    for (var i = 0; i <= 46; i++) { var x = -218 + i * 9.4, L = i % 5 === 0 ? 20 : 11; s += '<rect x="' + f(x) + '" y="-33" width="1.5" height="' + L + '" fill="#2a1d08" fill-opacity=".8"/>'; if (i % 5 === 0 && i > 0 && i < 46) s += T(x + 0.75, 6, String(i / 5), { fam: SANS, wt: 700, size: 11, fill: '#2a1d08', anchor: 'middle', op: 0.85 }); }
+    return s;
+  } },
+  calc: { w: 200, h: 300, draw: function (yr) {
+    var s = '<rect x="-100" y="-150" width="200" height="300" rx="24" fill="url(#cbody)" stroke="url(#foil)" stroke-width="3"/>';
+    s += '<rect x="-80" y="-128" width="160" height="62" rx="9" fill="url(#cdisp)"/><rect x="-80" y="-128" width="160" height="22" rx="9" fill="#fff" fill-opacity=".22"/>';
+    s += T(72, -80, String(yr || '2025'), { fam: "'DejaVu Sans Mono', monospace", wt: 700, size: 40, fill: '#10362a', anchor: 'end', op: 0.85 });
+    for (var r = 0; r < 5; r++) for (var c = 0; c < 4; c++) {
+      var x = -80 + c * 42, y = -46 + r * 40, last = c === 3;
+      s += '<rect x="' + x + '" y="' + y + '" width="36" height="32" rx="8" fill="' + (last ? 'url(#foil)' : r === 0 ? P.lo : '#2b3040') + '"/><rect x="' + x + '" y="' + y + '" width="36" height="11" rx="8" fill="#fff" fill-opacity=".1"/>';
+    }
+    return s;
+  } },
+  watch: { w: 220, h: 270, draw: function () {
+    var s = '<rect x="-14" y="-124" width="28" height="22" rx="5" fill="url(#foil)"/><rect x="-22" y="-134" width="44" height="14" rx="6" fill="url(#foil)"/><rect x="-6" y="-104" width="12" height="14" fill="url(#foilv)"/>';
+    s += '<circle r="100" fill="url(#foil)"/><circle r="88" fill="#16181f"/><circle r="82" fill="url(#face)"/>';
+    for (var i = 0; i < 60; i++) { var a = i * 6 * Math.PI / 180, big = i % 5 === 0; s += '<path d="M' + f(Math.sin(a) * (big ? 62 : 70)) + ' ' + f(-Math.cos(a) * (big ? 62 : 70)) + 'L' + f(Math.sin(a) * 77) + ' ' + f(-Math.cos(a) * 77) + '" stroke="#2a2a33" stroke-width="' + (big ? 3 : 1.4) + '"/>'; }
+    var h = (R() * 300 + 20);
+    s += '<path d="M0 0L' + f(Math.sin(h * Math.PI / 180) * 66) + ' ' + f(-Math.cos(h * Math.PI / 180) * 66) + '" stroke="#c23b2e" stroke-width="4" stroke-linecap="round"/><path d="M0 0L0 -48" stroke="#23232e" stroke-width="5" stroke-linecap="round" transform="rotate(' + f(h - 200) + ')"/><circle r="8" fill="url(#foil)"/>';
+    s += '<path d="M-70 -34A80 80 0 0 1 20 -78" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="5" stroke-linecap="round"/>';
+    return s;
+  } },
+  lens: { w: 250, h: 270, draw: function () {
+    return '<g transform="rotate(-38)"><rect x="-13" y="62" width="26" height="124" rx="12" fill="url(#pbodyd)"/><rect x="-16" y="52" width="32" height="26" rx="7" fill="url(#foil)"/></g>' +
+      '<circle r="82" fill="url(#glass)"/><circle r="82" fill="none" stroke="url(#foil)" stroke-width="13"/><circle r="75" fill="none" stroke="#000" stroke-opacity=".25" stroke-width="2"/><path d="M-52 -34A64 64 0 0 1 16 -62" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="7" stroke-linecap="round"/>';
+  } },
+  cap: { w: 300, h: 220, draw: function () {
+    return '<path d="M-84 14V70Q0 112 84 70V14L0 52Z" fill="url(#capd)"/><path d="M-150 -14L0 -80L150 -14L0 52Z" fill="url(#capt)"/><path d="M-150 -14L0 52L0 56L-150 -10Z" fill="#000" fill-opacity=".35"/><path d="M-130 -14L0 -70" stroke="#fff" stroke-opacity=".22" stroke-width="3"/>' +
+      '<circle cx="0" cy="-14" r="9" fill="url(#foil)"/><path d="M0 -14L118 22L120 88" fill="none" stroke="url(#foil)" stroke-width="5" stroke-linecap="round"/><path d="M110 88H130L134 130H106Z" fill="url(#foil)"/>';
+  } },
+  books: { w: 330, h: 190, draw: function () {
+    var cols = [P.bg2, P.glow, '#26262e'], s = '', i;
+    for (i = 0; i < 3; i++) {
+      var y = 36 - i * 58, x = (i === 1 ? 14 : i === 2 ? -10 : 0), w = 300 - i * 20 + (i === 1 ? -6 : 0);
+      s += '<g transform="translate(' + x + ' ' + y + ')"><rect x="' + (-w / 2) + '" y="-26" width="' + w + '" height="52" rx="5" fill="' + cols[i] + '"/><rect x="' + (-w / 2) + '" y="-26" width="' + w + '" height="16" rx="5" fill="#fff" fill-opacity=".14"/>' +
+        '<rect x="' + (w / 2 - 16) + '" y="-20" width="12" height="40" fill="#f1ead8"/><rect x="' + (w / 2 - 16) + '" y="-12" width="12" height="1.4" fill="#000" fill-opacity=".2"/><rect x="' + (w / 2 - 16) + '" y="-2" width="12" height="1.4" fill="#000" fill-opacity=".2"/><rect x="' + (w / 2 - 16) + '" y="8" width="12" height="1.4" fill="#000" fill-opacity=".2"/>' +
+        '<rect x="' + (-w / 2 + 22) + '" y="-26" width="8" height="52" fill="url(#foilv)"/><rect x="' + (-w / 2 + 38) + '" y="-26" width="3" height="52" fill="url(#foilv)"/><rect x="' + (-w / 2 + 78) + '" y="-12" width="84" height="22" rx="3" fill="#f1ead8" fill-opacity=".9"/><rect x="' + (-w / 2 + 88) + '" y="-4" width="64" height="4" rx="2" fill="#8d877a" fill-opacity=".6"/></g>';
+    }
+    return s;
+  } },
+  pen: { w: 420, h: 46, draw: function () {
+    return '<path d="M170 -13L236 0L170 13Z" fill="url(#foil)"/><path d="M236 0L170 0" stroke="#000" stroke-opacity=".5"/><path d="M196 0L204 0" stroke="#000" stroke-opacity=".6" stroke-width="3"/>' +
+      '<rect x="-210" y="-17" width="288" height="34" rx="14" fill="url(#pbodyd)"/><rect x="-210" y="-17" width="288" height="10" rx="5" fill="#fff" fill-opacity=".22"/><rect x="78" y="-14" width="92" height="28" fill="#15151b"/><rect x="78" y="-14" width="6" height="28" fill="url(#foilv)"/><rect x="164" y="-14" width="6" height="28" fill="url(#foilv)"/>' +
+      '<rect x="-170" y="-24" width="190" height="9" rx="4.5" fill="url(#foil)"/><circle cx="-132" cy="-19" r="6" fill="url(#foil)"/>';
+  } },
+  flask: { w: 190, h: 260, draw: function () {
+    var body = 'M-26 -122V-60L-86 80Q-96 118 -58 120H58Q96 118 86 80L26 -60V-122Z';
+    return '<path d="' + body + '" fill="url(#glass)"/><clipPath id="fc"><path d="' + body + '"/></clipPath><g clip-path="url(#fc)"><path d="M-110 30Q-60 14 -10 30T90 30T130 30V140H-110Z" fill="url(#liquid)"/><circle cx="-24" cy="72" r="6" fill="#fff" fill-opacity=".5"/><circle cx="12" cy="52" r="4" fill="#fff" fill-opacity=".45"/><circle cx="34" cy="88" r="7" fill="#fff" fill-opacity=".4"/></g>' +
+      '<path d="' + body + '" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="3"/><rect x="-34" y="-132" width="68" height="14" rx="7" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="3"/><path d="M-14 -108V-62L-62 74" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="5" stroke-linecap="round"/>';
+  } },
+  atom: { w: 260, h: 260, draw: function () {
+    var s = '', i;
+    for (i = 0; i < 3; i++) s += '<ellipse rx="120" ry="44" transform="rotate(' + (i * 60) + ')" fill="none" stroke="url(#foil)" stroke-width="4"/>';
+    s += '<circle r="26" fill="url(#nucleus)"/><circle r="14" fill="' + P.hi + '" fill-opacity=".9"/>';
+    [[120, 0, 0], [-60, 0, 60], [-60, 0, 120]].forEach(function (e, k) { var a = (e[2]) * Math.PI / 180, ex = (k === 0 ? 120 : -60) * 1, ey = 0; s += '<g transform="rotate(' + e[2] + ')"><circle cx="' + (k === 0 ? 118 : -64) + '" cy="' + (k === 0 ? 0 : 38) + '" r="11" fill="' + P.soft + '"/><circle cx="' + (k === 0 ? 114 : -68) + '" cy="' + (k === 0 ? -3 : 34) + '" r="4" fill="#fff" fill-opacity=".8"/></g>'; });
+    return s;
+  } },
+  abacus: { w: 340, h: 270, draw: function () {
+    var s = '<rect x="-160" y="-122" width="320" height="244" rx="14" fill="none" stroke="url(#foil)" stroke-width="12"/><rect x="-160" y="-122" width="320" height="244" rx="14" fill="#000" fill-opacity=".18"/><rect x="-148" y="-10" width="296" height="8" fill="url(#foil)"/>', cols = [P.hi, P.mid, P.soft, P.glow, '#e8e1d0'], r, b;
+    for (r = 0; r < 5; r++) { var y = -92 + r * 46 + (r > 1 ? 14 : 0); s += '<rect x="-148" y="' + (y - 2) + '" width="296" height="4" fill="#000" fill-opacity=".45"/>';
+      var left = 2 + Math.floor(R() * 5);
+      for (b = 0; b < 10; b++) { var x = -130 + b * 24 + (b >= left ? 40 : 0); if (x > 130) continue; s += '<ellipse cx="' + x + '" cy="' + y + '" rx="12" ry="17" fill="' + cols[r % 5] + '"/><ellipse cx="' + (x - 3) + '" cy="' + (y - 6) + '" rx="4" ry="7" fill="#fff" fill-opacity=".4"/>'; } }
+    return s;
+  } },
+  globe: { w: 220, h: 290, draw: function () {
+    return '<path d="M-72 118H72L56 134H-56Z" fill="url(#foil)"/><rect x="-6" y="96" width="12" height="26" fill="url(#foilv)"/><path d="M-96 -30A100 100 0 0 1 4 -128" fill="none" stroke="url(#foil)" stroke-width="7" stroke-linecap="round" transform="rotate(25 0 0)"/>' +
+      '<circle cy="-4" r="92" fill="url(#sphere)"/><g clip-path="url(#gc)"><path d="M-92 -4H92M-84 -44H84M-84 36H84" stroke="#fff" stroke-opacity=".25" fill="none"/><path d="M0 -96V92" stroke="#fff" stroke-opacity=".25"/><path d="M-50 -90Q-90 -4 -50 82M50 -90Q90 -4 50 82" stroke="#fff" stroke-opacity=".25" fill="none"/>' +
+      '<path d="M-30 -62Q-6 -80 18 -56Q6 -30 -14 -34Q-4 -8 -22 14Q-44 -6 -30 -62Z" fill="' + P.hi + '" fill-opacity=".55"/><path d="M26 -14Q58 -20 64 12Q50 44 30 38Q26 14 26 -14Z" fill="' + P.hi + '" fill-opacity=".5"/></g><clipPath id="gc"><circle cy="-4" r="92"/></clipPath>' +
+      '<circle cy="-4" r="92" fill="url(#shine)"/>';
+  } },
+  compass: { w: 190, h: 300, draw: function () {
+    return '<path d="M-6 -104L-58 132L-50 134L2 -100Z" fill="url(#foilv)"/><path d="M6 -104L72 112L64 118L0 -100Z" fill="url(#foilv)"/><path d="M-56 132L-54 156L-48 132Z" fill="#cfd5de"/><path d="M66 114L68 128L82 92Z" fill="#23232e"/><path d="M68 128L66 150L72 126Z" fill="#cfd5de"/>' +
+      '<circle cy="-104" r="22" fill="url(#foil)"/><circle cy="-104" r="9" fill="#000" fill-opacity=".35"/><rect x="-7" y="-146" width="14" height="30" rx="5" fill="url(#foilv)"/><rect x="-18" y="-160" width="36" height="16" rx="7" fill="url(#foil)"/>';
+  } },
+  square: { w: 270, h: 270, draw: function () {
+    var s = '<path d="M-120 124V-124L124 124Z" fill="url(#glass)" stroke="#fff" stroke-opacity=".6" stroke-width="3" stroke-linejoin="round"/><path d="M-86 94V-60L60 94Z" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="2"/>';
+    for (var i = 0; i < 22; i++) s += '<rect x="' + (-120) + '" y="' + (124 - i * 11 - 11) + '" width="' + (i % 5 === 0 ? 18 : 10) + '" height="1.6" fill="#fff" fill-opacity=".55"/>';
+    return s;
+  } },
+  clip: { w: 70, h: 160, draw: function () {
+    return '<path d="M14 66V-48a22 22 0 0 0 -44 0V60a34 34 0 0 0 68 0V-36" fill="none" stroke="url(#foil)" stroke-width="6" stroke-linecap="round"/><path d="M-2 56V-40" stroke="#fff" stroke-opacity=".35" stroke-width="1.5" fill="none"/>';
+  } },
+  eraser: { w: 130, h: 62, draw: function () {
+    return '<rect x="-62" y="-26" width="124" height="52" rx="9" fill="#f4ede0"/><rect x="-62" y="-26" width="124" height="14" rx="9" fill="#fff" fill-opacity=".5"/><rect x="-10" y="-26" width="46" height="52" fill="' + P.glow + '"/><rect x="-10" y="-26" width="46" height="14" fill="#fff" fill-opacity=".18"/><rect x="-62" y="12" width="124" height="14" rx="9" fill="#000" fill-opacity=".1"/>';
+  } },
+  stamp: { w: 190, h: 270, draw: function () {
+    return '<rect x="-70" y="60" width="140" height="46" rx="6" fill="url(#foilh)"/><rect x="-54" y="40" width="108" height="26" rx="5" fill="#2a2a33"/><path d="M-22 40V-70Q-22 -92 0 -92Q22 -92 22 -70V40Z" fill="url(#pbodyd)"/><circle cy="-108" r="26" fill="url(#pbodyd)"/><circle cy="-108" r="26" fill="none" stroke="url(#foil)" stroke-width="4"/><path d="M-12 -100Q-6 -130 14 -122" stroke="#fff" stroke-opacity=".5" stroke-width="5" fill="none" stroke-linecap="round"/>';
+  } }
+};
+var OBJECT_NAMES = Object.keys(OBJECTS);
+
+/* ---------- layouts: where the words go and where the objects sit (x, y, rotation, longest side) ---------- */
+var LAYOUTS = {
+  left:     { text: { x: 86, anchor: 'start', top: 270 }, slots: [[1020, 400, -9, 470], [790, 600, 12, 430], [1250, 190, 28, 230], [850, 190, -30, 210], [1240, 640, -18, 250]] },
+  right:    { text: { x: 1314, anchor: 'end', top: 270 }, slots: [[380, 400, 8, 470], [610, 610, -14, 430], [150, 190, -26, 230], [560, 180, 24, 210], [160, 650, 16, 250]] },
+  centre:   { text: { x: 700, anchor: 'middle', top: 200 }, slots: [[560, 690, -5, 300], [900, 680, 6, 380], [330, 650, 14, 240], [1180, 660, -20, 250], [700, 700, 0, 200]] },
+  diagonal: { text: { x: 86, anchor: 'start', top: 330 }, slots: [[1000, 300, 12, 560], [1260, 560, -22, 280], [720, 160, -16, 280], [1180, 120, 38, 210], [800, 560, 10, 260]] },
+  frame:    { text: { x: 86, anchor: 'start', top: 290 }, slots: [[1060, 410, 6, 470], [1260, 160, -34, 250], [850, 640, -10, 330], [1240, 650, 22, 240], [900, 150, 20, 220]], framed: true },
+  stage:    { text: { x: 86, anchor: 'start', top: 300 }, slots: [[1100, 380, -14, 700], [820, 630, 18, 330], [1280, 120, 34, 240], [700, 130, -26, 220], [1290, 660, -30, 240]] }
+};
+
+/* ---------- patterns drawn on the background ---------- */
+function pattern(name, pl) {
+  var s = '', i, x, y, rr = rnd(77);
+  if (name === 'pinstripe') { for (i = -10; i < 70; i++) s += '<path d="M' + (i * 26) + ' 0L' + (i * 26 + 520) + ' 788" stroke="' + pl.mid + '" stroke-opacity=".07"/>'; }
+  else if (name === 'dots') { for (y = 28; y < 788; y += 36) for (x = 28 + (y / 36 % 2 ? 18 : 0); x < 1400; x += 36) s += '<circle cx="' + x + '" cy="' + y + '" r="1.6" fill="' + pl.mid + '" fill-opacity=".16"/>'; }
+  else if (name === 'arcs') { for (i = 1; i < 14; i++) s += '<circle cx="1180" cy="760" r="' + (i * 74) + '" fill="none" stroke="' + pl.mid + '" stroke-opacity="' + f(0.16 - i * 0.008) + '"/>'; }
+  else if (name === 'chevrons') { for (y = -40; y < 840; y += 46) s += '<path d="M0 ' + (y + 30) + 'L700 ' + y + 'L1400 ' + (y + 30) + '" fill="none" stroke="' + pl.mid + '" stroke-opacity=".07"/>'; }
+  else s += rosette(1010, 410, 430, 34, 6 + Math.floor(rr() * 3), pl.mid, 0.1);
+  return s;
+}
+
+/* ---------- the cover ---------- */
+function cover(scene, palName, layoutName, objNames, patName) {
+  var m = /^([a-z]+)-(\d{4})$/.exec(scene) || ['', 'csee', '2025'], ex = EXAMS[m[1]] || EXAMS.csee, year = m[2];
+  P = PALETTES[palName] || PALETTES['midnight-champagne'];
+  var L = LAYOUTS[layoutName] || LAYOUTS.left, seed = (year | 0) * 31 + m[1].length * 7 + 5;
+  R = rnd(seed);
+  var o = '<defs>' +
+    '<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="' + P.bg1 + '"/><stop offset="1" stop-color="' + P.bg2 + '"/></linearGradient>' +
+    '<radialGradient id="gl"><stop offset="0" stop-color="' + P.glow + '" stop-opacity=".6"/><stop offset="1" stop-color="' + P.glow + '" stop-opacity="0"/></radialGradient>' +
+    '<radialGradient id="vg" cx=".5" cy=".5" r=".75"><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".55"/></radialGradient>' +
+    '<linearGradient id="foil" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="' + P.hi + '"/><stop offset=".32" stop-color="' + P.mid + '"/><stop offset=".55" stop-color="' + P.lo + '"/><stop offset=".78" stop-color="' + P.mid + '"/><stop offset="1" stop-color="' + P.hi + '"/></linearGradient>' +
+    '<linearGradient id="foilh" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="' + P.lo + '"/><stop offset=".5" stop-color="' + P.hi + '"/><stop offset="1" stop-color="' + P.lo + '"/></linearGradient>' +
+    '<linearGradient id="foilv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + P.hi + '"/><stop offset=".5" stop-color="' + P.mid + '"/><stop offset="1" stop-color="' + P.lo + '"/></linearGradient>' +
+    '<linearGradient id="paper" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fffdf6"/><stop offset="1" stop-color="#eae3d0"/></linearGradient>' +
+    '<linearGradient id="wood" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#f2d9b0"/><stop offset="1" stop-color="#cfa06a"/></linearGradient>' +
+    '<linearGradient id="pbody" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + P.hi + '"/><stop offset=".45" stop-color="' + P.mid + '"/><stop offset="1" stop-color="' + P.lo + '"/></linearGradient>' +
+    '<linearGradient id="pbodyd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3f52"/><stop offset=".5" stop-color="#191c27"/><stop offset="1" stop-color="#0b0d14"/></linearGradient>' +
+    '<linearGradient id="cbody" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2a2f3f"/><stop offset="1" stop-color="#0d1018"/></linearGradient>' +
+    '<linearGradient id="cdisp" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cfe9d9"/><stop offset="1" stop-color="#9fcbb3"/></linearGradient>' +
+    '<radialGradient id="face" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#fffdf6"/><stop offset="1" stop-color="#dcd4c1"/></radialGradient>' +
+    '<linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset="1" stop-color="#fff" stop-opacity=".06"/></linearGradient>' +
+    '<linearGradient id="liquid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + P.hi + '" stop-opacity=".9"/><stop offset="1" stop-color="' + P.glow + '" stop-opacity=".95"/></linearGradient>' +
+    '<radialGradient id="nucleus"><stop offset="0" stop-color="' + P.hi + '"/><stop offset="1" stop-color="' + P.glow + '"/></radialGradient>' +
+    '<radialGradient id="sphere" cx=".35" cy=".3" r=".85"><stop offset="0" stop-color="' + P.glow + '"/><stop offset=".6" stop-color="' + P.bg2 + '"/><stop offset="1" stop-color="' + P.bg1 + '"/></radialGradient>' +
+    '<radialGradient id="shine" cx=".3" cy=".25" r=".5"><stop offset="0" stop-color="#fff" stop-opacity=".4"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>' +
+    '<linearGradient id="capt" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2d3348"/><stop offset="1" stop-color="#0e111b"/></linearGradient>' +
+    '<linearGradient id="capd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b2030"/><stop offset="1" stop-color="#090b12"/></linearGradient>' +
+    '<filter id="sh" x="-30%" y="-30%" width="170%" height="180%"><feDropShadow dx="0" dy="16" stdDeviation="14" flood-color="#000" flood-opacity=".55"/></filter>' +
+    '<filter id="blur"><feGaussianBlur stdDeviation="2.2"/></filter>' +
+    '<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="3"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .05 0"/></filter></defs>' +
+    '<rect width="1400" height="788" fill="url(#bg)"/>';
+  var gx = L.text.anchor === 'end' ? 380 : 1010;
+  o += '<circle cx="' + gx + '" cy="380" r="560" fill="url(#gl)"/>' + pattern(patName || 'rosette', P);
+  var dust = ''; for (var d = 0; d < 40; d++) { var x = R() * 1400, y = R() * 788, rad = 1 + R() * 3; dust += '<circle cx="' + f(x) + '" cy="' + f(y) + '" r="' + f(rad) + '" fill="' + P.mid + '" fill-opacity="' + f(0.1 + R() * 0.35) + '"' + (rad > 2.3 ? ' filter="url(#blur)"' : '') + '/>'; }
+  o += dust;
+  /* objects: the biggest first, drawn back to front so the small ones lie on top */
+  var list = (objNames && objNames.length ? objNames : ['paper', 'pencil', 'ruler', 'calc']).slice(0, L.slots.length), items = [];
+  list.forEach(function (n, i) { var ob = OBJECTS[n]; if (!ob) return; var sl = L.slots[i]; items.push({ n: n, ob: ob, x: sl[0], y: sl[1], rot: sl[2], len: sl[3], i: i }); });
+  items.slice().sort(function (a, b) { return a.i - b.i; }).forEach(function (it) {
+    var sc = it.len / Math.max(it.ob.w, it.ob.h);
+    o += '<g filter="url(#sh)"><g transform="translate(' + it.x + ' ' + it.y + ') rotate(' + it.rot + ') scale(' + f(sc) + ')">' + it.ob.draw(year) + '</g></g>';
+  });
+  if (QS.get('notext') !== '1') { /* words: left out with ?notext=1, a hero picture carries the page's own heading */
+  var t = L.text, a = t.anchor, x0 = t.x, title1 = 'NECTA ' + ex.abbr, title2 = 'PAST PAPERS', size = Math.min(fit(title2, SERIF, 700, a === 'middle' ? 760 : 560), 112), y = t.top;
+  var mid = a === 'middle' ? 'middle' : a;
+  o += T(x0, y - size * 0.86 - 14, ex.level + '  ·  ' + ex.abbr, { fam: SANS, wt: 700, size: 17, fill: P.mid, anchor: mid, sp: 0.3 });
+  o += T(x0, y + 4, title1, { fam: SERIF, wt: 700, size: size, fill: 'url(#foil)', anchor: mid });
+  o += T(x0, y + size * 0.98 + 4, title2, { fam: SERIF, wt: 700, size: size * 0.98, fill: P.ink, anchor: mid });
+  var ry = y + size * 0.98 + 40, rl = a === 'middle' ? [x0 - 150, x0 + 150] : a === 'end' ? [x0 - 240, x0] : [x0, x0 + 240];
+  o += '<path d="M' + rl[0] + ' ' + ry + 'H' + rl[1] + '" stroke="url(#foilh)" stroke-width="2"/>' + '<path d="M' + (a === 'middle' ? x0 : a === 'end' ? rl[0] : rl[1]) + ' ' + (ry - 8) + 'l8 8l-8 8l-8 -8z" fill="url(#foil)"/>';
+  var ys = Math.min(fit(year, SANS, 200, 520), a === 'middle' ? 118 : 170);
+  o += T(x0 - (a === 'start' ? 6 : 0), ry + ys * 0.86 + 20, year, { fam: SANS, wt: 200, size: ys, fill: P.ink, anchor: mid, sp: 0.03 });
+  o += T(x0, a === 'middle' ? 46 : 740, 'An independent collection. Not run by NECTA.', { fam: SANS, wt: 400, size: 14, fill: P.soft, anchor: mid, sp: 0.12 });
+  }
+  if (L.framed) o += '<rect x="36" y="36" width="1328" height="716" fill="none" stroke="url(#foil)" stroke-width="2.5"/><rect x="52" y="52" width="1296" height="684" fill="none" stroke="' + P.mid + '" stroke-opacity=".4"/>' +
+    [[36, 36], [1364, 36], [36, 752], [1364, 752]].map(function (c) { return '<path d="M' + c[0] + ' ' + (c[1] - 9) + 'l9 9l-9 9l-9 -9z" fill="url(#foil)"/>'; }).join('');
+  o += '<rect width="1400" height="788" fill="url(#vg)"/><rect width="1400" height="788" filter="url(#grain)"/>';
+  return o;
+}
+function svg(inner, cls) { return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 788" width="1400" height="788"' + (cls ? ' class="' + cls + '"' : '') + '>' + inner + '</svg>'; }
+
+var scene = QS.get('scene') || 'csee-2025', stage = document.getElementById('stage');
+if (scene === 'sheet') {
+  var list = (QS.get('list') || 'csee-2025').split(',');
+  stage.id = 'sheet';
+  stage.innerHTML = list.map(function (it) { var p = it.split(':'); return svg(cover(p[0], p[1], p[2], p[3] ? p[3].split('-') : null, p[4])); }).join('');
+} else if (scene === 'objects') {
+  P = PALETTES[QS.get('palette') || 'midnight-champagne']; R = rnd(5);
+  var inner = '<rect width="1400" height="788" fill="' + P.bg2 + '"/>', defs = cover('csee-2025', QS.get('palette') || 'midnight-champagne', 'left', ['paper'], 'dots').match(/<defs>[\s\S]*?<\/defs>/)[0];
+  inner = defs + inner;
+  OBJECT_NAMES.forEach(function (n, i) { var ob = OBJECTS[n], sc = 150 / Math.max(ob.w, ob.h) * 1.0, cx = 100 + (i % 6) * 220, cy = 130 + Math.floor(i / 6) * 240; inner += '<g filter="url(#sh)"><g transform="translate(' + cx + ' ' + cy + ') scale(' + f(sc) + ')">' + ob.draw('2025') + '</g></g>' + T(cx, cy + 105, n, { size: 14, fill: P.ink, anchor: 'middle' }); });
+  stage.innerHTML = svg(inner);
+} else {
+  stage.innerHTML = svg(cover(scene, QS.get('palette'), QS.get('layout'), QS.get('objs') ? QS.get('objs').split(',') : null, QS.get('pattern')));
+}
+</script>
+</body>
+</html>

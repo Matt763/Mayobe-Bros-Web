@@ -1,14 +1,15 @@
 ---
 title: Samsung Galaxy Z Roll 5G: What Is Real and What Is Rumour
 date: 2026-04-12
-updated: 2026-11-03
+updated: 2026-11-29
 author: Mclean Mbaga
 aliases: [design-innovations-a-closer-look-at-the-samsung-galaxy-z-roll-5g]
 category: technology-solutions
 label: smartphones
 excerpt: Samsung has not announced a Galaxy Z Roll 5G. Here is what exists in rollable phones, what Samsung has shown, and what is only rumour.
-image: assets/posts/cover-foldable-phone.webp
-imageAlt: An illustration of a smartphone in the centre of a blue and violet background, surrounded by small cards showing a lightning bolt, a clock and a check mark
+image: assets/posts/cover-foldable-phone-2.webp
+imageAlt: Blueprint of a plain phone with a roller, and a dashed wider screen with a question mark and the word Rumour
+imageCredit: Cover drawn by Mayobe Bros.
 tags: [samsung, rollable phones, smartphones, foldable phones, technology]
 ---
 
@@ -30,7 +31,7 @@ A rollable phone has a flexible screen that is wound around a roller inside the 
 
 A foldable phone, such as Samsung's Galaxy Z Fold series, works differently. The screen bends at a hinge in the middle. That creates a visible line (a crease) where it folds.
 
-The picture above is a concept render with "2026" written on it. It is not an official Samsung photo, and we cannot say it shows a real device.
+The picture above is a drawing made for this post. It is not a photo or a render of a real device.
 
 ## What is confirmed
 

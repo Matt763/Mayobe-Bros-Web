@@ -1,0 +1,211 @@
+<!doctype html>
+<!--
+  Pictures for the A-Level combination guides (jobs-for-<code>-combination). It is NOT a page of the site.
+  scripts/tools/make-combo-covers.mjs opens it in headless Chromium and saves WebP files in assets/posts/.
+  Query: ?mode=cover|hero|inline&code=pcm&photo=<path of the unedited photograph, relative to this file>&fy=45&fx=50&z=1.3&tag=<cover only: a route tag under the badge>&grid=1&label=<inline only>&w=&h=<inline only>&qa=1
+
+  One visual system, three jobs (the photograph is always the real, openly licensed one; the design never invents what it shows):
+    cover   1400 x 788  (16:9)  the card, search, link-preview, e-mail and in-article picture: a centred badge near the top with the letters of the
+                                combination, its three subjects and one icon each. Centred on purpose: cards crop the sides (the "Read next" card is
+                                almost square) and a corner badge was cut off. It stays inside the middle 800 px.
+    hero    1800 x 900  (2:1)   the picture behind an article's title. The title sits over the middle-left and the page crops it from 2:1 (desktop)
+                                to 1:2 (phone), so it carries NO text: a navy grade on the left for the title, thin rings that bleed off the right edge
+                                with one icon disc per subject on the inner ring. Cropped away on a phone, which then shows the plain graded photograph.
+    inline  w x h (the photo's own)  a photograph inside the text: a small glass label (code and what the picture shows) and the brand strip.
+  qa=1 hides every glyph and icon but keeps the glass, so scripts can measure the real backdrop behind the text (contrast check).
+  Colours match scripts/tools/share-card.html (navy, gold, the brand green and blue) so the link-preview card drawn from a cover looks like one family.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Combination picture template</title>
+<script>
+  (function () {
+    var p = new URLSearchParams(location.search), m = p.get('mode');
+    document.documentElement.className = 'm-' + (m === 'hero' || m === 'inline' ? m : 'cover') + (p.get('qa') ? ' qa' : '') + (p.get('grid') ? ' grid' : '');
+    // an inline photograph keeps its own shape (w and h in pixels), so the design never crops it further
+    var w = parseInt(p.get('w'), 10), h = parseInt(p.get('h'), 10);
+    if (m === 'inline' && w >= 400 && w <= 3000 && h >= 300 && h <= 3000) { document.documentElement.style.setProperty('--w', w + 'px'); document.documentElement.style.setProperty('--h', h + 'px'); }
+  })();
+</script>
+<style>
+  :root { --navy: #070d2b; --gold: #f1d9a2; --green: #3f9b4d; --blue: #1e3a9e; --w: 1400px; --h: 788px; }
+  html.m-hero { --w: 1800px; --h: 900px; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: var(--w); height: var(--h); overflow: hidden; background: var(--navy); }
+  .art { position: relative; width: var(--w); height: var(--h); overflow: hidden; color: #fff; font-family: "Lato", "Noto Sans", "Liberation Sans", Arial, sans-serif; }
+  .photo { position: absolute; inset: 0; background-size: cover; background-repeat: no-repeat; background-position: var(--fx, 50%) var(--fy, 45%); filter: saturate(1.08) contrast(1.04);
+    transform: scale(var(--z, 1)); transform-origin: var(--fx, 50%) var(--fy, 45%); }
+  .stripe { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: linear-gradient(90deg, var(--green), var(--blue)); }
+  /* each picture type shows only its own layers; everything else keeps its natural display value */
+  html.m-cover .only-hero, html.m-cover .only-inline, html.m-hero .only-cover, html.m-hero .only-inline, html.m-inline .only-cover, html.m-inline .only-hero { display: none !important; }
+
+  /* ---- cover ---- */
+  .wash-cover { position: absolute; inset: 0; background:
+    linear-gradient(180deg, rgba(7, 13, 43, .52) 0, rgba(7, 13, 43, .22) 34%, rgba(7, 13, 43, 0) 58%),
+    linear-gradient(0deg, rgba(7, 13, 43, .55) 0, rgba(7, 13, 43, 0) 36%); }
+  .badge { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); padding: 26px 34px 24px; border-radius: 26px;
+    background: linear-gradient(160deg, rgba(10, 18, 56, .80), rgba(7, 13, 43, .70));
+    border: 1px solid rgba(241, 217, 162, .55); box-shadow: 0 30px 70px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .14);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  .badge::before { content: ""; position: absolute; left: 26px; right: 26px; top: -1px; height: 4px; border-radius: 0 0 4px 4px; background: linear-gradient(90deg, var(--green), var(--blue)); }
+  .eyebrow { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; font-weight: 800; font-size: 19px; letter-spacing: .24em; text-transform: uppercase; color: var(--gold); line-height: 1; }
+  .eyebrow i { width: 8px; height: 8px; background: var(--gold); transform: rotate(45deg); display: block; flex: none; }
+  .row { display: flex; gap: 16px; }
+  .tile { position: relative; width: 132px; text-align: center; }
+  .tile + .tile::before { content: ""; position: absolute; left: -8px; top: 14px; bottom: 6px; width: 1px; background: rgba(241, 217, 162, .20); }
+  .letter { font-weight: 900; font-size: 138px; line-height: .92; letter-spacing: -.02em; color: #fff; text-shadow: 0 6px 26px rgba(0, 0, 0, .45); }
+  .bar { width: 64px; height: 5px; border-radius: 3px; margin: 10px auto 14px; background: var(--c); }
+  .ico { width: 62px; height: 62px; border-radius: 50%; margin: 0 auto 10px; display: grid; place-items: center; background: color-mix(in srgb, var(--c) 22%, transparent); border: 2px solid var(--c); }
+  .ico svg { width: 34px; height: 34px; fill: none; stroke: var(--c); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .name { font-weight: 700; font-size: 22px; line-height: 1.15; color: rgba(255, 255, 255, .95); letter-spacing: .01em; }
+  .foot { margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(241, 217, 162, .35); display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    font-weight: 700; font-size: 18px; letter-spacing: .14em; text-transform: uppercase; color: rgba(255, 255, 255, .88); line-height: 1.1; }
+  .foot b { color: var(--gold); font-weight: 800; }
+
+  /* ---- engineering theme (tag=... grid=1): a blueprint grid and a gold route tag, for combinations that lead mostly to one profession ---- */
+  .bp { position: absolute; inset: 0; background-image: linear-gradient(rgba(241, 217, 162, .11) 1px, transparent 1px), linear-gradient(90deg, rgba(241, 217, 162, .11) 1px, transparent 1px); background-size: 56px 56px; display: none; }
+  html.grid.m-cover .bp { display: block; -webkit-mask-image: linear-gradient(180deg, #000 0, #000 45%, transparent 85%); mask-image: linear-gradient(180deg, #000 0, #000 45%, transparent 85%); }
+  html.grid.m-hero .bp { display: block; -webkit-mask-image: linear-gradient(90deg, transparent 25%, #000 80%); mask-image: linear-gradient(90deg, transparent 25%, #000 80%); }
+  .routetag { position: absolute; top: 466px; left: 50%; transform: translateX(-50%); display: none; align-items: center; gap: 12px; padding: 12px 26px 12px 18px; border-radius: 999px; background: var(--gold); color: var(--navy);
+    font-weight: 900; font-size: 22px; letter-spacing: .16em; text-transform: uppercase; line-height: 1; box-shadow: 0 16px 36px rgba(0, 0, 0, .4); white-space: nowrap; }
+  html.m-cover .routetag.on { display: inline-flex; }
+  .routetag svg { width: 30px; height: 30px; fill: none; stroke: var(--navy); stroke-width: 2.2; stroke-linecap: round; }
+
+  /* ---- hero ---- */
+  .wash-hero { position: absolute; inset: 0; background:
+    linear-gradient(90deg, rgba(7, 13, 43, .90) 0, rgba(7, 13, 43, .76) 38%, rgba(7, 13, 43, .44) 64%, rgba(7, 13, 43, .08) 88%, rgba(7, 13, 43, 0) 100%),
+    linear-gradient(180deg, rgba(7, 13, 43, .30) 0, rgba(7, 13, 43, 0) 26%),
+    linear-gradient(0deg, rgba(7, 13, 43, .45) 0, rgba(7, 13, 43, 0) 30%); }
+  .rings { position: absolute; left: 0; top: 0; width: 1800px; height: 900px; }
+  .disc { position: absolute; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%; display: grid; place-items: center;
+    background: radial-gradient(circle at 35% 30%, rgba(30, 40, 96, .92), rgba(7, 13, 43, .88)); border: 2.5px solid var(--c);
+    box-shadow: 0 0 0 8px color-mix(in srgb, var(--c) 16%, transparent), 0 18px 44px rgba(0, 0, 0, .5); }
+  .disc svg { width: 48px; height: 48px; fill: none; stroke: var(--c); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* ---- inline ---- */
+  .wash-inline { position: absolute; inset: 0; background: linear-gradient(0deg, rgba(7, 13, 43, .42) 0, rgba(7, 13, 43, 0) 30%), linear-gradient(180deg, rgba(7, 13, 43, .34) 0, rgba(7, 13, 43, 0) 24%); }
+  .lbl { position: absolute; left: 44px; top: 40px; display: inline-flex; align-items: center; gap: 16px; padding: 12px 26px 12px 12px; border-radius: 999px;
+    background: linear-gradient(160deg, rgba(10, 18, 56, .84), rgba(7, 13, 43, .76)); border: 1px solid rgba(241, 217, 162, .55);
+    box-shadow: 0 16px 38px rgba(0, 0, 0, .38), inset 0 1px 0 rgba(255, 255, 255, .14); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+  .lbl .code { padding: 9px 18px; border-radius: 999px; background: var(--gold); color: var(--navy); font-weight: 900; font-size: 24px; letter-spacing: .12em; line-height: 1; }
+  .lbl .what { font-weight: 800; font-size: 25px; letter-spacing: .1em; text-transform: uppercase; color: #fff; line-height: 1; }
+
+  /* ---- qa: no glyphs, no icons, same glass ---- */
+  html.qa .letter, html.qa .name, html.qa .eyebrow span, html.qa .foot span, html.qa .foot b, html.qa .lbl .what { color: transparent !important; text-shadow: none !important; }
+  html.qa .lbl .code { color: transparent !important; background: transparent !important; }
+  html.qa .ico svg, html.qa .disc svg { stroke: transparent !important; }
+  html.qa .routetag { display: none !important; }
+</style>
+</head>
+<body>
+<div class="art" id="art">
+  <div class="photo" id="photo"></div>
+
+  <div class="only-cover wash-cover"></div>
+  <div class="only-cover badge" id="badge">
+    <div class="eyebrow"><i></i><span>A-Level combination</span></div>
+    <div class="row" id="row"></div>
+    <div class="foot"><span>Degrees and jobs</span><b>Entry rules</b></div>
+  </div>
+
+  <div class="bp"></div>
+  <div class="routetag" id="routetag"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7"/><path d="M12 5V2M12 22v-3M5 12H2M22 12h-3M7 7 5 5M19 19l-2-2M17 7l2-2M5 19l2-2"/></svg><span id="routetxt"></span></div>
+
+  <div class="only-hero wash-hero"></div>
+  <svg class="only-hero rings" id="rings" viewBox="0 0 1800 900" aria-hidden="true"></svg>
+  <div class="only-hero" id="discs"></div>
+
+  <div class="only-inline wash-inline"></div>
+  <div class="only-inline lbl" id="lbl"><span class="code" id="lblcode"></span><span class="what" id="lblwhat"></span></div>
+
+  <div class="stripe"></div>
+</div>
+<script>
+  (function () {
+    // Simple line icons drawn for this page (24 x 24, stroke only). Each subject has its own colour.
+    var ICON = {
+      atom: '<circle cx="12" cy="12" r="1.7" fill="currentColor"/><ellipse cx="12" cy="12" rx="10" ry="4.2"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(120 12 12)"/>',
+      flask: '<path d="M9.5 3h5"/><path d="M10.5 3v6L4.7 18.6A1.8 1.8 0 0 0 6.3 21.3h11.4a1.8 1.8 0 0 0 1.6-2.7L13.5 9V3"/><path d="M7.4 15.2h9.2"/>',
+      sigma: '<path d="M18 5H6.8l5.6 7-5.6 7H18"/>',
+      leaf: '<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.5 19 2c1 2 2 4.2 2 8 0 5.5-4.8 10-10 10Z"/><path d="M2 21c0-3 1.9-5.4 5.1-6C9.5 14.5 12 13 13 12"/>',
+      globe: '<circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19"/><path d="M12 2.5a14.5 14.5 0 0 1 3.8 9.5A14.5 14.5 0 0 1 12 21.5 14.5 14.5 0 0 1 8.2 12 14.5 14.5 0 0 1 12 2.5Z"/>',
+      landmark: '<path d="M3 21h18"/><path d="M5 18h14"/><path d="M6.5 18v-7M10.2 18v-7M13.8 18v-7M17.5 18v-7"/><path d="M12 3 20.5 8H3.5Z"/>',
+      speech: '<path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/><path d="M8 9h8M8 12.5h5"/>',
+      book: '<path d="M2.5 4h6A3.5 3.5 0 0 1 12 7.5V21a2.5 2.5 0 0 0-2.5-2.5h-7Z"/><path d="M21.5 4h-6A3.5 3.5 0 0 0 12 7.5V21a2.5 2.5 0 0 1 2.5-2.5h7Z"/>',
+      trend: '<path d="M22 7l-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>',
+      bag: '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>',
+      calc: '<rect x="4.5" y="2.5" width="15" height="19" rx="2.2"/><path d="M8 6.5h8"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01M8.5 18h.01M12 18h.01M15.5 18h.01"/>',
+      apple: '<path d="M12 7.2C10.6 5.4 8 5 6.4 6.2 4 8 4.2 12 6 16c1.3 2.9 3 5 4.6 5 .6 0 1.1-.5 1.4-.5s.8.5 1.4.5c1.6 0 3.3-2.1 4.6-5 1.8-4 2-8-.4-9.8-1.6-1.2-4.2-.8-5.6 1Z"/><path d="M12 7.2c0-2 1-3.7 3-4.7"/>'
+    };
+    // Subject = [letter, name, icon, colour]
+    var S = {
+      P: ['P', 'Physics', 'atom', '#6fb1ff'], C: ['C', 'Chemistry', 'flask', '#c29bff'], M: ['M', 'Mathematics', 'sigma', '#ffc766'],
+      B: ['B', 'Biology', 'leaf', '#5fd68f'], G: ['G', 'Geography', 'globe', '#4fd6c6'], N: ['N', 'Nutrition', 'apple', '#ff7f7f'],
+      E: ['E', 'Economics', 'trend', '#f1d9a2'], A: ['A', 'Accountancy', 'calc', '#8fd3ff'], H: ['H', 'History', 'landmark', '#f4a27c'],
+      K: ['K', 'Kiswahili', 'speech', '#ff9ec7'], L: ['L', 'English Language', 'book', '#a9b8ff'], Cm: ['C', 'Commerce', 'bag', '#ffa45c']
+    };
+    // The guides: each code is a list of subject keys (ECA has Commerce as its C).
+    var GUIDES = {
+      pcm: ['P', 'C', 'M'], pgm: ['P', 'G', 'M'], cbg: ['C', 'B', 'G'], cbn: ['C', 'B', 'N'], egm: ['E', 'G', 'M'],
+      eca: ['E', 'Cm', 'A'], hgl: ['H', 'G', 'L'], hkl: ['H', 'K', 'L'], hgk: ['H', 'G', 'K'], hge: ['H', 'G', 'E'], pcb: ['P', 'C', 'B']
+    };
+    var q = new URLSearchParams(location.search);
+    var mode = q.get('mode') === 'hero' || q.get('mode') === 'inline' ? q.get('mode') : 'cover';
+    var code = (q.get('code') || 'pcm').toLowerCase();
+    var list = GUIDES[code] || GUIDES.pcm;
+    var photo = document.getElementById('photo');
+    photo.style.backgroundImage = 'url("' + (q.get('photo') || '').replace(/"/g, '%22') + '")';
+    var fy = parseFloat(q.get('fy')), fx = parseFloat(q.get('fx'));
+    if (fy >= 0 && fy <= 100) photo.style.setProperty('--fy', fy + '%');
+    if (fx >= 0 && fx <= 100) photo.style.setProperty('--fx', fx + '%');
+    var z = parseFloat(q.get('z'));
+    if (z >= 1 && z <= 2) photo.style.setProperty('--z', z);   // zoom around the (fx, fy) point: moves the subject, keeps the rings' side clear
+    var svg = function (key) { return '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICON[S[key][2]] + '</svg>'; };
+
+    if (mode === 'cover') {
+      var row = document.getElementById('row');
+      list.forEach(function (key) {
+        var s = S[key];
+        var d = document.createElement('div');
+        d.className = 'tile';
+        d.style.setProperty('--c', s[3]);
+        d.innerHTML = '<div class="letter">' + s[0] + '</div><div class="bar"></div><div class="ico">' + svg(key) + '</div><div class="name">' + s[1] + '</div>';
+        row.appendChild(d);
+      });
+    }
+
+    if (mode === 'hero') {
+      // Rings centred on the right edge at mid-height; three discs on the inner ring facing left; ticks like the scale of an instrument.
+      var cx = 1800, cy = 450, r = 420, NS = 'http://www.w3.org/2000/svg', rings = document.getElementById('rings');
+      var add = function (name, attrs) { var e = document.createElementNS(NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); rings.appendChild(e); };
+      add('circle', { cx: cx, cy: cy, r: r, fill: 'none', stroke: '#f1d9a2', 'stroke-opacity': 0.62, 'stroke-width': 2 });
+      add('circle', { cx: cx, cy: cy, r: r + 150, fill: 'none', stroke: '#f1d9a2', 'stroke-opacity': 0.26, 'stroke-width': 1.5 });
+      for (var a = 110; a <= 250; a += 5) {
+        var t = a * Math.PI / 180, major = a % 15 === 0, r1 = r + 150, r2 = r1 - (major ? 22 : 11);
+        add('line', { x1: cx + r1 * Math.cos(t), y1: cy + r1 * Math.sin(t), x2: cx + r2 * Math.cos(t), y2: cy + r2 * Math.sin(t), stroke: '#f1d9a2', 'stroke-opacity': major ? 0.5 : 0.28, 'stroke-width': major ? 2 : 1.5 });
+      }
+      var angles = [148, 180, 212], discs = document.getElementById('discs');
+      list.forEach(function (key, i) {
+        var t = angles[i] * Math.PI / 180, d = document.createElement('div');
+        d.className = 'disc';
+        d.style.setProperty('--c', S[key][3]);
+        d.style.left = (cx + r * Math.cos(t)) + 'px';
+        d.style.top = (cy + r * Math.sin(t)) + 'px';
+        d.innerHTML = svg(key);
+        discs.appendChild(d);
+      });
+    }
+
+    var tag = q.get('tag');
+    if (tag && mode === 'cover') { var rt = document.getElementById('routetag'); rt.className += ' on'; document.getElementById('routetxt').textContent = tag; }
+
+    if (mode === 'inline') {
+      document.getElementById('lblcode').textContent = code.toUpperCase();
+      document.getElementById('lblwhat').textContent = q.get('label') || '';
+    }
+  })();
+</script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+<!doctype html>
+<!--
+  Cover for "Fake Job Offers in Tanzania: Warning Signs and What to Do" (fake-job-offers-tanzania-warning-signs-never-pay). NOT a page of the site:
+  scripts/tools/make-cover-ex1.mjs opens it in headless Chromium and saves assets/posts/fake-job-offers-tanzania-warning-signs-never-pay.webp.
+  Photograph: "Fish-hook.JPG" by AntanO, CC BY-SA 4.0 (Wikimedia Commons), untouched copy in data/cover-ex1/job-fishhook.webp.
+  Design added by Mayobe Bros: a navy grade, and a drawn "JOB OFFER" envelope resting in the bend of the hook as bait. The hook is cut out again
+  in front of the envelope (job-hook-front.png, made by make-cover-ex1-prep.cjs from the same photograph) so the metal passes over the paper.
+  The picture below the photograph and beside it is the same photograph, blurred and enlarged, so the cover is 16:9 although the photograph is not.
+  Safe zone: hook and envelope are inside the middle 788 px (almost-square crop) and mostly inside the middle 470 px band (3:1 hero).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Cover: fake job offers</title>
+<style>
+  :root { --navy: #070d2b; --gold: #f1d9a2; --green: #3f9b4d; --blue: #1e3a9e;
+    --S: 1.05; --ox: -127px; --oy: -293px; }   /* photograph layer: 1400 x S wide (its natural shape is 1400 x 890), top-left corner on the cover */
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1400px; height: 788px; overflow: hidden; background: #0b2418; }
+  .art { position: relative; width: 1400px; height: 788px; overflow: hidden; font-family: "Lato", "Noto Sans", "Liberation Sans", Arial, sans-serif; color: #fff; }
+  .layer { position: absolute; background-repeat: no-repeat; background-size: 100% 100%; }
+  .far { left: -140px; top: -140px; width: 1680px; height: 1068px; filter: blur(46px) saturate(1.1) brightness(.78); }
+  .photo { left: var(--ox); top: var(--oy); width: calc(1400px * var(--S)); height: calc(890px * var(--S)); filter: saturate(1.05) brightness(.9) contrast(1.06);
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 9%, #000 91%, transparent 100%), linear-gradient(180deg, #000 0, #000 78%, transparent 100%); -webkit-mask-composite: source-in; mask-composite: intersect; }
+  .front { left: var(--ox); top: var(--oy); width: calc(1400px * var(--S)); height: calc(890px * var(--S)); filter: saturate(1.05) brightness(.9) contrast(1.06); }
+  .wash { position: absolute; inset: 0; background:
+    radial-gradient(ellipse 62% 78% at 53% 50%, rgba(7, 13, 43, 0) 0, rgba(7, 13, 43, .30) 62%, rgba(7, 13, 43, .74) 100%),
+    linear-gradient(90deg, rgba(7, 13, 43, .52), rgba(7, 13, 43, 0) 42%),
+    linear-gradient(180deg, rgba(7, 13, 43, .10), rgba(7, 13, 43, .36)); }
+  .stripe { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: linear-gradient(90deg, var(--green), var(--blue)); }
+
+  /* the bait: a drawn envelope resting in the bend of the hook (centre of the bend on the cover: about 744 x 398) */
+  .env { position: absolute; left: 606px; top: 309px; width: 276px; height: 192px; transform: rotate(-9deg); transform-origin: 50% 50%; }
+  .env .body { position: absolute; inset: 0; border-radius: 10px; background: linear-gradient(165deg, #f8ebc6, #ebd29a 60%, #ddbf80); box-shadow: 0 26px 40px rgba(0, 0, 0, .50), inset 0 0 0 1.5px rgba(255, 255, 255, .45); }
+  .env svg { position: absolute; inset: 0; width: 276px; height: 192px; }
+  .env .label { position: absolute; left: 0; right: 0; bottom: 26px; text-align: center; font-weight: 900; font-size: 24px; letter-spacing: .24em; text-indent: .24em; text-transform: uppercase; color: var(--navy); line-height: 1; }
+  .seal { position: absolute; left: 50%; top: 68px; width: 50px; height: 50px; margin-left: -25px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #5cbf6c, #2f7d3d); box-shadow: 0 6px 12px rgba(0, 0, 0, .35), inset 0 0 0 3px rgba(255, 255, 255, .25); }
+  html.qa .glyph { display: none !important; }
+</style>
+<script>
+  (function () {
+    var p = new URLSearchParams(location.search);
+    if (p.get('qa')) document.documentElement.className = 'qa';
+    var photo = p.get('photo') || 'data/cover-ex1/job-fishhook.webp';
+    var css = document.createElement('style');
+    css.textContent = '.far, .photo { background-image: url("' + photo + '"); } .front { background-image: url("data/cover-ex1/job-hook-front.png"); }';
+    document.head.appendChild(css);
+  })();
+</script>
+</head>
+<body>
+<div class="art">
+  <div class="layer far"></div>
+  <div class="layer photo"></div>
+  <div class="wash"></div>
+  <div class="env">
+    <div class="body"></div>
+    <svg viewBox="0 0 236 164"><path d="M2 8 L118 92 L234 8" fill="none" stroke="rgba(7,13,43,.28)" stroke-width="2.4" stroke-linejoin="round"/><path d="M2 158 L96 84 M234 158 L140 84" fill="none" stroke="rgba(7,13,43,.18)" stroke-width="2"/></svg>
+    <div class="seal"></div>
+    <div class="label glyph">Job offer</div>
+  </div>
+  <div class="layer front"></div>
+  <div class="stripe"></div>
+</div>
+</body>
+</html>

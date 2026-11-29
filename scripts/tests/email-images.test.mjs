@@ -52,7 +52,14 @@ function postsFromSource() {
   return fs.readdirSync(dir).filter((f) => /\.(md|markdown|html)$/i.test(f)).map((f) => {
     const { data, body } = parseFrontMatter(fs.readFileSync(path.join(dir, f), 'utf8'));
     return { slug: String(data.slug || f.replace(/\.[^.]+$/, '')), data, body };
-  }).filter((p) => p.data.draft !== true);
+  }).filter((p) => p.data.draft !== true).filter((p) => {
+    // a past papers post whose exam year has no retyped paper yet is not built (scripts/build.mjs), so it has no email picture either
+    if (String(p.data.app) !== 'papers') return true;
+    const m = /^necta-([a-z]+)-past-papers-(\d{4})$/.exec(p.slug);
+    let years = {};
+    try { years = JSON.parse(fs.readFileSync(path.join(ROOT, 'content/papers-manifest.json'), 'utf8')).years || {}; } catch { /* none */ }
+    return !m || !!years[`${m[1]}-${m[2]}`];
+  });
 }
 const size = (rel) => fs.statSync(path.join(ROOT, rel)).size;
 

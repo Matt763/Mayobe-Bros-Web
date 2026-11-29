@@ -6,9 +6,8 @@ category: technology-solutions
 label: cyber-security
 excerpt: Never share the 6-digit WhatsApp code, turn on two-step verification, and check your linked devices. Learn the warning signs and how to get your account back.
 image: assets/posts/protect-whatsapp-account-two-step-verification.webp
-imageAlt: A small black combination padlock standing open on a laptop keyboard
-imageCredit: Photo: CC0, via rawpixel
-imageSource: https://www.rawpixel.com/image/5908216/image-background-public-domain-laptop
+imageAlt: A gold shield with a keyhole above six hidden code boxes and the words Never share the 6-digit code
+imageCredit: Cover drawn by Mayobe Bros.
 tags: [whatsapp, online safety, scams, smartphones]
 ---
 

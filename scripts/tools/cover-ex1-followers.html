@@ -1,0 +1,86 @@
+<!doctype html>
+<!--
+  Cover for "Fake Followers and 'Guaranteed Sales' Offers" (fake-followers-and-guaranteed-sales-scams). NOT a page of the site: scripts/tools/make-cover-ex1.mjs
+  opens it in headless Chromium and saves assets/posts/fake-followers-and-guaranteed-sales-scams.webp. Drawn in code, no photograph, no brand mark.
+  Idea: a crowd of hollow "ghost" followers (outline only, nobody inside) and one real person, filled in, who is the only one who can buy.
+  Hero = the one filled avatar, kept inside the middle 788 px so the almost-square and 4:3 crops still hold it; the field fades out toward the edges.
+  qa=1 hides the glyphs and text (contrast checks).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Cover: fake followers</title>
+<style>
+  :root { --navy: #070d2b; --gold: #f1d9a2; --green: #3f9b4d; --blue: #1e3a9e; --paper: #f2ecdd; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1400px; height: 788px; overflow: hidden; background: var(--paper); }
+  .art { position: relative; width: 1400px; height: 788px; overflow: hidden; font-family: "Lato", "Noto Sans", "Liberation Sans", Arial, sans-serif; color: var(--navy);
+    background:
+      radial-gradient(ellipse 60% 70% at 50% 46%, #fbf7ec 0, rgba(251, 247, 236, 0) 70%),
+      linear-gradient(180deg, #efe7d3, #f4eee0 50%, #ece3cc); }
+  .grain { position: absolute; inset: 0; opacity: .32; mix-blend-mode: multiply; }
+  svg.field { position: absolute; inset: 0; width: 1400px; height: 788px; }
+  .stripe { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: linear-gradient(90deg, var(--green), var(--blue)); }
+  .pill { position: absolute; left: 50%; top: 556px; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; padding: 14px 28px 14px 22px; border-radius: 999px;
+    background: var(--navy); color: #fff; box-shadow: 0 20px 44px rgba(7, 13, 43, .30); white-space: nowrap; }
+  .pill .n { font-weight: 900; font-size: 32px; letter-spacing: -.01em; color: var(--gold); line-height: 1; text-decoration: line-through; text-decoration-thickness: 3.5px; text-decoration-color: #fff; text-decoration-skip-ink: none; }
+  .pill .t { font-weight: 800; font-size: 19px; letter-spacing: .18em; text-transform: uppercase; color: rgba(255, 255, 255, .86); line-height: 1; }
+  .pill i { width: 10px; height: 10px; background: var(--gold); transform: rotate(45deg); display: block; flex: none; }
+  html.qa .glyph { display: none !important; }
+</style>
+<script>
+  if (new URLSearchParams(location.search).get('qa')) document.documentElement.className = 'qa';
+</script>
+</head>
+<body>
+<div class="art">
+  <svg class="grain" width="1400" height="788"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="7"/><feColorMatrix values="0 0 0 0 .45  0 0 0 0 .40  0 0 0 0 .30  0 0 0 .55 0"/></filter><rect width="1400" height="788" filter="url(#n)"/></svg>
+  <svg class="field" id="field" viewBox="0 0 1400 788" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div class="pill glyph"><span class="n">10,000</span><i></i><span class="t">followers</span></div>
+  <div class="stripe"></div>
+</div>
+<script>
+(function () {
+  var NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('field');
+  function el(name, attrs, parent) { var e = document.createElementNS(NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); (parent || svg).appendChild(e); return e; }
+  var defs = el('defs', {});
+  var fade = el('radialGradient', { id: 'fade', cx: '700', cy: '340', r: '640', gradientUnits: 'userSpaceOnUse' }, defs);
+  el('stop', { offset: '0', 'stop-color': '#fff' }, fade); el('stop', { offset: '.55', 'stop-color': '#fff', 'stop-opacity': '.9' }, fade); el('stop', { offset: '1', 'stop-color': '#fff', 'stop-opacity': '0' }, fade);
+  var mask = el('mask', { id: 'm', maskUnits: 'userSpaceOnUse', x: '0', y: '0', width: '1400', height: '788' }, defs);
+  el('rect', { width: '1400', height: '788', fill: 'url(#fade)' }, mask);
+  var ghosts = el('g', { mask: 'url(#m)' });
+  // a staggered lattice of hollow avatars: head and shoulders drawn as outlines only, nobody inside
+  var cx0 = 700, cy0 = 340, dx = 92, dy = 80, R = 31;
+  var seed = 11; function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+  for (var r = -6; r <= 6; r++) {
+    for (var c = -9; c <= 9; c++) {
+      var x = cx0 + c * dx + (r % 2 ? dx / 2 : 0), y = cy0 + r * dy;
+      var d = Math.hypot(x - cx0, y - cy0);
+      if (d < 178) continue;                                   // room for the one real follower
+      if (x < -20 || x > 1420 || y < -20 || y > 810) continue;
+      var g = el('g', { transform: 'translate(' + x.toFixed(1) + ' ' + y.toFixed(1) + ')', opacity: (0.55 + rnd() * 0.45).toFixed(2) }, ghosts);
+      el('circle', { r: R, fill: 'none', stroke: '#070d2b', 'stroke-opacity': '.30', 'stroke-width': '2.2', 'stroke-dasharray': rnd() > .5 ? '3 7' : '0' }, g);
+      el('circle', { cx: 0, cy: -6, r: 8.5, fill: 'none', stroke: '#070d2b', 'stroke-opacity': '.30', 'stroke-width': '2' }, g);
+      el('path', { d: 'M-15 17 C-15 5 -7 3 0 3 C7 3 15 5 15 17', fill: 'none', stroke: '#070d2b', 'stroke-opacity': '.30', 'stroke-width': '2', 'stroke-linecap': 'round' }, g);
+    }
+  }
+  // the one real follower
+  var real = el('g', { transform: 'translate(700 340)' });
+  el('circle', { r: 150, fill: 'none', stroke: '#3f9b4d', 'stroke-opacity': '.16', 'stroke-width': '2' }, real);
+  el('circle', { r: 124, fill: 'none', stroke: '#3f9b4d', 'stroke-opacity': '.30', 'stroke-width': '2' }, real);
+  var f = el('filter', { id: 'blur', x: '-40%', y: '-40%', width: '180%', height: '180%' }, defs); el('feGaussianBlur', { stdDeviation: '16' }, f);
+  el('circle', { r: 96, fill: '#070d2b', 'fill-opacity': '.30', cx: 0, cy: 22, filter: 'url(#blur)' }, real);
+  var gr = el('linearGradient', { id: 'gg', x1: '0', y1: '0', x2: '0', y2: '1' }, defs); el('stop', { offset: '0', 'stop-color': '#55b765' }, gr); el('stop', { offset: '1', 'stop-color': '#2f7d3d' }, gr);
+  el('circle', { r: 98, fill: 'url(#gg)', stroke: '#f1d9a2', 'stroke-width': '5' }, real);
+  var person = el('g', { class: 'glyph', fill: '#fff' }, real);
+  el('circle', { cx: 0, cy: -26, r: 27 }, person);
+  el('path', { d: 'M-52 62 C-52 22 -26 12 0 12 C26 12 52 22 52 62 Z' }, person);
+  // a small gold check, bottom right of the real follower
+  var chk = el('g', { transform: 'translate(70 70)', class: 'glyph' }, real);
+  el('circle', { r: 27, fill: '#f1d9a2', stroke: '#fff', 'stroke-width': '4' }, chk);
+  el('path', { d: 'M-12 1 L-4 9 L13 -9', fill: 'none', stroke: '#070d2b', 'stroke-width': '5.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, chk);
+})();
+</script>
+</body>
+</html>

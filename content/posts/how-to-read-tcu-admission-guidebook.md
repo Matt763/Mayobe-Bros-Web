@@ -6,9 +6,8 @@ category: educational
 label: study-tips
 excerpt: A plain walk through the TCU undergraduate guidebook: the two pathways, entry points, how to read a programme table, and how to build a shortlist of five.
 image: assets/posts/how-to-read-tcu-admission-guidebook.webp
-imageAlt: Many students seated at long wooden desks with laptops and books inside a large domed library reading room
-imageCredit: Photo: CC0, via rawpixel
-imageSource: https://www.rawpixel.com/image/6035184/photo-image-public-domain-person-room
+imageAlt: Flat lay of an open guidebook with a table, one row highlighted in yellow, five numbered flags and a marker pen
+imageCredit: Cover drawn by Mayobe Bros.
 tags: [tcu, university, admission, study tips]
 ---
 

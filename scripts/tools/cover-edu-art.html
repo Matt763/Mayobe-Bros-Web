@@ -1,0 +1,866 @@
+<!doctype html>
+<!--
+  Covers of fifteen educational posts that used to show the Education category photograph (the audit group G-FALLBACK-01).
+  It is NOT a page of the site. scripts/tools/make-cover-edu.mjs opens it in headless Chromium, one scene at a time, and saves
+  assets/posts/<post-slug>.webp (1400 x 788).   Query: ?scene=<key>&qa=1&photo=<path, photo scenes only>
+
+  One visual idea for the family, three levels (the owner's brief: unique, catchy, no two pictures alike):
+    hero    one drawn object that says the subject at a glance (Newton's cradle, a flask, a DNA helix, a contour map ...), centred, because the
+            site crops every picture: the "Read next" card is almost square, the phone hero shows only the middle 400 px, the desktop hero
+            keeps the middle band and puts the title bottom-left, the link-preview crop covers the bottom 140 px with the logo
+    support a soft glow and one quiet pattern drawn from the same subject (orbit rings, hexagon lattice, graph paper, contour lines ...)
+    whisper the brand: a thin gold ring or hairline and the green-to-blue strip along the bottom edge
+  Each scene has its own hue (the subject colours of the combination badges), so a contact sheet never reads as repeats.
+  Almost no text: a picture says what the post is about. Where a word appears it is part of the object (a Swahili proverb on a kanga cloth,
+  Dr and Cr on a ledger, the interview question on a speech bubble). qa=1 hides every glyph, so the contrast of the text can be measured on the
+  real pixels behind it.
+  Colours: navy #070d2b, gold #f1d9a2, green #3f9b4d, blue #1e3a9e, Lato.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Educational covers template</title>
+<style>
+  :root { --navy: #070d2b; --gold: #f1d9a2; --green: #3f9b4d; --blue: #1e3a9e; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1400px; height: 788px; overflow: hidden; background: var(--navy); }
+  svg { display: block; width: 1400px; height: 788px; font-family: "Lato", "Noto Sans", "Liberation Sans", Arial, sans-serif; }
+  html.qa svg text.t { fill: transparent !important; stroke: none !important; }
+</style>
+</head>
+<body>
+<svg id="s" viewBox="0 0 1400 788" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"></svg>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var scene = q.get('scene') || 'physics';
+  if (q.get('qa')) document.documentElement.className = 'qa';
+  var W = 1400, H = 788, CX = 700;
+
+  // ---------- small helpers ----------
+  var seed = 1;
+  function rnd() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
+  function reseed(n) { seed = (n * 9301 + 49297) % 2147483647 || 1; for (var i = 0; i < 5; i++) rnd(); }
+  function f(n) { return Math.round(n * 100) / 100; }
+  var uid = 0;
+  var DEFS = '';
+  function grad(kind, attrs, stops) {
+    var id = 'g' + (++uid);
+    DEFS += '<' + kind + 'Gradient id="' + id + '" ' + attrs + '>' + stops.map(function (s) { return '<stop offset="' + s[0] + '" stop-color="' + s[1] + '"' + (s[2] != null ? ' stop-opacity="' + s[2] + '"' : '') + '/>'; }).join('') + '</' + kind + 'Gradient>';
+    return 'url(#' + id + ')';
+  }
+  function lin(x1, y1, x2, y2, stops) { return grad('linear', 'gradientUnits="userSpaceOnUse" x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '"', stops); }
+  function rad(cx, cy, r, stops, fx, fy) { return grad('radial', 'gradientUnits="userSpaceOnUse" cx="' + cx + '" cy="' + cy + '" r="' + r + '"' + (fx != null ? ' fx="' + fx + '" fy="' + fy + '"' : ''), stops); }
+  function blur(sd) { var id = 'b' + (++uid); DEFS += '<filter id="' + id + '" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="' + sd + '"/></filter>'; return 'url(#' + id + ')'; }
+  function clip(shape) { var id = 'c' + (++uid); DEFS += '<clipPath id="' + id + '">' + shape + '</clipPath>'; return 'url(#' + id + ')'; }
+  function circ(cx, cy, r, attrs) { return '<circle cx="' + f(cx) + '" cy="' + f(cy) + '" r="' + f(r) + '" ' + (attrs || '') + '/>'; }
+  function line(x1, y1, x2, y2, attrs) { return '<line x1="' + f(x1) + '" y1="' + f(y1) + '" x2="' + f(x2) + '" y2="' + f(y2) + '" ' + (attrs || '') + '/>'; }
+  function rect(x, y, w, h, attrs) { return '<rect x="' + f(x) + '" y="' + f(y) + '" width="' + f(w) + '" height="' + f(h) + '" ' + (attrs || '') + '/>'; }
+  function path(d, attrs) { return '<path d="' + d + '" ' + (attrs || '') + '/>'; }
+  function g(inner, attrs) { return '<g ' + (attrs || '') + '>' + inner + '</g>'; }
+  function text(x, y, str, attrs) { return '<text class="t" x="' + f(x) + '" y="' + f(y) + '" ' + (attrs || '') + '>' + str + '</text>'; }
+
+  // The base of every picture: a graded background in the subject's hue, a glow behind the object, the brand strip.
+  function base(c1, c2, glow, o) {
+    o = o || {};
+    var gx = o.gx != null ? o.gx : CX, gy = o.gy != null ? o.gy : 380;
+    var s = rect(0, 0, W, H, 'fill="' + lin(0, 0, W, H, [[0, c1], [1, c2]]) + '"');
+    s += rect(0, 0, W, H, 'fill="' + rad(gx, gy, o.gr || 560, [[0, glow, o.ga != null ? o.ga : 0.5], [0.55, glow, (o.ga != null ? o.ga : 0.5) * 0.28], [1, glow, 0]]) + '"');
+    s += rect(0, 0, W, H, 'fill="' + rad(CX, 400, 820, [[0.6, '#000', 0], [1, '#000', o.vig != null ? o.vig : 0.42]]) + '"');   // vignette
+    return s;
+  }
+  function strip() { return rect(0, H - 10, W, 10, 'fill="' + lin(0, 0, W, 0, [[0, '#3f9b4d'], [1, '#1e3a9e']]) + '"'); }
+  function dust(n, colour, x0, y0, x1, y1, rmin, rmax, a) {
+    var s = '';
+    for (var i = 0; i < n; i++) {
+      var x = x0 + rnd() * (x1 - x0), y = y0 + rnd() * (y1 - y0), r = rmin + rnd() * (rmax - rmin);
+      s += circ(x, y, r, 'fill="' + colour + '" fill-opacity="' + f((a || 0.6) * (0.4 + rnd() * 0.6)) + '"');
+    }
+    return s;
+  }
+  // a thin gold ring with ticks like the scale of an instrument (the quiet signature shared with the combination heroes)
+  function ring(cx, cy, r, o) {
+    o = o || {};
+    var s = circ(cx, cy, r, 'fill="none" stroke="' + (o.c || '#f1d9a2') + '" stroke-opacity="' + (o.a != null ? o.a : 0.36) + '" stroke-width="' + (o.w || 1.6) + '"' + (o.dash ? ' stroke-dasharray="' + o.dash + '"' : ''));
+    if (o.ticks) {
+      for (var a = o.from || 0; a < (o.to || 360); a += o.ticks) {
+        var t = a * Math.PI / 180, major = Math.round(a / o.ticks) % 3 === 0, r2 = r - (major ? 16 : 8);
+        s += line(cx + r * Math.cos(t), cy + r * Math.sin(t), cx + r2 * Math.cos(t), cy + r2 * Math.sin(t), 'stroke="' + (o.c || '#f1d9a2') + '" stroke-opacity="' + (major ? 0.5 : 0.28) + '" stroke-width="1.5"');
+      }
+    }
+    return s;
+  }
+  function icon(name, cx, cy, size, stroke, sw) {
+    var k = size / 24;
+    return '<g transform="translate(' + f(cx - size / 2) + ' ' + f(cy - size / 2) + ') scale(' + f(k) + ')" fill="none" stroke="' + stroke + '" stroke-width="' + (sw || 1.8) + '" stroke-linecap="round" stroke-linejoin="round">' + ICON[name] + '</g>';
+  }
+  var ICON = {
+    atom: '<circle cx="12" cy="12" r="1.7" fill="currentColor"/><ellipse cx="12" cy="12" rx="10" ry="4.2"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(120 12 12)"/>',
+    flask: '<path d="M9.5 3h5"/><path d="M10.5 3v6L4.7 18.6A1.8 1.8 0 0 0 6.3 21.3h11.4a1.8 1.8 0 0 0 1.6-2.7L13.5 9V3"/><path d="M7.4 15.2h9.2"/>',
+    sigma: '<path d="M18 5H6.8l5.6 7-5.6 7H18"/>',
+    leaf: '<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.5 19 2c1 2 2 4.2 2 8 0 5.5-4.8 10-10 10Z"/><path d="M2 21c0-3 1.9-5.4 5.1-6C9.5 14.5 12 13 13 12"/>',
+    globe: '<circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19"/><path d="M12 2.5a14.5 14.5 0 0 1 3.8 9.5A14.5 14.5 0 0 1 12 21.5 14.5 14.5 0 0 1 8.2 12 14.5 14.5 0 0 1 12 2.5Z"/>',
+    news: '<path d="M4 4h13a1 1 0 0 1 1 1v14a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2Z"/><path d="M18 8h2.5a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2"/><path d="M7.5 8h7M7.5 12h7M7.5 16h4"/>',
+    ballot: '<path d="M3 13h18v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M8 13l-.8-3h9.6L16 13"/><path d="M9 6.5 11 8.5 15 4"/>',
+    cog: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/><circle cx="12" cy="12" r="6.6"/>',
+    heart: '<path d="M12 21s-8.5-5.2-8.5-11.2A4.8 4.8 0 0 1 12 7a4.8 4.8 0 0 1 8.5 2.8C20.5 15.8 12 21 12 21Z"/>',
+    think: '<path d="M7 17.5a5 5 0 0 1-1-9.8 6 6 0 0 1 11.6 1A4.3 4.3 0 0 1 17 17.5Z"/><circle cx="6" cy="20.6" r="1.1"/><circle cx="3.3" cy="22.4" r=".7"/><path d="M10.6 10.8a1.6 1.6 0 1 1 2.3 1.4c-.6.4-.9.7-.9 1.4M12 15v.1"/>',
+    page: '<path d="M6 2.5h8l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-17a1 1 0 0 1 1-1Z"/><path d="M14 2.5v5h5M8.5 12h7M8.5 15.5h7M8.5 19h4"/>'
+  };
+
+  var S = {};   // scene builders: each returns the SVG markup of the whole picture
+
+  /* ====================================================================================================================================
+     1. PHYSICS: Newton's cradle. Five steel balls on a frame, one lifted and about to fall; orbit rings and a few electrons behind it.
+     ==================================================================================================================================== */
+  S.physics = function () {
+    reseed(11);
+    var c = '#6fb1ff';
+    var s = base('#030818', '#0b2260', '#2f72f0', { gy: 420, ga: 0.55, gr: 600 });
+    // orbit rings (the quiet pattern) with an electron on each
+    [[250, 0.2], [330, 0.15], [420, 0.11], [520, 0.08]].forEach(function (r, i) {
+      s += circ(CX, 440, r[0], 'fill="none" stroke="' + c + '" stroke-opacity="' + r[1] + '" stroke-width="1.5" stroke-dasharray="' + (i % 2 ? '2 9' : '14 10') + '"');
+    });
+    [[250, 205], [330, 322], [420, 24], [420, 150], [520, 262]].forEach(function (e) {
+      var t = e[1] * Math.PI / 180, x = CX + e[0] * Math.cos(t), y = 440 + e[0] * Math.sin(t);
+      s += circ(x, y, 14, 'fill="' + c + '" fill-opacity=".35" filter="' + blur(7) + '"') + circ(x, y, 4.5, 'fill="#dff0ff"');
+    });
+    s += dust(60, '#bcd8ff', 0, 0, W, H, 0.8, 2.2, 0.55);
+    s += '<g transform="translate(700 352) scale(1.12) translate(-700 -352)">';
+    // floor glow and the frame
+    var railY = 150, L = 300, restY = railY + L, baseY = restY + 62;
+    var goldH = lin(0, railY - 8, 0, railY + 10, [[0, '#fff1c8'], [0.5, '#e6c47f'], [1, '#8a6a2c']]);
+    s += '<ellipse cx="700" cy="' + (baseY + 12) + '" rx="440" ry="34" fill="' + c + '" fill-opacity=".3" filter="' + blur(18) + '"/>';
+    s += rect(290, baseY, 820, 30, 'rx="10" fill="' + lin(0, baseY, 0, baseY + 30, [[0, '#18306e'], [1, '#07122e']]) + '" stroke="#f1d9a2" stroke-opacity=".6" stroke-width="1.5"');
+    s += rect(290, baseY, 820, 4, 'rx="2" fill="#f1d9a2" fill-opacity=".5"');
+    s += rect(312, railY, 12, baseY - railY + 2, 'rx="5" fill="' + lin(312, 0, 324, 0, [[0, '#9a7a3a'], [0.5, '#fff1c8'], [1, '#8a6a2c']]) + '"');
+    s += rect(1076, railY, 12, baseY - railY + 2, 'rx="5" fill="' + lin(1076, 0, 1088, 0, [[0, '#9a7a3a'], [0.5, '#fff1c8'], [1, '#8a6a2c']]) + '"');
+    // balls
+    var R = 41, sp = 82.5;
+    var th = 30 * Math.PI / 180;
+    function ball(x, y, a) {
+      var fill = rad(x - 14, y - 16, R * 1.55, [[0, '#ffffff'], [0.16, '#d6e8ff'], [0.46, '#5f9bef'], [0.8, '#12347f'], [1, '#050f33']]);
+      var o = '';
+      o += '<g opacity="' + (a == null ? 1 : a) + '">';
+      o += circ(x, y, R, 'fill="' + fill + '"');
+      o += '<ellipse cx="' + f(x - 13) + '" cy="' + f(y - 17) + '" rx="12" ry="7.5" transform="rotate(-35 ' + f(x - 13) + ' ' + f(y - 17) + ')" fill="#fff" fill-opacity=".85"/>';
+      o += path('M ' + f(x + R * 0.62) + ' ' + f(y + R * 0.52) + ' A ' + R * 0.8 + ' ' + R * 0.8 + ' 0 0 1 ' + f(x - R * 0.32) + ' ' + f(y + R * 0.75), 'fill="none" stroke="#7fe4ff" stroke-opacity=".5" stroke-width="3" stroke-linecap="round"');
+      o += '</g>';
+      return o;
+    }
+    // strings, then balls (the lifted one last, in front)
+    for (var i = 0; i < 5; i++) {
+      var px = CX + (i - 2) * sp;
+      var bx = px, by = restY;
+      if (i === 0) { bx = px - L * Math.sin(th); by = railY + L * Math.cos(th); }
+      s += line(px - 6, railY + 6, bx, by, 'stroke="#d8e6ff" stroke-opacity=".7" stroke-width="1.6"') + line(px + 6, railY + 6, bx, by, 'stroke="#d8e6ff" stroke-opacity=".7" stroke-width="1.6"');
+    }
+    // the rail on top of the strings
+    s += rect(300, railY - 8, 800, 16, 'rx="8" fill="' + goldH + '"');
+    s += rect(304, railY - 6, 792, 3, 'rx="1.5" fill="#fff" fill-opacity=".6"');
+    // contact shadows
+    for (var k = 0; k < 5; k++) s += '<ellipse cx="' + f(CX + (k - 2) * sp) + '" cy="' + (baseY + 8) + '" rx="32" ry="6" fill="#000" fill-opacity=".45"/>';
+    // the swing path, ghosts and the lifted ball
+    var p0x = CX - 2 * sp, ang = th;
+    s += path('M ' + f(p0x - L * Math.sin(ang)) + ' ' + f(railY + L * Math.cos(ang)) + ' A ' + L + ' ' + L + ' 0 0 0 ' + f(p0x) + ' ' + restY, 'fill="none" stroke="' + c + '" stroke-opacity=".6" stroke-width="2" stroke-dasharray="3 9" stroke-linecap="round"');
+    [0.55, 0.28].forEach(function (fr, gi) {
+      var a2 = ang * fr; s += circ(p0x - L * Math.sin(a2), railY + L * Math.cos(a2), R, 'fill="' + c + '" fill-opacity="' + (0.07 + 0.05 * gi) + '" stroke="#bcd8ff" stroke-opacity="' + (0.4 + 0.15 * gi) + '" stroke-width="1.6" stroke-dasharray="4 6"');
+    });
+    var lx = p0x - L * Math.sin(ang), ly = railY + L * Math.cos(ang);
+    s += circ(lx, ly, 100, 'fill="' + c + '" fill-opacity=".32" filter="' + blur(26) + '"');
+    for (var j = 1; j < 5; j++) s += ball(CX + (j - 2) * sp, restY, 1);
+    s += ball(lx, ly, 1);
+    s += '</g>';
+    s += strip();
+    return s;
+  };
+
+  /* ====================================================================================================================================
+     2. CHEMISTRY: a conical flask with a glowing violet liquid and rising bubbles; a hexagon (benzene) lattice and a molecule behind it.
+     ==================================================================================================================================== */
+  S.chemistry = function () {
+    reseed(23);
+    var c = '#c29bff';
+    var s = base('#13041d', '#44105f', '#b04cf0', { gy: 400, ga: 0.55 });
+    // hexagon lattice, faint, fading toward the edges of the centre
+    var hex = '', r = 46, dx = r * Math.sqrt(3), dy = r * 1.5;
+    for (var row = -1; row < 9; row++) for (var col = -1; col < 18; col++) {
+      var hx = col * dx + (row % 2 ? dx / 2 : 0), hy = row * dy + 20, d = Math.hypot(hx - CX, hy - 380);
+      var a = Math.max(0.05, 0.28 - d / 3400);
+      var pts = []; for (var k = 0; k < 6; k++) { var t = (60 * k - 30) * Math.PI / 180; pts.push(f(hx + r * Math.cos(t)) + ',' + f(hy + r * Math.sin(t))); }
+      hex += '<polygon points="' + pts.join(' ') + '" fill="none" stroke="' + c + '" stroke-opacity="' + f(a) + '" stroke-width="1.4"/>';
+      if ((row * 7 + col * 3) % 11 === 0) hex += circ(hx, hy, 5, 'fill="' + c + '" fill-opacity="' + f(a * 2.2) + '"');
+    }
+    s += hex;
+    // flask geometry
+    var outer = 'M 664 166 L 736 166 L 736 308 C 736 340 842 462 852 518 Q 858 572 806 574 L 594 574 Q 542 572 548 518 C 558 462 664 340 664 308 Z';
+    // liquid
+    var cl = clip('<path d="' + outer + '"/>');
+    var liquid = lin(0, 410, 0, 580, [[0, '#d6b8ff'], [0.35, '#a46bf5'], [1, '#4a1fa8']]);
+    s += '<ellipse cx="700" cy="600" rx="230" ry="30" fill="#000" fill-opacity=".35" filter="' + blur(14) + '"/>';
+    s += g(path(outer, 'fill="#fff" fill-opacity=".07"') +
+      path('M 520 432 Q 580 418 640 432 T 760 432 T 880 432 L 880 600 L 520 600 Z', 'fill="' + liquid + '" fill-opacity=".92"') +
+      path('M 520 432 Q 580 418 640 432 T 760 432 T 880 432', 'fill="none" stroke="#f0e2ff" stroke-opacity=".8" stroke-width="2.5"') +
+      circ(700, 530, 120, 'fill="#e9d9ff" fill-opacity=".16" filter="' + blur(22) + '"'), 'clip-path="' + cl + '"');
+    // bubbles (inside the liquid, a few rising through the neck and out)
+    var b = '';
+    var BUB = [[640, 540, 16], [690, 500, 11], [742, 520, 19], [780, 482, 9], [612, 490, 8], [716, 456, 7], [668, 462, 6], [700, 395, 8], [686, 335, 6], [708, 285, 7], [694, 232, 5], [704, 192, 4]];
+    BUB.forEach(function (u) { b += circ(u[0], u[1], u[2], 'fill="#fff" fill-opacity=".1" stroke="#f3eaff" stroke-opacity=".75" stroke-width="2"') + circ(u[0] - u[2] * 0.3, u[1] - u[2] * 0.32, Math.max(1.5, u[2] * 0.22), 'fill="#fff" fill-opacity=".9"'); });
+    s += b;
+    // glass: outline, rim, highlights
+    s += path(outer, 'fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="3.5" stroke-linejoin="round"');
+    s += rect(652, 154, 96, 16, 'rx="8" fill="#fff" fill-opacity=".12" stroke="#fff" stroke-opacity=".85" stroke-width="3"');
+    s += path('M 678 176 L 678 300', 'stroke="#fff" stroke-opacity=".5" stroke-width="5" stroke-linecap="round"');
+    s += path('M 598 500 C 590 520 590 540 600 556', 'fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="6" stroke-linecap="round"');
+    s += path('M 820 470 C 828 490 832 510 830 528', 'fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="4" stroke-linecap="round"');
+    // measuring marks on the glass
+    [452, 482, 512].forEach(function (y, i) { s += line(626 + (i === 0 ? 0 : -8 * i) - 0, y, 626 + 22 - i * 8, y, 'stroke="#fff" stroke-opacity=".0"'); });
+    // a benzene ring and a ball-and-stick molecule floating beside the flask
+    function benz(cx0, cy0, rr, a0) {
+      var o = '', p = [];
+      for (var k = 0; k < 6; k++) { var t = (60 * k - 90) * Math.PI / 180; p.push([cx0 + rr * Math.cos(t), cy0 + rr * Math.sin(t)]); }
+      o += '<polygon points="' + p.map(function (u) { return f(u[0]) + ',' + f(u[1]); }).join(' ') + '" fill="none" stroke="#e9d9ff" stroke-opacity="' + a0 + '" stroke-width="3" stroke-linejoin="round"/>';
+      o += circ(cx0, cy0, rr * 0.58, 'fill="none" stroke="#e9d9ff" stroke-opacity="' + a0 + '" stroke-width="2.2"');
+      p.forEach(function (u, i) { o += circ(u[0], u[1], 8, 'fill="' + (i % 2 ? '#c29bff' : '#fff') + '" fill-opacity="' + f(a0 + 0.1) + '"'); });
+      return o;
+    }
+    s += benz(1010, 330, 62, 0.6) + benz(386, 420, 46, 0.4);
+    s += line(1072, 330, 1130, 300, 'stroke="#e9d9ff" stroke-opacity=".5" stroke-width="3"') + circ(1130, 300, 12, 'fill="#ffc766" fill-opacity=".85"');
+    s += line(1130, 300, 1190, 330, 'stroke="#e9d9ff" stroke-opacity=".5" stroke-width="3"') + circ(1190, 330, 9, 'fill="#fff" fill-opacity=".8"');
+    s += ring(CX, 400, 330, { a: 0.22, dash: '3 10' });
+    s += dust(50, '#e3d2ff', 0, 0, W, H, 0.8, 2.4, 0.5);
+    s += strip();
+    return s;
+  };
+
+  /* ====================================================================================================================================
+     3. ADVANCED MATHEMATICS: area under a curve in rectangles, with a very large integral sign behind it. Amber on deep brown.
+     ==================================================================================================================================== */
+  S.maths = function () {
+    reseed(31);
+    var c = '#ffc766';
+    var s = base('#150a04', '#4a2406', '#ff9a1f', { gy: 420, ga: 0.5 });
+    // graph paper
+    var gp = '';
+    for (var x = 0; x <= W; x += 50) gp += line(x, 0, x, H, 'stroke="' + c + '" stroke-opacity="' + (x % 250 === 0 ? 0.13 : 0.06) + '" stroke-width="1"');
+    for (var y = 0; y <= H; y += 50) gp += line(0, y, W, y, 'stroke="' + c + '" stroke-opacity="' + (y % 250 === 0 ? 0.13 : 0.06) + '" stroke-width="1"');
+    s += gp;
+    // the very large integral sign behind everything
+    s += text(CX + 10, 662, '∫', 'text-anchor="middle" font-family="Lato, DejaVu Serif, serif" font-weight="300" font-size="620" fill="' + c + '" fill-opacity=".2"');
+    // axes
+    s += '<g transform="translate(0 -30)">';
+    var ax0 = 430, ax1 = 980, ay = 590, ytop = 190;
+    s += line(ax0, ay, ax1 + 14, ay, 'stroke="#fff" stroke-opacity=".8" stroke-width="3" stroke-linecap="round"');
+    s += line(ax0 + 20, ay + 18, ax0 + 20, ytop - 14, 'stroke="#fff" stroke-opacity=".8" stroke-width="3" stroke-linecap="round"');
+    s += path('M ' + (ax1 + 6) + ' ' + (ay - 9) + ' L ' + (ax1 + 22) + ' ' + ay + ' L ' + (ax1 + 6) + ' ' + (ay + 9), 'fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"');
+    s += path('M ' + (ax0 + 11) + ' ' + (ytop + 4) + ' L ' + (ax0 + 20) + ' ' + (ytop - 14) + ' L ' + (ax0 + 29) + ' ' + (ytop + 4), 'fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"');
+    // the curve: f(x) = a hump with a small shoulder
+    function fx(x) { var u = (x - 470) / 480; return ay - 30 - 300 * (Math.sin(Math.PI * Math.pow(u, 0.85)) * 0.82 + 0.18 * Math.sin(Math.PI * 2.2 * u) * u * (1 - u) * 4 + 0.1); }
+    var a = 540, bb = 900, n = 15, w = (bb - a) / n, bars = '', curve = '';
+    var barFill = lin(0, 190, 0, 590, [[0, '#ffd78a', 0.95], [1, '#d97a10', 0.55]]);
+    for (var i = 0; i < n; i++) {
+      var x0 = a + i * w, yv = fx(x0 + w / 2);
+      bars += rect(x0 + 1.5, yv, w - 3, ay - yv, 'fill="' + barFill + '" stroke="#ffe3ad" stroke-opacity=".7" stroke-width="1.4"');
+    }
+    s += bars;
+    for (var xx = 470; xx <= 950; xx += 4) curve += (xx === 470 ? 'M ' : 'L ') + xx + ' ' + f(fx(xx)) + ' ';
+    s += path(curve, 'fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" filter="' + blur(7) + '" stroke-opacity=".55"');
+    s += path(curve, 'fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"');
+    // bounds a and b: dashed verticals and ticks
+    [a, bb].forEach(function (xv, i) {
+      s += line(xv, ay + 12, xv, fx(xv) - 10, 'stroke="' + c + '" stroke-opacity=".9" stroke-width="2" stroke-dasharray="4 7"');
+      s += circ(xv, ay, 6, 'fill="' + c + '"') + circ(xv, fx(xv), 7, 'fill="#fff" stroke="' + c + '" stroke-width="3"');
+      s += text(xv, ay + 56, i ? 'b' : 'a', 'text-anchor="middle" font-family="DejaVu Serif, serif" font-style="italic" font-size="38" fill="' + c + '"');
+    });
+    s += text(ax0 + 78, ytop + 6, 'f(x)', 'font-family="DejaVu Serif, serif" font-style="italic" font-size="34" fill="#fff" fill-opacity=".9"');
+    s += '</g>';
+    s += ring(CX, 400, 350, { a: 0.18, dash: '2 10' });
+    s += dust(40, '#ffe3ad', 0, 0, W, H, 0.8, 2.2, 0.5);
+    s += strip();
+    return s;
+  };
+
+  /* ====================================================================================================================================
+     4. BIOLOGY: a DNA double helix, upright and centred, with cells drifting behind it. Green.
+     ==================================================================================================================================== */
+  S.biology = function () {
+    reseed(41);
+    var s = base('#02110c', '#0b3a2a', '#20c47a', { gy: 400, ga: 0.5 });
+    // cells (membrane, nucleus, nucleolus) at different depths
+    function cell(cx, cy, r, a, rot) {
+      var o = '<g opacity="' + a + '">';
+      o += circ(cx, cy, r, 'fill="' + rad(cx - r * 0.3, cy - r * 0.3, r * 1.3, [[0, '#9cf5c4', 0.5], [1, '#0f7a4c', 0.12]]) + '" stroke="#bff7d8" stroke-opacity=".7" stroke-width="2.5"');
+      o += circ(cx + r * 0.12, cy + r * 0.05, r * 0.42, 'fill="' + rad(cx, cy, r * 0.5, [[0, '#d9ffe9', 0.9], [1, '#43c488', 0.7]]) + '"');
+      o += circ(cx + r * 0.2, cy, r * 0.14, 'fill="#fff" fill-opacity=".85"');
+      for (var i = 0; i < 4; i++) { var t = rot + i * 1.6; o += '<ellipse cx="' + f(cx + r * 0.62 * Math.cos(t)) + '" cy="' + f(cy + r * 0.62 * Math.sin(t) * 0.8) + '" rx="' + f(r * 0.13) + '" ry="' + f(r * 0.07) + '" transform="rotate(' + f(t * 57) + ' ' + f(cx + r * 0.62 * Math.cos(t)) + ' ' + f(cy + r * 0.62 * Math.sin(t) * 0.8) + ')" fill="#ffd9a0" fill-opacity=".8"/>'; }
+      return o + '</g>';
+    }
+    s += cell(250, 250, 92, 0.5, 0.3) + cell(1130, 560, 118, 0.42, 1.1) + cell(1060, 170, 56, 0.55, 2) + cell(340, 600, 64, 0.5, 0.9) + cell(150, 470, 36, 0.4, 0.2) + cell(1260, 330, 40, 0.4, 1.4);
+    s += ring(CX, 395, 300, { a: 0.2, dash: '3 10' }) + ring(CX, 395, 370, { a: 0.12, dash: '2 12' });
+    // the helix
+    var y0 = 112, y1 = 656, A = 92, P = 240, back = '', front = '', rungs = '';
+    function px(y, ph) { return CX + A * Math.sin((y - y0) / P * 2 * Math.PI + ph); }
+    function zz(y, ph) { return Math.cos((y - y0) / P * 2 * Math.PI + ph); }
+    var cols = ['#6fe3a0', '#f6e3b0'], baseCols = ['#ff7f7f', '#8fd3ff', '#ffc766', '#c29bff'];
+    for (var y = y0; y < y1; y += 3) {
+      for (var st = 0; st < 2; st++) {
+        var ph = st ? Math.PI : 0, z = zz(y, ph), z2 = zz(y + 3, ph);
+        var seg = '<line x1="' + f(px(y, ph)) + '" y1="' + y + '" x2="' + f(px(y + 3, ph)) + '" y2="' + (y + 3) + '" stroke="' + cols[st] + '" stroke-width="' + f(13 + 7 * z) + '" stroke-linecap="round" stroke-opacity="' + f(z > 0 ? 1 : 0.5) + '"/>';
+        if (z > 0) front += seg; else back += seg;
+      }
+    }
+    for (var yr = y0 + 8, i = 0; yr < y1; yr += 25, i++) {
+      var xa = px(yr, 0), xb = px(yr, Math.PI), za = zz(yr, 0), bc = baseCols[(i * 3 + (i >> 1)) % 4], bc2 = baseCols[(i * 3 + 1 + (i >> 2)) % 4];
+      var xm = (xa + xb) / 2;
+      rungs += line(xa, yr, xm, yr, 'stroke="' + bc + '" stroke-width="5" stroke-opacity="' + f(za > 0 ? 0.95 : 0.55) + '" stroke-linecap="round"') + line(xm, yr, xb, yr, 'stroke="' + bc2 + '" stroke-width="5" stroke-opacity="' + f(za > 0 ? 0.55 : 0.95) + '" stroke-linecap="round"');
+    }
+    s += '<g filter="' + blur(14) + '" opacity=".55">' + back + front + '</g>';
+    s += back + rungs + front;
+    s += dust(60, '#c9ffe0', 0, 0, W, H, 0.8, 2.6, 0.55);
+    s += strip();
+    return s;
+  };
+
+  /* ====================================================================================================================================
+     5. GEOGRAPHY: a topographic map. Contour lines from a height field (marching squares), hill tinting, a river and a compass rose. Teal.
+     ==================================================================================================================================== */
+  S.geography = function () {
+    reseed(53);
+    var c = '#4fd6c6';
+    var s = base('#02161a', '#07393f', '#14b8a6', { gy: 395, ga: 0.38 });
+    var peaks = [[540, 310, 1.0, 190], [880, 450, 0.95, 170], [700, 190, 0.55, 130], [260, 560, 0.85, 210], [1180, 230, 0.75, 190], [1090, 640, 0.5, 150], [430, 90, 0.5, 120]];
+    function hgt(x, y) {
+      var h = 0;
+      peaks.forEach(function (p) { var dx = x - p[0], dy = y - p[1]; h += p[2] * Math.exp(-(dx * dx + dy * dy) / (2 * p[3] * p[3])); });
+      return h + 0.07 * Math.sin(x * 0.012 + 1.3) * Math.cos(y * 0.015 + 0.4) + 0.04 * Math.sin((x + y) * 0.03);
+    }
+    // hypsometric tint: coarse cells, blurred
+    var ramp = [[0, '#0a4a52'], [0.2, '#0f7076'], [0.45, '#2a9d8f'], [0.7, '#8fcf9a'], [0.95, '#e9e3a8'], [1.3, '#fff3c9']];
+    function col(h) { for (var i = 1; i < ramp.length; i++) if (h <= ramp[i][0]) { var a = ramp[i - 1], b = ramp[i], t = (h - a[0]) / (b[0] - a[0]); return mix(a[1], b[1], t); } return ramp[ramp.length - 1][1]; }
+    function mix(c1, c2, t) { var a = parseInt(c1.slice(1), 16), b = parseInt(c2.slice(1), 16); var r = Math.round((a >> 16) + ((b >> 16) - (a >> 16)) * t), g2 = Math.round(((a >> 8) & 255) + (((b >> 8) & 255) - ((a >> 8) & 255)) * t), bl = Math.round((a & 255) + ((b & 255) - (a & 255)) * t); return '#' + ((1 << 24) + (r << 16) + (g2 << 8) + bl).toString(16).slice(1); }
+    var tint = '';
+    for (var y = 0; y < H; y += 14) for (var x = 0; x < W; x += 14) tint += '<rect x="' + x + '" y="' + y + '" width="15" height="15" fill="' + col(hgt(x + 7, y + 7)) + '"/>';
+    s += '<g opacity=".5" filter="' + blur(9) + '">' + tint + '</g>';
+    // graticule
+    for (var gx = 50; gx < W; gx += 100) s += line(gx, 0, gx, H, 'stroke="#bff3ec" stroke-opacity=".09" stroke-width="1"');
+    for (var gy = 38; gy < H; gy += 100) s += line(0, gy, W, gy, 'stroke="#bff3ec" stroke-opacity=".09" stroke-width="1"');
+    // contours by marching squares
+    var step = 7, nx = Math.ceil(W / step) + 1, ny = Math.ceil(H / step) + 1, hh = [];
+    for (var j = 0; j < ny; j++) { hh[j] = []; for (var i = 0; i < nx; i++) hh[j][i] = hgt(i * step, j * step); }
+    function lerp(a, b, lv) { return (lv - a) / (b - a); }
+    for (var lv = 0.06, k = 0; lv < 1.6; lv += 0.075, k++) {
+      var d = '';
+      for (var jj = 0; jj < ny - 1; jj++) for (var ii = 0; ii < nx - 1; ii++) {
+        var a = hh[jj][ii], b = hh[jj][ii + 1], cc = hh[jj + 1][ii + 1], dd = hh[jj + 1][ii];
+        var idx = (a > lv ? 8 : 0) | (b > lv ? 4 : 0) | (cc > lv ? 2 : 0) | (dd > lv ? 1 : 0);
+        if (idx === 0 || idx === 15) continue;
+        var x0 = ii * step, y0 = jj * step;
+        var T = [x0 + lerp(a, b, lv) * step, y0], R = [x0 + step, y0 + lerp(b, cc, lv) * step], B = [x0 + lerp(dd, cc, lv) * step, y0 + step], Lf = [x0, y0 + lerp(a, dd, lv) * step];
+        var segs = { 1: [[Lf, B]], 2: [[B, R]], 3: [[Lf, R]], 4: [[T, R]], 5: [[T, Lf], [B, R]], 6: [[T, B]], 7: [[T, Lf]], 8: [[T, Lf]], 9: [[T, B]], 10: [[T, R], [Lf, B]], 11: [[T, R]], 12: [[Lf, R]], 13: [[B, R]], 14: [[Lf, B]] }[idx];
+        segs.forEach(function (sg) { d += 'M' + f(sg[0][0]) + ' ' + f(sg[0][1]) + 'L' + f(sg[1][0]) + ' ' + f(sg[1][1]); });
+      }
+      var major = k % 5 === 0;
+      s += path(d, 'fill="none" stroke="' + (major ? '#f1d9a2' : '#d9fbf5') + '" stroke-opacity="' + (major ? 0.8 : 0.34) + '" stroke-width="' + (major ? 2.1 : 1.1) + '" stroke-linecap="round"');
+    }
+    // a river from the top edge to the lower right, and a track
+    var river = 'M 618 -10 C 640 60 590 120 640 190 S 600 300 650 360 S 790 410 800 480 S 770 580 850 640 S 960 700 1010 800';
+    s += path(river, 'fill="none" stroke="#06242a" stroke-width="11" stroke-linecap="round" stroke-opacity=".5"');
+    s += path(river, 'fill="none" stroke="#7fe4ff" stroke-width="5" stroke-linecap="round"');
+    s += path('M -10 640 C 160 600 280 690 420 650 S 560 580 640 610', 'fill="none" stroke="#f1d9a2" stroke-opacity=".7" stroke-width="2.5" stroke-dasharray="10 8"');
+    // spot heights
+    peaks.slice(0, 5).forEach(function (p) { s += path('M ' + (p[0] - 11) + ' ' + (p[1] + 8) + ' L ' + p[0] + ' ' + (p[1] - 12) + ' L ' + (p[0] + 11) + ' ' + (p[1] + 8) + ' Z', 'fill="#07393f" stroke="#fff3c9" stroke-width="2.5" stroke-linejoin="round"'); });
+    // compass rose on a glass disc
+    var cx = 962, cy = 336, r = 98;
+    s += circ(cx, cy, r + 14, 'fill="#031a20" fill-opacity=".72" stroke="#f1d9a2" stroke-opacity=".6" stroke-width="1.6"');
+    s += circ(cx, cy, r, 'fill="none" stroke="#f1d9a2" stroke-opacity=".5" stroke-width="1.4"');
+    for (var a2 = 0; a2 < 360; a2 += 15) { var t2 = (a2 - 90) * Math.PI / 180, l = a2 % 90 === 0 ? 14 : 7; s += line(cx + r * Math.cos(t2), cy + r * Math.sin(t2), cx + (r - l) * Math.cos(t2), cy + (r - l) * Math.sin(t2), 'stroke="#f1d9a2" stroke-opacity=".7" stroke-width="1.6"'); }
+    function pt(a, rr) { var t = (a - 90) * Math.PI / 180; return f(cx + rr * Math.cos(t)) + ',' + f(cy + rr * Math.sin(t)); }
+    [45, 135, 225, 315].forEach(function (a) { s += '<polygon points="' + pt(a - 12, 8) + ' ' + pt(a, 62) + ' ' + pt(a + 12, 8) + ' ' + pt(0, 0) + '" fill="#f1d9a2" fill-opacity=".5"/>'; });
+    [90, 180, 270].forEach(function (a) { s += '<polygon points="' + pt(a - 14, 10) + ' ' + pt(a, 78) + ' ' + pt(a + 14, 10) + ' ' + pt(0, 0) + '" fill="#f1d9a2" fill-opacity=".85"/>'; });
+    s += '<polygon points="' + pt(-14, 10) + ' ' + pt(0, 82) + ' ' + pt(14, 10) + ' ' + pt(0, 0) + '" fill="#4fd6c6"/>';
+    s += circ(cx, cy, 7, 'fill="#031a20" stroke="#f1d9a2" stroke-width="2"');
+    s += circ(cx, cy - r - 36, 24, 'fill="#031a20" stroke="#f1d9a2" stroke-opacity=".7" stroke-width="1.6"');
+    s += text(cx, cy - r - 24, 'N', 'text-anchor="middle" font-weight="900" font-size="32" fill="#f1d9a2"');
+    s += dust(30, '#d9fbf5', 0, 0, W, H, 0.8, 2, 0.4);
+    s += strip();
+    return s;
+  };
+
+  /* ====================================================================================================================================
+     6. HISTORY: an hourglass under a pointed arch (the shape of old Swahili-coast doors), a timeline along the foot. Terracotta on deep maroon.
+     ==================================================================================================================================== */
+  S.history = function () {
+    reseed(61);
+    var c = '#f4a27c';
+    var s = base('#150608', '#4a1a14', '#e8703a', { gy: 400, ga: 0.5 });
+    // rays
+    var rays = '';
+    for (var a = 0; a < 360; a += 12) { var t = a * Math.PI / 180, t2 = (a + 5) * Math.PI / 180; rays += '<polygon points="700,390 ' + f(700 + 900 * Math.cos(t)) + ',' + f(390 + 900 * Math.sin(t)) + ' ' + f(700 + 900 * Math.cos(t2)) + ',' + f(390 + 900 * Math.sin(t2)) + '" fill="#ffd2a8" fill-opacity=".045"/>'; }
+    s += rays;
+    s += '<g transform="translate(0 -28)">';
+    // the arch: two outlines and a lit inside
+    var arch = 'M 478 650 L 478 345 C 478 215 640 150 700 70 C 760 150 922 215 922 345 L 922 650';
+    s += path(arch + ' Z', 'fill="' + rad(700, 400, 330, [[0, '#ff9a5c', 0.34], [1, '#4a1a14', 0.1]]) + '" stroke="none"');
+    s += path(arch, 'fill="none" stroke="#f1d9a2" stroke-opacity=".75" stroke-width="3"');
+    s += path('M 452 650 L 452 340 C 452 196 628 130 700 38 C 772 130 948 196 948 340 L 948 650', 'fill="none" stroke="#f1d9a2" stroke-opacity=".32" stroke-width="1.6"');
+    s += circ(700, 112, 8, 'fill="#f1d9a2" fill-opacity=".8"');
+    // studs along the arch like a carved door
+    for (var i = 0; i < 9; i++) { var u = i / 8; var ax = 478 + 0, ay = 650 - u * 305; s += circ(466, ay, 3.5, 'fill="#f1d9a2" fill-opacity=".5"') + circ(934, ay, 3.5, 'fill="#f1d9a2" fill-opacity=".5"'); }
+    // hourglass
+    var up = 'M 596 184 C 596 290 692 338 692 392 L 708 392 C 708 338 804 290 804 184 Z';
+    var lo = 'M 692 392 C 692 446 596 494 596 598 L 804 598 C 804 494 708 446 708 392 Z';
+    var cu = clip('<path d="' + up + '"/>'), cl = clip('<path d="' + lo + '"/>');
+    var sand = lin(0, 250, 0, 392, [[0, '#ffd9a0'], [1, '#e08a45']]);
+    s += '<ellipse cx="700" cy="628" rx="250" ry="22" fill="#000" fill-opacity=".45" filter="' + blur(10) + '"/>';
+    s += path(up, 'fill="#fff" fill-opacity=".07"') + path(lo, 'fill="#fff" fill-opacity=".07"');
+    s += g(rect(560, 258, 300, 150, 'fill="' + sand + '"') + '<ellipse cx="700" cy="258" rx="150" ry="14" fill="#ffe6bd"/>', 'clip-path="' + cu + '"');
+    s += g(path('M 560 600 L 596 598 C 640 596 670 560 700 498 C 730 560 760 596 804 598 L 840 600 Z', 'fill="' + lin(0, 500, 0, 600, [[0, '#ffe0b0'], [1, '#d97c3a']]) + '"'), 'clip-path="' + cl + '"');
+    s += line(700, 392, 700, 500, 'stroke="#ffd9a0" stroke-width="3.2" stroke-linecap="round"');
+    for (var k = 0; k < 7; k++) s += circ(700 + (rnd() - 0.5) * 6, 400 + k * 15, 1.8, 'fill="#fff0d0"');
+    s += path(up, 'fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="3.5" stroke-linejoin="round"') + path(lo, 'fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="3.5" stroke-linejoin="round"');
+    s += path('M 612 205 C 612 270 664 316 680 342', 'fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="5" stroke-linecap="round"');
+    s += path('M 612 540 C 608 560 606 575 610 588', 'fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="4" stroke-linecap="round"');
+    // plates and pillars
+    var plate = lin(0, 0, 0, 1, [[0, '#ffe3a8'], [0.5, '#d9a24f'], [1, '#7a4a16']]);
+    [160, 598].forEach(function (yy) {
+      s += rect(560, yy, 280, 26, 'rx="9" fill="' + lin(0, yy, 0, yy + 26, [[0, '#ffe3a8'], [0.5, '#d9a24f'], [1, '#7a4a16']]) + '"');
+      s += rect(572, yy + (yy < 300 ? 26 : -7), 256, 7, 'rx="3" fill="#8a5a20"');
+    });
+    [584, 816].forEach(function (xx) { s += rect(xx - 7, 186, 14, 412, 'rx="7" fill="' + lin(xx - 7, 0, xx + 7, 0, [[0, '#7a4a16'], [0.45, '#ffe3a8'], [1, '#8a5a20']]) + '"'); });
+    // timeline along the foot
+    s += line(300, 690, 1100, 690, 'stroke="#f1d9a2" stroke-opacity=".5" stroke-width="2"');
+    [300, 500, 620, 700, 780, 900, 1100].forEach(function (x, i) { var big = i === 3; s += '<rect x="' + (x - (big ? 8 : 5)) + '" y="' + (690 - (big ? 8 : 5)) + '" width="' + (big ? 16 : 10) + '" height="' + (big ? 16 : 10) + '" transform="rotate(45 ' + x + ' 690)" fill="' + (big ? '#f1d9a2' : '#f4a27c') + '"/>'; });
+    s += '</g>';
+    s += dust(50, '#ffd9b0', 0, 0, W, H, 0.8, 2.4, 0.5);
+    s += strip();
+    return s;
+  };
+
+  /* ====================================================================================================================================
+     7. KISWAHILI: a kanga cloth (border, rosette, paisley pair) carrying the Swahili proverb "Haba na haba hujaza kibaba". Magenta and cream.
+     The design is drawn by us; it copies no real kanga.
+     ==================================================================================================================================== */
+  S.kiswahili = function () {
+    reseed(71);
+    var cream = '#fff1dc', pink = '#ff9ec7', gold = '#f1d9a2', saf = '#ffc766';
+    var s = rect(0, 0, W, H, 'fill="' + lin(0, 0, W, H, [[0, '#4f0834'], [1, '#9a1b62']]) + '"');
+    // woven texture
+    for (var y = 0; y < H; y += 6) s += line(0, y, W, y, 'stroke="#fff" stroke-opacity=".025" stroke-width="1"');
+    for (var x = 0; x < W; x += 6) s += line(x, 0, x, H, 'stroke="#000" stroke-opacity=".05" stroke-width="1"');
+    s += rect(0, 0, W, H, 'fill="' + rad(CX, 420, 700, [[0, '#ff5fa8', 0.34], [1, '#ff5fa8', 0]]) + '"');
+    // field (mji) with a dot grid
+    var fx0 = 96, fy0 = 96, fx1 = W - 96, fy1 = H - 96;
+    s += rect(fx0, fy0, fx1 - fx0, fy1 - fy0, 'fill="#5d0b3d" fill-opacity=".55"');
+    for (var yy = fy0 + 22; yy < fy1; yy += 44) for (var xx = fx0 + 22 + ((yy / 44) % 2 ? 22 : 0); xx < fx1; xx += 44) s += circ(xx, yy, 3, 'fill="' + cream + '" fill-opacity=".16"');
+    // border (pindo): lines and a repeating motif band
+    s += rect(26, 26, W - 52, H - 52, 'fill="none" stroke="' + cream + '" stroke-width="4"');
+    s += rect(fx0 - 4, fy0 - 4, fx1 - fx0 + 8, fy1 - fy0 + 8, 'fill="none" stroke="' + cream + '" stroke-width="3"');
+    function motif(x, y, k) {
+      var o = '';
+      o += '<rect x="' + (x - 9) + '" y="' + (y - 9) + '" width="18" height="18" transform="rotate(45 ' + x + ' ' + y + ')" fill="' + (k % 2 ? pink : saf) + '"/>';
+      o += circ(x, y, 3.5, 'fill="#5d0b3d"');
+      return o;
+    }
+    for (var bx = 70; bx < W - 40; bx += 50) { s += motif(bx, 61, bx / 50 | 0) + motif(bx, H - 61, (bx / 50 | 0) + 1); }
+    for (var by = 111; by < H - 90; by += 50) { s += motif(61, by, by / 50 | 0) + motif(W - 61, by, (by / 50 | 0) + 1); }
+    // paisley (mkunjo) pairs
+    var PAIS = 'M 0 0 C 26 -96 160 -112 156 -6 C 152 86 70 146 -18 122 C -76 104 -62 40 -22 22 C -6 14 0 8 0 0 Z';
+    function paisley(x, y, sc, rot, flip, a) {
+      var o = '<g transform="translate(' + x + ' ' + y + ') rotate(' + rot + ') scale(' + (flip ? -sc : sc) + ' ' + sc + ')" opacity="' + a + '">';
+      o += path(PAIS, 'fill="' + pink + '" stroke="' + cream + '" stroke-width="5" stroke-linejoin="round"');
+      o += '<g transform="translate(10 10) scale(.8)">' + path(PAIS, 'fill="#c71f7d" stroke="' + cream + '" stroke-width="5" stroke-linejoin="round"') + '</g>';
+      o += '<g transform="translate(22 22) scale(.6)">' + path(PAIS, 'fill="' + saf + '" stroke="#5d0b3d" stroke-width="5" stroke-linejoin="round"') + '</g>';
+      for (var i = 0; i < 6; i++) o += circ(60 + i * 12, -32 + Math.sin(i * 0.9) * 20 + i * 14, 4.5, 'fill="' + cream + '"');
+      return o + '</g>';
+    }
+    // four paisleys in the corners of the field, tips toward the middle
+    s += paisley(176, 214, 0.7, 0, false, 1) + paisley(W - 176, 214, 0.7, 0, true, 1) + paisley(176, 584, 0.7, -90, false, 1) + paisley(W - 176, 584, 0.7, 90, true, 1);
+    // a medallion: eight paisleys in a pinwheel around a rosette (the middle of the cloth)
+    var rx = 700, ry = 490;
+    s += '<g transform="translate(700 504) scale(.9) translate(-700 -490)">';
+    s += circ(rx, ry, 188, 'fill="#5d0b3d" fill-opacity=".7" stroke="' + cream + '" stroke-width="4"');
+    s += circ(rx, ry, 177, 'fill="none" stroke="' + saf + '" stroke-width="2" stroke-dasharray="3 7"');
+    for (var k = 0; k < 8; k++) {
+      var inner = paisley(0, 0, 1, 0, false, 1).replace('<g transform="translate(0 0) rotate(0) scale(1 1)"', '<g transform="translate(-52 -14)"');
+      s += '<g transform="translate(' + rx + ' ' + ry + ') rotate(' + (k * 45) + ') translate(0 -128) rotate(62) scale(.5)">' + inner + '</g>';
+    }
+    s += circ(rx, ry, 66, 'fill="#5d0b3d" stroke="' + cream + '" stroke-width="5"');
+    for (var p = 0; p < 12; p++) { var tt = p * 30; s += '<ellipse cx="' + rx + '" cy="' + (ry - 42) + '" rx="9.5" ry="21" transform="rotate(' + tt + ' ' + rx + ' ' + ry + ')" fill="' + (p % 2 ? pink : saf) + '" stroke="' + cream + '" stroke-width="2.6"/>'; }
+    s += circ(rx, ry, 23, 'fill="' + cream + '"') + circ(rx, ry, 13, 'fill="#c71f7d"') + circ(rx, ry, 5, 'fill="' + cream + '"');
+    s += '</g>';
+    // the message plaque with the proverb
+    s += rect(488, 140, 424, 140, 'rx="26" fill="#2c0420" fill-opacity=".92" stroke="' + cream + '" stroke-width="4"');
+    s += rect(501, 153, 398, 114, 'rx="15" fill="none" stroke="' + saf + '" stroke-width="2" stroke-dasharray="3 7"');
+    s += text(CX, 204, 'HABA NA HABA', 'text-anchor="middle" font-weight="900" font-size="39" letter-spacing="2" fill="' + cream + '"');
+    s += text(CX, 252, 'HUJAZA KIBABA', 'text-anchor="middle" font-weight="900" font-size="39" letter-spacing="2" fill="' + saf + '"');
+    // a soft fold of the cloth
+    s += rect(0, 0, W, H, 'fill="' + lin(0, 0, W, H, [[0, '#000', 0.18], [0.3, '#000', 0], [0.7, '#fff', 0.04], [1, '#000', 0.25]]) + '"');
+    s += strip();
+    return s;
+  };
+
+  /* ====================================================================================================================================
+     8. ENGLISH LANGUAGE: notebook paper, an open book, two speech bubbles ("Aa" and a quotation) and the marks of punctuation. Ivory and indigo.
+     ==================================================================================================================================== */
+  S.english = function () {
+    reseed(83);
+    var ink = '#2a2f86', ink2 = '#4b55d6', coral = '#ff7f6e', cream = '#fffaf0';
+    var s = rect(0, 0, W, H, 'fill="' + lin(0, 0, W, H, [[0, '#fbf3e1'], [1, '#e9e2f7']]) + '"');
+    // notebook rules and the margin line
+    for (var y = 70; y < H; y += 44) s += line(0, y, W, y, 'stroke="#8fa0e8" stroke-opacity=".42" stroke-width="1.6"');
+    s += line(180, 0, 180, H, 'stroke="' + coral + '" stroke-opacity=".5" stroke-width="2.2"');
+    s += rect(0, 0, W, H, 'fill="' + rad(CX, 380, 700, [[0, '#fff', 0.5], [1, '#fff', 0]]) + '"');
+    // floating punctuation
+    var P = [['?', 330, 250, 130, -12], ['!', 1090, 300, 120, 10], [',', 300, 540, 150, 0], [';', 1110, 560, 130, -8], ['“', 470, 170, 150, -6], ['”', 960, 190, 150, 6], ['.', 850, 120, 110, 0], [':', 560, 120, 100, 0]];
+    P.forEach(function (p) { s += text(p[1], p[2], p[0], 'text-anchor="middle" font-family="DejaVu Serif, Georgia, serif" font-weight="700" font-size="' + p[3] + '" fill="' + ink2 + '" fill-opacity=".2" transform="rotate(' + p[4] + ' ' + p[1] + ' ' + p[2] + ')"'); });
+    // open book
+    s += '<g transform="translate(0 -78)">';
+    s += '<ellipse cx="700" cy="650" rx="330" ry="26" fill="#1c1f5c" fill-opacity=".22" filter="' + blur(12) + '"/>';
+    s += path('M 700 560 C 640 520 540 514 456 540 L 456 668 C 540 644 640 650 700 690 C 760 650 860 644 944 668 L 944 540 C 860 514 760 520 700 560 Z', 'fill="' + ink + '"');
+    s += path('M 700 548 C 640 508 542 502 468 526 L 468 646 C 542 624 640 630 700 668 C 760 630 858 624 932 646 L 932 526 C 858 502 760 508 700 548 Z', 'fill="' + lin(0, 500, 0, 660, [[0, '#ffffff'], [1, '#efe6d2']]) + '"');
+    s += line(700, 548, 700, 668, 'stroke="#c9bfa5" stroke-width="3"');
+    for (var i = 0; i < 6; i++) {
+      var o = i * 17, wL = i === 5 ? 120 : 190;
+      s += path('M 492 ' + (548 + o) + ' Q 596 ' + (524 + o) + ' ' + (492 + wL) + ' ' + (556 + o), 'fill="none" stroke="' + (i === 0 ? ink2 : '#9aa3d6') + '" stroke-width="' + (i === 0 ? 6 : 4.5) + '" stroke-linecap="round"');
+      s += path('M 908 ' + (548 + o) + ' Q 804 ' + (524 + o) + ' ' + (908 - wL) + ' ' + (556 + o), 'fill="none" stroke="' + (i === 0 ? ink2 : '#9aa3d6') + '" stroke-width="' + (i === 0 ? 6 : 4.5) + '" stroke-linecap="round"');
+    }
+    // bubble A: Aa
+    function bubble(x, y, w, h, fill, tailX, tailDir) {
+      var o = '<g>';
+      o += rect(x + 6, y + 10, w, h, 'rx="38" fill="#1c1f5c" fill-opacity=".22" filter="' + blur(8) + '"');
+      o += rect(x, y, w, h, 'rx="38" fill="' + fill + '"');
+      o += '<polygon points="' + (tailX - 26) + ',' + (y + h - 4) + ' ' + (tailX + 26) + ',' + (y + h - 4) + ' ' + (tailX + tailDir) + ',' + (y + h + 46) + '" fill="' + fill + '"/>';
+      return o + '</g>';
+    }
+    s += '</g><g transform="translate(0 -18)">';
+    s += bubble(500, 210, 250, 180, ink, 590, -22);
+    s += text(625, 345, 'Aa', 'text-anchor="middle" font-family="DejaVu Serif, Georgia, serif" font-weight="700" font-size="124" fill="' + cream + '"');
+    s += bubble(770, 150, 220, 150, coral, 880, 24);
+    s += text(880, 292, '“', 'text-anchor="middle" font-family="DejaVu Serif, Georgia, serif" font-weight="700" font-size="190" fill="' + ink + '"');
+    s += '</g>';
+    s += rect(0, 0, W, H, 'fill="' + rad(CX, 420, 900, [[0.6, '#1c1f5c', 0], [1, '#1c1f5c', 0.18]]) + '"');
+    s += strip();
+    return s;
+  };
+
+  /* ====================================================================================================================================
+     9. GENERAL STUDIES: a hub of six topics (the six topics of the paper), one icon each, around one sheet: "one paper, six topics".
+     Gold and white on charcoal.
+     ==================================================================================================================================== */
+  S.general = function () {
+    reseed(97);
+    var gold = '#f1d9a2';
+    var s = base('#08080c', '#2b2415', '#c9a24a', { gy: 395, ga: 0.38 });
+    // concentric circles
+    [130, 200, 290, 400, 520].forEach(function (r, i) { s += circ(CX, 380, r, 'fill="none" stroke="' + gold + '" stroke-opacity="' + f(0.2 - i * 0.03) + '" stroke-width="1.4"' + (i % 2 ? ' stroke-dasharray="2 9"' : '')); });
+    // hexagon hub
+    var R = 178, nodes = [], names = ['think', 'news', 'globe', 'ballot', 'cog', 'heart'], cols = ['#f1d9a2', '#ffc766', '#4fd6c6', '#8fd3ff', '#c29bff', '#ff9ec7'];
+    for (var i = 0; i < 6; i++) { var t = (-90 + 60 * i) * Math.PI / 180; nodes.push([CX + R * Math.cos(t), 380 + R * Math.sin(t)]); }
+    var hexPts = nodes.map(function (n) { return f(n[0]) + ',' + f(n[1]); }).join(' ');
+    s += '<polygon points="' + hexPts + '" fill="' + rad(CX, 380, R, [[0, gold, 0.16], [1, gold, 0.02]]) + '" stroke="' + gold + '" stroke-opacity=".7" stroke-width="2.4" stroke-linejoin="round"/>';
+    nodes.forEach(function (n) { s += line(CX, 380, n[0], n[1], 'stroke="' + gold + '" stroke-opacity=".5" stroke-width="1.8"'); });
+    // inner hexagon
+    var ip = []; for (var k = 0; k < 6; k++) { var t2 = (-90 + 60 * k) * Math.PI / 180; ip.push(f(CX + 78 * Math.cos(t2)) + ',' + f(380 + 78 * Math.sin(t2))); }
+    s += '<polygon points="' + ip.join(' ') + '" fill="#0d0c10" fill-opacity=".85" stroke="' + gold + '" stroke-opacity=".9" stroke-width="2.4" stroke-linejoin="round"/>';
+    // the sheet in the middle
+    s += rect(CX - 30, 380 - 40, 60, 80, 'rx="7" fill="#fff6dc"');
+    s += path('M ' + (CX + 10) + ' ' + (380 - 40) + ' L ' + (CX + 30) + ' ' + (380 - 20) + ' L ' + (CX + 10) + ' ' + (380 - 20) + ' Z', 'fill="#d9b867"');
+    [-6, 7, 20, 33].forEach(function (dy, i) { s += rect(CX - 18, 380 + dy - 10, i === 3 ? 20 : 36, 5, 'rx="2.5" fill="#6b5a2c"'); });
+    // six discs
+    nodes.forEach(function (n, i) {
+      var c = cols[i];
+      s += circ(n[0], n[1], 60, 'fill="' + c + '" fill-opacity=".18" filter="' + blur(14) + '"');
+      s += circ(n[0], n[1], 48, 'fill="' + rad(n[0] - 14, n[1] - 16, 70, [[0, '#2a2530'], [1, '#0b0a0f']]) + '" stroke="' + c + '" stroke-width="3"');
+      s += icon(names[i], n[0], n[1], 60, c, 1.7);
+    });
+    s += dust(50, '#fff0c8', 0, 0, W, H, 0.8, 2.4, 0.5);
+    s += strip();
+    return s;
+  };
+
+  /* ====================================================================================================================================
+     10. ACCOUNTANCY: a T-account on a paper card, debits equal credits, the totals double-underlined, and a stack of coins. Cream on slate.
+     The numbers are only an illustration of a balanced account (2,500 + 1,500 + 2,000 = 4,000 + 2,000 = 6,000).
+     ==================================================================================================================================== */
+  S.accountancy = function () {
+    reseed(101);
+    var ink = '#0d1f45', gold = '#f1d9a2';
+    var s = base('#0b1424', '#1f3556', '#5a86c7', { gy: 380, ga: 0.38 });
+    // faint ledger rules across the desk
+    for (var y = 60; y < H; y += 40) s += line(0, y, W, y, 'stroke="#9fc0ee" stroke-opacity=".07" stroke-width="1.4"');
+    // coin stacks behind the card
+    function coins(cx, by, n, rx, a) {
+      var o = '';
+      for (var i = 0; i < n; i++) {
+        var y = by - i * 14;
+        o += '<ellipse cx="' + cx + '" cy="' + (y + 10) + '" rx="' + rx + '" ry="' + (rx * 0.36) + '" fill="#7a5a18"/>';
+        o += '<rect x="' + (cx - rx) + '" y="' + y + '" width="' + (rx * 2) + '" height="10" fill="' + lin(cx - rx, 0, cx + rx, 0, [[0, '#9b7420'], [0.4, '#e9c46a'], [1, '#8a6414']]) + '"/>';
+        o += '<ellipse cx="' + cx + '" cy="' + y + '" rx="' + rx + '" ry="' + (rx * 0.36) + '" fill="' + lin(cx - rx, y, cx + rx, y, [[0, '#f6dc93'], [0.5, '#ffeeb8'], [1, '#d9a93a']]) + '" stroke="#b58a24" stroke-width="1.2"/>';
+        o += '<ellipse cx="' + cx + '" cy="' + y + '" rx="' + (rx * 0.62) + '" ry="' + (rx * 0.22) + '" fill="none" stroke="#b58a24" stroke-opacity=".6" stroke-width="1.5"/>';
+      }
+      return '<g opacity="' + a + '">' + o + '</g>';
+    }
+    s += '<ellipse cx="700" cy="622" rx="320" ry="24" fill="#000" fill-opacity=".4" filter="' + blur(14) + '"/>';
+    // the paper card
+    var cx0 = 450, cy0 = 150, cw = 500, ch = 458;
+    s += rect(cx0 + 8, cy0 + 16, cw, ch, 'rx="14" fill="#000" fill-opacity=".4" filter="' + blur(16) + '"');
+    s += rect(cx0, cy0, cw, ch, 'rx="14" fill="' + lin(0, cy0, 0, cy0 + ch, [[0, '#fffdf6'], [1, '#f1e8d2']]) + '"');
+    s += rect(cx0 + 10, cy0 + 10, cw - 20, ch - 20, 'rx="8" fill="none" stroke="#3f9b4d" stroke-opacity=".55" stroke-width="2"');
+    for (var ry = cy0 + 150; ry < cy0 + ch - 20; ry += 38) s += line(cx0 + 12, ry, cx0 + cw - 12, ry, 'stroke="#8fb8e8" stroke-opacity=".38" stroke-width="1.4"');
+    var mid = cx0 + cw / 2, topY = cy0 + 98;
+    s += text(cx0 + cw / 4, cy0 + 80, 'Dr', 'text-anchor="middle" font-weight="900" font-size="50" fill="' + ink + '"');
+    s += text(cx0 + cw * 3 / 4, cy0 + 80, 'Cr', 'text-anchor="middle" font-weight="900" font-size="50" fill="' + ink + '"');
+    // the T
+    s += line(cx0 + 36, topY, cx0 + cw - 36, topY, 'stroke="' + ink + '" stroke-width="6" stroke-linecap="round"');
+    s += line(mid, topY, mid, cy0 + ch - 36, 'stroke="' + ink + '" stroke-width="6" stroke-linecap="round"');
+    var L = ['2,500', '1,500', '2,000'], Rr = ['4,000', '2,000'];
+    L.forEach(function (v, i) { s += text(mid - 54, topY + 58 + i * 50, v, 'text-anchor="end" font-weight="700" font-size="40" fill="' + ink + '" style="font-variant-numeric: tabular-nums"'); });
+    Rr.forEach(function (v, i) { s += text(cx0 + cw - 62, topY + 58 + i * 50, v, 'text-anchor="end" font-weight="700" font-size="40" fill="' + ink + '" style="font-variant-numeric: tabular-nums"'); });
+    // totals, with the rule above and the double underline below
+    var ty = topY + 58 + 3 * 50 + 6;
+    s += line(cx0 + 90, ty - 40, mid - 20, ty - 40, 'stroke="' + ink + '" stroke-width="3"') + line(mid + 20, ty - 40, cx0 + cw - 50, ty - 40, 'stroke="' + ink + '" stroke-width="3"');
+    s += text(mid - 54, ty, '6,000', 'text-anchor="end" font-weight="900" font-size="44" fill="' + ink + '"');
+    s += text(cx0 + cw - 62, ty, '6,000', 'text-anchor="end" font-weight="900" font-size="44" fill="' + ink + '"');
+    [[cx0 + 106, mid - 20], [mid + 20, cx0 + cw - 50]].forEach(function (u) { s += line(u[0], ty + 12, u[1], ty + 12, 'stroke="#3f9b4d" stroke-width="3.5"') + line(u[0], ty + 21, u[1], ty + 21, 'stroke="#3f9b4d" stroke-width="3.5"'); });
+    // a balanced mark on the divider
+    s += circ(mid, ty - 14, 26, 'fill="#3f9b4d" stroke="#fffdf6" stroke-width="5"');
+    s += path('M ' + (mid - 11) + ' ' + (ty - 14) + ' L ' + (mid - 3) + ' ' + (ty - 6) + ' L ' + (mid + 12) + ' ' + (ty - 24), 'fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"');
+    // coins in front, right
+    s += coins(978, 612, 5, 54, 1) + coins(1046, 624, 3, 43, 1);
+    s += dust(30, '#dbe9ff', 0, 0, W, H, 0.8, 2, 0.4);
+    s += strip();
+    return s;
+  };
+
+  /* ====================================================================================================================================
+     11. OVERVIEW (A-Level subjects, combinations and syllabus guide): ten subject tiles in the colours of the guides, like the tiles of a
+     periodic table. Three tiles lit and bracketed together make a combination: PCB (top) and HKL (bottom), both real. Navy.
+     ==================================================================================================================================== */
+  S.overview = function () {
+    reseed(113);
+    var gold = '#f1d9a2';
+    var s = base('#050a26', '#10205e', '#3c5fe0', { gy: 392, ga: 0.46 });
+    // faint rule lines like the margins of a chart
+    for (var yy = 40; yy < H; yy += 56) s += line(0, yy, W, yy, 'stroke="#aebfff" stroke-opacity=".05" stroke-width="1"');
+    var subs = [['P', 'Physics', '#6fb1ff'], ['C', 'Chemistry', '#c29bff'], ['B', 'Biology', '#5fd68f'], ['M', 'Mathematics', '#ffc766'], ['G', 'Geography', '#4fd6c6'],
+      ['H', 'History', '#f4a27c'], ['K', 'Kiswahili', '#ff9ec7'], ['L', 'English', '#a9b8ff'], ['E', 'Economics', '#f1d9a2'], ['A', 'Accountancy', '#8fd3ff']];
+    var tw = 138, th = 164, gap = 16, x0 = CX - (5 * tw + 4 * gap) / 2, y0 = 218;
+    s += ring(CX, 392, 400, { a: 0.14, dash: '2 12' });
+    subs.forEach(function (u, i) {
+      var col = i % 5, row = i < 5 ? 0 : 1, x = x0 + col * (tw + gap), y = y0 + row * (th + gap + 8), c = u[2];
+      var lit = (row === 0 && col < 3) || (row === 1 && col < 3);
+      s += rect(x + 4, y + 10, tw, th, 'rx="16" fill="#000" fill-opacity=".4" filter="' + blur(9) + '"');
+      s += rect(x, y, tw, th, 'rx="16" fill="' + lin(x, y, x, y + th, [[0, '#1d2b78'], [1, '#0a1240']]) + '" stroke="' + c + '" stroke-opacity="' + (lit ? 1 : 0.5) + '" stroke-width="' + (lit ? 4 : 2.2) + '"');
+      if (lit) s += rect(x, y, tw, th, 'rx="16" fill="' + c + '" fill-opacity=".1"');
+      s += rect(x + 22, y + 14, tw - 44, 5, 'rx="2.5" fill="' + c + '"');
+      s += text(x + tw / 2, y + 106, u[0], 'text-anchor="middle" font-weight="900" font-size="92" fill="' + c + '"');
+      s += text(x + tw / 2, y + th - 20, u[1].toUpperCase(), 'text-anchor="middle" font-weight="800" font-size="14" letter-spacing="1" fill="#fff" fill-opacity=".92"');
+    });
+    // brackets: the first three tiles of each row
+    function bracket(x1, x2, y, up) {
+      var d = up ? -1 : 1;
+      return path('M ' + x1 + ' ' + (y - d * 2) + ' L ' + x1 + ' ' + (y + d * 16) + ' L ' + x2 + ' ' + (y + d * 16) + ' L ' + x2 + ' ' + (y - d * 2), 'fill="none" stroke="' + gold + '" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"') +
+        circ((x1 + x2) / 2, y + d * 16, 7, 'fill="' + gold + '"');
+    }
+    var bx1 = x0, bx2 = x0 + 3 * tw + 2 * gap;
+    s += bracket(bx1, bx2, y0 - 28, true);
+    s += bracket(bx1, bx2, y0 + th + gap + 8 + th + 28, false);
+    s += dust(60, '#cfdaff', 0, 0, W, H, 0.8, 2.4, 0.5);
+    s += strip();
+    return s;
+  };
+
+  /* ====================================================================================================================================
+     12. FORM FIVE SELECTION: a selection list with one row found (a green tick) under a magnifier, a school building behind. Royal blue.
+     The rows are plain bars: no real names, no real school.
+     ==================================================================================================================================== */
+  S.selection = function () {
+    reseed(127);
+    var s = rect(0, 0, W, H, 'fill="' + lin(0, 0, W, H, [[0, '#0e2a8a'], [0.55, '#1f56c9'], [1, '#2690c8']]) + '"');
+    s += rect(0, 0, W, H, 'fill="' + rad(CX, 330, 640, [[0, '#9fd0ff', 0.55], [1, '#9fd0ff', 0]]) + '"');
+    // a school building behind: a long low block with a pitched roof, a porch, rows of windows and a flagpole
+    var bx = 330, bw = 740, by = 596;
+    s += '<g fill="#ffffff" fill-opacity=".16" stroke="#ffffff" stroke-opacity=".34" stroke-width="2" stroke-linejoin="round">';
+    s += '<polygon points="' + (bx - 24) + ',' + by + ' ' + (bx + 90) + ',' + (by - 60) + ' ' + (bx + bw - 90) + ',' + (by - 60) + ' ' + (bx + bw + 24) + ',' + by + '"/>';
+    s += rect(bx, by, bw, 128, '');
+    s += '<polygon points="' + (bx + bw / 2 - 96) + ',' + (by + 4) + ' ' + (bx + bw / 2) + ',' + (by - 88) + ' ' + (bx + bw / 2 + 96) + ',' + (by + 4) + '"/>';
+    s += rect(bx + bw / 2 - 96, by + 4, 192, 124, '');
+    s += '</g>';
+    s += '<g fill="#cfe6ff" fill-opacity=".42">';
+    for (var i = 0; i < 12; i++) {
+      var wx = bx + 28 + i * 58; if (wx > bx + bw / 2 - 110 && wx < bx + bw / 2 + 80) continue;
+      s += rect(wx, by + 22, 34, 38, 'rx="3"') + rect(wx, by + 76, 34, 38, 'rx="3"');
+    }
+    s += rect(bx + bw / 2 - 26, by + 56, 52, 72, 'rx="4"') + '</g>';
+    s += line(bx + bw / 2, by - 88, bx + bw / 2, by - 170, 'stroke="#ffffff" stroke-opacity=".5" stroke-width="5" stroke-linecap="round"');
+    s += '<polygon points="' + (bx + bw / 2 + 3) + ',' + (by - 170) + ' ' + (bx + bw / 2 + 64) + ',' + (by - 154) + ' ' + (bx + bw / 2 + 3) + ',' + (by - 136) + '" fill="#3f9b4d"/>';
+    s += rect(0, 724, W, 70, 'fill="#06174f" fill-opacity=".3"');
+    // the list card, slightly tilted
+    var cx0 = 505, cy0 = 106, cw = 390, ch = 468;
+    s += '<g transform="rotate(-3 ' + (cx0 + cw / 2) + ' ' + (cy0 + ch / 2) + ')">';
+    s += rect(cx0 + 10, cy0 + 22, cw, ch, 'rx="22" fill="#031047" fill-opacity=".5" filter="' + blur(18) + '"');
+    s += rect(cx0, cy0, cw, ch, 'rx="22" fill="#ffffff"');
+    s += rect(cx0, cy0, cw, 78, 'rx="22" fill="' + lin(cx0, 0, cx0 + cw, 0, [[0, '#0b1f6e'], [1, '#1e3a9e']]) + '"') + rect(cx0, cy0 + 40, cw, 38, 'fill="' + lin(cx0, 0, cx0 + cw, 0, [[0, '#0b1f6e'], [1, '#1e3a9e']]) + '"');
+    s += rect(cx0 + 28, cy0 + 28, 150, 12, 'rx="6" fill="#fff"') + rect(cx0 + 28, cy0 + 48, 96, 8, 'rx="4" fill="#fff" fill-opacity=".55"');
+    s += circ(cx0 + cw - 44, cy0 + 40, 14, 'fill="#3f9b4d"');
+    var rows = [[210, 120], [250, 90], [190, 110], [230, 70], [200, 100], [240, 80]], rh = 62, ry0 = cy0 + 96;
+    rows.forEach(function (r, i) {
+      var y = ry0 + i * rh, hit = i === 3;
+      if (hit) s += rect(cx0 + 12, y - 4, cw - 24, rh - 8, 'rx="14" fill="' + lin(cx0, 0, cx0 + cw, 0, [[0, '#d8f5de'], [1, '#aee8bb']]) + '" stroke="#3f9b4d" stroke-width="3"');
+      s += circ(cx0 + 44, y + 25, 17, 'fill="' + (hit ? '#3f9b4d' : '#c9d6f2') + '"');
+      s += rect(cx0 + 76, y + 11, r[0], 11, 'rx="5.5" fill="' + (hit ? '#1d5a2b' : '#9db0dc') + '"');
+      s += rect(cx0 + 76, y + 31, r[1], 8, 'rx="4" fill="' + (hit ? '#4e9660' : '#cdd7ef') + '"');
+      if (hit) { s += circ(cx0 + cw - 50, y + 25, 21, 'fill="#3f9b4d"') + path('M ' + (cx0 + cw - 60) + ' ' + (y + 25) + ' l 7 8 l 14 -17', 'fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"'); }
+      else s += rect(cx0 + cw - 70, y + 20, 40, 10, 'rx="5" fill="#dfe6f6"');
+    });
+    s += '</g>';
+    // the joining letter: an envelope in front of the list, lower left
+    s += '<g transform="rotate(-9 470 560)">';
+    s += rect(374, 484, 214, 142, 'rx="14" fill="#031047" fill-opacity=".45" filter="' + blur(12) + '" transform="translate(8 14)"');
+    s += rect(374, 484, 214, 142, 'rx="12" fill="' + lin(0, 484, 0, 626, [[0, '#ffffff'], [1, '#e3ecfb']]) + '"');
+    s += path('M 376 492 L 481 566 L 586 492', 'fill="none" stroke="#9db0dc" stroke-width="4" stroke-linejoin="round"');
+    s += path('M 376 622 L 450 554 M 586 622 L 512 554', 'fill="none" stroke="#c4d2ee" stroke-width="3"');
+    s += circ(481, 566, 18, 'fill="#f1d9a2" stroke="#caa85c" stroke-width="3"');
+    s += '</g>';
+    // the magnifier on the found row
+    var mx = 842, my = 428, mr = 78;
+    s += circ(mx + 6, my + 14, mr + 4, 'fill="#031047" fill-opacity=".35" filter="' + blur(14) + '"');
+    s += line(mx + mr * 0.7, my + mr * 0.7, mx + 168, my + 168, 'stroke="#0b1f6e" stroke-width="24" stroke-linecap="round"');
+    s += line(mx + mr * 0.7, my + mr * 0.7, mx + 168, my + 168, 'stroke="#f1d9a2" stroke-width="12" stroke-linecap="round"');
+    s += circ(mx, my, mr, 'fill="#fff" fill-opacity=".22" stroke="#f1d9a2" stroke-width="12"');
+    s += circ(mx, my, mr - 6, 'fill="none" stroke="#0b1f6e" stroke-opacity=".5" stroke-width="3"');
+    s += path('M ' + (mx - 46) + ' ' + (my - 22) + ' A 52 52 0 0 1 ' + (mx - 8) + ' ' + (my - 54), 'fill="none" stroke="#fff" stroke-opacity=".9" stroke-width="7" stroke-linecap="round"');
+    s += dust(30, '#e6f3ff', 0, 0, W, H, 0.8, 2.2, 0.5);
+    s += strip();
+    return s;
+  };
+
+  /* ====================================================================================================================================
+     13. UDSM APPLICATION: a real photograph (Nkrumah Hall, University of Dar es Salaam, public domain) under a navy grade, with a glass
+     strip of the four application steps and the finish at the top. No crest or logo is visible in the photograph.
+     ==================================================================================================================================== */
+  S.udsm = function () {
+    var photo = q.get('photo') || '';
+    var fy = parseFloat(q.get('fy')); if (!(fy >= 0 && fy <= 100)) fy = 16;
+    var gold = '#f1d9a2', navy = '#070d2b';
+    var imgH = 1400 * 1932 / 2576, off = (imgH - H) * fy / 100;
+    var s = rect(0, 0, W, H, 'fill="' + navy + '"');
+    s += '<image href="' + photo.replace(/"/g, '%22') + '" x="0" y="' + f(-off) + '" width="1400" height="' + f(imgH) + '" preserveAspectRatio="none" style="filter: saturate(1.18) contrast(1.08) brightness(1.03)"/>';
+    // the grade: a calm navy over the white sky, a deeper one at the foot, a light vignette
+    s += rect(0, 0, W, H, 'fill="' + lin(0, 0, 0, H, [[0, navy, 0.7], [0.22, navy, 0.42], [0.46, navy, 0.04], [0.74, navy, 0.16], [1, navy, 0.74]]) + '"');
+    s += rect(0, 0, W, H, 'fill="' + rad(CX, 400, 860, [[0.55, '#000', 0], [1, '#000', 0.34]]) + '"');
+    // glass strip: four numbered steps and the finish
+    var px0 = 468, pw = 464, py = 78, ph = 86;
+    s += rect(px0 + 4, py + 14, pw, ph, 'rx="43" fill="#000" fill-opacity=".38" filter="' + blur(14) + '"');
+    s += rect(px0, py, pw, ph, 'rx="43" fill="' + lin(0, py, 0, py + ph, [[0, '#101a52', 0.9], [1, navy, 0.86]]) + '" stroke="' + gold + '" stroke-opacity=".62" stroke-width="1.6"');
+    s += rect(px0 + 40, py - 1, pw - 80, 4, 'rx="2" fill="' + lin(px0, 0, px0 + pw, 0, [[0, '#3f9b4d'], [1, '#1e3a9e']]) + '"');
+    var nx = [], n0 = px0 + 62, ns = (pw - 124) / 4;
+    for (var i = 0; i < 5; i++) nx.push(n0 + i * ns);
+    s += line(nx[0], py + ph / 2, nx[4], py + ph / 2, 'stroke="' + gold + '" stroke-opacity=".5" stroke-width="3" stroke-dasharray="2 8" stroke-linecap="round"');
+    for (var k = 0; k < 4; k++) {
+      s += circ(nx[k], py + ph / 2, 26, 'fill="' + navy + '" stroke="' + gold + '" stroke-width="3"');
+      s += text(nx[k], py + ph / 2 + 10, String(k + 1), 'text-anchor="middle" font-weight="900" font-size="30" fill="#fff"');
+    }
+    s += circ(nx[4], py + ph / 2, 28, 'fill="#3f9b4d" stroke="#fff" stroke-width="3"') + path('M ' + (nx[4] - 12) + ' ' + (py + ph / 2 + 1) + ' l 8 9 l 16 -19', 'fill="none" stroke="#fff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"');
+    s += rect(0, H - 10, W, 10, 'fill="' + lin(0, 0, W, 0, [[0, '#3f9b4d'], [1, '#1e3a9e']]) + '"');
+    return s;
+  };
+
+  /* ====================================================================================================================================
+     14. CV AND INTERVIEW: a CV with a profile block, and the question every interviewer asks in a speech bubble. Coral.
+     No real person: the avatar is a plain silhouette and every line is a bar.
+     ==================================================================================================================================== */
+  S.cv = function () {
+    reseed(131);
+    var navy = '#0d1f45';
+    var s = rect(0, 0, W, H, 'fill="' + lin(0, 0, W, H, [[0, '#ff9a5f'], [0.55, '#f0603a'], [1, '#b8332c']]) + '"');
+    s += rect(0, 0, W, H, 'fill="' + rad(CX, 330, 640, [[0, '#ffe0b8', 0.55], [1, '#ffe0b8', 0]]) + '"');
+    // soft discs and a ring
+    [[250, 220, 120, 0.1], [1160, 560, 170, 0.1], [1120, 170, 70, 0.12], [300, 600, 80, 0.1], [980, 650, 46, 0.12]].forEach(function (d) { s += circ(d[0], d[1], d[2], 'fill="#fff" fill-opacity="' + d[3] + '"'); });
+    s += ring(CX, 380, 330, { c: '#fff', a: 0.3, dash: '3 10' });
+    // the CV sheet, tilted
+    var x0 = 478, y0 = 112, w = 300, h = 452;
+    s += '<g transform="rotate(-5 ' + (x0 + w / 2) + ' ' + (y0 + h / 2) + ')">';
+    s += rect(x0 + 12, y0 + 24, w, h, 'rx="16" fill="#5a0f10" fill-opacity=".5" filter="' + blur(18) + '"');
+    s += rect(x0, y0, w, h, 'rx="16" fill="#fffdf8"');
+    s += rect(x0, y0, w, 112, 'rx="16" fill="' + navy + '"') + rect(x0, y0 + 60, w, 52, 'fill="' + navy + '"');
+    s += circ(x0 + 62, y0 + 56, 36, 'fill="#c9d4ff" stroke="#fff" stroke-width="4"');
+    s += circ(x0 + 62, y0 + 46, 13, 'fill="#5b69c9"') + path('M ' + (x0 + 36) + ' ' + (y0 + 82) + ' C ' + (x0 + 38) + ' ' + (y0 + 62) + ' ' + (x0 + 86) + ' ' + (y0 + 62) + ' ' + (x0 + 88) + ' ' + (y0 + 82) + ' A 36 36 0 0 1 ' + (x0 + 36) + ' ' + (y0 + 82) + ' Z', 'fill="#5b69c9"');
+    s += rect(x0 + 118, y0 + 36, 150, 14, 'rx="7" fill="#fff"') + rect(x0 + 118, y0 + 60, 100, 10, 'rx="5" fill="#9fb0ff"');
+    // profile block (the part the post is about)
+    s += rect(x0 + 22, y0 + 132, w - 44, 126, 'rx="12" fill="#fff2cf" stroke="#f1b94b" stroke-width="3"');
+    s += rect(x0 + 40, y0 + 148, 78, 11, 'rx="5.5" fill="#d98a14"');
+    [0, 1, 2, 3].forEach(function (i) { s += rect(x0 + 40, y0 + 176 + i * 18, i === 3 ? 90 : w - 80, 8, 'rx="4" fill="#c9a76a" fill-opacity="' + (i === 3 ? 0.7 : 0.85) + '"'); });
+    // skills chips and experience bars
+    s += rect(x0 + 22, y0 + 280, 70, 10, 'rx="5" fill="' + navy + '"');
+    [[22, 60, '#ffd6c8'], [90, 78, '#c9d4ff'], [176, 54, '#c5f0d3'], [22 + 0, 0, 'none']].forEach(function (c) { if (c[2] !== 'none') s += rect(x0 + c[0], y0 + 302, c[1], 24, 'rx="12" fill="' + c[2] + '"'); });
+    s += rect(x0 + 22, y0 + 340, 80, 10, 'rx="5" fill="' + navy + '"');
+    [0, 1, 2].forEach(function (i) { s += circ(x0 + 30, y0 + 372 + i * 22, 4.5, 'fill="#f0603a"') + rect(x0 + 44, y0 + 367 + i * 22, i === 1 ? 150 : 200, 8, 'rx="4" fill="#d3d8ec"'); });
+    s += '</g>';
+    // the question
+    var bx = 686, by = 232, bw = 240, bh = 206;
+    s += rect(bx + 8, by + 18, bw, bh, 'rx="34" fill="#3a0a0a" fill-opacity=".45" filter="' + blur(14) + '"');
+    s += rect(bx, by, bw, bh, 'rx="34" fill="' + navy + '"');
+    s += '<polygon points="' + (bx + 30) + ',' + (by + bh - 6) + ' ' + (bx + 86) + ',' + (by + bh - 6) + ' ' + (bx + 24) + ',' + (by + bh + 52) + '" fill="' + navy + '"/>';
+    s += text(bx + bw / 2, by + 78, 'Tell me', 'text-anchor="middle" font-weight="900" font-size="46" fill="#fff"');
+    s += text(bx + bw / 2, by + 126, 'about', 'text-anchor="middle" font-weight="900" font-size="46" fill="#fff"');
+    s += text(bx + bw / 2, by + 174, 'yourself', 'text-anchor="middle" font-weight="900" font-size="46" fill="#ffc766"');
+    // the answer bubble with three dots
+    s += rect(844, 470, 120, 72, 'rx="36" fill="#fff"') + '<polygon points="900,538 924,538 930,574" fill="#fff"/>';
+    [872, 904, 936].forEach(function (x) { s += circ(x, 506, 8, 'fill="' + navy + '"'); });
+    s += dust(30, '#fff', 0, 0, W, H, 0.8, 2.2, 0.5);
+    s += strip();
+    return s;
+  };
+
+  /* ====================================================================================================================================
+     15. WHY STUDY SCIENCE ("doors it opens"): an open arched door with light pouring out, six symbols (atom, flask, leaf, sigma, cog, heart)
+     leaving it. Deep navy and warm light.
+     ==================================================================================================================================== */
+  S.science = function () {
+    reseed(149);
+    var gold = '#f1d9a2';
+    var s = base('#04071c', '#10205e', '#ffc766', { gx: CX, gy: 430, ga: 0.5, gr: 600 });
+    // light beams out of the door
+    var beams = '';
+    for (var a = 0; a < 18; a++) {
+      var t = (200 + a * 8.8) * Math.PI / 180, t2 = t + 0.05;
+      beams += '<polygon points="700,450 ' + f(700 + 1100 * Math.cos(t)) + ',' + f(450 + 1100 * Math.sin(t)) + ' ' + f(700 + 1100 * Math.cos(t2)) + ',' + f(450 + 1100 * Math.sin(t2)) + '" fill="#fff0c0" fill-opacity="' + f(0.05 + (a % 3) * 0.02) + '"/>';
+    }
+    s += beams;
+    // light spilling on the floor
+    s += '<polygon points="590,640 810,640 1060,788 340,788" fill="' + lin(0, 640, 0, 788, [[0, '#fff3c4', 0.7], [1, '#fff3c4', 0.08]]) + '"/>';
+    // door: frame, lit inside, open leaf
+    var outer = 'M 580 644 L 580 268 A 120 120 0 0 1 820 268 L 820 644 Z', inner = 'M 600 644 L 600 270 A 100 100 0 0 1 800 270 L 800 644 Z';
+    s += '<ellipse cx="700" cy="456" rx="230" ry="300" fill="#ffd98a" fill-opacity=".38" filter="' + blur(40) + '"/>';
+    s += path(outer, 'fill="#0a1238" stroke="' + gold + '" stroke-opacity=".9" stroke-width="3.5"');
+    s += path(inner, 'fill="' + rad(700, 400, 280, [[0, '#ffffff'], [0.45, '#fff2c0'], [1, '#ffc766']]) + '"');
+    s += path('M 600 640 L 600 300 L 520 332 L 520 618 Z', 'fill="' + lin(520, 0, 600, 0, [[0, '#0b1544'], [1, '#1b2a73']]) + '" stroke="' + gold + '" stroke-opacity=".7" stroke-width="2.5" stroke-linejoin="round"');
+    s += path('M 538 350 L 584 332 L 584 420 L 538 436 Z M 538 456 L 584 442 L 584 560 L 538 572 Z', 'fill="none" stroke="' + gold + '" stroke-opacity=".4" stroke-width="2"');
+    s += circ(530, 480, 6, 'fill="' + gold + '"');
+    s += rect(560, 640, 280, 14, 'rx="4" fill="#07102f" stroke="' + gold + '" stroke-opacity=".6" stroke-width="1.5"');
+    // the symbols leaving the door: [icon, x, y, radius, colour]
+    var sy = [['atom', 456, 292, 46, '#6fb1ff'], ['flask', 948, 262, 52, '#c29bff'], ['sigma', 376, 478, 58, '#ffc766'], ['leaf', 1036, 452, 62, '#5fd68f'], ['cog', 468, 664, 52, '#8fd3ff'], ['heart', 936, 660, 56, '#ff9ec7']];
+    sy.forEach(function (u) {
+      s += circ(u[1], u[2], u[3] + 18, 'fill="' + u[4] + '" fill-opacity=".22" filter="' + blur(12) + '"');
+      s += circ(u[1], u[2], u[3], 'fill="' + rad(u[1] - 12, u[2] - 14, u[3] * 1.4, [[0, '#1d2c78'], [1, '#070d2b']]) + '" stroke="' + u[4] + '" stroke-width="3.4"');
+      s += icon(u[0], u[1], u[2], u[3] * 1.05, u[4], 1.7);
+    });
+    s += dust(70, '#fff3c4', 0, 0, W, H, 0.8, 2.6, 0.55);
+    s += strip();
+    return s;
+  };
+
+  /*__SCENES__*/
+
+  var builder = S[scene];
+  var svg = document.getElementById('s');
+  if (!builder) { svg.innerHTML = '<text x="40" y="80" fill="#fff" font-size="40">unknown scene: ' + scene + '</text>'; return; }
+  var body = builder();
+  svg.innerHTML = '<defs>' + DEFS + '</defs>' + body;
+  document.documentElement.setAttribute('data-ready', '1');
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+<!doctype html>
+<!--
+  Cover for "Excel for Beginners: Simple Formulas for a Budget or Marks Sheet" (excel-formulas-for-beginners-budget-and-marks). NOT a page of the site:
+  scripts/tools/make-cover-ex1.mjs opens it in headless Chromium and saves assets/posts/excel-formulas-for-beginners-budget-and-marks.webp.
+  Drawn in code. No Microsoft or Google logo, no ribbon, no real window: only a small sheet in perspective with the post's own example (the monthly budget in rows 1
+  to 7, the formula =SUM(B2:B6) and its answer 350,000; the post says the figures are an example, not real data). The range B2 to B6 is tinted, B7 is the chosen cell.
+  Inside the middle 788 px (the sheet is about 640 px wide and 450 px tall, inside the 3:1 hero band once tilted).
+  qa=1 hides the text so the backdrop behind it can be measured.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Cover: spreadsheet</title>
+<style>
+  :root { --navy: #070d2b; --gold: #f1d9a2; --green: #3f9b4d; --blue: #1e3a9e; --deep: #0c3a28; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1400px; height: 788px; overflow: hidden; background: var(--deep); }
+  .art { position: relative; width: 1400px; height: 788px; overflow: hidden; font-family: "Lato", "Noto Sans", "Liberation Sans", Arial, sans-serif; color: var(--navy);
+    background:
+      radial-gradient(ellipse 50% 62% at 52% 46%, rgba(95, 214, 143, .32) 0, rgba(95, 214, 143, 0) 70%),
+      radial-gradient(ellipse 60% 50% at 100% 100%, rgba(30, 58, 158, .55) 0, rgba(30, 58, 158, 0) 70%),
+      linear-gradient(160deg, #11523a, #0c3a28 55%, #082a1c); }
+  .gridbg { position: absolute; inset: 0; background-image: linear-gradient(rgba(255, 255, 255, .06) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, .06) 1px, transparent 1px); background-size: 56px 56px;
+    -webkit-mask-image: radial-gradient(ellipse 60% 70% at 50% 50%, #000 0, transparent 82%); mask-image: radial-gradient(ellipse 60% 70% at 50% 50%, #000 0, transparent 82%); }
+  .stage { position: absolute; left: 0; top: 0; width: 1400px; height: 788px; perspective: 1500px; perspective-origin: 50% 40%; }
+  .shadow { position: absolute; left: 394px; top: 452px; width: 640px; height: 220px; background: #000; opacity: .5; filter: blur(46px); transform: rotateX(70deg) rotateZ(4deg); }
+  .sheet { position: absolute; left: 380px; top: 168px; width: 640px; height: 464px; border-radius: 22px; background: #fff; overflow: hidden;
+    transform: rotateX(20deg) rotateY(-17deg) rotateZ(3.5deg); transform-origin: 50% 50%; box-shadow: 0 0 0 2px rgba(255, 255, 255, .5), 0 40px 90px rgba(0, 0, 0, .5); }
+  .fbar { height: 66px; display: flex; align-items: center; gap: 16px; padding: 0 22px; background: #eef3ef; border-bottom: 2px solid #cfdad2; }
+  .fx { flex: none; width: 52px; height: 38px; border-radius: 9px; background: #fff; border: 2px solid #c3d1c7; display: grid; place-items: center; font: italic 700 20px "Lato", sans-serif; color: #3f9b4d; }
+  .formula { flex: 1; height: 38px; border-radius: 9px; background: #fff; border: 2px solid #3f9b4d; display: flex; align-items: center; padding: 0 16px; font: 700 24px "DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono", monospace; color: var(--navy); letter-spacing: .01em; }
+  .formula i { display: inline-block; width: 2px; height: 26px; background: var(--navy); margin-left: 3px; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  td, th { height: 48.5px; border: 1.5px solid #d7e0da; padding: 0 16px; font-size: 24px; font-weight: 700; white-space: nowrap; }
+  th { background: #e9f0ea; color: #4b6455; font-weight: 800; font-size: 20px; text-align: center; padding: 0; }
+  th.rn { width: 56px; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.hd { font-weight: 800; color: #1c3d2b; background: #f4f8f5; }
+  td.rng { background: rgba(63, 155, 77, .17); }
+  td.rng.top { border-top: 3px solid #3f9b4d; } td.rng.bot { border-bottom: 3px solid #3f9b4d; } td.rng.l { border-left: 3px solid #3f9b4d; } td.rng.r { border-right: 3px solid #3f9b4d; }
+  td.sel { position: relative; outline: 4px solid var(--navy); outline-offset: -3px; background: #fff; font-weight: 900; font-size: 27px; }
+  td.sel::after { content: ""; position: absolute; right: -8px; bottom: -8px; width: 13px; height: 13px; background: var(--navy); border: 2px solid #fff; }
+  html.qa .glyph { visibility: hidden; }
+  .stripe { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: linear-gradient(90deg, var(--green), var(--blue)); }
+</style>
+<script>if (new URLSearchParams(location.search).get('qa')) document.documentElement.className = 'qa';</script>
+</head>
+<body>
+<div class="art">
+  <div class="gridbg"></div>
+  <div class="stage">
+    <div class="shadow"></div>
+    <div class="sheet">
+      <div class="fbar"><div class="fx glyph">fx</div><div class="formula glyph">=SUM(B2:B6)<i></i></div></div>
+      <table>
+        <colgroup><col style="width:56px"><col style="width:340px"><col></colgroup>
+        <tr><th class="rn"></th><th class="glyph">A</th><th class="glyph">B</th></tr>
+        <tr><th class="rn glyph">1</th><td class="hd glyph">Item</td><td class="hd num glyph">Amount (TSh)</td></tr>
+        <tr><th class="rn glyph">2</th><td class="glyph">Rent</td><td class="rng top l r num glyph">150,000</td></tr>
+        <tr><th class="rn glyph">3</th><td class="glyph">Food</td><td class="rng l r num glyph">120,000</td></tr>
+        <tr><th class="rn glyph">4</th><td class="glyph">Transport</td><td class="rng l r num glyph">45,000</td></tr>
+        <tr><th class="rn glyph">5</th><td class="glyph">Airtime and data</td><td class="rng l r num glyph">20,000</td></tr>
+        <tr><th class="rn glyph">6</th><td class="glyph">Books</td><td class="rng bot l r num glyph">15,000</td></tr>
+        <tr><th class="rn glyph">7</th><td class="hd glyph">Total</td><td class="sel num glyph">350,000</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="stripe"></div>
+</div>
+</body>
+</html>

@@ -1,0 +1,78 @@
+<!doctype html>
+<!--
+  Cover for "Protect Your WhatsApp Account: Two-Step Verification and Codes" (protect-whatsapp-account-two-step-verification). NOT a page of the site:
+  scripts/tools/make-cover-ex1.mjs opens it in headless Chromium and saves assets/posts/protect-whatsapp-account-two-step-verification.webp.
+  Drawn in code. No WhatsApp logo, no speech-bubble mark, no phone: only the idea of the post, a six-digit code that stays hidden behind a gold shield.
+  Hero = the shield over six code cells (the post: "Never share the 6-digit WhatsApp code"). All inside the middle 788 px.
+  qa=1 hides the caption text so the backdrop behind it can be measured.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Cover: protect the code</title>
+<style>
+  :root { --navy: #070d2b; --gold: #f1d9a2; --green: #3f9b4d; --blue: #1e3a9e; --mint: #5fd68f; --ink: #060a12; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1400px; height: 788px; overflow: hidden; background: var(--ink); }
+  .art { position: relative; width: 1400px; height: 788px; overflow: hidden; font-family: "Lato", "Noto Sans", "Liberation Sans", Arial, sans-serif; color: #fff;
+    background:
+      radial-gradient(ellipse 46% 52% at 50% 36%, rgba(95, 214, 143, .20) 0, rgba(95, 214, 143, 0) 70%),
+      radial-gradient(ellipse 90% 60% at 50% 120%, rgba(30, 58, 158, .38) 0, rgba(30, 58, 158, 0) 70%),
+      linear-gradient(180deg, #08111a, #060a12 60%, #050810); }
+  .grid { position: absolute; inset: 0; background-image: linear-gradient(rgba(95, 214, 143, .06) 1px, transparent 1px), linear-gradient(90deg, rgba(95, 214, 143, .06) 1px, transparent 1px); background-size: 52px 52px;
+    -webkit-mask-image: radial-gradient(ellipse 52% 60% at 50% 46%, #000 0, transparent 78%); mask-image: radial-gradient(ellipse 52% 60% at 50% 46%, #000 0, transparent 78%); }
+  svg.draw { position: absolute; inset: 0; width: 1400px; height: 788px; }
+  .cap { position: absolute; left: 0; right: 0; top: 594px; text-align: center; font-weight: 800; font-size: 21px; letter-spacing: .26em; text-indent: .26em; text-transform: uppercase; color: rgba(255, 255, 255, .92); line-height: 1; }
+  .cap b { color: var(--gold); font-weight: 900; }
+  .cap i { display: inline-block; width: 8px; height: 8px; background: var(--gold); transform: rotate(45deg); margin: 0 16px 3px; vertical-align: middle; }
+  .stripe { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: linear-gradient(90deg, var(--green), var(--blue)); }
+  html.qa .glyph { display: none !important; }
+</style>
+<script>if (new URLSearchParams(location.search).get('qa')) document.documentElement.className = 'qa';</script>
+</head>
+<body>
+<div class="art">
+  <div class="grid"></div>
+  <svg class="draw" id="draw" viewBox="0 0 1400 788" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div class="cap glyph">Never share <i></i> <b>the 6-digit code</b></div>
+  <div class="stripe"></div>
+</div>
+<script>
+(function () {
+  var NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('draw');
+  function el(name, attrs, parent) { var e = document.createElementNS(NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); (parent || svg).appendChild(e); return e; }
+  var defs = el('defs', {});
+  var g1 = el('linearGradient', { id: 'gold', x1: '0', y1: '0', x2: '1', y2: '1' }, defs); el('stop', { offset: '0', 'stop-color': '#fff1c9' }, g1); el('stop', { offset: '.55', 'stop-color': '#f1d9a2' }, g1); el('stop', { offset: '1', 'stop-color': '#c9a964' }, g1);
+  var g2 = el('linearGradient', { id: 'cell', x1: '0', y1: '0', x2: '0', y2: '1' }, defs); el('stop', { offset: '0', 'stop-color': '#13243a' }, g2); el('stop', { offset: '1', 'stop-color': '#0a1422' }, g2);
+  var b = el('filter', { id: 'blur', x: '-60%', y: '-60%', width: '220%', height: '220%' }, defs); el('feGaussianBlur', { stdDeviation: '22' }, b);
+  var b2 = el('filter', { id: 'blur2', x: '-30%', y: '-30%', width: '160%', height: '160%' }, defs); el('feGaussianBlur', { stdDeviation: '7' }, b2);
+
+  // six code cells
+  var W = 108, H = 140, GAP = 18, N = 6, X0 = 700 - (N * W + (N - 1) * GAP) / 2, Y0 = 408;
+  // faint rings behind the shield, like a radar: depth without clutter
+  [150, 250, 360, 480, 610].forEach(function (r, k) { el('circle', { cx: 700, cy: 316, r: r, fill: 'none', stroke: '#5fd68f', 'stroke-opacity': (0.16 - k * 0.025).toFixed(3), 'stroke-width': '1.5', 'stroke-dasharray': k % 2 ? '2 9' : '0' }); });
+  for (var i = 0; i < N; i++) {
+    var x = X0 + i * (W + GAP), cx = x + W / 2, cy = Y0 + H / 2;
+    el('rect', { x: x, y: Y0 + 12, width: W, height: H, rx: 22, fill: '#5fd68f', 'fill-opacity': '.12', filter: 'url(#blur2)' });
+    el('rect', { x: x, y: Y0, width: W, height: H, rx: 22, fill: 'url(#cell)', stroke: '#5fd68f', 'stroke-opacity': '.75', 'stroke-width': '2.4' });
+    el('circle', { cx: cx, cy: cy + 6, r: 26, fill: 'none', stroke: '#5fd68f', 'stroke-opacity': '.28', 'stroke-width': '2' });
+    el('circle', { cx: cx, cy: cy + 6, r: 17, fill: '#5fd68f' });
+    el('circle', { cx: cx - 5.5, cy: cy + 0.5, r: 4.8, fill: '#fff', 'fill-opacity': '.38' });
+  }
+  // the shield over the code
+  var sx = 700, sy = 278;
+  el('ellipse', { cx: sx, cy: sy + 10, rx: 120, ry: 100, fill: '#f1d9a2', 'fill-opacity': '.22', filter: 'url(#blur)' });
+  var shield = el('g', { transform: 'translate(' + sx + ' ' + sy + ') scale(1.18)' });
+  var path = 'M0 -92 C28 -70 62 -62 86 -62 C86 12 66 62 0 98 C-66 62 -86 12 -86 -62 C-62 -62 -28 -70 0 -92 Z';
+  el('path', { d: path, fill: '#000', 'fill-opacity': '.35', transform: 'translate(0 14)', filter: 'url(#blur2)' }, shield);
+  el('path', { d: path, fill: 'url(#gold)', stroke: '#fff', 'stroke-opacity': '.7', 'stroke-width': '3' }, shield);
+  el('path', { d: 'M0 -72 C24 -54 52 -47 70 -47 C70 8 54 48 0 78 C-54 48 -70 8 -70 -47 C-52 -47 -24 -54 0 -72 Z', fill: 'none', stroke: '#070d2b', 'stroke-opacity': '.28', 'stroke-width': '2' }, shield);
+  // keyhole
+  el('circle', { cx: 0, cy: -10, r: 17, fill: '#070d2b' }, shield);
+  el('path', { d: 'M-8 4 L8 4 L13 40 L-13 40 Z', fill: '#070d2b' }, shield);
+  // thin connectors from the shield to the code (the shield is "in front of" the code)
+})();
+</script>
+</body>
+</html>

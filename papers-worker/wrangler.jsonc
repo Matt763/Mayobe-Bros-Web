@@ -1,0 +1,24 @@
+{
+  // The Worker that serves the published past-paper PDFs (mayobebros.com/pdf/*) and their view patches (mayobebros.com/view/*). Steps: README.md
+  "name": "papers-worker",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "routes": [
+    { "pattern": "mayobebros.com/pdf/*", "zone_name": "mayobebros.com" },
+    { "pattern": "mayobebros.com/view/*", "zone_name": "mayobebros.com" }
+  ],
+  "r2_buckets": [
+    { "binding": "PAPERS", "bucket_name": "mayobe-papers" }
+  ],
+  "vars": {
+    // canonical | noindex. canonical (default) = every PDF says "my page is /past-papers/<exam>/<subject>/<year>/" (Link header) and has NO X-Robots-Tag,
+    // so Google is told the HTML page is the main version. noindex = PDFs are kept out of search results (X-Robots-Tag: noindex, and no Link header: never both).
+    // Exactly "noindex" (lower case) switches it on. README, "The two switches".
+    "PDF_INDEX": "canonical",
+    // off (default) | on. NOT RECOMMENDED. on = a browser that opens a PDF address is sent to the paper's page while crawlers and the reader get the file.
+    // Google's spam policy names redirects that depend on who asks (cloaking, sneaky redirects). Only exactly "on" activates it. README, "The two switches".
+    "PDF_REDIRECT": "off",
+    "ORIGIN": "https://mayobebros.com"
+  },
+  "observability": { "enabled": true }
+}

@@ -6,9 +6,8 @@ category: educational
 label: career-development
 excerpt: Turn your Form Six grades into points, compare them with a programme line in the TCU guidebook, and see which health courses ask for more than 4.0.
 image: assets/posts/how-to-read-tcu-programme-entry-requirements.webp
-imageAlt: A hand holding a silver pen and ticking boxes on a printed form on a wooden desk
-imageCredit: Photo: CC0, via rawpixel
-imageSource: https://www.rawpixel.com/image/5907963/image-public-domain-hand-free
+imageAlt: Bars for A-level grades worth A 5 points, B 4, C 3, D 2, E 1 and S 0.5, with a gold ring reading 4.0 minimum
+imageCredit: Cover drawn by Mayobe Bros.
 tags: [tcu, university, admission, acsee, students]
 ---
 

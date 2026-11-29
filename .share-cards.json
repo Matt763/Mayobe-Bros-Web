@@ -1,6 +1,11 @@
 {
  "note": "Hashes of what each assets/share/*.jpg was drawn from. Written by scripts/build.mjs. Do not edit.",
  "cards": {
+  "site": {
+   "hash": "af26339eb6839f79045c59271b40559de64b2244",
+   "bytes": 71491,
+   "quality": 2
+  },
   "category-educational": {
    "hash": "231a7705af83634de36b0968c4e66e53cee1d402",
    "bytes": 154166,
@@ -14,6 +19,11 @@
   "label-educational-study-tips": {
    "hash": "79307f513154a1a448279668d52db2a3c6e9cb3f",
    "bytes": 94848,
+   "quality": 2
+  },
+  "label-educational-a-level-subjects": {
+   "hash": "b9c78bc62a1d9a5bf7b6a71f0364b396d569a0e3",
+   "bytes": 75005,
    "quality": 2
   },
   "label-educational-career-development": {
@@ -42,48 +52,83 @@
    "quality": 2
   },
   "label-educational-results-ftna": {
-   "hash": "ba030d753c8270571c3c6a21449c89267ee6c7db",
-   "bytes": 76464,
+   "hash": "e2b5e59c9eddbcb8f4c931924fc67d4193ee1d69",
+   "bytes": 77924,
    "quality": 2
   },
   "label-educational-results-sfna": {
-   "hash": "a02676d9d6dfdc808c1d09e293b7b24560da4b69",
-   "bytes": 78349,
+   "hash": "8b1efde73039243b544dbbf1b6c55ee516db33b9",
+   "bytes": 67136,
    "quality": 2
   },
   "label-educational-results-dsee": {
-   "hash": "2fb30c81ea0df69f569e58e194042931b0ff3c65",
-   "bytes": 71165,
+   "hash": "1648801f5f2b964bcc7ac61bcc5ffd52e4b43227",
+   "bytes": 93331,
    "quality": 2
   },
   "label-educational-results-dpee": {
-   "hash": "145609e995a176b58e620414d0d649b5bc6cc51d",
-   "bytes": 72966,
+   "hash": "8cf975148ce3351e6e8b3a45c60108c305a1a55a",
+   "bytes": 79044,
    "quality": 2
   },
   "label-educational-results-dppee": {
-   "hash": "584bbdfc4f91a8238fedf85aa0328432bb4bcd51",
-   "bytes": 78259,
+   "hash": "7b944742b4422c923d867323633e164a94db4f36",
+   "bytes": 76615,
    "quality": 2
   },
   "label-educational-results-dspee": {
-   "hash": "9d4bc0588d88642126d554838b322564e36b7513",
-   "bytes": 76250,
+   "hash": "cd8879f677286097e69372d88dcd5edd8723680f",
+   "bytes": 67586,
    "quality": 2
   },
   "label-educational-results-dte": {
-   "hash": "5c6a0313d49badee410e57a0d56e7f399eaad83b",
-   "bytes": 75358,
+   "hash": "9d6314afd1dbf347fd7c037c572772d84fb3fc2c",
+   "bytes": 79873,
    "quality": 2
   },
   "label-educational-results-qt": {
-   "hash": "4b2798e9f142ee20a9963cd3002cce37a2c57f38",
-   "bytes": 73149,
+   "hash": "0af15bc29d12575229d3d541379c4bfdb4c63aea",
+   "bytes": 57532,
    "quality": 2
   },
   "label-educational-results-guides": {
    "hash": "8b8e7958c223ba8afbf1b0eb7813daf9393f4184",
    "bytes": 78182,
+   "quality": 2
+  },
+  "label-educational-examination-past-papers": {
+   "hash": "1d3100a6bf68e2a1cfe4271e652ea532105604da",
+   "bytes": 190681,
+   "quality": 2
+  },
+  "label-educational-examination-past-papers-csee": {
+   "hash": "7278c882fb60722259daaa9bc456e48f62d71903",
+   "bytes": 85572,
+   "quality": 2
+  },
+  "label-educational-examination-past-papers-acsee": {
+   "hash": "04db8cc998ec2fbab73ad0e31ebe7e950a7cdba9",
+   "bytes": 79057,
+   "quality": 2
+  },
+  "label-educational-examination-past-papers-psle": {
+   "hash": "bfbb64e7a2e11d9269cafd0958dbd804cfb04fbf",
+   "bytes": 87963,
+   "quality": 2
+  },
+  "label-educational-examination-past-papers-ftna": {
+   "hash": "edb6447fe504da6b66f8a7c8ba9c1d83a5470ffd",
+   "bytes": 65568,
+   "quality": 2
+  },
+  "label-educational-examination-past-papers-qt": {
+   "hash": "02f7f09d73551a346a60f82ec05a5b90f5e40a14",
+   "bytes": 66314,
+   "quality": 2
+  },
+  "label-educational-examination-past-papers-teachers-education": {
+   "hash": "6a6c6e0412a098af1c276fa84eb10d9a655e5b40",
+   "bytes": 72159,
    "quality": 2
   },
   "category-business-ideas": {
@@ -114,6 +159,11 @@
   "category-video-games-updates": {
    "hash": "e5394c7469098b1b348eb3da027614631b0bb7b6",
    "bytes": 98117,
+   "quality": 2
+  },
+  "label-video-games-updates-classic-games": {
+   "hash": "b4766d76a2957b571dedd196230ecb3e23fa59d3",
+   "bytes": 127181,
    "quality": 2
   },
   "category-technology-solutions": {
@@ -149,6 +199,206 @@
   "category-tanzania-news": {
    "hash": "cdf24bac5b627cb1fea511b4885af837f09448cd",
    "bytes": 183233,
+   "quality": 2
+  },
+  "post-a-level-accountancy-topics-tanzania": {
+   "hash": "77686e8506c94a4e271a5531e9f8fc111fa1e2f3",
+   "bytes": 77354,
+   "quality": 2
+  },
+  "post-a-level-advanced-mathematics-topics-tanzania": {
+   "hash": "46a611fc70988f59d5736fec7351cecd64acee73",
+   "bytes": 68266,
+   "quality": 2
+  },
+  "post-a-level-biology-topics-tanzania": {
+   "hash": "7b7bfc00d1fe7983706180de83deae34c8286020",
+   "bytes": 70424,
+   "quality": 2
+  },
+  "post-a-level-chemistry-topics-tanzania": {
+   "hash": "e262ceb45eed193e7af10e69598f9b5ac8420073",
+   "bytes": 85864,
+   "quality": 2
+  },
+  "post-a-level-english-language-topics-tanzania": {
+   "hash": "879d419e32c081bc631d3241b05861b3f51a9415",
+   "bytes": 77324,
+   "quality": 2
+  },
+  "post-a-level-geography-topics-tanzania": {
+   "hash": "cb461a297995f2f545111af583b82dc34db3e445",
+   "bytes": 122972,
+   "quality": 2
+  },
+  "post-a-level-history-topics-tanzania": {
+   "hash": "d4537f0dcb41a1d2ed3eeff31253751ad7a212fa",
+   "bytes": 66888,
+   "quality": 2
+  },
+  "post-a-level-tanzania-subjects-combinations-and-syllabus-guide": {
+   "hash": "f02a497fe14c5bd61f5b4dc3d15871e0c02974a8",
+   "bytes": 83549,
+   "quality": 2
+  },
+  "post-a-level-kiswahili-topics-tanzania": {
+   "hash": "d9fbfa590644d36e12b297e6805a7fafdac5a6b9",
+   "bytes": 136338,
+   "quality": 2
+  },
+  "post-a-level-physics-topics-tanzania": {
+   "hash": "b3ca2ddbc840b610113e150aa4d8e5c4e814b8cb",
+   "bytes": 67414,
+   "quality": 2
+  },
+  "post-fifa-17-worth-playing-today": {
+   "hash": "956c0764367a44bdfc51e69d17b4706207ff6281",
+   "bytes": 110909,
+   "quality": 2
+  },
+  "post-fifa-club-world-cup-history-winners-and-format": {
+   "hash": "65c7ea0464d047bc27c32a7bce3bde7ddfa27e31",
+   "bytes": 88369,
+   "quality": 2
+  },
+  "post-form-five-selection-tanzania-how-to-check-and-join": {
+   "hash": "388947a663e9e19fe9ca9a5609fad685843774da",
+   "bytes": 73924,
+   "quality": 2
+  },
+  "post-a-level-general-studies-topics-tanzania": {
+   "hash": "8cf39cb6c09979d2df8f48ccbbbd724fe55be012",
+   "bytes": 67148,
+   "quality": 2
+  },
+  "post-gta-3-worth-playing-today": {
+   "hash": "5da9c51d4e1b975c53a45432926fed9ec70ea98d",
+   "bytes": 80213,
+   "quality": 2
+  },
+  "post-gta-4-worth-playing-today": {
+   "hash": "ed87bb897e0d7833c230c15d190665550b79d5f5",
+   "bytes": 97223,
+   "quality": 2
+  },
+  "post-gta-5-worth-playing-today": {
+   "hash": "3dc41fefdf01adb39c82142c85e8f82774cc06a5",
+   "bytes": 148807,
+   "quality": 2
+  },
+  "post-gta-vice-city-worth-playing-today": {
+   "hash": "5ddc286777b4f660b9289288a1a36296b3313dec",
+   "bytes": 141640,
+   "quality": 2
+  },
+  "post-how-to-apply-university-of-dar-es-salaam-udsm": {
+   "hash": "be944723df427628e2fbfab4a4149a26e8f71250",
+   "bytes": 186276,
+   "quality": 2
+  },
+  "post-small-business-ideas-tanzania-how-to-choose": {
+   "hash": "3dfa0560319e59038d47ba8d88715623d378f072",
+   "bytes": 183347,
+   "quality": 2
+  },
+  "post-how-to-describe-yourself-cv-interview-tanzania": {
+   "hash": "86fdee6552f9a8cdd1d0a9a2f4d4a31ba4387dea",
+   "bytes": 74781,
+   "quality": 2
+  },
+  "post-remove-photo-background-free-tools": {
+   "hash": "7923e24bfe015bf8535385e3512211f065c8a57a",
+   "bytes": 86891,
+   "quality": 2
+  },
+  "post-how-to-stay-motivated-when-studying-tanzania": {
+   "hash": "d60364b6160eedda979441a678f9441a54a06680",
+   "bytes": 79124,
+   "quality": 2
+  },
+  "post-windows-pc-wifi-hotspot-how-to": {
+   "hash": "973ae595eeaf772d10851e54ee613541d5818ae2",
+   "bytes": 93556,
+   "quality": 2
+  },
+  "post-how-to-use-past-papers-to-pass-necta-exams": {
+   "hash": "ac94794f543e8f7800e16024bde9d8b15a8043e7",
+   "bytes": 69513,
+   "quality": 2
+  },
+  "post-nelson-mandela-quotes-what-he-really-said": {
+   "hash": "46418d76ac87a094486a461dec01f445efecba55",
+   "bytes": 72435,
+   "quality": 2
+  },
+  "post-side-business-while-employed-tanzania": {
+   "hash": "7474845a67a77b386060e831716d9f721c118cd6",
+   "bytes": 69821,
+   "quality": 2
+  },
+  "post-why-study-science-subjects-tanzania": {
+   "hash": "74d9bdec85495f4c852ac8fcb21eda1de0a05b4f",
+   "bytes": 76061,
+   "quality": 2
+  },
+  "post-world-heritage-places-at-risk-from-climate-change": {
+   "hash": "8061dfbf746f536112c7ba87e8464d8d82fcea9a",
+   "bytes": 167830,
+   "quality": 4
+  },
+  "post-jobs-for-cbg-combination": {
+   "hash": "be3a0b703b1e554474cb69666149ca59e5a02c37",
+   "bytes": 156504,
+   "quality": 2
+  },
+  "post-jobs-for-cbn-combination": {
+   "hash": "6bbccaa0eea36d27f8f4178222aa3abd97835d07",
+   "bytes": 161855,
+   "quality": 3
+  },
+  "post-jobs-for-eca-combination": {
+   "hash": "9973fabe838378ab6cc408714f4326d228dfd9a5",
+   "bytes": 160218,
+   "quality": 2
+  },
+  "post-jobs-for-egm-combination": {
+   "hash": "f6c8eecb0f98846df4c2118a3e835d4bf7ab812b",
+   "bytes": 111618,
+   "quality": 2
+  },
+  "post-heslb-2026-27-loan-allocation-latest-news": {
+   "hash": "4263190336f166e7174dfd005b4f28736f543ad1",
+   "bytes": 112179,
+   "quality": 2
+  },
+  "post-jobs-for-hgk-combination": {
+   "hash": "f60d1b95164bfe2496edb62c753f06270bff557b",
+   "bytes": 158085,
+   "quality": 2
+  },
+  "post-jobs-for-hgl-combination": {
+   "hash": "d535eebcdef406103a936043cbf021a81407818f",
+   "bytes": 126809,
+   "quality": 2
+  },
+  "post-jobs-for-hkl-combination": {
+   "hash": "f531d804a975e6278b4693c5e38f4af1700a6112",
+   "bytes": 87360,
+   "quality": 2
+  },
+  "post-jobs-for-pcm-combination": {
+   "hash": "ba3b5136a0718cb6373dda60e9eeab88d42b2f7b",
+   "bytes": 162572,
+   "quality": 2
+  },
+  "post-jobs-for-pgm-combination": {
+   "hash": "928a869bc87944931c6eee0455e6ee07e492897c",
+   "bytes": 116484,
+   "quality": 2
+  },
+  "post-jobs-for-hge-combination": {
+   "hash": "79e54ddb35fb84dc2fc8799bf9021c06647c0720",
+   "bytes": 110991,
    "quality": 2
   },
   "post-afcon-2027-tanzania-what-is-confirmed": {
@@ -512,13 +762,13 @@
    "quality": 3
   },
   "post-how-to-confirm-university-admission-tcu-multiple-selection": {
-   "hash": "2b0da15a3a445f895d64fd98450c54474d5aa89e",
-   "bytes": 56485,
+   "hash": "08cf5f4074b474734c05cb35db3e3aef8f40d086",
+   "bytes": 72691,
    "quality": 2
   },
   "post-ai-voice-and-video-scams-how-to-check": {
-   "hash": "1296de3a6354d8871c001f2c0336e9895dea5c77",
-   "bytes": 86943,
+   "hash": "94d4a0daf1c90408c9a07649299f0827a69a24a1",
+   "bytes": 80860,
    "quality": 2
   },
   "post-ajira-portal-how-to-apply-public-service-jobs": {
@@ -557,8 +807,8 @@
    "quality": 2
   },
   "post-excel-formulas-for-beginners-budget-and-marks": {
-   "hash": "d360ef80fe2b54e98307d25bc171ebaaeda32fd2",
-   "bytes": 76192,
+   "hash": "d1b6d39c850a4c32d1159f97487f067dafc66788",
+   "bytes": 75048,
    "quality": 2
   },
   "post-hacked-facebook-account-what-to-do": {
@@ -567,13 +817,13 @@
    "quality": 2
   },
   "post-fake-followers-and-guaranteed-sales-scams": {
-   "hash": "9016ea005b08082c73cccc29bd2f32c8bb1ac2c0",
-   "bytes": 60951,
+   "hash": "60b691b25b2f4684d6ec0938e9ccffea7de2ea73",
+   "bytes": 88946,
    "quality": 2
   },
   "post-fake-job-offers-tanzania-warning-signs-never-pay": {
-   "hash": "f2d9dc2ba619b72312f03e5b0596232f85df30bd",
-   "bytes": 74021,
+   "hash": "3a962b6c4528dd91f8f65deec203803b406fc7cd",
+   "bytes": 57661,
    "quality": 2
   },
   "post-fake-mobile-money-payment-messages-sellers-tanzania": {
@@ -682,14 +932,14 @@
    "quality": 3
   },
   "post-how-to-read-tcu-programme-entry-requirements": {
-   "hash": "b91350d0df1ab75cdab281435243df0055e72a0b",
-   "bytes": 72197,
+   "hash": "9362d1cddf04f5ad106e22a08f46dc0495a20c53",
+   "bytes": 66663,
    "quality": 2
   },
   "post-how-to-read-tcu-admission-guidebook": {
-   "hash": "202af0a7ed63ffa52e8986b5face426df45e9ac3",
-   "bytes": 162942,
-   "quality": 3
+   "hash": "e83bdc41b0e8d4f7e3735bc97a464afbcf8c0ac9",
+   "bytes": 79570,
+   "quality": 2
   },
   "post-how-to-read-csee-results-divisions-points": {
    "hash": "9b2f7f47aab18a59ede77b003a5da0f9e2cd8699",
@@ -762,8 +1012,8 @@
    "quality": 2
   },
   "post-fake-loan-apps-tanzania-how-to-check": {
-   "hash": "c2558c50a3a63e55030803d0053239c442be1641",
-   "bytes": 63479,
+   "hash": "fa6a50bd30ed7ff10fd5bbe2d47374135f3c74eb",
+   "bytes": 88759,
    "quality": 2
   },
   "post-job-interview-questions-and-answers-for-graduates-tanzania": {
@@ -802,8 +1052,8 @@
    "quality": 2
   },
   "post-libreoffice-free-alternative-to-word-and-excel": {
-   "hash": "e4c255f35a1e9344ccabba8f6e13759c2817b739",
-   "bytes": 87428,
+   "hash": "6ccd952dfcf9ea30e4583366ea576411d37d9ce3",
+   "bytes": 78729,
    "quality": 2
   },
   "post-loot-boxes-and-in-game-purchases-protect-your-money": {
@@ -902,8 +1152,8 @@
    "quality": 2
   },
   "post-phone-storage-full-how-to-free-up-space": {
-   "hash": "335eb77d1a1a16a185423fb336139e731cf3eb42",
-   "bytes": 98746,
+   "hash": "858ac08b3ca10019efb5b9410343fe68f80c6956",
+   "bytes": 59972,
    "quality": 2
   },
   "post-what-to-do-after-poor-form-four-results": {
@@ -922,13 +1172,13 @@
    "quality": 2
   },
   "post-protect-whatsapp-account-two-step-verification": {
-   "hash": "73af294dd7dc65e342991f53176a6a602f27e63a",
-   "bytes": 74801,
+   "hash": "91f5aaf59eba0040d636a5548b9485090f069a8f",
+   "bytes": 67132,
    "quality": 2
   },
   "post-claim-google-business-profile-small-shop": {
-   "hash": "ea696fcc694b38dec26c774655bd4829ab3d59d0",
-   "bytes": 169303,
+   "hash": "4303ddbeae34b95c3207f01c44bbdc7a253653fd",
+   "bytes": 84433,
    "quality": 2
   },
   "post-how-much-ram-and-storage-do-you-need-in-a-phone": {
@@ -992,13 +1242,13 @@
    "quality": 2
   },
   "post-save-mobile-data-when-studying-online": {
-   "hash": "7d987c9d862dd0c4e89231e478ebaaaa2d2fd8bf",
-   "bytes": 59728,
+   "hash": "11874522887f81303201d302b9725a4c2470ef6c",
+   "bytes": 62132,
    "quality": 2
   },
   "post-studying-at-the-open-university-of-tanzania": {
-   "hash": "654a797fe730a4d64388d9236a425cb2206e01b3",
-   "bytes": 80891,
+   "hash": "c4c43f5ffc7e1d85f8c888e9fd74aca8dbf5ab53",
+   "bytes": 109063,
    "quality": 2
   },
   "post-berlin-conference-did-it-divide-africa": {
@@ -1012,13 +1262,13 @@
    "quality": 3
   },
   "post-university-gpa-classification-first-class-pass-tanzania": {
-   "hash": "f09f0ca7eb2e3985f4438eff595fddd132ba18c0",
-   "bytes": 149999,
+   "hash": "2c3909a35d175d3f26eed9563e1ee7ff5c4da793",
+   "bytes": 63442,
    "quality": 2
   },
   "post-using-ai-for-cv-and-job-application-emails": {
-   "hash": "7602c61d38367497d110773c84affaac05d527ae",
-   "bytes": 84017,
+   "hash": "c7a5d7901ffec41812690db53b19024ba136120e",
+   "bytes": 75274,
    "quality": 2
   },
   "post-use-necta-examiners-reports-to-revise": {
@@ -1037,8 +1287,8 @@
    "quality": 3
   },
   "post-what-not-to-paste-into-ai-chatbots": {
-   "hash": "73af294dd7dc65e342991f53176a6a602f27e63a",
-   "bytes": 74801,
+   "hash": "656edf5e60cbb71734fb7527765d677af81d2217",
+   "bytes": 68724,
    "quality": 2
   },
   "post-whatsapp-business-app-sell-products-tanzania": {
@@ -1371,6 +1621,836 @@
    "bytes": 101973,
    "quality": 2
   },
+  "post-necta-acsee-past-papers-2025": {
+   "hash": "4876d97ff1522a30e27404eb245377cd4d78ef99",
+   "bytes": 91485,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2025": {
+   "hash": "6efce03ad98adffd4ec48b0d1cdc820ea2d997f5",
+   "bytes": 95798,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2025": {
+   "hash": "a75093f399b33a3a05f31499cb66175616bb6497",
+   "bytes": 113828,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2024": {
+   "hash": "ae3ed6f2bf8f518e9124d151342bd4b39d01da5a",
+   "bytes": 117615,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2024": {
+   "hash": "e7f79433af18c502a38f4da2f08694c4e68797a3",
+   "bytes": 106595,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2024": {
+   "hash": "c1d64a0cdcd9a44235cbcda9bd8f1d3f0862eab3",
+   "bytes": 101829,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2024": {
+   "hash": "cb5ae9d8c6942b5d3dff5829aae494d1768d13f2",
+   "bytes": 115507,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2023": {
+   "hash": "d95dacf6aac4cd00aea64991763547a6c003eecd",
+   "bytes": 95950,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2023": {
+   "hash": "8bf7fca93e0328a9ec846c6e784d8c279ee0e833",
+   "bytes": 104383,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2023": {
+   "hash": "72756def6b47d13262b02cdaf7316adbee071c36",
+   "bytes": 101057,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2023": {
+   "hash": "b86bb8ddea7e198d8030a6c41b84ecd7f67d73ac",
+   "bytes": 87585,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2022": {
+   "hash": "93fe8022053f785586a8c05d3122c0ed314b1274",
+   "bytes": 108791,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2022": {
+   "hash": "596891849316638dd1ee9a5f9d32ca3aa60fe5fd",
+   "bytes": 99720,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2022": {
+   "hash": "f89698a61471e66efb11149508b33c717ea2f3da",
+   "bytes": 99046,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2022": {
+   "hash": "0f3410c10384e690469131947fd4a09eb47521cb",
+   "bytes": 96550,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2022": {
+   "hash": "c1d740e7676a563a2e3445411fb70cf8579d1a8e",
+   "bytes": 91066,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2021": {
+   "hash": "bed8ffb0b00b6e026cd55784e21e11bd2dabc7c3",
+   "bytes": 109136,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2021": {
+   "hash": "83b702f15e84659a3a7a372718901a2263c5a79e",
+   "bytes": 97355,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2021": {
+   "hash": "6040c2c250722bcd6b621ee358446ff226e61cd8",
+   "bytes": 89708,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2021": {
+   "hash": "9b4b9fb86b12bb1cdb64a0283a93a9144b1d11f8",
+   "bytes": 117957,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2021": {
+   "hash": "746edc9c0b8872e0f5468b8c4f1852a4d0b280bd",
+   "bytes": 124983,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2020": {
+   "hash": "7eea8a07c4907301f448e0cbf28fbb4844fbac41",
+   "bytes": 98127,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2020": {
+   "hash": "736fa57ccb3df444c380444ecf23a901144cc2dc",
+   "bytes": 84450,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2020": {
+   "hash": "8884635683d3650a45ca2285d4e65044e847946b",
+   "bytes": 83521,
+   "quality": 2
+  },
+  "post-necta-dtee-past-papers-2020": {
+   "hash": "22e5e37d3989d2700ef09d2eba6a6b5df2c49430",
+   "bytes": 97767,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2020": {
+   "hash": "8d0107dbc44cfe6508ad2c58fb758ca6d1d83cce",
+   "bytes": 110094,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2020": {
+   "hash": "b40817eacdfff4f46d076335303104cec7d7f145",
+   "bytes": 104288,
+   "quality": 2
+  },
+  "post-necta-qt-past-papers-2020": {
+   "hash": "f508feb1af176ec12d6373e7e891671fabae3d9a",
+   "bytes": 96655,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2019": {
+   "hash": "ce05eeb5fe9764c30a089ac29d916f74eccf10b3",
+   "bytes": 100229,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2019": {
+   "hash": "1421e954accf843815cc0232c8e451a4070462f8",
+   "bytes": 98138,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2019": {
+   "hash": "60e9677d09a30bcf587a088ae6449485552368e6",
+   "bytes": 99926,
+   "quality": 2
+  },
+  "post-necta-dtee-past-papers-2019": {
+   "hash": "86de8a9a2fcbb727023af340c50433865bca6fd6",
+   "bytes": 100950,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2019": {
+   "hash": "7c30376bcef990502ec733c791f70bb6aeb5cf54",
+   "bytes": 94501,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2019": {
+   "hash": "7e6ea0566fe65ef97a098e951991d8b84feadb4e",
+   "bytes": 87495,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2018": {
+   "hash": "d8c0dea095f4c4ce980e312b3678d35e0d6dd250",
+   "bytes": 100744,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2018": {
+   "hash": "f6381ef7de5b4eaefe3b9e0f79e3bec40260518c",
+   "bytes": 109816,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2018": {
+   "hash": "ffd7abf1eae07797d918cd5c6248b2e75d7a50fd",
+   "bytes": 104611,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2018": {
+   "hash": "154291b482fc6c537592d98b9992fc58a9748813",
+   "bytes": 113798,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2018": {
+   "hash": "0ac645e908a2903f7d8183748955a1bc791414b8",
+   "bytes": 94512,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2018": {
+   "hash": "da0591dfd57552cc27aea769e0f6b513d0582960",
+   "bytes": 110817,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2017": {
+   "hash": "e19af3e113a3b770be00133e079a88d937404fee",
+   "bytes": 95974,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2017": {
+   "hash": "b24cbc57e6e7a244838a135464bfa2044b04f0e5",
+   "bytes": 92210,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2017": {
+   "hash": "1adad4b3aa40a60282d2ba2e1ea568dd320dc058",
+   "bytes": 111549,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2017": {
+   "hash": "053b777c5b3a507f34b53e423bc716bd8e3a66d7",
+   "bytes": 129049,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2016": {
+   "hash": "30c13355cfaca42ab6ba78c80509ff2b9bcdb081",
+   "bytes": 101847,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2016": {
+   "hash": "f776974869bf12eecabe069c535126ad1ae206f0",
+   "bytes": 98543,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2016": {
+   "hash": "5ae482bbe44fcd1c1b8f823f1912985440422d43",
+   "bytes": 108825,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2016": {
+   "hash": "ac38bb60dd39dc6927dd15d32ab5b5049c6cb9d7",
+   "bytes": 98542,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2016": {
+   "hash": "33a337677697f18ed1c532527e9aa0012800b026",
+   "bytes": 93359,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2015": {
+   "hash": "6f489a52dfc3a05f26ca06deca07c640ed406d34",
+   "bytes": 102778,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2015": {
+   "hash": "9efe098d6a027d9df7f014061c293c7e09ccda14",
+   "bytes": 106189,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2015": {
+   "hash": "eae5189818259e08bb734689fd37e6a0093b1114",
+   "bytes": 103103,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2015": {
+   "hash": "1b4e736ceb7d099bf0130f1a2b2560d23879e8a5",
+   "bytes": 97616,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2015": {
+   "hash": "9107989643b6b3e3da377ed642caae9fea5cd800",
+   "bytes": 107400,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2015": {
+   "hash": "441446ed6a5b32120a5448c6af3c3b59e22720e6",
+   "bytes": 87238,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2014": {
+   "hash": "b06a6367cd4389ef6116462c194274d5d510a381",
+   "bytes": 103808,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2014": {
+   "hash": "f9a82e13b140cf2ca3f2c9f28d5d59d88efd9a88",
+   "bytes": 92146,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2014": {
+   "hash": "61f365e6c21cb0dcdcdf27d5d39f36c85191a305",
+   "bytes": 81968,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2014": {
+   "hash": "b9bf696c00fbee60b0ef7f9e195ec027d2bdc7bf",
+   "bytes": 92331,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2014": {
+   "hash": "04e36b5a4864386a30a629bab40d6185f55f1e23",
+   "bytes": 98664,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2014": {
+   "hash": "2632573509f297c3d7bc0259eaf746c89cc095e7",
+   "bytes": 104010,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2013": {
+   "hash": "111577adcd2e64040a66c6cdc84ff0089678aafd",
+   "bytes": 89506,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2013": {
+   "hash": "d5ed2762b938da9e4cd2625c35f738bec36857d4",
+   "bytes": 107865,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2013": {
+   "hash": "2937aa0e727f0187e77c3b7d535f40bfd75dfc13",
+   "bytes": 95021,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2013": {
+   "hash": "af4b669ab19d63d958afe86e51538a0e76f7c40e",
+   "bytes": 97107,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2013": {
+   "hash": "2051866951888f0419352cd0c4b39b216593e1f5",
+   "bytes": 86050,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2013": {
+   "hash": "a2a5225883235736b217f3d0b7707d31ff44c358",
+   "bytes": 121126,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2012": {
+   "hash": "12823faad0193f21df242aa7e8744fcb063ff24b",
+   "bytes": 101444,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2012": {
+   "hash": "24d228793085dd723b6a02e2d217e7185476a572",
+   "bytes": 89199,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2012": {
+   "hash": "5ddd35758393ffc613e71f05ac2504545688faef",
+   "bytes": 100402,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2012": {
+   "hash": "eab765812ef8d3a93fb6673b50591099e9936dec",
+   "bytes": 104321,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2012": {
+   "hash": "0969237e4dd96ce8eca8bbaf80b9348e075a197e",
+   "bytes": 105163,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2012": {
+   "hash": "a55afa3c53cfd2279c4612561a48e6d56e2595b2",
+   "bytes": 97421,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2011": {
+   "hash": "d7031775dfefe87eeaafc8e960c39283c0688de2",
+   "bytes": 98989,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2011": {
+   "hash": "1ad9830c2a556ca960a13684d0e47d502fe1179c",
+   "bytes": 103165,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2011": {
+   "hash": "263a839f4f99e23838d62ce4ce784a857ffb183f",
+   "bytes": 104141,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2011": {
+   "hash": "da43737ffdfcba62a7dcbe44e97ed8ef02082067",
+   "bytes": 101509,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2011": {
+   "hash": "00e4d851b83acd3d29da2effc9a445be064920d9",
+   "bytes": 112606,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2011": {
+   "hash": "f2261b112ff8fdc861e5d2c6a34c8ce042207949",
+   "bytes": 124171,
+   "quality": 2
+  },
+  "post-necta-qt-past-papers-2011": {
+   "hash": "9e9e7542d837b0eff799d4bb52e72fb76cab846b",
+   "bytes": 97260,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2010": {
+   "hash": "d06519a3811aadeca6f52f8b390b10409512bc63",
+   "bytes": 102205,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2010": {
+   "hash": "5f895dd920c861b7ffaaf5b6d719da5fd329e807",
+   "bytes": 106197,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2010": {
+   "hash": "0298b0cb3e4d1dc7c0e92ed13c048601f8dcf118",
+   "bytes": 100293,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2010": {
+   "hash": "a2a680ef002f30b8451aa0dbccd5623d496c2d55",
+   "bytes": 100530,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2010": {
+   "hash": "480fbb928aa5724fd4c8967dc9f86431aa48da50",
+   "bytes": 97910,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2010": {
+   "hash": "7249f5f9e1cf92e15f19a142f2a7204aeb585d6f",
+   "bytes": 111822,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2009": {
+   "hash": "39a1d60f9e64b1d21f6272e5670c8fdd5e2934ac",
+   "bytes": 120508,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2009": {
+   "hash": "b633d1a79ef6500b4d8fcc76f8352f742bc02b19",
+   "bytes": 102737,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2009": {
+   "hash": "61c320ceded721055f67af374e54a74eb5df091e",
+   "bytes": 105763,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2009": {
+   "hash": "561858ca242911c7845788485b67abe9eed2969e",
+   "bytes": 86978,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2009": {
+   "hash": "c3701b2fa643dac64908fba3fb55e8613f2d6975",
+   "bytes": 101281,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2009": {
+   "hash": "4756613d0597ebd5a398e5256b0c7c20a50cf3d5",
+   "bytes": 94552,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2008": {
+   "hash": "8b261a61cbc68f15c80baeb6aaadcd44ae7e031a",
+   "bytes": 104883,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2008": {
+   "hash": "e5e39ee535ea187cf6923442ab63ee8b371bbfd1",
+   "bytes": 98736,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2008": {
+   "hash": "d012238bc6e6dbfd9005c2387135e7651e881c5f",
+   "bytes": 90329,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2008": {
+   "hash": "c74c5fa4714369ea1e7825d2d0e80ce99937815e",
+   "bytes": 100939,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2008": {
+   "hash": "0f634811ef264f30e35c4df2a32b211cd25492d7",
+   "bytes": 108479,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2008": {
+   "hash": "3ab72ac72f542d13bbedeb2c7de5e74880974a42",
+   "bytes": 93236,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2007": {
+   "hash": "41d43a2cea837b69968acc9317529881739cb41d",
+   "bytes": 90019,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2007": {
+   "hash": "6b3132c1bd3add8adbe6f20ef618495a2a949af6",
+   "bytes": 89363,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2007": {
+   "hash": "b68941ce13ac0abd015899383d084a7a36b337a9",
+   "bytes": 102436,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2007": {
+   "hash": "8852a95571d488f1d5efce57c98ed4cfae826309",
+   "bytes": 96467,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2007": {
+   "hash": "46ae14be46b3559e108bd205b6124ed588db7b2e",
+   "bytes": 117456,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2006": {
+   "hash": "0a9f926f68f1b01e97a16fa2393c6c35207a54fb",
+   "bytes": 92141,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2006": {
+   "hash": "0ad3879862aa6e8408357a414eff3b0d7d608547",
+   "bytes": 97143,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2006": {
+   "hash": "5f849d46f185d0927d025352df2c52e090f6c1db",
+   "bytes": 105289,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2006": {
+   "hash": "6a40bc9ab0e373932eba4b511fd558947bf05955",
+   "bytes": 98446,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2006": {
+   "hash": "1792c28dc89baa2f458c453b8fd551e150f18b60",
+   "bytes": 112008,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2006": {
+   "hash": "9ee105af5b66040f16a3002546c81107760b9c39",
+   "bytes": 110989,
+   "quality": 2
+  },
+  "post-necta-qt-past-papers-2006": {
+   "hash": "9806e0c7879d140445579266f8cac4d5849f050c",
+   "bytes": 100460,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2005": {
+   "hash": "084af257ad75750ddbdb4f982dc9bdd53eac54f1",
+   "bytes": 100009,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2005": {
+   "hash": "554692fdbd6f2cac4025369a2484b401f8680c4c",
+   "bytes": 104120,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2005": {
+   "hash": "a2e1ebe857abe0595dc278af1b04d760fa27e7b6",
+   "bytes": 102323,
+   "quality": 2
+  },
+  "post-necta-dtee-past-papers-2005": {
+   "hash": "2dbb8e04502923a85b6e86eab8b44f03e11eb17c",
+   "bytes": 108538,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2005": {
+   "hash": "548842d20d0e2a8e9097949162aa4c60f5a05bcd",
+   "bytes": 122812,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2005": {
+   "hash": "05bbe257eed78bd330066c5f08a9a818deeb0de5",
+   "bytes": 100087,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2005": {
+   "hash": "e520313e0746faf3557eb788e80cabec57424c3d",
+   "bytes": 125256,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2004": {
+   "hash": "74884e50a97f4e3f9f1233fcd0d54f9797b68b9a",
+   "bytes": 106388,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2004": {
+   "hash": "e381da2f413dd5ddbbfb0ced7e8ed02a1559cb02",
+   "bytes": 100313,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2004": {
+   "hash": "a2783d040d46b773630cc65440a89770533522d3",
+   "bytes": 104250,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2004": {
+   "hash": "b742a30373e41f4a6f3842a482d9ccf1db66d68a",
+   "bytes": 109083,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2004": {
+   "hash": "52cc409f6a57fbe9d982551e243e90fc2f530735",
+   "bytes": 103096,
+   "quality": 2
+  },
+  "post-necta-psle-past-papers-2004": {
+   "hash": "24ac14c26d64645aee4ece33e86b71791a1b57bd",
+   "bytes": 97353,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2003": {
+   "hash": "f1936295a6a4f1bae1a33d052ee784fb8dfeeb58",
+   "bytes": 105849,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2003": {
+   "hash": "1ab2c1b34b168ea2a7b83cc1cae847fe57401165",
+   "bytes": 102386,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-2003": {
+   "hash": "e01d6a684c941f79e82487c5b6f7578c2570a42e",
+   "bytes": 110006,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2003": {
+   "hash": "2e8cd9ea0289b10692842a49c148f823bb6a01ef",
+   "bytes": 83790,
+   "quality": 2
+  },
+  "post-necta-gatce-past-papers-2003": {
+   "hash": "05fa0d934ffed57697cfeba76131156ac131399e",
+   "bytes": 103270,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2002": {
+   "hash": "9afe4a89096ea77d98f97f3bee88b558bdf19927",
+   "bytes": 95453,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2002": {
+   "hash": "b81fc2b6e375a217795b232531137592bc4e0f37",
+   "bytes": 86944,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2002": {
+   "hash": "c2aa67e87d818a858dcb767db404da6dbee67c94",
+   "bytes": 92525,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2001": {
+   "hash": "810d74e977523bbbc65cab5f162975dfe7c05c1f",
+   "bytes": 89303,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2001": {
+   "hash": "544810dbc811fb154a6b5b772c0067364a35aa94",
+   "bytes": 98188,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2001": {
+   "hash": "ba5ba748ff6883f1c52d281e92b52a9292aa00b0",
+   "bytes": 97616,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-2000": {
+   "hash": "5ce1bb6478c759e75d07aba90e8af6459d835ddc",
+   "bytes": 102278,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-2000": {
+   "hash": "26df27598421ab5f017185c2f4bfee272b988d7f",
+   "bytes": 103214,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-2000": {
+   "hash": "0f144f35c761aced76e72d6fcc76918d00c96b02",
+   "bytes": 100361,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-1999": {
+   "hash": "4564ebcbf6397fbb171d064951f8b7e813a85888",
+   "bytes": 111066,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-1999": {
+   "hash": "e485b7ea729672f853773d60e870dd655beceaf7",
+   "bytes": 100401,
+   "quality": 2
+  },
+  "post-necta-dsee-past-papers-1999": {
+   "hash": "48bb922311dafa5f7f2af58c613f53aeeb6dfe53",
+   "bytes": 108258,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-1999": {
+   "hash": "0a8cdde86d867d1ee0e1c863524a5f24d7f92249",
+   "bytes": 109362,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-1998": {
+   "hash": "ac0ed9631322e82cb26f17febb29e08b6ffda9ac",
+   "bytes": 98336,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-1998": {
+   "hash": "7490e09e697e8788cece98a27672900e74bcfde4",
+   "bytes": 115574,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-1998": {
+   "hash": "753426c174775b64aca9ff0bb4e892df978ef633",
+   "bytes": 104518,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-1997": {
+   "hash": "e02ec3208dd3cf4f463c5ec967e3209c00c8199e",
+   "bytes": 98982,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-1997": {
+   "hash": "1886d51bac4f371f3db93ab5ccf6e55dff2263ac",
+   "bytes": 97473,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-1996": {
+   "hash": "0526973a1e6342184bafbfa3210160df0eb42821",
+   "bytes": 112202,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-1996": {
+   "hash": "3007956910bfc91ed7a02a89711676c7c5493e45",
+   "bytes": 83372,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-1995": {
+   "hash": "c89d43e7750d6d81de300de8d0f039dd1137c266",
+   "bytes": 92280,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-1995": {
+   "hash": "5ee775160fba918b649058adb2f5d81a91c1924f",
+   "bytes": 97590,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-1994": {
+   "hash": "514a40dbf691f91854f776b7f2498d1a469291ce",
+   "bytes": 114699,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-1994": {
+   "hash": "08df00d4ccb01e41eb32981fcf7a549d39d2306b",
+   "bytes": 99542,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-1993": {
+   "hash": "760074b8a711e07b9d7743eeb96e6de7adced985",
+   "bytes": 103885,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-1993": {
+   "hash": "7ae9bdabca0eee71f168ef5203652fbe2fb65894",
+   "bytes": 100719,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-1993": {
+   "hash": "dc306ba927ce0a6ea0a4a405aba38f08c829f68b",
+   "bytes": 83763,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-1992": {
+   "hash": "b79947719971cce468a35c017054d826d4d61400",
+   "bytes": 102576,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-1992": {
+   "hash": "e0444007b00d2277ff7a2d1f67f7bfafc3fb85d7",
+   "bytes": 96602,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-1991": {
+   "hash": "6192609f26232f39e2347d4f8e42d59bc59a9b04",
+   "bytes": 96075,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-1991": {
+   "hash": "2f2de1e10c357a888d7c57306cb4f72f779e5f4d",
+   "bytes": 95016,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-1991": {
+   "hash": "2c14510e33a70dc0fee803c404004091621e6c0d",
+   "bytes": 110367,
+   "quality": 2
+  },
+  "post-necta-acsee-past-papers-1990": {
+   "hash": "862c7dbbee9185161092d5c85de27c397d530080",
+   "bytes": 102908,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-1990": {
+   "hash": "6f973477610c0bf0dc1319ca598c06801766d0fb",
+   "bytes": 85726,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-1989": {
+   "hash": "c8a864dbcc804df2453584226c49411baa9dd6f4",
+   "bytes": 103975,
+   "quality": 2
+  },
+  "post-necta-csee-past-papers-1988": {
+   "hash": "ed421fb4783240582cfb9a68e32e1013778c04af",
+   "bytes": 108609,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-1987": {
+   "hash": "53728f6e6873120d57fc1ff07fc4169db3db81f5",
+   "bytes": 112226,
+   "quality": 2
+  },
+  "post-necta-ftna-past-papers-1986": {
+   "hash": "570e45d640327b5e0d13795c9c4e98c90c458af0",
+   "bytes": 91869,
+   "quality": 2
+  },
   "post-low-cost-online-business-ideas-tanzania": {
    "hash": "527f8449dd6d52b70a08f5e26927c8f30415601f",
    "bytes": 86146,
@@ -1422,8 +2502,8 @@
    "quality": 2
   },
   "post-samsung-galaxy-z-roll-what-is-real-and-what-is-rumour": {
-   "hash": "4e21b37b320671f52c4eea4c9a496455b6e82ab3",
-   "bytes": 69047,
+   "hash": "2f5780978587e144f827c7181374ec6c3aaaca61",
+   "bytes": 83658,
    "quality": 2
   },
   "post-water-vending-business-tanzania-costs-permits-risks": {
@@ -1454,11 +2534,6 @@
   "post-freelancing-online-from-tanzania-platforms-fees-scams": {
    "hash": "3d5a7f60ac790b6984e68e7dac840321a2ad3595",
    "bytes": 126669,
-   "quality": 2
-  },
-  "site": {
-   "hash": "af26339eb6839f79045c59271b40559de64b2244",
-   "bytes": 71491,
    "quality": 2
   }
  }

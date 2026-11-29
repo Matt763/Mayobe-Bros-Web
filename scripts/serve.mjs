@@ -5,6 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -41,6 +42,33 @@ async function serveResults(req, res) {
   res.end(Buffer.from(await out.arrayBuffer()));
 }
 
+/* /pdf/* and /view/* are answered by papers-worker's own code (papers-worker/src/index.js), the same Worker that will serve them on Cloudflare: same
+   headers, byte ranges, 304s, 404s, and the optional redirect for browsers (PDF_REDIRECT=on in the environment of this server; PDF_INDEX=noindex too).
+   A folder stands in for the R2 bucket (papers-worker/dev/stand-in.js): PAPERS_DIST, else ~/papers-site/dist, else ~/papers-site/trial, each with
+   pdf/<hash>.pdf, view/<hash>.mbv and registry.json (made from data/stamped.json when it is missing). Only stamped files are ever in those folders. */
+let papers = null;
+async function servePapers(req, res) {
+  if (!papers) {
+    const [worker, dev] = await Promise.all([import('../papers-worker/src/index.js'), import('../papers-worker/dev/stand-in.js')]);
+    papers = { worker, dev, dir: null, checked: 0, bucket: dev.memoryBucket() };
+  }
+  if (!papers.dir || Date.now() - papers.checked > 10000) { // looked for again every 10 s, so the server need not be restarted when the papers are stamped
+    papers.checked = Date.now();
+    const found = papers.dev.findDist();
+    if (found.dir && found.dir !== papers.dir) { papers.dir = found.dir; papers.bucket = papers.dev.folderBucket(found.dir); console.log(`Papers preview: /pdf and /view are read from ${found.dir}`); }
+    else if (!found.dir && !papers.warned) { papers.warned = true; console.log(`Papers preview: no folder with papers found (${found.tried.join(', ')}); /pdf and /view answer 404. Set PAPERS_DIST to a folder with pdf/ and view/.`); }
+  }
+  papers.worker.resetRegistry(); // a changed registry.json or stamped.json shows up at once
+  const origin = `http://${req.headers.host}`;
+  const headers = new Headers();
+  for (const n of ['range', 'if-range', 'if-none-match', 'accept', 'sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'sec-fetch-user']) if (req.headers[n]) headers.set(n, String(req.headers[n]));
+  const out = await papers.worker.handle(new Request(origin + req.url, { method: req.method, headers }),
+    { PAPERS: papers.bucket, ORIGIN: origin, PDF_INDEX: process.env.PDF_INDEX, PDF_REDIRECT: process.env.PDF_REDIRECT }, { waitUntil() {} });
+  res.writeHead(out.status, Object.fromEntries(out.headers));
+  if (!out.body || req.method === 'HEAD') { res.end(); return; }
+  Readable.fromWeb(out.body).on('error', () => res.destroy()).pipe(res);
+}
+
 function resolve(urlPath) {
   let p;
   try { p = decodeURIComponent(urlPath.split('?')[0]); } catch { return null; }
@@ -51,28 +79,6 @@ function resolve(urlPath) {
     return fs.existsSync(idx) ? idx : null;
   }
   return fs.existsSync(file) ? file : null;
-}
-
-/* /pdf/<16 hex>.pdf: until the owner moves the past papers into this project (see content/papers-manifest.json), the preview reads them from the
-   owner's separate papers project, read-only, with byte ranges like a real host. Nothing is copied. PAPERS_SRC overrides the folder. */
-const PAPERS_SRC = process.env.PAPERS_SRC || '/run/media/mclean/New Volume/MY WEBSITE PROJECTS/Mayobe Results Website';
-function servePdf(req, res, id) {
-  const own = path.join(ROOT, 'pdf', `${id}.pdf`), other = path.join(PAPERS_SRC, 'public/pdf', `${id}.pdf`);
-  // PAPERS_PDF_DIR: a folder of already compressed copies (same file names, see scripts/tools/compress-papers.mjs); a file found there wins
-  const packed = process.env.PAPERS_PDF_DIR ? path.join(process.env.PAPERS_PDF_DIR, `${id}.pdf`) : '';
-  const file = packed && fs.existsSync(packed) ? packed : fs.existsSync(own) ? own : fs.existsSync(other) ? other : null;
-  if (!file) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); return; }
-  const size = fs.statSync(file).size, range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
-  const head = { 'Content-Type': 'application/pdf', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache', 'X-Robots-Tag': 'noindex, nofollow' };
-  if (range && (range[1] || range[2])) {
-    let a = range[1] === '' ? size - Number(range[2]) : Number(range[1]), b = range[1] === '' || range[2] === '' ? size - 1 : Math.min(Number(range[2]), size - 1);
-    if (!(a >= 0 && a <= b && a < size)) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); res.end(); return; }
-    res.writeHead(206, { ...head, 'Content-Range': `bytes ${a}-${b}/${size}`, 'Content-Length': b - a + 1 });
-    fs.createReadStream(file, { start: a, end: b }).pipe(res);
-    return;
-  }
-  res.writeHead(200, { ...head, 'Content-Length': size });
-  fs.createReadStream(file).pipe(res);
 }
 
 http
@@ -87,8 +93,10 @@ http
       || /(^|\/)\.(?!well-known(\/|$))/.test(decoded)
       || /^\/(content|scripts|node_modules|worker|docs)(\/|$)/.test(decoded)
       || /^\/(site\.config\.json|package\.json|package-lock\.json)$/.test(decoded);
-    const pdfId = !hidden && /^\/pdf\/([0-9a-f]{16})\.pdf$/.exec(decoded);
-    if (pdfId) { servePdf(req, res, pdfId[1]); return; }
+    if (!hidden && /^\/(pdf|view)\//.test(pathOnly)) {
+      servePapers(req, res).catch((err) => { console.error(err); res.writeHead(500, { 'Content-Type': 'text/plain' }); res.end('Papers preview error: ' + err.message); });
+      return;
+    }
     if (!hidden && (decoded === '/results' || decoded.startsWith('/results/'))) {
       serveResults(req, res).catch((err) => { console.error(err); res.writeHead(500, { 'Content-Type': 'text/plain' }); res.end('Results preview error: ' + err.message); });
       return;

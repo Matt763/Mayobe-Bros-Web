@@ -700,6 +700,146 @@ export function resultsDigestEmail(data, site) {
   });
 }
 
+/* ------------------------------------------------------------------ guides digest (one email for a batch of combination guides) */
+
+// The A-Level combination guides (jobs-for-<code>-combination) come in batches of ten or more, so they are never emailed one by one:
+// this one email lists the whole batch with a small picture, the title and the excerpt of each, and points to the overview post.
+// Fixed text plus our own article titles, excerpts and pictures only.
+export const GUIDES_MAX = 40;
+// Each guide is a row of about 1.7 KB (more when its text needs escaping) and an email stays under 40,000 bytes (Gmail cuts a message at
+// about 102,000), so rows are added while the list fits this budget; the rest are named in one line ("And N more").
+const GUIDES_LIST_BUDGET = 22000;
+const GUIDES_OVERVIEW = '/post/educational/combination-na-aina-ya-kazi-utakayofanya/';
+
+// data = { posts: [{ title, excerpt, url, image, imageAlt }], unsubscribeUrl }; image is a thumb picture (ownImage), shown 112 x 84.
+export function guidesDigestEmail(data, site) {
+  const d = pick(data, ['posts', 'unsubscribeUrl']);
+  const { origin, assetOrigin } = resolveSite(site);
+  const unsub = ownUrl(d.unsubscribeUrl, origin, `${origin}/contact/`);
+  const seen = new Set();
+  const all = [];
+  for (const raw of bigList(d.posts, 500)) {
+    const x = pick(raw, ['title', 'excerpt', 'url', 'image', 'imageAlt']);
+    const title = clip(x.title, 160);
+    const url = ownUrl(x.url, origin, '');
+    if (!title || !url || seen.has(url)) continue;
+    seen.add(url);
+    all.push({ title, url, excerpt: clip(x.excerpt, 160), image: ownImage(x.image, assetOrigin), alt: clip(x.imageAlt, 150) || title });
+  }
+  const row = (x) => `<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr>`
+    + (x.image ? `<td class="mb-rule" width="128" style="width:128px;padding:16px 16px 16px 0;border-top:1px solid ${L.rule};vertical-align:top;">${picture(x.image, 112, 84, x.alt, x.url, 8)}</td>` : '')
+    + `<td class="mb-rule" style="padding:16px 0;border-top:1px solid ${L.rule};vertical-align:top;">${titleLink('h3', x.url, x.title, 17, x.excerpt ? 6 : 0)}${x.excerpt ? p(esc(x.excerpt), { muted: true, size: 15, mb: 0 }) : ''}</td></tr></table>`;
+  const shown = [];
+  const rowsHtml = [];
+  let used = 0;
+  for (const x of all.slice(0, GUIDES_MAX)) {
+    const h = row(x);
+    if (used + bytes(h) > GUIDES_LIST_BUDGET) break;
+    used += bytes(h); shown.push(x); rowsHtml.push(h);
+  }
+  const more = all.length - shown.length;
+  const n = all.length;
+  const a = 'Choosing an A-Level combination shapes which degrees you can apply for, and the jobs those degrees lead to. Each new guide covers one combination in Tanzania: the courses it opens, the careers that follow, and what to check in the TCU admission guidebook.';
+  const b = n
+    ? `We added ${n} ${n === 1 ? 'guide' : 'guides'}. ${n === 1 ? 'Open it' : 'Open the one that matches your combination'}, or the overview to see how combinations and careers connect.`
+    : 'Open the overview to see how combinations and careers connect.';
+  const c = 'Entry rules change from year to year, so check the current guidebook and the university before you decide.';
+  const e = 'You can stop these emails at any time with the unsubscribe link below.';
+  const moreLine = more > 0 ? `And ${more} more ${more === 1 ? 'guide is' : 'guides are'} on the site. The overview links to all of them.` : '';
+  const list = shown.length ? kicker('The new guides') + rowsHtml.join('') + hairline(8) + (moreLine ? p(esc(moreLine), { muted: true, mb: 16 }) : '') : '';
+  const textList = shown.length
+    ? ['The new guides:\n\n' + shown.map((x) => `${plain(x.title)}\n${x.excerpt ? `${plain(x.excerpt)}\n` : ''}${x.url}`).join('\n\n') + (moreLine ? `\n\n${moreLine}` : '')]
+    : [];
+  return build({
+    site, subject: n ? `New on Mayobe Bros: ${n} combination ${n === 1 ? 'guide' : 'guides'} for Form Four and Form Six leavers` : 'New on Mayobe Bros: combination guides for Form Four and Form Six leavers',
+    preheader: 'Which degrees and jobs does your A-Level combination lead to? New guides for Form Four and Form Six leavers are out.',
+    kickerText: 'New guides', heading: H(esc('Choose your A-Level combination with confidence'), 'CHOOSE YOUR A-LEVEL COMBINATION WITH CONFIDENCE'),
+    html: { before: p(esc(a)) + p(esc(b), { mb: shown.length ? 28 : 16 }) + list, after: p(esc(c), { muted: true }) + p(esc(e), { muted: true }) },
+    text: { before: [a, b, ...textList], after: [c, e] },
+    buttonUrl: `${origin}${GUIDES_OVERVIEW}`, buttonLabel: 'See how combinations and careers connect',
+    why: 'You got this email because you subscribed to new articles from mayobebros.com.',
+    links: [['Unsubscribe', unsub], ...commonLinks(origin)],
+  });
+}
+
+/* ------------------------------------------------------------------ past papers announcement (ONE email, sent once) */
+
+// The examination past papers (necta-<exam>-past-papers-<year>) are announced in a single email, once: the Worker's third batch kind
+// (PAPERS_SLUG_RE, key papers-digest-announcement) never sends one email per post and never repeats. This lists each level with the
+// years we have, as links to the year pages, newest first; older years are counted and left to the exam's own page.
+// Fixed text and our own links only. No number of papers is printed: only years, which the search index really holds.
+const PAPERS_PAGE = '/category/educational/examination-past-papers/';
+const PAPERS_GROUPS = [
+  ['Primary level', [['psle', 'PSLE', 'Standard Seven', 'psle']]],
+  ['O-Level', [['ftna', 'FTNA', 'Form Two', 'ftna'], ['csee', 'CSEE', 'Form Four', 'csee'], ['qt', 'QT', 'Qualifying Test, private candidates', 'qt']]],
+  ['A-Level', [['acsee', 'ACSEE', 'Form Six', 'acsee']]],
+  ['Teachers Education', [['gatce', 'GATCE', 'Grade A Teacher Certificate', 'teachers-education'], ['dsee', 'DSEE', 'Diploma in Secondary Education', 'teachers-education'], ['dtee', 'DTEE', 'Diploma in Technical Education', 'teachers-education']]],
+];
+// newest years shown as links for each exam (about 180 bytes a link: eight exams at 10 stay far under the 40,000-byte limit)
+export const PAPERS_MAX_YEARS = 10;
+export const PAPERS_SUBJECT = 'Past papers are now on Mayobe Bros: CSEE, ACSEE, FTNA, PSLE and more';
+
+// data = { posts: [{ exam: 'csee', year: 2025, url }], unsubscribeUrl }
+export function papersDigestEmail(data, site) {
+  const d = pick(data, ['posts', 'unsubscribeUrl']);
+  const { origin } = resolveSite(site);
+  const unsub = ownUrl(d.unsubscribeUrl, origin, `${origin}/contact/`);
+  const known = new Set(PAPERS_GROUPS.flatMap(([, list]) => list.map((x) => x[0])));
+  const seen = new Set();
+  const byExam = new Map();
+  for (const raw of bigList(d.posts, 1000)) {
+    const x = pick(raw, ['exam', 'year', 'url']);
+    const exam = str(x.exam).toLowerCase();
+    const year = Number(x.year);
+    const url = ownUrl(x.url, origin, '');
+    if (!known.has(exam) || !Number.isInteger(year) || year < 1980 || year > 2100 || !url || seen.has(url)) continue;
+    seen.add(url);
+    if (!byExam.has(exam)) byExam.set(exam, []);
+    byExam.get(exam).push({ year, url });
+  }
+  for (const list of byExam.values()) list.sort((a, b) => b.year - a.year);
+  const groups = PAPERS_GROUPS
+    .map(([name, exams]) => ({ name, exams: exams.filter((x) => byExam.has(x[0])).map(([id, code, level, section]) => ({ code, level, items: byExam.get(id), sectionUrl: `${origin}${PAPERS_PAGE}${section}/` })) }))
+    .filter((g) => g.exams.length);
+  const years = [...byExam.values()].flat().map((x) => x.year);
+  const a = 'Past papers from NECTA, the National Examinations Council of Tanzania, are now on Mayobe Bros. They cover Standard Seven, Form Two, Form Four, Form Six and teacher training exams'
+    + (years.length ? `, from ${Math.min(...years)} to ${Math.max(...years)}.` : '.');
+  const b = 'Each paper is retyped so it is clear to read on a phone, and you read it online with nothing to download. These are the question papers only. Solutions are not published yet.';
+  const sw = 'Mitihani ya zamani ya NECTA sasa ipo mtandaoni. Chagua ngazi na mwaka, kisha usome karatasi moja kwa moja.';
+  const c = 'Not every exam has a paper for every year. We list only the years we have.';
+  const src = 'Source: examination papers set by the National Examinations Council of Tanzania (NECTA), retyped by Mayobe Bros. Copyright NECTA.';
+  const e = 'You can stop these emails at any time with the unsubscribe link below.';
+  const examHtml = (x, last) => {
+    const shown = x.items.slice(0, PAPERS_MAX_YEARS);
+    const rest = x.items.length - shown.length;
+    const range = x.items.length > 1 ? `${x.items.at(-1).year} to ${x.items[0].year} · ${x.items.length} years` : `${x.items[0].year} · 1 year`;
+    return `<p class="mb-heading" style="margin:0 0 2px;${SANS}font-size:17px;line-height:1.4;font-weight:800;color:${L.heading};">${esc(x.code)} <span class="mb-muted" style="font-weight:normal;font-size:15px;color:${L.muted};">· ${esc(x.level)}</span></p>`
+      + `<p class="mb-muted" style="margin:0 0 4px;${SANS}font-size:14px;line-height:1.5;color:${L.muted};">${esc(range)}</p>`
+      + `<p class="mb-body" style="margin:0 0 ${last ? 0 : 20}px;${SANS}font-size:16px;line-height:2;color:${L.body};">${shown.map((y) => link(y.url, esc(y.year))).join(' &nbsp;·&nbsp; ')}${rest > 0 ? ` &nbsp;·&nbsp; ${link(x.sectionUrl, `${rest}&nbsp;earlier&nbsp;${rest === 1 ? 'year' : 'years'}`)}` : ''}</p>`;
+  };
+  const groupHtml = (g) => `<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="margin:0 0 20px;"><tr><td class="mb-quote mb-body" bgcolor="${L.quote}" style="background:${L.quote};border-left:4px solid ${L.quoteRule};border-radius:0 8px 8px 0;padding:18px 20px;${SANS}color:${L.body};">`
+    + `<p class="mb-kicker" style="margin:0 0 12px;${SANS}font-size:12px;line-height:1.5;font-weight:bold;letter-spacing:1.2px;color:${L.kicker};">${esc(g.name.toUpperCase())}</p>`
+    + g.exams.map((x, i) => examHtml(x, i === g.exams.length - 1)).join('') + '</td></tr></table>';
+  const list = groups.length ? kicker('Levels and years') + groups.map(groupHtml).join('') : '';
+  const textList = groups.length
+    ? ['Levels and years:\n\n' + groups.map((g) => `${g.name.toUpperCase()}\n\n` + g.exams.map((x) => {
+      const shown = x.items.slice(0, PAPERS_MAX_YEARS);
+      const rest = x.items.length - shown.length;
+      return `${x.code} (${x.level})\n${shown.map((y) => `${y.year}: ${y.url}`).join('\n')}${rest > 0 ? `\n${rest} earlier ${rest === 1 ? 'year' : 'years'}: ${x.sectionUrl}` : ''}`;
+    }).join('\n\n')).join('\n\n')]
+    : [];
+  return build({
+    site, subject: PAPERS_SUBJECT,
+    preheader: 'Mitihani ya zamani ya NECTA: PSLE, FTNA, CSEE, ACSEE and teacher exams, retyped and free to read online.',
+    kickerText: 'Past papers', heading: H(esc('NECTA past papers are now on Mayobe Bros'), 'NECTA PAST PAPERS ARE NOW ON MAYOBE BROS'),
+    html: { before: p(esc(a)) + p(esc(b)) + p(esc(sw), { muted: true, mb: groups.length ? 28 : 16 }) + list, after: p(esc(c), { muted: true }) + p(esc(src), { muted: true }) + p(esc(e), { muted: true }) },
+    text: { before: [a, b, sw, ...textList], after: [c, src, e] },
+    buttonUrl: `${origin}${PAPERS_PAGE}`, buttonLabel: 'Open the past papers',
+    why: 'You got this email because you subscribed to new articles from mayobebros.com.',
+    links: [['Unsubscribe', unsub], ...commonLinks(origin)],
+  });
+}
+
 export function farewellEmail(data, site) {
   const d = pick(data, ['resubscribeUrl']);
   const { origin } = resolveSite(site);

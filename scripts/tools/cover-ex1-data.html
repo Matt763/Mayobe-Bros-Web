@@ -1,0 +1,74 @@
+<!doctype html>
+<!--
+  Cover for "Study Online on a Small Bundle: 8 Ways to Save Mobile Data" (save-mobile-data-when-studying-online). NOT a page of the site:
+  scripts/tools/make-cover-ex1.mjs opens it in headless Chromium and saves assets/posts/save-mobile-data-when-studying-online.webp.
+  Drawn in code. No network brand, no phone: an open book with signal arcs (studying over the network) above one data bundle cut into four equal weeks (the post's
+  step 8, "Plan a weekly data budget"). The weeks carry only "Week 1" to "Week 4"; no amounts of data are shown. Inside the middle 788 px; the whole group is about
+  450 px tall (inside the 3:1 hero band).
+  qa=1 hides the glyphs and labels so the backdrop behind the labels can be measured.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Cover: weekly data</title>
+<style>
+  :root { --navy: #070d2b; --gold: #f1d9a2; --green: #3f9b4d; --blue: #1e3a9e; --teal: #19b7b0; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1400px; height: 788px; overflow: hidden; background: #08323f; }
+  .art { position: relative; width: 1400px; height: 788px; overflow: hidden; font-family: "Lato", "Noto Sans", "Liberation Sans", Arial, sans-serif; color: var(--navy);
+    background:
+      radial-gradient(ellipse 44% 56% at 50% 34%, rgba(25, 183, 176, .50) 0, rgba(25, 183, 176, 0) 70%),
+      radial-gradient(ellipse 70% 46% at 50% 118%, rgba(30, 58, 158, .60) 0, rgba(30, 58, 158, 0) 70%),
+      linear-gradient(170deg, #0a4a57, #08323f 52%, #072232); }
+  .dots { position: absolute; inset: 0; background-image: radial-gradient(rgba(255, 255, 255, .15) 1.4px, transparent 1.6px); background-size: 30px 30px;
+    -webkit-mask-image: radial-gradient(ellipse 50% 60% at 50% 40%, #000 0, transparent 80%); mask-image: radial-gradient(ellipse 50% 60% at 50% 40%, #000 0, transparent 80%); }
+  svg.draw { position: absolute; inset: 0; width: 1400px; height: 788px; }
+  .wk { position: absolute; top: 0; width: 163px; height: 36px; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 20px; letter-spacing: .2em; text-indent: .2em; text-transform: uppercase; color: var(--navy); line-height: 1; white-space: nowrap; }
+  .stripe { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: linear-gradient(90deg, var(--green), var(--blue)); }
+  html.qa .glyph { display: none !important; }
+</style>
+<script>if (new URLSearchParams(location.search).get('qa')) document.documentElement.className = 'qa';</script>
+</head>
+<body>
+<div class="art">
+  <div class="dots"></div>
+  <svg class="draw" id="draw" viewBox="0 0 1400 788" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div id="weeks"></div>
+  <div class="stripe"></div>
+</div>
+<script>
+(function () {
+  var NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('draw');
+  function el(name, attrs, parent) { var e = document.createElementNS(NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); (parent || svg).appendChild(e); return e; }
+  var defs = el('defs', {});
+  var gl = el('filter', { id: 'gl', x: '-60%', y: '-60%', width: '220%', height: '220%' }, defs); el('feGaussianBlur', { stdDeviation: '22' }, gl);
+  var gg = el('linearGradient', { id: 'gold', x1: '0', y1: '0', x2: '0', y2: '1' }, defs); el('stop', { offset: '0', 'stop-color': '#fff1c9' }, gg); el('stop', { offset: '1', 'stop-color': '#e6cb8f' }, gg);
+
+  // signal arcs above an open book, inside a disc
+  var CX = 700, CY = 340;
+  el('circle', { cx: CX, cy: CY, r: 128, fill: '#19b7b0', 'fill-opacity': '.45', filter: 'url(#gl)' });
+  [88, 118, 148].forEach(function (r, i) {
+    var a0 = -135 * Math.PI / 180, a1 = -45 * Math.PI / 180, cy = CY - 30;
+    el('path', { d: 'M' + (CX + Math.cos(a0) * r) + ' ' + (cy + Math.sin(a0) * r) + ' A' + r + ' ' + r + ' 0 0 1 ' + (CX + Math.cos(a1) * r) + ' ' + (cy + Math.sin(a1) * r), fill: 'none', stroke: '#f1d9a2', 'stroke-opacity': (0.95 - i * 0.28).toFixed(2), 'stroke-width': '9', 'stroke-linecap': 'round' });
+  });
+  el('circle', { cx: CX, cy: CY + 12, r: 70, fill: '#070d2b', stroke: '#f1d9a2', 'stroke-width': '4', 'stroke-opacity': '.85' });
+  var bk = el('g', { class: 'glyph', transform: 'translate(' + CX + ' ' + (CY + 14) + ') scale(2.4)', fill: 'none', stroke: '#f1d9a2', 'stroke-width': '1.9', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+  el('path', { d: 'M-12 -9 C-7 -11 -3 -10 0 -7 C3 -10 7 -11 12 -9 V8 C7 6 3 7 0 10 C-3 7 -7 6 -12 8 Z M0 -7 V10' }, bk);
+
+  // one bundle, four equal weeks
+  var BX = 350, BY = 514, BW = 700, BH = 60, N = 4, GAP = 12, W = (BW - GAP * (N - 1)) / N;
+  el('rect', { x: BX - 14, y: BY - 14, width: BW + 28, height: BH + 28, rx: 34, fill: '#fff', 'fill-opacity': '.07', stroke: '#f1d9a2', 'stroke-opacity': '.45', 'stroke-width': '2' });
+  el('rect', { x: BX - 12, y: BY + 10, width: BW + 24, height: BH + 6, rx: 30, fill: '#000', 'fill-opacity': '.35', filter: 'url(#gl)' });
+  for (var i = 0; i < N; i++) {
+    var x = BX + i * (W + GAP);
+    el('rect', { x: x, y: BY, width: W, height: BH, rx: 20, fill: 'url(#gold)' });
+    el('rect', { x: x + 14, y: BY + 4, width: W - 28, height: 3, rx: 1.5, fill: '#fff', 'fill-opacity': '.7' });
+    var d = document.createElement('div'); d.className = 'wk glyph'; d.style.left = x + 'px'; d.style.top = (BY + 12) + 'px'; d.textContent = 'Week ' + (i + 1); document.getElementById('weeks').appendChild(d);
+  }
+  // little tick marks under the bar, like a ruler
+  for (var k = 0; k <= 28; k++) { var tx = BX + k * (BW / 28); el('line', { x1: tx, y1: BY + BH + 30, x2: tx, y2: BY + BH + (k % 7 === 0 ? 46 : 38), stroke: '#f1d9a2', 'stroke-opacity': k % 7 === 0 ? '.55' : '.26', 'stroke-width': k % 7 === 0 ? 2.4 : 1.6, 'stroke-linecap': 'round' }); }
+})();
+</script>
+</body>
+</html>

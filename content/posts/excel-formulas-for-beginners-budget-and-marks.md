@@ -6,9 +6,8 @@ category: technology-solutions
 label: software
 excerpt: Build a small monthly budget sheet step by step. Learn SUM, AVERAGE and cell references, with the same formulas in Google Sheets. No experience needed.
 image: assets/posts/excel-formulas-for-beginners-budget-and-marks.webp
-imageAlt: A hand holding a pencil over a notebook, shop receipts and a calculator on a desk
-imageCredit: Photo: CC0, via rawpixel
-imageSource: https://www.rawpixel.com/image/5913662/accountant-free-public-domain-cc0-photo
+imageAlt: "A small spreadsheet in perspective with a budget, the formula =SUM(B2:B6) and the total 350,000 in the chosen cell"
+imageCredit: Cover drawn by Mayobe Bros.
 tags: [students, small business, skills, planning]
 ---
 

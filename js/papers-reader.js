@@ -1,10 +1,15 @@
 // In-site PDF reader (pdf.js 6.x, vendored).
 //   import { openReader, closeReader } from '/js/papers-reader.js';
-//   const r = openReader({ docs: [{ kind: 'paper', url: '/pdf/<id>.pdf' }, { kind: 'solution', url: '/pdf/<id>.pdf' }], index: 0, title: 'Physics 1', subtitle: 'CSEE 2016', trust: ['https://files.example'] });
+//   const r = openReader({ docs: [{ label: 'Paper 1', url: '/pdf/<hash>.pdf', patchUrl: '/view/<hash>.mbv' }, { label: 'Paper 2', url: '/pdf/<hash>.pdf', patchUrl: '/view/<hash>.mbv' }], index: 0, title: 'Physics', subtitle: 'NECTA CSEE 2016', trust: ['https://files.example'] });
 //   await r.ready; r.close();
-// Only .pdf URLs on this site (or on an origin listed in `trust`) are accepted. The Paper | Solution switch in the title bar swaps the document in place.
-// Download hands the reader's own copy of the file to the browser (Ctrl/Cmd+S); Print draws the chosen pages at 150 dpi into a hidden sheet and calls
-// window.print() (Ctrl/Cmd+P): nothing is sent anywhere.
+// Only .pdf URLs on this site (or on an origin listed in `trust`) are accepted. `docs` are the papers of one subject and year: the switch in the title bar
+// (one button per label) swaps the document in place and exists only when there is more than one. The old shape `{ kind, url }` is still understood (`kind` becomes the label).
+// A doc may carry `patchUrl`, a same-origin /view/<same name as the pdf>.mbv (js/pdf-view.js): the reader downloads the published (watermarked) PDF, appends the patch
+// in memory and shows the result without the watermark. Any problem with the patch means the published file is shown as it is, never an error.
+// Download (Ctrl/Cmd+S) hands over the PUBLISHED bytes, and Print (Ctrl/Cmd+P) draws the chosen pages from the PUBLISHED file at 150 dpi into a hidden sheet before
+// calling window.print(), so both carry the watermark and the QR. Nothing is sent anywhere.
+import { applyPatch, stemOf, patchUrl } from './pdf-view.js';
+
 // Tiny element builder (the same shape the rest of the site's scripts use).
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
@@ -27,7 +32,7 @@ const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2
 const ZOOM_MIN = 0.25, ZOOM_MAX = 5, FIT_WIDTH_MAX = 1.6;
 const KEEP_CANVAS = 2;   // pages either side of the visible ones that keep their canvas (1 on phones: canvas memory)
 const KEEP_TEXT = 6;     // ... and their text layer
-const KIND_LABEL = { paper: 'Paper', solution: 'Solution', original: 'Original scan', syllabus: 'Syllabus' };
+const PATCH_TIMEOUT_MS = 8000; // a view patch is a few hundred bytes: if it does not arrive, the published file is shown as it is
 let TRUST = [];
 const PREF_KEY = 'mayobebros-reader';
 
@@ -64,7 +69,7 @@ function loadCSS() {
   return cssPromise;
 }
 
-/** Same-origin http(s) URL whose path ends in .pdf, else null. */
+/** Same-origin http(s) URL whose path ends in .pdf (or an origin listed in `trust`), else null. */
 function safeUrl(url) {
   try {
     const u = new URL(String(url), location.href);
@@ -72,6 +77,54 @@ function safeUrl(url) {
     if (!/\.pdf$/i.test(u.pathname)) return null;
     return u.href;
   } catch { return null; }
+}
+/** The view patch of a paper: only /view/<the same 16-hex name as the pdf>.mbv on THIS origin, else ''. */
+function safePatch(url, stem) {
+  try {
+    if (!url || !stem) return '';
+    const u = new URL(String(url), location.href);
+    if (u.origin !== location.origin || !/^https?:$/.test(u.protocol) || u.search || u.hash) return '';
+    return u.pathname === patchUrl(stem) ? u.href : '';
+  } catch { return ''; }
+}
+
+/** HTTP error shaped like pdf.js' ResponseException, so fail() words it the same way. */
+const httpError = (status) => Object.assign(new Error(`Unexpected server response (${status})`), { name: 'ResponseException', status });
+
+/** The whole body as a Uint8Array; onProgress(loaded, total) while it streams (total 0 when no length is sent). The one network read of this file. */
+async function fetchBytes(url, signal, onProgress) {
+  const res = await fetch(url, { signal, credentials: 'same-origin' });
+  if (!res.ok) throw httpError(res.status);
+  if (!onProgress || !res.body?.getReader) return new Uint8Array(await res.arrayBuffer());
+  const total = Number(res.headers.get('content-length')) || 0;
+  const rd = res.body.getReader(), chunks = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await rd.read();
+    if (done) break;
+    chunks.push(value); got += value.length; onProgress(got, total);
+  }
+  const out = new Uint8Array(got);
+  let o = 0;
+  for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out;
+}
+/** The patch bytes, or null when it is missing, wrong or too slow. Only closing the reader (the parent signal) throws. */
+async function fetchPatch(url, parent) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), PATCH_TIMEOUT_MS);
+  const onAbort = () => ac.abort();
+  parent.addEventListener('abort', onAbort, { once: true });
+  try { return await fetchBytes(url, ac.signal); }
+  catch (err) { if (parent.aborted) throw err; return null; }
+  finally { clearTimeout(timer); parent.removeEventListener('abort', onAbort); }
+}
+
+/** A file name for Download: "NECTA CSEE 2019 Additional Mathematics.pdf". Plain ASCII, no path characters, at most 120 characters before the extension. */
+export function downloadName(subtitle, title, label) {
+  const raw = [subtitle, title].filter(Boolean).join(' ') + (label ? ` - ${label}` : '');
+  const ascii = String(raw).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 ._()&,'+-]+/g, ' ').replace(/\.{2,}/g, '.').replace(/\s+/g, ' ').replace(/^[\s.-]+|[\s.-]+$/g, '').slice(0, 120).trim();
+  return `${ascii || 'document'}.pdf`;
 }
 
 /* ---------------- icons (static SVG markup, no inline styles) ---------------- */
@@ -147,14 +200,20 @@ export function closeReader() { if (active) active.close(); }
 
 export function openReader({ docs = [], index = 0, title = 'Document', subtitle = '', trust = [], onClose } = {}) {
   TRUST = trust.map((t) => { try { return new URL(t, location.href).origin; } catch { return ''; } }).filter(Boolean);
-  const list = docs.map((d) => ({ kind: String(d.kind || ''), href: safeUrl(d.url) })).filter((d) => d.href);
+  const list = docs.map((d) => {
+    const href = safeUrl(d.url);
+    if (!href) return null;
+    const stem = stemOf(href);
+    const kind = String(d.kind || ''); // the old shape of a doc: its `kind` is shown as the label
+    return { label: String(d.label || (kind && kind[0].toUpperCase() + kind.slice(1)) || ''), href, stem, patchHref: safePatch(d.patchUrl, stem) };
+  }).filter(Boolean);
   if (!list.length) throw new TypeError('openReader: only .pdf URLs on this site (or a trusted host) can be opened');
   const at = Math.max(0, Math.min(list.length - 1, index | 0));
-  const href = list[at].href, kind = list[at].kind;
+  const { href, label, stem, patchHref } = list[at];
   let opener = document.activeElement;
   let pushed = false;
   if (active) { opener = active.opener || opener; pushed = active.pushed; active.pushed = false; active.close({ restoreFocus: false, silent: true }); }
-  const r = new Reader({ href, docs: list, docIndex: at, title: String(title), subtitle: String(subtitle || ''), kind, onClose, opener, pushed });
+  const r = new Reader({ href, stem, patchHref, label, docs: list, docIndex: at, title: String(title), subtitle: String(subtitle || ''), onClose, opener, pushed });
   active = r;
   r.ready.catch(() => {}); // callers may ignore ready; never surface as an unhandled rejection
   return { close: () => r.close(), ready: r.ready };
@@ -189,7 +248,6 @@ class Reader {
   build() {
     const id = 'ppr-' + Math.random().toString(36).slice(2, 8);
     this.ids = { title: id + '-t', pages: id + '-p', search: id + '-s', thumbs: id + '-th', more: id + '-m', zoom: id + '-z', print: id + '-pr', help: id + '-hp' };
-    const kindLabel = KIND_LABEL[this.kind];
     this.pageInput = h('input', { class: 'ppr__pagein num', type: 'text', inputmode: 'numeric', autocomplete: 'off', enterkeyhint: 'go', 'aria-label': 'Page number', value: '1', 'data-role': 'pagein' });
     this.pageCount = h('span', { class: 'ppr__pagecount num', 'aria-hidden': 'true' }, '/ –');
     this.zoomLabel = h('span', { class: 'num' }, '100%');
@@ -222,8 +280,8 @@ class Reader {
       h('div', { class: 'ppr__titlerow' },
         h('h2', { class: 'ppr__title', id: this.ids.title }, this.title),
         this.docs.length > 1
-          ? h('div', { class: 'ppr__kinds', role: 'group', 'aria-label': 'Which document' }, this.docs.map((d, i) => h('button', { type: 'button', class: 'ppr__kind', 'data-act': 'kind', 'data-i': i, 'aria-pressed': String(i === this.docIndex) }, KIND_LABEL[d.kind] || 'Document')))
-          : (kindLabel ? h('span', { class: 'ppr__chip ppr__chip--' + this.kind }, kindLabel) : null)),
+          ? this.docSwitch = h('div', { class: 'ppr__docs', role: 'group', 'aria-label': 'Which paper' }, this.docs.map((d, i) => h('button', { type: 'button', class: 'ppr__doc', 'data-act': 'doc', 'data-i': i, 'aria-pressed': String(i === this.docIndex) }, d.label || `Paper ${i + 1}`)))
+          : (this.label ? h('span', { class: 'ppr__chip' }, this.label) : null)),
       this.subtitle ? h('p', { class: 'ppr__sub' }, this.subtitle) : null);
 
     this.bar = h('header', { class: 'ppr__bar' },
@@ -342,30 +400,69 @@ class Reader {
     requestAnimationFrame(() => this.root.classList.remove('ppr--pre'));
     this.sync();
     this.measureChrome();
+    this.centreActiveDoc();
     this.view.focus({ preventScroll: true, focusVisible: false });
   }
 
   /* ----- loading ----- */
+  /** What pdf.js is given besides the document itself. */
+  docOptions(lib, password) {
+    return {
+      password,
+      wasmUrl: new URL('wasm/', BASE).href,
+      standardFontDataUrl: new URL('standard_fonts/', BASE).href,
+      withCredentials: false, enableXfa: false, disableWorkerRendering: true,
+      verbosity: lib.VerbosityLevel?.ERRORS ?? 0,
+    };
+  }
   async load(password) {
     this.setState('loading');
     this.progress.classList.remove('is-done');
     this.progress.classList.add('is-indeterminate');
     this.setProgress(0);
+    // one load at a time: a switch, a retry or a new password makes the one before it stale (its fetch is aborted, its document destroyed)
+    this.loadAc?.abort();
+    const lac = this.loadAc = new AbortController();
+    this.ac.signal.addEventListener('abort', () => lac.abort(), { once: true });
+    const stale = () => this.closed || lac.signal.aborted;
+    this.password = password;
+    this.publishedBytes = null;
     let lib;
     try { lib = this.lib = await loadLib(); } catch (err) { return this.fail(err); }
-    if (this.closed) return;
+    if (stale()) return;
     this.CSS_UNITS = lib.PixelsPerInch?.PDF_TO_CSS_UNITS || 96 / 72;
-    const task = this.task = lib.getDocument({
-      url: this.href, password,
-      wasmUrl: new URL('wasm/', BASE).href,
-      standardFontDataUrl: new URL('standard_fonts/', BASE).href,
-      withCredentials: false, enableXfa: false, disableWorkerRendering: true,
-      verbosity: lib.VerbosityLevel?.ERRORS ?? 0,
-    });
-    task.onProgress = ({ loaded, total }) => { if (total > 0) { this.progress.classList.remove('is-indeterminate'); this.setProgress(loaded / total); } };
-    let doc;
-    try { doc = await task.promise; } catch (err) { if (!this.closed) this.fail(err); return; }
-    if (this.closed) { doc.destroy(); return; }
+    // A stamped paper: the public PDF carries the watermark and the QR, and its view patch removes the watermark. The patch is applied in memory and
+    // pdf.js gets the result; the published bytes stay in publishedBytes for Download and Print. Without a patch the document is opened from its address.
+    let source = { url: this.href }, published = null;
+    if (this.patchHref) {
+      try {
+        const onProgress = (loaded, total) => { if (total > 0 && loaded <= total) { this.progress.classList.remove('is-indeterminate'); this.setProgress(loaded / total * 0.9); } };
+        const [base, patch] = await Promise.all([fetchBytes(this.href, lac.signal, onProgress), fetchPatch(this.patchHref, lac.signal)]);
+        const data = patch && applyPatch(base, patch, this.stem);
+        if (!data) console.warn('[papers-reader] no usable view patch; showing the paper as published');
+        source = { data: data || base };
+        if (data) published = base; // pdf.js takes the patched copy: this one is what Download and Print use
+      } catch (err) { if (stale() || err?.name === 'AbortError') return; return this.fail(err); }
+    }
+    if (stale()) return;
+    const open = (src) => {
+      const t = this.task = lib.getDocument({ ...src, ...this.docOptions(lib, password) });
+      t.onProgress = ({ loaded, total }) => { if (total > 0) { this.progress.classList.remove('is-indeterminate'); this.setProgress(loaded / total); } };
+      return t;
+    };
+    let task = open(source), doc;
+    try { doc = await task.promise; }
+    catch (err) {
+      if (stale()) return;
+      if (!published || err?.name === 'PasswordException') return this.fail(err);
+      // pdf.js refused the patched bytes: show the published file instead (never an error card); pdf.js now owns that copy and Download asks it for the bytes
+      console.warn('[papers-reader] pdf.js could not open the patched paper; showing it as published', err?.message);
+      try { task.destroy(); } catch {}
+      task = open({ data: published }); published = null;
+      try { doc = await task.promise; } catch (err2) { if (!stale()) this.fail(err2); return; }
+    }
+    if (stale()) { doc.destroy(); return; }
+    this.publishedBytes = published;
     this.doc = doc;
     try {
       const all = await Promise.all(Array.from({ length: doc.numPages }, (_, i) => doc.getPage(i + 1)));
@@ -387,19 +484,27 @@ class Reader {
     if (!this.closed) this._ready.resolve({ numPages: doc.numPages });
   }
 
-  /* the Paper | Solution switch: the same reader, another document (pages, thumbnails and search start again) */
+  /* the switch between the papers of one subject and year: the same reader, another document (pages, thumbnails and search start again) */
   switchTo(i) {
     const d = this.docs[i];
     if (!d || i === this.docIndex || this.closed) return;
-    this.docIndex = i; this.href = d.href; this.kind = d.kind;
+    this.docIndex = i; this.href = d.href; this.stem = d.stem; this.patchHref = d.patchHref; this.label = d.label;
     this.view.classList.add('is-swapping');
     setTimeout(() => {
       if (this.closed) return;
       this.resetDoc();
-      this.root.querySelectorAll('[data-act="kind"]').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.i === i)));
+      this.root.querySelectorAll('[data-act="doc"]').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.i === i)));
+      this.centreActiveDoc();
       this.load().finally(() => requestAnimationFrame(() => this.view.classList.remove('is-swapping')));
     }, this.reduced ? 0 : 140);
-    this.announce(`Showing the ${(KIND_LABEL[d.kind] || 'document').toLowerCase()}`);
+    this.announce(`Showing ${d.label || 'the paper'}`);
+  }
+  /* the switch slides sideways when its labels do not fit: bring the open paper's button to the middle of it */
+  centreActiveDoc() {
+    const box = this.docSwitch, on = box?.querySelector('[aria-pressed="true"]');
+    if (!on || box.scrollWidth <= box.clientWidth) return;
+    const b = box.getBoundingClientRect(), r = on.getBoundingClientRect();
+    box.scrollLeft += (r.left + r.width / 2) - (b.left + b.width / 2);
   }
   resetDoc() {
     this.search = { q: '', matches: [], cur: -1, token: (this.search?.token || 0) + 1 };
@@ -408,7 +513,7 @@ class Reader {
     this.io?.disconnect(); this.tio?.disconnect(); this.tio = null; this.thumbQueue = null; this.thumbBusy = false;
     this.io = new IntersectionObserver((es) => this.onIntersect(es), { root: this.view, rootMargin: '150% 0px' });
     this.task?.destroy().catch?.(() => {});
-    this.doc = null; this.pages = []; this._ref = null; this.current = 1; this.textCache.clear();
+    this.doc = null; this.publishedBytes = null; this.pages = []; this._ref = null; this.current = 1; this.textCache.clear();
     this.pagesEl.textContent = ''; this.thumbList.textContent = '';
     this.view.scrollTop = 0; this.view.scrollLeft = 0;
     if (!this.thumbs.hidden) this.toggleThumbs(true);
@@ -885,7 +990,7 @@ class Reader {
       case 'searchNext': return this.stepMatch(1);
       case 'searchPrev': return this.stepMatch(-1);
       case 'retry': this.task?.destroy(); return this.load();
-      case 'kind': return this.switchTo(+t.dataset.i);
+      case 'doc': return this.switchTo(+t.dataset.i);
       case 'download': return this.download();
       case 'print': return this.togglePrint();
       case 'printGo': return this.startPrint();
@@ -1101,26 +1206,20 @@ class Reader {
   }
 
   /* ----- download and print ----- */
+  // Both use the PUBLISHED bytes (watermark and QR), never the copy the reader shows. With a view patch those bytes are kept in publishedBytes;
+  // without one the open document's own copy is the published file (doc.getData()).
   fileName() {
-    const kind = { paper: 'Question paper', solution: 'Solution', original: 'Original scan', syllabus: 'Syllabus' }[this.kind] || '';
-    const name = [this.subtitle, this.title, kind].filter(Boolean).join(' - ');
-    const clean = name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120).trim();
-    return `${clean || 'document'}.pdf`;
+    const generic = this.docs.length < 2 && /^paper$/i.test(this.label);
+    return downloadName(this.subtitle, this.title, generic ? '' : this.label);
   }
   async download() {
     if (!this.doc) { this.say('The document is still loading.'); return; }
     this.say('Preparing the download…');
-    let blob = null;
-    try { blob = new Blob([await this.doc.getData()], { type: 'application/pdf' }); } catch { /* the document's own copy was not available: fetch it again */ }
-    if (!blob) {
-      try {
-        const r = await fetch(this.href, { credentials: 'omit' });
-        if (!r.ok) throw new Error(String(r.status));
-        blob = new Blob([await r.arrayBuffer()], { type: 'application/pdf' });
-      } catch { this.say('The download did not work. Check your connection and try again.'); return; }
-    }
+    let bytes = null;
+    try { bytes = this.publishedBytes || await this.doc.getData(); } catch { /* the document is gone (the reader was closed) */ }
     if (this.closed) return;
-    const url = URL.createObjectURL(blob);
+    if (!bytes) { this.say('The download did not work. Close the reader and try again.'); return; }
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
     const a = h('a', { href: url, download: this.fileName(), class: 'ppr__sr', tabindex: '-1' });
     this.root.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -1249,8 +1348,7 @@ class Reader {
     if (!out.size) { this.printMsg.textContent = `Type the pages to print, for example 1-3, 5.`; return null; }
     return [...out].sort((x, y) => x - y);
   }
-  async renderForPrint(num) {
-    const pg = this.pages[num - 1].pg;
+  async renderForPrint(pg) {
     const base = pg.getViewport({ scale: 1 });
     const scale = Math.min((this.phone ? 110 : 150) / 72, 3600 / Math.max(base.width, base.height)); // about 150 dpi (110 on a phone: memory), never more than 3,600 px on the long side
     const vp = pg.getViewport({ scale });
@@ -1273,21 +1371,31 @@ class Reader {
     const nums = this.printPages();
     if (!nums) { this.rangeInput.focus(); return; }
     this.cleanupPrint();
-    const job = this.printing = { cancel: false };
+    const job = this.printing = { cancel: false, task: null };
     this.printForm.hidden = true; this.printBusy.hidden = false;
     this.printFill.style.transform = 'scaleX(0)';
     const wrap = h('div', { class: 'ppr-print', 'aria-hidden': 'true' });
     const stop = () => job.cancel || this.closed;
     let ok = false;
     try {
+      // the sheet is drawn from the PUBLISHED file. With a view patch the open document has no watermark, so a second document is made from
+      // publishedBytes (a copy: pdf.js takes ownership of what it is given), only now, and destroyed in the finally below. Without a patch it is the open one.
+      let source = this.doc;
+      if (this.publishedBytes) {
+        this.printBusyText.textContent = 'Preparing the pages…';
+        job.task = this.lib.getDocument({ data: this.publishedBytes.slice(), ...this.docOptions(this.lib, this.password) });
+        source = await job.task.promise;
+        if (source.numPages < nums[nums.length - 1]) throw new Error('the published file has fewer pages');
+      }
       for (let i = 0; i < nums.length; i++) {
         if (stop()) return;
         this.printBusyText.textContent = `Preparing page ${i + 1} of ${nums.length}…`;
         this.printFill.style.transform = `scaleX(${(i / nums.length).toFixed(3)})`;
-        const { url, land } = await this.renderForPrint(nums[i]);
+        const { url, land } = await this.renderForPrint(await source.getPage(nums[i]));
         wrap.append(h('div', { class: 'ppr-print__page' + (land ? ' is-land' : '') }, h('img', { src: url, alt: '' })));
       }
       if (stop()) return;
+      try { job.task?.destroy(); } catch {} job.task = null; // the pages are pictures now: the second document and its worker are not needed any more
       this.printFill.style.transform = 'scaleX(1)';
       this.printBusyText.textContent = 'Opening the print window…';
       document.body.append(wrap);
@@ -1305,6 +1413,7 @@ class Reader {
       this.printMsg.textContent = 'Printing did not work. Try fewer pages, or download the PDF and print it from there.';
       this.printForm.hidden = false; this.printBusy.hidden = true;
     } finally {
+      try { job.task?.destroy(); } catch {} // the second document and its worker (nothing of it is needed once the pages are pictures)
       this.printing = null;
       if (!ok) {
         wrap.remove();
@@ -1377,10 +1486,10 @@ class Reader {
       if (p.canvas) { p.canvas.width = p.canvas.height = 0; }
       p.thumbBox?.querySelectorAll('canvas').forEach((c) => { c.width = c.height = 0; });
     }
-    if (this.printing) this.printing.cancel = true;
+    if (this.printing) { this.printing.cancel = true; try { this.printing.task?.destroy(); } catch {} }
     this.task?.destroy().catch?.(() => {}); // destroys the document and its worker
     this.lib?.TextLayer?.cleanup?.();
-    this.doc = null; this.pages = []; this.textCache.clear();
+    this.doc = null; this.publishedBytes = null; this.pages = []; this.textCache.clear();
     this._ready.reject(Object.assign(new Error('Reader closed'), { name: 'AbortError' }));
     if (document.fullscreenElement === this.root) document.exitFullscreen().catch(() => {});
     for (const el of this.inerted) el.inert = false;

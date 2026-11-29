@@ -6,9 +6,9 @@ category: technology-solutions
 label: ai-tools
 excerpt: A call that sounds like your child or your boss can be fake. Learn five checks that still work when the voice sounds real, and what to do if you paid.
 image: assets/posts/ai-voice-and-video-scams-how-to-check.webp
-imageAlt: A hand holding a smartphone in front of a blurred stairwell
-imageCredit: Photo: CC0, via rawpixel
-imageSource: https://www.rawpixel.com/image/3337524/free-photo-image-cc0-cell-phone-chengdu
+imageAlt: A vintage microphone beside a smooth gold sound wave labelled Voice and a pixel-block copy of it labelled Copy
+imageCredit: "Photo: Claus Grünstäudl, CC0, via Wikimedia Commons (originally Unsplash). Cropped and extended, with a sound wave and two captions added by Mayobe Bros"
+imageSource: https://commons.wikimedia.org/wiki/File:Elegant_steel_microphone_(Unsplash).jpg
 tags: [scams, online safety, smartphones, tanzania]
 ---
 

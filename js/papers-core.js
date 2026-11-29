@@ -1,10 +1,13 @@
 // Past papers: the data logic of the search bar under the "Examination Past Papers" hero. Pure (no DOM, no network), so the build (Node) and the
 // browser use the same code and a test can run it. Ported from the owner's papers project (papers-core.js) and shaped for this site's index.
 //
-// Index (data/papers-index.json, written by scripts/build.mjs from content/papers-manifest.json):
-//   { v: 1, e: [[examId, ABBR, "Form Four", groupId?], ...], g: { groupId: "Group name" }?, s: [subjectName, ...],
-//     r: [[examIndex, year, subjectIndex, chip, paperId, paperPages, solutionId, solutionPages, originalScanId], ...] }
-// A missing file is "" and a missing page count is 0. Ids are the 16-character file names of the PDFs.
+// Index (data/papers-index.json, written by scripts/build.mjs from content/papers-manifest.json, format v2, see docs/past-papers-publishing.md):
+//   { v: 2, e: [[examId, ABBR, "Form Four", groupId?], ...], g: { groupId: "Group name" }?,
+//     s: [[subjectName, subjectSlug], ...], c: [chip, ...],
+//     r: [[examIndex, year, subjectIndex, chipIndex, fileId, pages, view], ...] }
+// One row is one published (retyped) paper. `fileId` is the 16-character name of its PDF (/pdf/<id>.pdf); `view` is 1 when a view patch
+// (/view/<id>.mbv) exists. A missing page count is 0. The page of a paper's
+// subject and year is /past-papers/<exam>/<slug>/<year>/ (it is what the QR code on the paper opens); every paper of that subject and year shares it.
 
 export const fold = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
@@ -45,22 +48,48 @@ export function titleOf(subject, chip) {
   return `${subject}${/^(paper|practical|alternative|assessment|theory|oral|checklist|advanced)\b/i.test(c) ? ' ' : ' – '}${c}`;
 }
 
-/** index.json -> { levels, records }. One record per row that has a paper or a solution. */
+const FILE_ID = /^[0-9a-f]{16}$/;
+const SLUG = /^[a-z0-9][a-z0-9-]*$/;
+/** The page of one exam + subject + year: every paper of it is listed there, and it is what the QR code printed on each paper opens. Root-absolute, never changes once a QR is printed. */
+export const pagePath = (exam, slug, year) => `/past-papers/${exam}/${slug}/${year}/`;
+
+/** index.json -> { levels, groups, records }. One record per published paper; rows with a bad file name or subject slug are left out (nothing could be opened). */
 export function decodeIndex(ix) {
-  if (!ix || ix.v !== 1 || !Array.isArray(ix.r)) throw new Error('Unsupported past-papers index');
+  if (!ix || ix.v !== 2 || !Array.isArray(ix.r) || !Array.isArray(ix.s) || !Array.isArray(ix.c)) throw new Error('Unsupported past-papers index');
   const levels = ix.e.map(([id, name, who, group], order) => ({ id, name, who, group: group || '', order }));
   const groups = ix.g || {};
-  const records = ix.r.map((row, i) => {
-    const [L, year, Si, chip, paper, pages, solution, solPages, original] = row;
-    const lv = levels[L], subjectName = ix.s[Si];
-    const title = titleOf(subjectName, chip);
-    return {
-      i, level: lv.id, group: lv.group, levelName: lv.name, levelOrder: lv.order, year, subject: Si, subjectName, chip, title,
-      paper: paper || '', pages: pages || 0, solution: solution || '', solPages: solPages || 0, original: original || '',
-      hay: fold(`necta ${lv.name} ${lv.who} ${year} ${subjectName} ${chip}`), nameF: fold(subjectName),
-    };
+  // the subject filter lists a NAME once, whatever exam it comes from; the page address needs the slug of that exam, so a record keeps both
+  const nameId = new Map();
+  const subjectOf = ix.s.map(([name, slug]) => { if (!nameId.has(name)) nameId.set(name, nameId.size); return { name, slug, id: nameId.get(name) }; });
+  const records = [];
+  ix.r.forEach((row, i) => {
+    const [L, year, Si, Ci, file, pages, view] = row;
+    const lv = levels[L], sub = subjectOf[Si], chip = ix.c[Ci];
+    if (!lv || !sub || !FILE_ID.test(file || '') || !SLUG.test(sub.slug || '')) return; // nothing could be opened from this row
+    records.push({
+      i, level: lv.id, group: lv.group, levelName: lv.name, levelOrder: lv.order, year, subject: sub.id, subjectName: sub.name, slug: sub.slug, chip, title: titleOf(sub.name, chip),
+      file, pages: pages || 0, view: view === 1, path: pagePath(lv.id, sub.slug, year),
+      hay: fold(`necta ${lv.name} ${lv.who} ${year} ${sub.name} ${chip}`), nameF: fold(sub.name),
+    });
   });
   return { levels, groups, records };
+}
+
+/** Every paper of one subject and year, in list order, by page address: what the reader gets to switch between (Paper 1 | Paper 2). */
+export function papersByPage(records) {
+  const out = new Map();
+  for (const r of records) { const l = out.get(r.path); if (l) l.push(r); else out.set(r.path, [r]); }
+  return out;
+}
+
+/**
+ * What View paper hands to the reader (js/papers-reader.js, openReader): every paper of the same exam, subject and year (`list`, the entries of papersByPage), so the reader can
+ * switch Paper 1 | Paper 2, and the place of the one pressed. A paper has a view patch address only when a patch exists (the reader then shows it without the watermark;
+ * without one it shows the published file as it is).
+ */
+export function readerDocs(r, list, base, viewBase) {
+  const l = list && list.includes(r) ? list : [r];
+  return { docs: l.map((x) => ({ label: x.chip, url: `${base}/${x.file}.pdf`, ...(x.view ? { patchUrl: `${viewBase}/${x.file}.mbv` } : {}) })), index: l.indexOf(r) };
 }
 
 /** 0 exact subject, 1 subject prefix, 2 every word starts a word, 3 every word is somewhere in the text; Infinity = no match. */
@@ -149,30 +178,41 @@ export function suggestions(recs, st) {
   return out;
 }
 
-/** Build side: content/papers-manifest.json -> the compact index above. Newest year first, so a plain read of the file is already in list order. */
+/**
+ * Build side: the whole manifest of format v2 (content/papers-manifest.json: { v: 2, years: { "csee-2019": { subjects: [{ slug, name, papers: [{ chip, file, pages, view }] }] } } })
+ * -> the compact index above. Newest year first, so a plain read of the file is already in list order. Throws on a manifest that is not v2 or on a bad file id or slug,
+ * so a broken manifest stops the build instead of making a search that opens nothing.
+ */
 export function buildIndex(manifest, order = ['csee', 'acsee', 'psle', 'ftna'], whoOf = {}, groupOf = {}, groupNames = {}) {
-  const exams = order.filter((id) => Object.keys(manifest).some((k) => k.startsWith(`${id}-`)));
-  const names = [], nameIx = new Map();
+  if (!manifest || manifest.v !== 2 || !manifest.years || typeof manifest.years !== 'object') throw new Error('buildIndex needs a past-papers manifest of format v2 (run node scripts/papers-manifest.mjs)');
+  const years = manifest.years;
+  const exams = order.filter((id) => Object.keys(years).some((k) => k.startsWith(`${id}-`)));
+  const subjects = [], subjectIx = new Map(), chips = [], chipIx = new Map();
   const rows = [];
-  for (const [key, entry] of Object.entries(manifest)) {
+  for (const [key, entry] of Object.entries(years)) {
     const [exam, y] = key.split('-');
     const L = exams.indexOf(exam);
     if (L < 0) continue;
-    for (const [name, items] of entry.subjects) {
-      if (!nameIx.has(name)) { nameIx.set(name, names.length); names.push(name); }
-      for (const [chip, paper, pages, solution, solPages, original] of items) {
-        if (!paper && !solution) continue;
-        rows.push([L, Number(y), nameIx.get(name), chip, paper || '', pages || 0, solution || '', solPages || 0, original || '']);
+    for (const s of entry.subjects || []) {
+      if (!SLUG.test(String(s.slug || ''))) throw new Error(`${key}: bad subject slug "${s.slug}"`);
+      const sk = `${s.name}\u0000${s.slug}`;
+      if (!subjectIx.has(sk)) { subjectIx.set(sk, subjects.length); subjects.push([s.name, s.slug]); }
+      for (const p of s.papers || []) {
+        if (!FILE_ID.test(String(p.file || ''))) throw new Error(`${key}/${s.slug}: "${p.id}" has no valid file id`);
+        const chip = String(p.chip || 'Paper');
+        if (!chipIx.has(chip)) { chipIx.set(chip, chips.length); chips.push(chip); }
+        rows.push([L, Number(y), subjectIx.get(sk), chipIx.get(chip), p.file, p.pages || 0, p.view ? 1 : 0]);
       }
     }
   }
-  rows.sort((a, b) => b[1] - a[1] || a[0] - b[0] || cmp(names[a[2]], names[b[2]]) || cmp(a[3], b[3]));
+  rows.sort((a, b) => b[1] - a[1] || a[0] - b[0] || cmp(subjects[a[2]][0], subjects[b[2]][0]) || cmp(subjects[a[2]][1], subjects[b[2]][1]) || cmp(chips[a[3]], chips[b[3]]) || (a[4] < b[4] ? -1 : 1));
   const used = [...new Set(exams.map((id) => groupOf[id]).filter(Boolean))];
   return {
-    v: 1,
+    v: 2,
     e: exams.map((id) => (groupOf[id] ? [id, id.toUpperCase(), whoOf[id] || '', groupOf[id]] : [id, id.toUpperCase(), whoOf[id] || ''])),
     ...(used.length ? { g: Object.fromEntries(used.map((g) => [g, groupNames[g] || g])) } : {}),
-    s: names,
+    s: subjects,
+    c: chips,
     r: rows,
   };
 }

@@ -13,7 +13,7 @@ const SITE = { origin: 'https://mayobebros.com', assetOrigin: 'https://mayobebro
 const ASSET = 'https://mayobebros.com';
 const LOGO = `${ASSET}/assets/email/logo.png`;
 // Pictures allowed per email: the logo everywhere; welcome adds a lead picture and two thumbnails, new article a hero.
-const MAX_IMG = { welcomeEmail: 4, newPostEmail: 2 };
+const MAX_IMG = { welcomeEmail: 4, newPostEmail: 2, guidesDigestEmail: 41, papersDigestEmail: 1 };
 // Classes that only carry layout (padding, width, stacking): everything else must be restyled by the dark block.
 // The card is 600 px with a 1 px border, so its inner width is 598; on phones (up to 620 px wide) it runs edge to edge.
 const MAX_CELL = 598, PHONE_MAX = 620;
@@ -37,6 +37,13 @@ const RESULT_YEARS = { csee: [2003, 2025], acsee: [2004, 2025], psle: [2013, 202
 const resultsPost = (exam, year) => ({ exam, year, url: `https://mayobebros.com/post/educational/results/necta-${exam}-results-${year}/` });
 const RESULT_POSTS = Object.entries(RESULT_YEARS).flatMap(([exam, [a, b]]) => Array.from({ length: b - a + 1 }, (_, i) => resultsPost(exam, a + i)));
 
+// A batch of combination guides that fits the size budget whole (the long batch is tested separately below).
+const PAPER_POSTS = ['psle', 'ftna', 'csee', 'acsee', 'qt', 'gatce', 'dsee', 'dtee'].flatMap((exam) => Array.from({ length: 10 }, (_, i) => ({ exam, year: 2025 - i, url: U(`post/educational/examination-past-papers/necta-${exam}-past-papers-${2025 - i}/`) })));
+const GUIDE_POSTS = Array.from({ length: 8 }, (_, i) => ({
+  title: `${EVIL} guide ${i}`, excerpt: MSG.slice(0, 300), url: U(`post/educational/jobs-for-c${i}-combination/`),
+  image: IMG('thumb', `jobs-for-c${i}-combination`), imageAlt: `${EVIL} alt ${i}`,
+}));
+
 const LONG = {
   manageLinkEmail: { name: NAME, commentExcerpt: MSG, postTitle: EVIL + ' ' + 'Long title '.repeat(10), postUrl: U('post/a/b/'), manageUrl: U('manage/') + '#tok', notifyWanted: true },
   replyNoticeEmail: { name: NAME, postTitle: EVIL, postUrl: U('post/a/b/'), replyAuthor: NAME, replyBody: MSG, unsubscribeUrl: U('v1/notify/unsubscribe'), isTeam: false },
@@ -47,6 +54,8 @@ const LONG = {
   welcomeEmail: { unsubscribeUrl: U('v1/newsletter/unsubscribe'), latestPosts: POSTS },
   newPostEmail: { post: { title: EVIL + ' ' + 'Long title '.repeat(12), url: U('post/x/y/'), excerpt: MSG.slice(0, 400), image: IMG('post', 'y'), imageAlt: EVIL, category: 'Educational', video: { image: IMG('video', 'y', '89abcdef'), url: U('post/x/y/') + '#video-1' } }, unsubscribeUrl: U('v1/newsletter/unsubscribe') },
   resultsDigestEmail: { posts: RESULT_POSTS.slice(0, 107), unsubscribeUrl: U('v1/newsletter/unsubscribe') },
+  guidesDigestEmail: { posts: GUIDE_POSTS, unsubscribeUrl: U('v1/newsletter/unsubscribe') },
+  papersDigestEmail: { posts: PAPER_POSTS, unsubscribeUrl: U('v1/newsletter/unsubscribe') },
   farewellEmail: { resubscribeUrl: U('newsletter/') },
 };
 const SHORT = {
@@ -59,6 +68,8 @@ const SHORT = {
   welcomeEmail: { unsubscribeUrl: 'https://mayobebros.com/u', latestPosts: [{ title: 'Loans', url: 'https://mayobebros.com/post/a/', thumb: IMG('thumb', 'a') }] },
   newPostEmail: { post: { title: 'Loans', url: 'https://mayobebros.com/post/a/', excerpt: '', image: IMG('post', 'a') }, unsubscribeUrl: 'https://mayobebros.com/u' },
   resultsDigestEmail: { posts: [resultsPost('csee', 2025)], unsubscribeUrl: 'https://mayobebros.com/u' },
+  guidesDigestEmail: { posts: [{ title: 'Jobs for PCM', excerpt: '', url: 'https://mayobebros.com/post/a/', image: IMG('thumb', 'a') }], unsubscribeUrl: 'https://mayobebros.com/u' },
+  papersDigestEmail: { posts: [{ exam: 'psle', year: 2024, url: 'https://mayobebros.com/post/a/' }], unsubscribeUrl: 'https://mayobebros.com/u' },
   farewellEmail: { resubscribeUrl: 'https://mayobebros.com/newsletter/' },
 };
 const BUILDERS = Object.keys(LONG);
@@ -186,6 +197,8 @@ function weirdData(name, w) {
   const d = Object.fromEntries(keys.map((k) => [k, w]));
   if (name === 'newPostEmail') d.post = Object.fromEntries(Object.keys(LONG.newPostEmail.post).map((k) => [k, w]));
   if (name === 'welcomeEmail' && typeof w === 'string') d.latestPosts = [{ title: w, url: w, excerpt: w }, w, null];
+  if (name === 'guidesDigestEmail' && typeof w === 'string') d.posts = [{ title: w, excerpt: w, url: w, image: w, imageAlt: w }, w, null];
+  if (name === 'papersDigestEmail' && typeof w === 'string') d.posts = [{ exam: w, year: w, url: w }, w, null];
   if (name === 'resultsDigestEmail' && typeof w === 'string') d.posts = [{ exam: w, year: w, url: w }, w, null];
   return d;
 }
@@ -817,4 +830,52 @@ test('no email a reader can get carries a [test] label: not in any subject, html
   const root = new URL('../../', import.meta.url);
   const files = [...fs.readdirSync(new URL('worker/src/', root)).filter((f) => f.endsWith('.js')).map((f) => `worker/src/${f}`), 'scripts/mail-test.mjs', 'scripts/newsletter.mjs'];
   for (const f of files) assert.doesNotMatch(fs.readFileSync(new URL(f, root), 'utf8'), LABEL, `${f} adds a [test] label`);
+});
+
+test('guides digest: 45 guides stay under 40,000 bytes, list at most 40, and name the rest in one line; a short batch lists them all', () => {
+  const many = (n, title, excerpt) => Array.from({ length: n }, (_, i) => ({ title: `${title} ${i}`, excerpt, url: U(`post/educational/jobs-for-c${i}-combination/`), image: IMG('thumb', `jobs-for-c${i}-combination`), imageAlt: 'alt' }));
+  for (const [title, excerpt] of [['Jobs for the PCM combination', 'x'.repeat(200)], ['&<>"'.repeat(40), '&<>"'.repeat(60)]]) {
+    const o = T.guidesDigestEmail({ posts: many(45, title, excerpt), unsubscribeUrl: U('u') }, SITE);
+    assert.ok(Buffer.byteLength(o.html) < 40000, `bytes ${Buffer.byteLength(o.html)}`);
+    const links = (o.html.match(/<h3 /g) || []).length;
+    assert.ok(links >= 1 && links <= 40, `${links} rows`);
+    assert.ok(o.html.includes(`And ${45 - links} more guides are on the site`));
+    assert.ok(o.text.includes(`And ${45 - links} more guides are on the site`));
+    assert.deepEqual(lint(o, {}, { checkUrls: false, name: 'guidesDigestEmail' }), []);
+  }
+  const few = T.guidesDigestEmail({ posts: many(10, 'Jobs for the PCM combination', 'Short.'), unsubscribeUrl: U('u') }, SITE);
+  assert.equal((few.html.match(/<h3 /g) || []).length, 10);
+  assert.ok(!few.html.includes(' more guide'));
+  assert.equal(few.subject, 'New on Mayobe Bros: 10 combination guides for Form Four and Form Six leavers');
+  assert.equal(T.guidesDigestEmail({ posts: many(1, 'One', ''), unsubscribeUrl: U('u') }, SITE).subject, 'New on Mayobe Bros: 1 combination guide for Form Four and Form Six leavers');
+  assert.ok(few.html.includes('https://mayobebros.com/post/educational/combination-na-aina-ya-kazi-utakayofanya/'));
+});
+
+test('guides digest: foreign links and pictures are dropped, duplicates collapse, a guide without a title is skipped', () => {
+  const o = T.guidesDigestEmail({ posts: [
+    { title: 'Own', url: 'https://mayobebros.com/post/a/', image: 'https://evil.example/assets/email/thumb-a.jpg' },
+    { title: 'Own', url: 'https://mayobebros.com/post/a/' },
+    { title: 'Foreign', url: 'https://evil.example/post/a/' },
+    { title: '', url: 'https://mayobebros.com/post/b/' },
+  ], unsubscribeUrl: 'https://evil.example/u' }, SITE);
+  assert.ok(!o.html.includes('evil.example') && !o.text.includes('evil.example'));
+  assert.equal((o.html.match(/<h3 /g) || []).length, 1);
+  assert.ok(o.text.includes('We added 1 guide.'));
+});
+
+test('papers digest: all exams listed newest first, long runs name the earlier years, stays under 40,000 bytes, foreign links dropped', () => {
+  const RANGES = { psle: [2004, 2024], ftna: [1986, 2025], csee: [1988, 2025], qt: [2006, 2020], acsee: [1990, 2025], gatce: [1999, 2024], dsee: [1999, 2024], dtee: [2000, 2020] };
+  const posts = Object.entries(RANGES).flatMap(([exam, [a, b]]) => Array.from({ length: b - a + 1 }, (_, i) => ({ exam, year: a + i, url: U(`post/educational/examination-past-papers/necta-${exam}-past-papers-${a + i}/`) })));
+  const o = T.papersDigestEmail({ posts, unsubscribeUrl: U('v1/newsletter/unsubscribe') }, SITE);
+  assert.ok(Buffer.byteLength(o.html) < 40000, `bytes ${Buffer.byteLength(o.html)}`);
+  assert.equal(o.subject, 'Past papers are now on Mayobe Bros: CSEE, ACSEE, FTNA, PSLE and more');
+  assert.ok(o.html.includes('28&nbsp;earlier&nbsp;years') && o.html.includes('/category/educational/examination-past-papers/csee/'));
+  assert.ok(o.html.indexOf('csee-past-papers-2025') < o.html.indexOf('csee-past-papers-2024'), 'newest first');
+  for (const w of ['PSLE', 'FTNA', 'CSEE', 'QT', 'ACSEE', 'GATCE', 'DSEE', 'DTEE', 'Copyright NECTA.', 'Solutions are not published yet', '1986 to 2025']) assert.ok(o.html.includes(w) && o.text.includes(w), w);
+  assert.ok(!/\d+ papers/.test(o.text), 'no invented paper counts');
+  assert.deepEqual(lint(o, {}, { checkUrls: false, name: 'papersDigestEmail' }), []);
+  const x = T.papersDigestEmail({ posts: [{ exam: 'csee', year: 2025, url: 'https://evil.example/a/' }, { exam: 'zzz', year: 2025, url: U('post/a/') }, { exam: 'csee', year: 1500, url: U('post/b/') }, { exam: 'qt', year: 2020, url: U('post/c/') }, { exam: 'qt', year: 2020, url: U('post/c/') }], unsubscribeUrl: 'https://evil.example/u' }, SITE);
+  assert.ok(!x.html.includes('evil.example') && !x.text.includes('evil.example'));
+  assert.equal((x.html.match(/>2020</g) || []).length, 1);
+  assert.ok(!x.html.includes('>CSEE<') && !x.html.includes('earlier'));
 });

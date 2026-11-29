@@ -7,9 +7,8 @@ category: educational
 label: online-learning
 excerpt: Turn on Data Saver, lower video quality, download on Wi-Fi and plan a weekly data budget. Eight settings that help you study online on a small bundle.
 image: assets/posts/save-mobile-data-when-studying-online.webp
-imageAlt: A hand holding a smartphone with a blank white screen in front of a blurred building
-imageCredit: Photo: CC0, via rawpixel
-imageSource: https://www.rawpixel.com/image/5923126/photo-image-background-phone-public-domain
+imageAlt: An open book with signal arcs above a data bar split into four equal parts labelled Week 1 to Week 4
+imageCredit: Cover drawn by Mayobe Bros.
 tags: [online learning, mobile data, students, study tips]
 ---
 

@@ -9,7 +9,7 @@
 //   runNewsletter(env, ctx, opts)  the Cron Trigger job (six runs each morning): seed guard, one email per new article per subscriber, clean-up
 
 import { sendMail, validEmail, CAPS } from './mail.js';
-import { confirmSubscriptionEmail, welcomeEmail, farewellEmail, newPostEmail, resultsDigestEmail, oneLine } from './mail-templates.js';
+import { confirmSubscriptionEmail, welcomeEmail, farewellEmail, newPostEmail, resultsDigestEmail, guidesDigestEmail, papersDigestEmail, oneLine } from './mail-templates.js';
 import { SLUG_RE, TOKEN_RE, now, reply, fail, sha, ipHash, newToken, hit, readJson, siteOrigin, siteOf, canonicalEmail, utcDay, DAY_TTL, later, humanCheck } from './util.js';
 
 // One neutral wording for every link problem (wrong, expired, already used, removed) and one for every limit, so an answer never says
@@ -56,7 +56,8 @@ async function startSubscription(env, ctx, address) {
   await env.DB.prepare("INSERT INTO newsletter_subscribers(email, email_key, status, created) VALUES(?, ?, 'pending', ?) ON CONFLICT(email_key) DO NOTHING").bind(address, key, t).run();
   const row = await env.DB.prepare('SELECT id, status, email FROM newsletter_subscribers WHERE email_key = ?').bind(key).first();
   if (!row || row.status === 'active') return; // already subscribed: the same answer, no mail
-  if (row.status === 'unsubscribed') {
+  const revived = row.status === 'unsubscribed';
+  if (revived) {
     await env.DB.batch([
       env.DB.prepare("UPDATE newsletter_subscribers SET status = 'pending', confirmed = NULL, unsubscribed = NULL, farewell_sent = 0 WHERE id = ? AND status = 'unsubscribed'").bind(row.id),
       env.DB.prepare('DELETE FROM newsletter_tokens WHERE subscriber_id = ?').bind(row.id),
@@ -64,7 +65,12 @@ async function startSubscription(env, ctx, address) {
   }
   // (a still-pending address is never overwritten by a later sign-up with the same inbox key: otherwise a stranger could redirect someone else's confirmation)
   const day = utcDay();
-  if (!(await hit(env, ctx, `nlem:${(await sha(`${key}|${env.HASH_SALT || 'mayobe'}`)).slice(0, 32)}:${day}`, 1, DAY_TTL))) return; // 1 a day per address
+  // 1 confirmation a day per address, so the form cannot be used to fill someone's inbox. The one exception is the sign-up that revives an unsubscribed
+  // address: that row exists only because the owner of the inbox pressed Unsubscribe (the link is in their mailbox), so a stranger gets at most one extra
+  // mail per unsubscribe the person made themselves, and a person who unsubscribed by mistake on the day they subscribed (their one mail for today is
+  // already used) can still come back, as the goodbye email promises. The slot is still counted, so the now-pending address gets no second mail today.
+  const room = await hit(env, ctx, `nlem:${(await sha(`${key}|${env.HASH_SALT || 'mayobe'}`)).slice(0, 32)}:${day}`, 1, DAY_TTL);
+  if (!room && !revived) return;
   if (!(await hit(env, ctx, `nlconf:${day}`, 8, DAY_TTL))) return; // 8 a day in total, so a flood leaves the news slice for articles
   const token = await newToken();
   await env.DB.batch([
@@ -73,7 +79,9 @@ async function startSubscription(env, ctx, address) {
   ]);
   const m = confirmSubscriptionEmail({ confirmUrl: `${siteOrigin(env)}/newsletter/#c=${token}` }, siteOf(env));
   // always the address stored on the row, never the typed variant: a +tag or case change must not redirect someone else's confirmation
-  await sendMail(env, ctx, { kind: 'news', to: row.email || address, ...m, key: `nl-confirm-${row.id}-${day}` });
+  // the key ends with a piece of this mail's own token hash: Resend refuses a reused key that comes with a different body, and an address that
+  // unsubscribed and came back the same day gets a second confirmation (above), which must not share the first one's key
+  await sendMail(env, ctx, { kind: 'news', to: row.email || address, ...m, key: `nl-confirm-${row.id}-${day}-${(await sha(token)).slice(0, 10)}` });
 }
 
 // One search.json entry as the data the newsletter templates take. Pictures come from the build's own email JPEGs
@@ -223,10 +231,32 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // A new one waits in newsletter_sent like any post, and ONE email lists the whole batch (resultsDigestEmail): a single send per reader,
 // kept in newsletter_deliveries under results-digest-<queued_at of the first page of the batch>, so it goes out once to each reader
 // whatever happens to the daily budget. A page added while the batch is still going out joins it for the readers not yet served; a page
-// added after it is finished starts the next batch. A page older than RESULTS_FRESH_DAYS when first seen is recorded and not announced.
+// added after it is finished starts the next batch. A page older than its batch window (BATCHES, days) when first seen is recorded and not announced.
 export const RESULTS_SLUG_RE = /^necta-([a-z]{2,6})-results-(\d{4})$/;
-const RESULTS_GLOB = 'necta-*-results-[0-9][0-9][0-9][0-9]';
-const RESULTS_FRESH_DAYS = 60;
+// The A-Level combination guides (jobs-for-<code>-combination) are the second kind of batch: the same rules, one email
+// (guidesDigestEmail) under guides-digest-<queued_at of the first open guide>, 14 days to be announced. The two kinds never share a row:
+// every query below names its own kind with inBatch() and the ordinary queue excludes all kinds with inNoBatch().
+export const GUIDES_SLUG_RE = /^jobs-for-[a-z]{2,6}-combination$/;
+// The examination past papers (necta-<exam>-past-papers-<year>) are the third kind, and a ONE-TIME announcement: one email
+// (papersDigestEmail) under the fixed key papers-digest-announcement, never one per post and never repeated. They are dated Sep-Oct 2026
+// on purpose (so listings show the newest year first), so they have no freshness window (3650 days) and `seed` does NOT record them
+// (the owner's order is: deploy Worker, push site, seed, cron sends the announcement). When the announcement has gone to everyone, a
+// sentinel row (slug = the fixed key, seeded = 1, sent_at set) is written; from then on every later papers post is recorded as already
+// handled, so new years never trigger a second email. To announce papers again, the owner deletes that sentinel row and the
+// delivery rows of the key (see worker/README.md).
+export const PAPERS_SLUG_RE = /^necta-([a-z]{2,6})-past-papers-(\d{4})$/;
+export const PAPERS_KEY = 'papers-digest-announcement';
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+export const BATCHES = [
+  { key: 'digest', re: RESULTS_SLUG_RE, globs: ['necta-*-results-[0-9][0-9][0-9][0-9]'], days: 60, prefix: 'results-digest-', title: 'New NECTA results', what: 'results pages' },
+  // GLOB has no repeat count, so one pattern per code length (2 to 6 letters): a slug with a hyphen in the code never matches
+  { key: 'guidesDigest', re: GUIDES_SLUG_RE, globs: range(2, 6).map((n) => `jobs-for-${'[a-z]'.repeat(n)}-combination`), days: 14, prefix: 'guides-digest-', title: 'New combination guides', what: 'combination guides' },
+  { key: 'papersDigest', re: PAPERS_SLUG_RE, globs: ['necta-*-past-papers-[0-9][0-9][0-9][0-9]'], days: 3650, prefix: 'papers-digest-', fixedKey: PAPERS_KEY, once: true, title: 'Past papers are now on Mayobe Bros', what: 'past papers pages' },
+];
+const batchOf = (slug) => BATCHES.find((b) => b.re.test(slug));
+const batchKey = (b, from) => b.fixedKey || `${b.prefix}${from}`;
+const inBatch = (b, col = 'slug') => `(${b.globs.map((g) => `${col} GLOB '${g}'`).join(' OR ')})`;
+const inNoBatch = (col = 'slug') => BATCHES.map((b) => `NOT ${inBatch(b, col)}`).join(' AND ');
 const WRITE_CHUNK = 40; // statements per D1 batch (a batch counts as one subrequest)
 
 // The site's own list of published posts, cleaned: null when it cannot be read or has no usable entry.
@@ -250,6 +280,16 @@ async function publishedPosts(env, today) {
 
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 function postMail(env, p, unsubscribeUrl) {
+  if (p.digest && p.batch.key === 'papersDigest') {
+    const { origin } = siteOf(env);
+    const posts = p.digest.map((x) => { const m = PAPERS_SLUG_RE.exec(x.s); return { exam: m[1], year: Number(m[2]), url: `${origin}${x.u}` }; });
+    return papersDigestEmail({ posts, unsubscribeUrl }, siteOf(env));
+  }
+  if (p.digest && p.batch.key === 'guidesDigest') {
+    // emailPost is built from the search.json entry already in hand: no extra request
+    const posts = p.digest.map((x) => { const e = emailPost(env, x); return { title: e.title, excerpt: e.excerpt, url: e.url, image: e.thumb, imageAlt: e.imageAlt }; });
+    return guidesDigestEmail({ posts, unsubscribeUrl }, siteOf(env));
+  }
   if (p.digest) {
     const { origin } = siteOf(env);
     const posts = p.digest.map((x) => { const m = RESULTS_SLUG_RE.exec(x.s); return { exam: m[1], year: Number(m[2]), url: `${origin}${x.u}` }; });
@@ -357,22 +397,25 @@ async function sendRun(env, ctx, report, list, { t, dry, mode, sleep, meter }) {
     if (!dry) await DB.batch(list.map((p) => insertSent(DB, p, t, true)));
     return;
   }
-  const freshFrom = dayStr(t - FRESH_DAYS * D);
-  const resultsFrom = dayStr(t - RESULTS_FRESH_DAYS * D);
-  const isResults = (p) => RESULTS_SLUG_RE.test(p.s);
+  // the first day a post may still be announced: 7 days for an ordinary post, the batch's own window for a batch page
+  const fromOf = (slug) => dayStr(t - (batchOf(slug)?.days ?? FRESH_DAYS) * D);
   const unknown = list.filter((p) => !known.has(p.s));
   // (3) an unknown post older than 7 days (a renamed slug, or a list that was down) is recorded and never emailed. A post renamed within
   // 7 days of its date is NOT caught (search.json carries no aliases): it would be sent again under the new slug. Do not rename a post in
   // its first week.
-  const old = unknown.filter((p) => p.d < (isResults(p) ? resultsFrom : freshFrom));
+  // A once-only batch (past papers) whose announcement has already gone out: every later page is recorded, never announced.
+  const onceDone = (slug) => { const k = batchOf(slug); return !!(k?.once && known.get(k.fixedKey)?.sent_at); };
+  const old = unknown.filter((p) => p.d < fromOf(p.s) || onceDone(p.s));
   report.tooOld = old.map((p) => p.s);
-  const fresh = unknown.filter((p) => p.d >= (isResults(p) ? resultsFrom : freshFrom));
+  const fresh = unknown.filter((p) => !old.includes(p));
   const bySlug = new Map(list.map((p) => [p.s, p]));
   const writes = old.map((p) => insertSent(DB, p, t, true));
   // seed (the owner, right before switching sending on): every listed post not yet recorded counts as handled, also last week's
   if (mode === 'seed') {
-    for (const p of fresh) writes.push(insertSent(DB, p, t, true));
-    report.seeded = fresh.map((p) => p.s);
+    // the once-only announcement (past papers) is exempt: seeding must not swallow it
+    const toSeed = fresh.filter((p) => !batchOf(p.s)?.once);
+    for (const p of toSeed) writes.push(insertSent(DB, p, t, true));
+    report.seeded = toSeed.map((p) => p.s);
   }
   // (4)
   const sending = mode !== 'seed' && (!report.paused || dry); // dry reports what it would send even while paused
@@ -384,7 +427,7 @@ async function sendRun(env, ctx, report, list, { t, dry, mode, sleep, meter }) {
   if (queueing) {
     // (5) queue new posts. A queued post that has left the list (unpublished) is not sent; after 7 days it is closed so it cannot come back.
     for (const p of fresh) writes.push(insertSent(DB, p, t, false));
-    for (const r of known.values()) if (r.sent_at === null && !bySlug.has(r.slug) && r.queued_at < t - (RESULTS_SLUG_RE.test(r.slug) ? RESULTS_FRESH_DAYS : FRESH_DAYS) * D) writes.push(DB.prepare('UPDATE newsletter_sent SET sent_at = ? WHERE slug = ? AND sent_at IS NULL').bind(t, r.slug));
+    for (const r of known.values()) if (r.sent_at === null && !bySlug.has(r.slug) && r.queued_at < t - (batchOf(r.slug)?.days ?? FRESH_DAYS) * D) writes.push(DB.prepare('UPDATE newsletter_sent SET sent_at = ? WHERE slug = ? AND sent_at IS NULL').bind(t, r.slug));
   }
   if (!dry) for (let i = 0; i < writes.length; i += WRITE_CHUNK) await DB.batch(writes.slice(i, i + WRITE_CHUNK));
   if (report.stopped) { console.error(`newsletter: ${report.stopped === 'no-key' ? 'RESEND_API_KEY is not set' : 'API_ORIGIN is missing or not https'}; nothing sent`); return; }
@@ -392,20 +435,21 @@ async function sendRun(env, ctx, report, list, { t, dry, mode, sleep, meter }) {
 
   // From the snapshot (no second read). A run started at the same moment may have queued the same slug a few ms apart; harmless.
   const open = [...known.values()].filter((r) => r.sent_at === null && !r.seeded);
-  const queue = [...open.filter((r) => !RESULTS_SLUG_RE.test(r.slug)), ...fresh.filter((p) => !isResults(p)).map((p) => ({ slug: p.s, queued_at: t }))];
-  // The results pages still waiting (queued earlier or just now, and still on the list) go out as ONE email, under one key.
-  const batch = [...open.filter((r) => RESULTS_SLUG_RE.test(r.slug)), ...fresh.filter(isResults).map((p) => ({ slug: p.s, queued_at: t }))].filter((r) => bySlug.has(r.slug));
-  if (batch.length) {
+  const queue = [...open.filter((r) => !batchOf(r.slug)), ...fresh.filter((p) => !batchOf(p.s)).map((p) => ({ slug: p.s, queued_at: t }))];
+  // The batch pages still waiting (queued earlier or just now, and still on the list) go out as ONE email per kind, under one key.
+  for (const kind of BATCHES) {
+    const batch = [...open.filter((r) => batchOf(r.slug) === kind), ...fresh.filter((p) => batchOf(p.s) === kind).map((p) => ({ slug: p.s, queued_at: t }))].filter((r) => bySlug.has(r.slug));
+    if (!batch.length) continue;
     let from = Math.min(...batch.map((r) => r.queued_at));
     const upTo = Math.max(...batch.map((r) => r.queued_at));
-    // The key is the earliest open results row IN THE DATABASE (read after the writes), so two runs that overlap, or a later run on
+    // The key is the earliest open row of this kind IN THE DATABASE (read after the writes), so two runs that overlap, or a later run on
     // another day, name the same email and each reader is claimed for it once.
-    if (!dry) { const q = (await DB.prepare(`SELECT MIN(queued_at) AS q FROM newsletter_sent WHERE sent_at IS NULL AND seeded = 0 AND slug GLOB '${RESULTS_GLOB}'`).first())?.q; if (Number.isFinite(q)) from = q; }
+    if (!dry) { const q = (await DB.prepare(`SELECT MIN(queued_at) AS q FROM newsletter_sent WHERE sent_at IS NULL AND seeded = 0 AND ${inBatch(kind)}`).first())?.q; if (Number.isFinite(q)) from = q; }
     const posts = batch.map((r) => bySlug.get(r.slug)).sort((a, b) => (a.s < b.s ? -1 : 1));
-    const digest = { s: `results-digest-${from}`, t: 'New NECTA results', d: dayStr(from), digest: posts, upTo };
+    const digest = { s: batchKey(kind, from), t: kind.title, d: dayStr(from), digest: posts, upTo, batch: kind };
     bySlug.set(digest.s, digest);
     queue.push({ slug: digest.s, queued_at: from });
-    report.digest = { slug: digest.s, posts: posts.length };
+    report[kind.key] = { slug: digest.s, posts: posts.length };
   }
   const todo = queue.filter((r) => bySlug.has(r.slug)).sort((a, b) => {
     const x = bySlug.get(a.slug), y = bySlug.get(b.slug);
@@ -476,7 +520,11 @@ async function sendRun(env, ctx, report, list, { t, dry, mode, sleep, meter }) {
       }
     }
     // (7) nobody left for this post (for the results email: for every results page that was in it)
-    if (p.digest) await DB.prepare(`UPDATE newsletter_sent SET sent_at = ? WHERE sent_at IS NULL AND seeded = 0 AND queued_at <= ? AND slug GLOB '${RESULTS_GLOB}'`).bind(now(), p.upTo).run();
+    if (p.digest) {
+      await DB.prepare(`UPDATE newsletter_sent SET sent_at = ? WHERE sent_at IS NULL AND seeded = 0 AND queued_at <= ? AND ${inBatch(p.batch)}`).bind(now(), p.upTo).run();
+      // the one-time announcement is finished: the sentinel row makes every later page of this kind count as already handled
+      if (p.batch.once) await DB.prepare("INSERT INTO newsletter_sent(slug, title, queued_at, sent_at, seeded) VALUES(?, ?, ?, ?, 1) ON CONFLICT(slug) DO UPDATE SET sent_at = excluded.sent_at").bind(p.batch.fixedKey, str(p.batch.title, 200), row.queued_at, now()).run();
+    }
     else await DB.prepare('UPDATE newsletter_sent SET sent_at = ? WHERE slug = ? AND sent_at IS NULL').bind(now(), p.s).run();
   }
 }
@@ -499,21 +547,22 @@ export async function newsletterAdmin(request, env, ctx, path, url, cors) {
     return reply({ subscribers: rows.results || [] }, 200, cors);
   }
   if (method === 'GET' && path === '/v1/admin/newsletter/count') {
-    const [byStatus, budget, queue, results] = await DB.batch([
+    const [byStatus, budget, queue, ...waits] = await DB.batch([
       DB.prepare('SELECT status, COUNT(*) AS n FROM newsletter_subscribers GROUP BY status'),
       DB.prepare("SELECT n FROM mail_budget WHERE day = ? AND kind = 'news'").bind(utcDay()),
       DB.prepare(`SELECT n.slug AS slug,
         (SELECT COUNT(*) FROM newsletter_deliveries d WHERE d.slug = n.slug AND d.status IN ('claimed','sent')) AS sent,
         (SELECT COUNT(*) FROM newsletter_subscribers s WHERE s.status = 'active' AND s.confirmed <= n.queued_at AND NOT EXISTS (SELECT 1 FROM newsletter_deliveries d WHERE d.slug = n.slug AND d.subscriber_id = s.id)) AS left
-        FROM newsletter_sent n WHERE n.sent_at IS NULL AND n.seeded = 0 AND n.slug NOT GLOB '${RESULTS_GLOB}' ORDER BY n.queued_at LIMIT 50`),
-      DB.prepare(`SELECT COUNT(*) AS posts, MIN(queued_at) AS q FROM newsletter_sent WHERE sent_at IS NULL AND seeded = 0 AND slug GLOB '${RESULTS_GLOB}'`),
+        FROM newsletter_sent n WHERE n.sent_at IS NULL AND n.seeded = 0 AND ${inNoBatch('n.slug')} ORDER BY n.queued_at LIMIT 50`),
+      ...BATCHES.map((k) => DB.prepare(`SELECT COUNT(*) AS posts, MIN(queued_at) AS q FROM newsletter_sent WHERE sent_at IS NULL AND seeded = 0 AND ${inBatch(k)}`)),
     ]);
     const c = Object.fromEntries((byStatus.results || []).map((r) => [r.status, r.n]));
     const list = (queue.results || []).map((r) => ({ slug: r.slug, sent: r.sent, left: r.left }));
-    // the results pages still waiting are one email: shown as one line, with the number of pages in it
-    const waiting = results.results?.[0];
-    if (waiting && waiting.posts > 0 && Number.isFinite(waiting.q)) {
-      const key = `results-digest-${waiting.q}`;
+    // the batch pages still waiting are one email per kind: shown as one line, with the number of pages in it
+    for (const [i, kind] of BATCHES.entries()) {
+      const waiting = waits[i]?.results?.[0];
+      if (!(waiting && waiting.posts > 0 && Number.isFinite(waiting.q))) continue;
+      const key = batchKey(kind, waiting.q);
       const x = await DB.prepare("SELECT (SELECT COUNT(*) FROM newsletter_deliveries d WHERE d.slug = ?1 AND d.status IN ('claimed','sent')) AS sent, (SELECT COUNT(*) FROM newsletter_subscribers s WHERE s.status = 'active' AND s.confirmed <= ?2 AND NOT EXISTS (SELECT 1 FROM newsletter_deliveries d WHERE d.slug = ?1 AND d.subscriber_id = s.id)) AS left").bind(key, waiting.q).first();
       list.push({ slug: key, posts: waiting.posts, sent: x?.sent || 0, left: x?.left || 0 });
     }

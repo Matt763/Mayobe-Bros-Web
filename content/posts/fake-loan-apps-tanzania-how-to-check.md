@@ -6,9 +6,9 @@ category: technology-solutions
 label: cyber-security
 excerpt: Need money fast? Learn how to check a loan app against the Bank of Tanzania lists, spot red flags before you install, and what to do if a lender threatens you.
 image: assets/posts/fake-loan-apps-tanzania-how-to-check.webp
-imageAlt: A hand holding a smartphone with a blank white screen in front of a blurred street
-imageCredit: Photo: CC0, via rawpixel
-imageSource: https://www.rawpixel.com/image/5923126/photo-image-background-phone-public-domain
+imageAlt: "A magnifying glass over a contract line about interest, beside a checklist: total to repay, due date, every charge"
+imageCredit: "Photo: Blogtrepreneur (howtostartablogonline.net/legal), CC BY 2.0, via Wikimedia Commons. Cropped and graded, with a magnifying lens and a checklist added by Mayobe Bros"
+imageSource: https://commons.wikimedia.org/wiki/File:Legal_Contract_%26_Signature_-_Warm_Tones.jpg
 tags: [scams, online safety, smartphones, mobile money]
 ---
 

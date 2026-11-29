@@ -1,11 +1,11 @@
 // The body of an "Examination Past Papers" post (front matter `app: papers`): hero with the year's cover, three counts, a quick filter and one
-// card per subject with a View paper / View solution button for every paper. Pure: no file or network access, everything inserted is escaped.
+// card per subject with a View paper button for every paper (there are no solutions and no original scans: 2026-11-29, owner's request). Pure: no file or network access, everything inserted is escaped.
 // The page is plain HTML made from content/papers-manifest.json, so search engines and readers without script see every subject and paper;
 // js/papers-app.js adds the filter, the entrance motion and the reader (js/papers-reader.js). No inline script and no style="" attribute (the page's CSP).
 //
 //   papersAppHtml(post, ctx) -> string for inside <main id="main">
-//   post: { slug, app: { cat, year, dataset: { subjects, nSubjects, papers, solutions } }, title }
-//   ctx:  { u, e, image, imageAlt, siblings: [{ year, href }], labelHref, pdfBase, trust }
+//   post: { slug, app: { cat, year, dataset: { subjects: [{ slug, name, papers: [...] }], nSubjects, papers, pages } }, title }
+//   ctx:  { u, e, image, imageAlt, siblings: [{ year, href }], labelHref, pdfBase, viewBase, trust, subjectHref(slug) }
 
 export const EXAMS = {
   csee: { abbr: 'CSEE', name: 'Certificate of Secondary Education Examination', who: 'Form Four', group: 'olevel' },
@@ -51,6 +51,7 @@ const I = {
   chevron: '<path d="m6 9 6 6 6-6"/>',
   doc: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M8 13h8M8 17h5"/>',
 };
+export const SOURCE_LINE = 'Source: examination papers set by the National Examinations Council of Tanzania (NECTA), retyped by Mayobe Bros. Copyright NECTA.';
 export const ic = (n, cls) => svg(I[n] || I.book, cls);
 
 // a subject name -> an icon (a few plain keywords; everything else gets the open book)
@@ -68,9 +69,8 @@ export function papersAppHtml(post, ctx) {
   const { u, e } = ctx;
   const a = post.app, ex = EXAMS[a.cat], ds = a.dataset;
   const title = `NECTA ${ex.abbr} Past Papers ${a.year}`;
-  const sols = ds.solutions;
-  const lead = `${plural(ds.papers, 'question paper', 'question papers')} from the ${ex.name} (${ex.who}) set by NECTA in ${a.year}, across ${plural(ds.nSubjects, 'subject', 'subjects')}${sols ? `. ${plural(sols, 'has', 'have')} a worked solution` : '. None has a published solution yet'}. Every paper opens in the reader on this page.`;
-  const stats = [['Subjects', ds.nSubjects], ['Papers', ds.papers], ['Solutions', sols]]
+  const lead = `${plural(ds.papers, 'question paper', 'question papers')} from the ${ex.name} (${ex.who}) set by NECTA in ${a.year}, across ${plural(ds.nSubjects, 'subject', 'subjects')}. Every paper opens in the reader on this page.`;
+  const stats = [['Subjects', ds.nSubjects], ['Papers', ds.papers], ['Pages', ds.pages]]
     .map(([l, v]) => `<div class="pp-stat"><dt>${l}</dt><dd>${v.toLocaleString('en-US')}</dd></div>`).join('');
 
   // the closest years of the same exam (like the owner's papers site): up to 8, newest first
@@ -93,27 +93,25 @@ ${years}
 </div>
 </section>`;
 
-  const btnPaper = `<button type="button" class="pp-btn pp-btn--fill" data-act="open" data-kind="paper">${ic('eye', 'pp-ico pp-ico--btn')}<span>View paper</span></button>`;
-  const btnSol = `<button type="button" class="pp-btn pp-btn--line" data-act="open" data-kind="solution">${ic('check', 'pp-ico pp-ico--btn')}<span>View solution</span></button>`;
-  const btnOrig = `<button type="button" class="pp-btn pp-btn--line" data-act="open" data-kind="original">${ic('doc', 'pp-ico pp-ico--btn')}<span>Original scan</span></button>`;
+  const btnPaper = `<button type="button" class="pp-btn pp-btn--fill" data-act="open">${ic('eye', 'pp-ico pp-ico--btn')}<span>View paper</span></button>`;
 
-  const cards = ds.subjects.map(([name, items], si) => {
-    const hasSol = items.some((it) => it[3]);
-    const rows = items.map(([chip, paper, pages, sol, solPages, orig]) => {
-      const attrs = `data-t="${e(`${name} · ${chip}`)}"${paper ? ` data-p="${e(paper)}"` : ''}${sol ? ` data-s="${e(sol)}"` : ''}${orig ? ` data-o="${e(orig)}"` : ''}`;
-      const meta = [paper && pages ? plural(pages, 'page', 'pages') : '', orig ? 'retyped' : ''].filter(Boolean).join(' · ');
-      return `<li class="pp-row" ${attrs}><div class="pp-row-name"><span class="pp-chip">${e(chip)}</span>${meta ? `<span class="pp-meta">${e(meta)}</span>` : ''}</div><div class="pp-actions">${paper ? btnPaper : '<span class="pp-none">Paper not available</span>'}${sol ? btnSol : '<span class="pp-none">No solution available</span>'}${orig ? btnOrig : ''}</div></li>`;
+  const cards = ds.subjects.map((s, si) => {
+    const name = s.name;
+    const href = ctx.subjectHref ? ctx.subjectHref(s.slug) : '';
+    const rows = s.papers.map((p) => {
+      const meta = [p.pages ? plural(p.pages, 'page', 'pages') : '', p.facts && p.facts.time ? p.facts.time : ''].filter(Boolean).join(' · ');
+      return `<li class="pp-row" data-t="${e(`${name}${p.chip && p.chip !== 'Paper' ? ` · ${p.chip}` : ''}`)}" data-p="${e(p.file)}"${p.view ? ' data-v="1"' : ''} data-l="${e(p.chip)}"><div class="pp-row-name"><span class="pp-chip">${e(p.chip)}</span>${meta ? `<span class="pp-meta">${e(meta)}</span>` : ''}</div><div class="pp-actions">${btnPaper}</div></li>`;
     }).join('');
-    return `<li class="pp-card" data-name="${e(name.toLowerCase())}" data-sol="${hasSol ? 1 : 0}" id="s-${e(slugOf(name))}"><div class="pp-card-head"><span class="pp-subject-ico">${ic(iconFor(name))}</span><h2 class="pp-card-title">${e(name)}</h2><span class="pp-count">${plural(items.length, 'paper', 'papers')}</span></div><ul class="pp-rows">${rows}</ul></li>`;
+    const heading = href ? `<a class="pp-card-link" href="${e(href)}">${e(name)}</a>` : e(name);
+    return `<li class="pp-card" data-name="${e(name.toLowerCase())}" id="s-${e(s.slug)}"><div class="pp-card-head"><span class="pp-subject-ico">${ic(iconFor(name))}</span><h2 class="pp-card-title">${heading}</h2><span class="pp-count">${plural(s.papers.length, 'paper', 'papers')}</span></div><ul class="pp-rows">${rows}</ul></li>`;
   }).join('\n');
 
   const tools = `<div class="pp-tools" data-pp-tools hidden>
 <label class="pp-search"><span class="pp-sr">Find a subject</span>${ic('search', 'pp-ico pp-ico--lead')}<input type="search" data-pp-q placeholder="Find a subject, e.g. Physics" autocomplete="off" spellcheck="false" enterkeyhint="search"><button type="button" class="pp-clear" data-pp-clear aria-label="Clear" hidden>${ic('x')}</button></label>
-<div class="pp-seg" role="group" aria-label="Show"><button type="button" class="pp-seg-btn" data-pp-filter="all" aria-pressed="true">All subjects</button><button type="button" class="pp-seg-btn" data-pp-filter="sol" aria-pressed="false">With solutions</button><span class="pp-seg-pill" aria-hidden="true"></span></div>
 <p class="pp-status" role="status" aria-live="polite" data-pp-status></p>
 </div>`;
 
-  return `<div class="pp" data-pp data-exam="${e(a.exam)}" data-pdf-base="${e(ctx.pdfBase)}" data-trust="${e((ctx.trust || []).join(' '))}" data-ctx="${e(`NECTA ${ex.abbr} ${a.year}`)}">
+  return `<div class="pp" data-pp data-exam="${e(a.exam)}" data-pdf-base="${e(ctx.pdfBase)}" data-view-base="${e(ctx.viewBase)}" data-trust="${e((ctx.trust || []).join(' '))}" data-ctx="${e(`NECTA ${ex.abbr} ${a.year}`)}">
 ${hero}
 <section class="pp-body"><div class="pp-wrap">
 <noscript><p class="pp-noscript">Turn on JavaScript to read the papers on this page.</p></noscript>
@@ -122,6 +120,7 @@ ${tools}
 ${cards}
 </ul>
 <p class="pp-empty" data-pp-empty hidden>No subject matches. Try a shorter word.</p>
+<p class="pp-note">${e(SOURCE_LINE)}</p>
 <p class="pp-back"><a class="pp-back-link" href="${e(ctx.labelHref)}">${ic('arrow', 'pp-ico')}All examination past papers</a></p>
 </div></section>
 </div>`;

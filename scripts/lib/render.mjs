@@ -6,6 +6,7 @@ import { skeletonCss, skeletonScript, skeletonHtml } from './skeleton.mjs';
 import { popularOrder } from './popular.mjs';
 import { resultsAppHtml, resultsPostDescription, resultsPostTitle } from './results-app.mjs';
 import { papersAppHtml, EXAMS as PAPER_EXAMS, GROUPS as PAPER_GROUPS, SEARCH_ORDER as PAPER_ORDER } from './papers-app.mjs';
+import { subjectYearHtml, subjectHubHtml, subjectYearMeta, subjectHubMeta, nameForms, SECTION_OF, yearPostSlug } from './papers-pages.mjs';
 import { papersSearchHtml } from './papers-search.mjs';
 import { aiRobotsGroups, AI_TERMS_DATE } from './ai-policy.mjs';
 
@@ -128,7 +129,7 @@ export function newsletterSetting(action, flag = false) {
 export const newsletterOn = (config) => !!(config.commentsApi || '').trim() && config.newsletterAction === 'api';
 
 export function createRenderer(ctx) {
-  const { config, categories, posts, pages, authors, versions, heroSets = {}, shareCards = new Map(), emailImages = new Map(), qa = {}, popularRanked = [], resultsLastmod = '', papersSearch = false } = ctx;
+  const { config, categories, posts, pages, authors, versions, heroSets = {}, shareCards = new Map(), emailImages = new Map(), qa = {}, popularRanked = [], resultsLastmod = '', papersSearch = false, paperPages = null } = ctx;
   const base = (config.basePath || '').replace(/\/$/, '');
   const siteUrl = config.siteUrl.replace(/\/$/, '');
   // js/copy-note.js: what a long copy from an article does (site.config.json "copyGuard"; mode 'attribute', 'limit' or 'off')
@@ -197,7 +198,7 @@ export function createRenderer(ctx) {
      protection without a real header), and a policy cannot be checked by a test alone: after changing a host, load a post, press play on a video
      and press Accept with the browser console open. When ads are switched on (adsense.autoAds), re-test ads: Google's host list changes. */
   const adsOn = !!(adsenseId && config.adsense?.autoAds);
-  function contentSecurityPolicy(inlineScripts, bare, extraConnect = [], pdfjs = false) {
+  function contentSecurityPolicy(inlineScripts, bare, extraConnect = [], pdfjs = false, turnstile = false) {
     let apiOrigin = '';
     try { apiOrigin = api ? new URL(api).origin : ''; } catch { apiOrigin = ''; }
     const hashes = inlineScripts.map((t) => `'sha256-${createHash('sha256').update(t, 'utf8').digest('base64')}'`);
@@ -219,8 +220,9 @@ export function createRenderer(ctx) {
         img.push('https:'); // ad creatives come from many hosts
         frame.push('https://googleads.g.doubleclick.net', 'https://tpc.googlesyndication.com', 'https://*.googlesyndication.com', 'https://*.doubleclick.net', 'https://*.adtrafficquality.google', 'https://www.google.com');
       }
-      if (config.turnstileSiteKey) { script.push('https://challenges.cloudflare.com'); connect.push('https://challenges.cloudflare.com'); frame.push('https://challenges.cloudflare.com'); }
     }
+    // Cloudflare's check for the sign-up, contact and comment forms: on normal pages, and on a bare status page only when it holds such a form (/newsletter/)
+    if (config.turnstileSiteKey && (!bare || turnstile)) { script.push('https://challenges.cloudflare.com'); connect.push('https://challenges.cloudflare.com'); frame.push('https://challenges.cloudflare.com'); }
     const uniq = (a) => [...new Set(a.filter(Boolean))].join(' ');
     return [
       "default-src 'self'", `script-src ${uniq(script)}`, "style-src 'self' 'unsafe-inline'", `img-src ${uniq(img)}`, `connect-src ${uniq(connect)}`,
@@ -228,13 +230,13 @@ export function createRenderer(ctx) {
     ].join('; ');
   }
   // Puts the policy first in <head> (right after the viewport tag, before any script) and a referrer policy on pages that do not set their own.
-  function withPolicy(headHtml, bare, noReferrer, extraConnect = [], pdfjs = false) {
+  function withPolicy(headHtml, bare, noReferrer, extraConnect = [], pdfjs = false, turnstile = false) {
     const inline = [...headHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
-    const tag = `<meta http-equiv="Content-Security-Policy" content="${e(contentSecurityPolicy(inline, bare, extraConnect, pdfjs))}">${noReferrer ? '' : '\n<meta name="referrer" content="strict-origin-when-cross-origin">'}`;
+    const tag = `<meta http-equiv="Content-Security-Policy" content="${e(contentSecurityPolicy(inline, bare, extraConnect, pdfjs, turnstile))}">${noReferrer ? '' : '\n<meta name="referrer" content="strict-origin-when-cross-origin">'}`;
     return headHtml.replace('<meta name="viewport" content="width=device-width, initial-scale=1">', (m) => `${m}\n${tag}`);
   }
 
-  function head({ title, description, path, share = '', imageAlt = '', type = 'website', jsonLd = [], noindex = false, article = null, preload = '', noReferrer = false, bare = false, skeleton = false, connect = [], pdfjs = false }) {
+  function head({ title, description, path, share = '', imageAlt = '', type = 'website', jsonLd = [], noindex = false, article = null, preload = '', noReferrer = false, bare = false, skeleton = false, connect = [], pdfjs = false, turnstile = false }) {
     // the brand is added only when the whole title still fits in search results (about 60 characters)
     // a title that already ends with the brand ("NECTA CSEE RESULTS 2025 | MAYOBE BROS") is not branded twice, and og:title / twitter:title drop it
     const brandTail = new RegExp(`\\s*\\|\\s*${config.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i');
@@ -284,7 +286,7 @@ export function createRenderer(ctx) {
 <meta name="twitter:image" content="${img}">${si.alt ? `\n<meta name="twitter:image:alt" content="${e(si.alt)}">` : ''}${art}${preload ? `\n<link rel="preload" as="image" href="${preload}"${topicSet(preload) ? ` imagesrcset="${topicSet(preload)}" imagesizes="100vw"` : ''} fetchpriority="high">` : ''}${api ? `\n<link rel="preconnect" href="${new URL(api).origin}" crossorigin>` : ''}
 <script>(function(){var d=document.documentElement,t=null;d.classList.add('js');try{t=localStorage.getItem('theme')}catch(e){}if(t==='dark')d.classList.add('dark');else if(t==='light')d.classList.add('light');else if(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)d.classList.add('dark')})();</script>
 ${skeleton ? `<style>${skeletonCss}</style>\n<script>${skeletonScript(assetUrl('css/style.css'))}</script>\n<link rel="preload" as="style" href="${assetUrl('css/style.css')}">` : `<link rel="stylesheet" href="${assetUrl('css/style.css')}">`}${jsonLd.map((j) => `\n<script type="application/ld+json">${json(j)}</script>`).join('')}`;
-    return withPolicy(out, bare, noReferrer, connect, pdfjs);
+    return withPolicy(out, bare, noReferrer, connect, pdfjs, turnstile);
   }
 
   /* ------------------------------------------------------------- header */
@@ -316,7 +318,7 @@ ${skeleton ? `<style>${skeletonCss}</style>\n<script>${skeletonScript(assetUrl('
     // phones and tablets: a label with sections (Results) is a nested accordion: its own link first, then every section
     // every row of the phone menu has an icon that says what it is about (a new category or label needs an entry here; a tag is the fallback)
     const CAT_ICON = { educational: 'graduationCap', 'business-ideas': 'lightbulb', 'world-histories': 'globe', 'video-games-updates': 'gamepad', 'technology-solutions': 'cpu', 'jobs-and-internships': 'briefcase', 'tanzania-news': 'newspaper' };
-    const LABEL_ICON = { 'online-learning': 'monitorPlay', 'study-tips': 'bookOpen', 'career-development': 'briefcase', results: 'award', 'examination-past-papers': 'fileText', startups: 'rocket', 'e-commerce': 'cart', marketing: 'megaphone', smartphones: 'smartphone', software: 'code', 'ai-tools': 'sparkles', 'cyber-security': 'shield' };
+    const LABEL_ICON = { 'online-learning': 'monitorPlay', 'study-tips': 'bookOpen', 'a-level-subjects': 'graduationCap', 'classic-games': 'gamepad', 'career-development': 'briefcase', results: 'award', 'examination-past-papers': 'fileText', startups: 'rocket', 'e-commerce': 'cart', marketing: 'megaphone', smartphones: 'smartphone', software: 'code', 'ai-tools': 'sparkles', 'cyber-security': 'shield' };
     const subIcon = (name) => `<span class="drawer-subico" aria-hidden="true">${icon(name, 17)}</span>`;
     const drawerLabelFor = (c) => (l) => {
       const href = u(`/category/${c.slug}/${l.slug}/`);
@@ -417,21 +419,31 @@ ${skeleton ? `<style>${skeletonCss}</style>\n<script>${skeletonScript(assetUrl('
         </form>`;
   }
 
-  /* The sign-up box for readers who arrive from the old blog (mbagamc.blogspot.com). It sits in a <template>, so it is not part of the page
+  /* The sign-up modal for readers who arrive from the old blog (mbagamc.blogspot.com). It sits in a <template>, so it is not part of the page
      text and nothing in it is read or sent: js/site.js loads js/oldblog-prompt.js only for those readers, and that script puts a copy on
-     the page once, after the reader finishes the article. The form inside is the ordinary sign-up form (`newsletterForm`), wired by
-     js/subscribe.js (`window.MBNewsletter.wire`). Written only for articles, and only when the newsletter is on. */
+     the page once, after the reader finishes the article, and opens it with showModal() (a native <dialog>: top layer, the page behind is
+     inert). The form inside is the ordinary sign-up form (`newsletterForm`), wired by js/subscribe.js (`window.MBNewsletter.wire`).
+     Written only for articles, and only when the newsletter is on. The scrim is its own element (not ::backdrop) so the script can tie its
+     opacity to a finger dragging the sheet down; .obp-glow is decoration only (aria-hidden). */
   function oldBlogPrompt() {
     return `<template data-oldblog-prompt data-src="${assetUrl('js/oldblog-prompt.js')}">
-<section class="obp" role="region" aria-labelledby="obp-title" aria-describedby="obp-text" data-obp>
-  <button class="obp-x" type="button" data-obp-close aria-label="Close">${icon('x', 20)}</button>
-  <p class="obp-kicker">${icon('mail', 15)} From our old blog</p>
-  <h2 class="obp-title" id="obp-title">Thanks for reading. Stay in touch.</h2>
-  <p class="obp-text" id="obp-text">New articles are published here now. Get each one by email.</p>
-  ${newsletterForm('obp', true)}
-  <button class="obp-later" type="button" data-obp-close>Not now</button>
-  <p class="sr-only" role="status" data-obp-live></p>
-</section>
+<dialog class="obp" aria-modal="true" aria-labelledby="obp-title" aria-describedby="obp-text" data-obp>
+  <div class="obp-scrim" data-obp-scrim aria-hidden="true"></div>
+  <div class="obp-card" data-obp-card>
+    <div class="obp-glow" aria-hidden="true"><i></i><i></i><b></b></div>
+    <div class="obp-grab" data-obp-drag aria-hidden="true"><span></span></div>
+    <button class="obp-x" type="button" data-obp-close aria-label="Close">${icon('x', 20)}</button>
+    <div class="obp-body">
+      <div class="obp-head" data-obp-drag>
+        <div class="obp-top"><span class="obp-badge" aria-hidden="true">${icon('mail', 24)}</span><span class="obp-kicker">From our old blog</span></div>
+        <h2 class="obp-title" id="obp-title" tabindex="-1">Thanks for reading. Stay in touch.</h2>
+      </div>
+      <p class="obp-text" id="obp-text">New articles are published here now. Get each one by email.</p>
+      ${newsletterForm('obp', true)}
+      <button class="obp-later" type="button" data-obp-close data-obp-later>Not now</button>
+    </div>
+  </div>
+</dialog>
 </template>`;
   }
 
@@ -734,6 +746,24 @@ ${config.turnstileSiteKey && !meta.app ? `<script src="${assetUrl('js/turnstile.
   }
 
   /* ----------------------------------------------------------- tag topic pages */
+  // A tag page shows the cover of one of ITS OWN ordinary articles, never a random one (audit 2026-11-29: 99 tag pages showed unrelated covers, 45 of them past-papers
+  // covers). Each cover goes to one tag only: tags with the fewest articles choose first, the biggest tags take what is left. A tag with no ordinary article of its
+  // own (only results or past papers) shows the picture of its main category.
+  const tagHeroMap = (() => {
+    const used = new Set(), map = new Map();
+    const order = [...tagTopics].sort((a, b) => a.list.length - b.list.length || a.slug.localeCompare(b.slug));
+    for (const t of order) {
+      const mine = t.list.filter((p) => !p.app && p.image).sort((a, b) => b.date - a.date);
+      const pick = mine.find((p) => !used.has(p.image));
+      if (pick) { used.add(pick.image); map.set(t.slug, resolveImage(pick.image)); continue; }
+      const counts = new Map();
+      for (const p of t.list) counts.set(p.category.slug, (counts.get(p.category.slug) || 0) + 1);
+      const top = [...counts].sort((a, b) => b[1] - a[1])[0];
+      const cat = top && categories.find((c) => c.slug === top[0]);
+      if (cat && cat.image) map.set(t.slug, resolveImage(cat.image));
+    }
+    return map;
+  })();
   function tagPage(t, list, pageNo, pageCount, total) {
     const root = `/tag/${t.slug}/`;
     const hrefFor = (n) => u(n === 1 ? root : `${root}page/${n}/`);
@@ -744,7 +774,7 @@ ${config.turnstileSiteKey && !meta.app ? `<script src="${assetUrl('js/turnstile.
     return listingShell(
       { title: pageNo > 1 ? `${title}, page ${pageNo}` : `${title}: articles and guides`, description: describe(desc, `Plain-English guides for readers in Tanzania.`, pageNo), noindex: total < 3, path: pageNo === 1 ? root : `${root}page/${pageNo}/`, adKind: 'category', jsonLd: [{ '@context': 'https://schema.org', '@type': 'CollectionPage', name: title, description: desc, url: abs(root) }] },
       {},
-      { image: heroFor(`tag/${t.slug}`), kind: 'listing', title: e(t.name), sub: `${total} articles tagged "${t.name}".`, extra: chips ? `<div class="hero-foot">${chips}</div>` : '' },
+      { image: (config.pageHeroes && config.pageHeroes[`tag/${t.slug}`] && heroFor(`tag/${t.slug}`)) || tagHeroMap.get(t.slug) || heroFor(`tag/${t.slug}`), kind: 'listing', title: e(t.name), sub: `${total} articles tagged "${t.name}".`, extra: chips ? `<div class="hero-foot">${chips}</div>` : '' },
       `${grid(list, 'normal', '', 'h2')}${pagination(pageNo, pageCount, hrefFor, { count: total, perPage })}`,
     );
   }
@@ -990,7 +1020,7 @@ ${discover()}`;
     return listingShell(
       { title: 'Topics', description: describe(`Browse every topic on ${config.name}.`, 'Every category and label, with the number of articles in each.', 1), path: '/label/', adKind: 'category' },
       {},
-      { image: heroFor('topics'), kind: 'listing', title: 'Topics', sub: 'Every label across every category, with the number of articles in each.' },
+      { image: heroFor('labels'), kind: 'listing', title: 'Topics', sub: 'Every label across every category, with the number of articles in each.' },
       `<div class="label-groups">${categories
         .filter((c) => c.labels.length)
         .map((c) => `<div class="label-group"><h2><a href="${u(`/category/${c.slug}/`)}">${e(c.name)}</a></h2><div class="chips">${c.labels.map((l) => `<a class="chip" href="${u(`/category/${c.slug}/${l.slug}/`)}">${e(l.name)} <span class="chip-count">${posts.filter((p) => p.category.slug === c.slug && p.label?.slug === l.slug).length}</span></a>`).join('')}</div></div>`)
@@ -1198,9 +1228,12 @@ ${discover()}`;
      answer, and one quiet line of links. No header, hero, footer, article list, cookie notice or search: nothing here but the
      purpose. The card is drawn by js/manage.js or js/newsletter.js (data-state: mail, busy, ok, info, err) and css/style.css (.page-status). */
   function statusPage(pg, inner) {
-    const meta = { title: pg.title, description: pg.description, path: `/${pg.slug}/`, noindex: true, noReferrer: true, bare: true, jsonLd: [] };
+    // /newsletter/ also holds the sign-up form (for someone who arrives with no code, such as from the goodbye email's "Subscribe again"
+    // button), so it alone loads Turnstile and the sign-up script and has its policy opened to Cloudflare's check
+    const signup = newsletter && pg.slug === 'newsletter' && /<form[^>]*\bdata-newsletter\b/.test(inner);
+    const meta = { title: pg.title, description: pg.description, path: `/${pg.slug}/`, noindex: true, noReferrer: true, bare: true, jsonLd: [], turnstile: signup };
     return `<!doctype html>
-<html lang="${config.language}" data-base="${base}"${api ? ` data-api="${e(api)}"` : ''}>
+<html lang="${config.language}" data-base="${base}"${api ? ` data-api="${e(api)}"` : ''}${signup && config.turnstileSiteKey ? ` data-turnstile="${e(config.turnstileSiteKey)}"` : ''}>
 <head>
 ${head(meta)}
 </head>
@@ -1212,7 +1245,7 @@ ${head(meta)}
 ${inner}
   <p class="st-links"><a href="${u('/')}">Go to ${e(config.name)}</a><span aria-hidden="true">&middot;</span><a href="${u('/contact/')}">Contact us</a><span aria-hidden="true">&middot;</span><a href="${u('/privacy-policy/')}">Privacy</a></p>
 </main>
-<script src="${assetUrl('js/status-theme.js')}" defer></script>${api && pg.slug === 'manage' ? `\n<script src="${assetUrl('js/manage.js')}" defer></script>` : ''}${newsletter && pg.slug === 'newsletter' ? `\n<script src="${assetUrl('js/newsletter.js')}" defer></script>` : ''}
+<script src="${assetUrl('js/status-theme.js')}" defer></script>${api && pg.slug === 'manage' ? `\n<script src="${assetUrl('js/manage.js')}" defer></script>` : ''}${signup && config.turnstileSiteKey ? `\n<script src="${assetUrl('js/turnstile.js')}" defer></script>` : ''}${signup ? `\n<script src="${assetUrl('js/subscribe.js')}" defer></script>` : ''}${newsletter && pg.slug === 'newsletter' ? `\n<script src="${assetUrl('js/newsletter.js')}" defer></script>` : ''}
 </body>
 </html>
 `;
@@ -1247,6 +1280,9 @@ ${inner}
       if (!/^[1-6]$/.test(n)) throw new Error(`content/pages/${pg.slug}.html: {{latest-posts:${n}}} needs a number from 1 to 6`);
       return latestPosts(Number(n));
     });
+    // {{signup-form}}: the ordinary newsletter sign-up form (the small version), only when the newsletter is on. Filled after the heading ids so its
+    // own headings get none. /newsletter/ uses it for people who open the page with no code (js/newsletter.js shows it then).
+    withIds.html = withIds.html.replace(/\{\{signup-form\}\}/g, () => (newsletter ? newsletterForm('nlp', true) : ''));
     if (pg.kind === 'status') return statusPage(pg, withIds.html);
     const isDoc = pg.kind === 'legal';
     const toc = withIds.toc.filter((t) => t.level === 2 || t.level === 3);
@@ -1584,17 +1620,19 @@ ${withIds.html}
     const isAbs = /^https?:\/\//.test(raw);
     let origin = '';
     try { origin = isAbs ? new URL(raw).origin : ''; } catch { origin = ''; }
-    return { base: isAbs ? raw : u(raw), origin };
+    const base = isAbs ? raw : u(raw);
+    // the view patches (/view/<hash>.mbv) are served next to the PDFs by the same host
+    return { base, view: base.replace(/\/pdf$/, '/view'), origin };
   }
 
   /* The past papers page (front matter `app: papers`): hero with the year's cover, filter, one card per subject and the in-site reader.
      Built from content/papers-manifest.json (see scripts/lib/papers-app.mjs); the PDFs are read from config.pastPapers.pdfBase. */
   function papersAppPage(p) {
     const a = p.app;
-    const { base: pdfBase, origin: pdfOrigin } = pdfSource();
+    const { base: pdfBase, view: viewBase, origin: pdfOrigin } = pdfSource();
     const ex = PAPER_EXAMS[a.cat];
     const siblings = posts.filter((x) => x.app && x.app.type === 'papers' && x.app.cat === a.cat).map((x) => ({ year: x.app.year, href: u(x.path) }));
-    const html = papersAppHtml(p, { u, e, image: resolveImage(p.image), imageAlt: p.imageAlt, siblings, labelHref: u(`/category/${p.category.slug}/${p.label.slug}/`), pdfBase, trust: pdfOrigin ? [pdfOrigin] : [] });
+    const html = papersAppHtml(p, { u, e, image: resolveImage(p.image), imageAlt: p.imageAlt, siblings, labelHref: u(`/category/${p.category.slug}/${p.label.slug}/`), pdfBase, viewBase, trust: pdfOrigin ? [pdfOrigin] : [], subjectHref: (slug) => u(`/past-papers/${a.cat}/${slug}/${a.year}/`) });
     const crumbs = [
       { name: 'Home', href: u('/') },
       { name: p.category.name, href: u(`/category/${p.category.slug}/`) },
@@ -1627,6 +1665,74 @@ ${withIds.html}
     );
   }
 
+  /* The pages under /past-papers/ (docs/past-papers-publishing.md): one page for every exam + subject + year (what the QR code on the paper opens)
+     and one hub for every exam + subject. Made from content/papers-manifest.json by scripts/lib/papers-pages.mjs. */
+  function papersPageShell(exam, year, title, description, path, indexable, jsonLdExtra, body) {
+    const { origin: pdfOrigin } = pdfSource();
+    const yp = posts.find((x) => x.app && x.app.type === 'papers' && x.app.exam === `${exam}-${year}`) || posts.find((x) => x.app && x.app.type === 'papers' && x.app.cat === exam);
+    return layout(
+      {
+        title, description, path,
+        share: yp ? `post-${yp.slug}` : '',
+        imageAlt: yp ? yp.imageAlt : '',
+        type: 'website',
+        noindex: !indexable,
+        adKind: 'results-app',
+        bodyClass: 'page-papers',
+        skeletonLeft: true,
+        app: 'papers',
+        pdfjs: true,
+        extraCss: ['css/papers.css'],
+        moduleScripts: ['js/papers-app.js'],
+        connect: pdfOrigin ? [pdfOrigin] : [],
+        jsonLd: jsonLdExtra,
+      },
+      { type: 'post', cat: yp ? yp.category.slug : 'educational' },
+      body,
+    );
+  }
+  function papersCtx(exam, year) {
+    const yp = posts.find((x) => x.app && x.app.type === 'papers' && x.app.exam === `${exam}-${year}`) || posts.find((x) => x.app && x.app.type === 'papers' && x.app.cat === exam);
+    const { base: pdfBase, view: viewBase, origin: pdfOrigin } = pdfSource();
+    const cat = yp ? yp.category.slug : 'educational', lab = yp ? yp.label.slug : 'examination-past-papers';
+    return {
+      u, e, pdfBase, viewBase, trust: pdfOrigin ? [pdfOrigin] : [],
+      labelHref: u(`/category/${cat}/${lab}/`), sectionHref: u(`/category/${cat}/${lab}/${SECTION_OF(exam)}/`),
+      yearPostHref: year ? u(`/post/${cat}/${lab}/${yearPostSlug(exam, year)}/`) : '',
+      cat, lab,
+    };
+  }
+  const papersCrumbLd = (crumbs, here) => ({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: crumbs.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: c.name, item: c.href ? `${siteUrl}${c.href}` : abs(here) })) });
+  function papersSubjectYearPage(page, hub, sameYear) {
+    const ex = PAPER_EXAMS[page.exam];
+    const meta = subjectYearMeta(page, { indexFrom: (config.pastPapers || {}).indexFrom });
+    const ctx = { ...papersCtx(page.exam, page.year), sameYear };
+    const html = subjectYearHtml(page, ctx, hub);
+    const names = nameForms(page.name);
+    const crumbs = [
+      { name: 'Home', href: u('/') }, { name: 'Past papers', href: ctx.labelHref }, { name: ex.abbr, href: ctx.sectionHref },
+      { name: names[names.length - 1], href: u(hub.path) }, { name: String(page.year), href: '' },
+    ];
+    return papersPageShell(page.exam, page.year, meta.title, meta.description, page.path, meta.indexable, [
+      { '@context': 'https://schema.org', '@type': 'WebPage', name: meta.h1, description: meta.description, url: abs(page.path), inLanguage: config.language, isPartOf: { '@type': 'WebSite', name: config.name, url: abs('/') }, about: `${ex.name} ${page.year}: ${page.name}`, ...(page.updated ? { dateModified: page.updated } : {}) },
+      papersCrumbLd(crumbs, page.path),
+    ], html);
+  }
+  function papersSubjectHubPage(hub, others) {
+    const ex = PAPER_EXAMS[hub.exam];
+    const meta = subjectHubMeta(hub);
+    const ctx = { ...papersCtx(hub.exam, hub.last), otherSubjects: others };
+    const html = subjectHubHtml(hub, ctx);
+    const names = nameForms(hub.name);
+    const crumbs = [
+      { name: 'Home', href: u('/') }, { name: 'Past papers', href: ctx.labelHref }, { name: ex.abbr, href: ctx.sectionHref }, { name: names[names.length - 1], href: '' },
+    ];
+    return papersPageShell(hub.exam, hub.last, meta.title, meta.description, hub.path, meta.indexable, [
+      { '@context': 'https://schema.org', '@type': 'CollectionPage', name: meta.h1, description: meta.description, url: abs(hub.path), inLanguage: config.language, isPartOf: { '@type': 'WebSite', name: config.name, url: abs('/') }, about: `${ex.name}: ${hub.name}` },
+      papersCrumbLd(crumbs, hub.path),
+    ], html);
+  }
+
   function post(p, idx) {
     if (p.app) return p.app.type === 'papers' ? papersAppPage(p) : resultsAppPage(p);
     const related = posts
@@ -1648,8 +1754,8 @@ ${withIds.html}
     const body = `<article class="post">
   ${hero({
     kind: 'post',
-    image: resolveImage(p.image || p.category.image || config.heroImage),
-    alt: p.imageAlt || '',
+    image: resolveImage(p.heroImage || p.image || p.category.image || config.heroImage),
+    alt: (p.heroImage ? p.heroImageAlt : p.imageAlt) || '',
     title: e(p.title),
     sub: p.excerpt,
     extra: `<div class="post-chips">
@@ -1710,7 +1816,7 @@ ${newsletter ? oldBlogPrompt() : ''}
         imageAlt: p.imageAlt,
         type: 'article',
         adKind: 'post',
-        preload: resolveImage(p.image || p.category.image || config.heroImage),
+        preload: resolveImage(p.heroImage || p.image || p.category.image || config.heroImage),
         article: { published, modified, section: p.category.name, author: p.author, authorUrl: author ? abs(`/author/${author.slug}/`) : '', tags: p.tags },
         bodyClass: 'page-post',
         listen: true,
@@ -1807,6 +1913,17 @@ ${newsletter ? oldBlogPrompt() : ''}
       }
     }
 
+    // the pages under /past-papers/: subject hubs with three or more years and subject-year pages that have the paper's own facts (the same rule as their noindex);
+    // lastmod is the date the newest retyped paper was published, never the build date
+    const paperUrls = [];
+    if (paperPages) {
+      const when2 = (d) => (d ? new Date(`${d}T00:00:00Z`) : newest);
+      // newest years first (owner's roll-out: everything indexable at once, but the newest papers lead)
+      paperPages.pages.sort((a, b) => b.year - a.year);
+      for (const h of paperPages.hubs) if (subjectHubMeta(h).indexable) paperUrls.push(url(abs(h.path), when2(h.updated), 'monthly', '0.6', '', { title: subjectHubMeta(h).title, note: 'Subject' }));
+      for (const pg of paperPages.pages) { const m = subjectYearMeta(pg, { indexFrom: (config.pastPapers || {}).indexFrom }); if (m.indexable) paperUrls.push(url(abs(pg.path), when2(pg.updated), 'monthly', '0.7', '', { title: m.title, note: 'Paper' })); }
+    }
+
     // pictures: the cover and every picture inside the article, on the article's address
     const imageUrls = [];
     for (const p of indexable) {
@@ -1843,6 +1960,7 @@ ${newsletter ? oldBlogPrompt() : ''}
       { type: 'posts', stem: 'posts-sitemap', name: 'Posts', title: 'All published articles', blurb: 'Every article, with the date it was last changed.', list: postUrls },
       { type: 'category', stem: 'category-sitemap', name: 'Categories', title: 'Category pages', blurb: 'One page for each topic area.', list: categoryUrls },
       { type: 'label', stem: 'label-sitemap', name: 'Labels', title: 'Topic label pages', blurb: 'Label pages that have at least three articles, and the sections under a label.', list: labelUrls },
+      { type: 'papers', stem: 'papers-sitemap', name: 'Past papers', title: 'Past paper pages', blurb: 'One page for each exam, subject and year, and one for each subject across the years.', list: paperUrls },
       { type: 'image', stem: 'image-sitemap', name: 'Images', title: 'Pictures in the articles', blurb: 'Each article with its cover and body pictures.', list: imageUrls },
       { type: 'video', stem: 'video-sitemap', name: 'Videos', title: 'Videos in the articles', blurb: 'Each article that has a video.', list: videoUrls },
     ].filter((g) => g.list.length);
@@ -2091,5 +2209,5 @@ ${items.map((p) => `  <item>
     );
   }
 
-  return { resultsShell, authorsIndex, popularList, rssPage, sitemapHtml, tagTopics, tagsIndex, tagsJson, tagPage, home, category, categoriesIndex, labelsIndex, postsDirectory, popular, searchPage, staticPage, authorPage, notFound, post, aliasStub, sitemaps, feed, robots, manifest, searchIndex, helpers: { u, abs } };
+  return { papersSubjectYearPage, papersSubjectHubPage, resultsShell, authorsIndex, popularList, rssPage, sitemapHtml, tagTopics, tagsIndex, tagsJson, tagPage, home, category, categoriesIndex, labelsIndex, postsDirectory, popular, searchPage, staticPage, authorPage, notFound, post, aliasStub, sitemaps, feed, robots, manifest, searchIndex, helpers: { u, abs } };
 }

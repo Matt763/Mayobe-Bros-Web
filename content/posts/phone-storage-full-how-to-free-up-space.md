@@ -6,9 +6,8 @@ category: technology-solutions
 label: smartphones
 excerpt: A full phone blocks photos and updates. Follow this safe order: back up first, clear junk, clean chat media, then remove apps you do not use.
 image: assets/posts/phone-storage-full-how-to-free-up-space.webp
-imageAlt: A woman holding up a smartphone at a cafe table with a cup of coffee beside her
-imageCredit: Photo: CC0, via rawpixel
-imageSource: https://www.rawpixel.com/image/5925904/photo-image-public-domain-woman-free
+imageAlt: "A ring showing phone storage in four parts, photos, chat media, apps and other files, with a memory card in the middle"
+imageCredit: Cover drawn by Mayobe Bros.
 tags: [smartphones, phone storage, whatsapp, android]
 ---
 

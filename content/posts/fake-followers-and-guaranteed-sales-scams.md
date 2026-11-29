@@ -6,9 +6,8 @@ category: business-ideas
 label: marketing
 excerpt: Offered 10,000 followers or a guaranteed first place on Google? Here is what Meta and Google say, the warning signs, and what to do if you already paid.
 image: assets/posts/fake-followers-and-guaranteed-sales-scams.webp
-imageAlt: A hand holding a smartphone with a blank white screen, with a blurred building behind it
-imageCredit: Photo: CC0, via rawpixel
-imageSource: https://www.rawpixel.com/image/5923126/photo-image-background-phone-public-domain
+imageAlt: One green profile picture among many empty grey profile outlines, with a crossed-out 10,000 followers label
+imageCredit: Cover drawn by Mayobe Bros.
 tags: [scams, social media, small business, marketing]
 ---
 

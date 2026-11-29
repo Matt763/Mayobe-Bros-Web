@@ -6,9 +6,8 @@ category: technology-solutions
 label: ai-tools
 excerpt: A four-step way to use an AI chatbot to tidy your CV and job email without inventing anything. Includes prompts to copy and a list of things AI must never add.
 image: assets/posts/using-ai-for-cv-and-job-application-emails.webp
-imageAlt: White stencil letters reading Job Applications on an orange background
-imageCredit: Photo: CC0, via rawpixel
-imageSource: https://www.rawpixel.com/image/6022346/photo-image-public-domain-poster-free
+imageAlt: A CV sheet with two ticked, highlighted lines, a green label reading Only what is true and a chat bubble with a sparkle
+imageCredit: Cover drawn by Mayobe Bros.
 tags: [cv, job search, careers, jobs]
 ---
 

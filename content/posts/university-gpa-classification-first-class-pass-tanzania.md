@@ -7,9 +7,8 @@ label: results
 section: [guides]
 excerpt: See how a university degree GPA is worked out, step by step, with a simple example, and which class each GPA band gives at the University of Dar es Salaam.
 image: assets/posts/university-gpa-classification-first-class-pass-tanzania.webp
-imageAlt: Graduates in black gowns with red trim walking away from the camera along a tree-lined campus path
-imageCredit: Photo: CC0, via rawpixel
-imageSource: https://www.rawpixel.com/image/6043504/photo-image-public-domain-black-person
+imageAlt: "A stepped pyramid of four degree classes with their GPA bands, Pass at the base and First Class under a graduation cap"
+imageCredit: Cover drawn by Mayobe Bros.
 tags: [gpa, university, students, tanzania, degree]
 ---
 

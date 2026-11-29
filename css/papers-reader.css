@@ -64,8 +64,6 @@
 .ppr__title { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 700; line-height: 1.25; letter-spacing: 0; color: #fff; }
 .ppr__sub { margin: 2px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--r-on-navy-soft); }
 .ppr__chip { flex: none; display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; background: var(--r-accent); color: #fff; }
-.ppr__chip--solution { background: var(--r-sky); color: var(--r-navy); }
-.ppr__chip--syllabus { background: var(--r-surface); color: var(--r-navy); }
 .ppr__tools { display: flex; align-items: center; gap: 2px; flex: none; }
 .ppr__group { display: flex; align-items: center; gap: 2px; }
 .ppr__sep { width: 1px; height: 24px; margin: 0 6px; background: color-mix(in srgb, #fff 16%, transparent); }
@@ -308,23 +306,30 @@
 }
 .ppr--dark .ppr__toast { background: #E6EEF8; color: #0B1F3B; }
 
-/* Paper | Solution switch in the title bar, and the fade while one document is swapped for the other */
-.ppr__kinds { flex: none; display: inline-flex; padding: 2px; border-radius: 999px; background: rgb(255 255 255 / 0.12); }
-.ppr__kind { position: relative; white-space: nowrap; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--r-on-navy-soft); font-size: 11.5px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; transition: background-color 220ms var(--r-ease), color 220ms var(--r-ease), transform 150ms var(--r-ease); }
-.ppr__kind::after { content: ""; position: absolute; inset: -9px -2px; }
-.ppr__kind:hover { color: #fff; }
-.ppr__kind:active { transform: scale(0.95); }
-.ppr__kind[aria-pressed="true"] { background: #fff; color: var(--r-navy); box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); }
+/* the switch between the papers of one subject and year (Paper 1 | Paper 2 ...; only when there are two or more), and the fade while one document is swapped for the next.
+   It shrinks and slides sideways when the labels do not fit (up to five papers), so it never pushes the tools off the bar. */
+.ppr__docs { flex: 0 100 auto; min-width: min(100%, 11rem); display: inline-flex; padding: 9px 0; margin: -9px 0; border-radius: 999px; background: rgb(255 255 255 / 0.12); background-clip: content-box; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; } /* the 9 px of padding keeps each button's 46 px tap area from being cut off by the scrolling box; the track is drawn on the content box only */
+.ppr__docs::-webkit-scrollbar { display: none; }
+.ppr__doc { position: relative; flex: 1 0 auto; margin: 2px 1px; white-space: nowrap; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--r-on-navy-soft); font-size: 11.5px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; transition: background-color 220ms var(--r-ease), color 220ms var(--r-ease), transform 150ms var(--r-ease); }
+.ppr__doc:first-child { margin-left: 2px; }
+.ppr__doc:last-child { margin-right: 2px; }
+.ppr__doc::after { content: ""; position: absolute; inset: -9px -2px; }
+/* wide bar: the paper's name keeps its whole width while there is room; the switch gives way first (and slides sideways) */
+.ppr__titlerow:has(.ppr__docs) .ppr__title { flex: 0 0 auto; max-width: calc(100% - 11rem - 8px); }
+.ppr__doc:hover { color: #fff; }
+.ppr__doc:active { transform: scale(0.95); }
+.ppr__doc[aria-pressed="true"] { background: #fff; color: var(--r-navy); box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); }
 .ppr__view { transition: opacity 140ms var(--r-ease); }
 .ppr__view.is-swapping { opacity: 0; }
 
-/* narrow screens: the title gets its own line and the Paper | Solution switch sits under it (the context line is dropped to keep the bar low) */
+/* narrow screens: the title gets its own line and the switch between papers sits under it (the context line is dropped to keep the bar low) */
 @media (max-width: 1023.98px) {
   .ppr__titlerow { flex-direction: column; align-items: flex-start; gap: 3px; }
   .ppr__titlerow .ppr__title { max-width: 100%; }
-  .ppr__titles:has(.ppr__kinds) .ppr__sub { display: none; }
-  .ppr__kind { height: 32px; padding: 0 10px; font-size: 12px; }
-  .ppr__kinds { max-width: 100%; }
+  .ppr__titlerow:has(.ppr__docs) .ppr__title { flex: 0 1 auto; max-width: 100%; }
+  .ppr__titles:has(.ppr__docs) .ppr__sub { display: none; }
+  .ppr__doc { height: 32px; padding: 0 10px; font-size: 12px; }
+  .ppr__docs { max-width: 100%; }
 }
 
 /* ---------- print panel (Ctrl+P) ---------- */
@@ -408,17 +413,17 @@
   .ppr__pagebar { padding-top: 2px; padding-bottom: calc(2px + env(safe-area-inset-bottom, 0px)); }
   .ppr__pages { padding-top: calc(var(--r-bar-h) + 8px); }
 }
-/* small phones: the Paper | Solution | Original scan switch gets its own full-width row under the title (three labels do not fit beside the buttons on 320 px) */
+/* small phones: the switch between papers gets its own full-width row under the title (up to five labels do not fit beside the buttons on 320 px, so the row slides sideways when it must) */
 @media (max-width: 439.98px) {
-  .ppr__bar:has(.ppr__kinds) { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; row-gap: 2px; }
-  .ppr__bar:has(.ppr__kinds) .ppr__titles, .ppr__bar:has(.ppr__kinds) .ppr__titlerow { display: contents; }
-  .ppr__bar:has(.ppr__kinds) .ppr__back { grid-column: 1; grid-row: 1; }
-  .ppr__bar:has(.ppr__kinds) .ppr__title { grid-column: 2; grid-row: 1; padding: 0 4px; }
-  .ppr__bar:has(.ppr__kinds) .ppr__tools { grid-column: 3; grid-row: 1; }
-  .ppr__bar:has(.ppr__kinds) .ppr__kinds { grid-column: 1 / -1; grid-row: 2; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0 4px 3px; }
-  .ppr__bar:has(.ppr__kinds) .ppr__kind { padding: 0 4px; height: 32px; font-size: 12px; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; }
+  .ppr__bar:has(.ppr__docs) { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; row-gap: 2px; }
+  .ppr__bar:has(.ppr__docs) .ppr__titles, .ppr__bar:has(.ppr__docs) .ppr__titlerow { display: contents; }
+  .ppr__bar:has(.ppr__docs) .ppr__back { grid-column: 1; grid-row: 1; }
+  .ppr__bar:has(.ppr__docs) .ppr__title { grid-column: 2; grid-row: 1; padding: 0 4px; }
+  .ppr__bar:has(.ppr__docs) .ppr__tools { grid-column: 3; grid-row: 1; }
+  .ppr__bar:has(.ppr__docs) .ppr__docs { grid-column: 1 / -1; grid-row: 2; display: flex; margin: -9px 4px -6px; }
+  .ppr__bar:has(.ppr__docs) .ppr__doc { padding: 0 10px; height: 32px; font-size: 12px; letter-spacing: 0; }
 }
-@media (max-width: 359.98px) { .ppr__bar:has(.ppr__kinds) .ppr__kind { font-size: 11px; } }
+@media (max-width: 359.98px) { .ppr__bar:has(.ppr__docs) .ppr__doc { font-size: 11px; } }
 /* phones: no tap flash, no 300 ms wait, and the pages do not chain scrolling into the page behind */
 @media (max-width: 1023.98px) { .ppr { -webkit-tap-highlight-color: transparent; } .ppr button, .ppr__view { touch-action: manipulation; } .ppr__view { touch-action: pan-y; } .ppr__view.can-pan-x { touch-action: pan-x pan-y; } }
 

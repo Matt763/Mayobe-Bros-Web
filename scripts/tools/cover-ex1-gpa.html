@@ -1,0 +1,81 @@
+<!doctype html>
+<!--
+  Cover for "University GPA in Tanzania: First Class, Upper Second and Pass" (university-gpa-classification-first-class-pass-tanzania). NOT a page of the site:
+  scripts/tools/make-cover-ex1.mjs opens it in headless Chromium and saves assets/posts/university-gpa-classification-first-class-pass-tanzania.webp.
+  Drawn in code, no photograph, no crest. Four tiers, one per degree class, stacked as a stepped pyramid (widest = Pass at the bottom, narrowest = First Class at the top, so the picture is centred and survives every crop); each step carries the GPA band the post quotes from the
+  University of Dar es Salaam regulation 12.7 (First Class 4.4 to 5.0, Upper Second 3.5 to 4.3, Lower Second 2.7 to 3.4, Pass 2.0 to 2.6) and a gold graduation cap
+  rests on the top tier. The words and numbers are the post's own. Inside the middle 788 px; the staircase is 340 px tall plus the cap (inside the 3:1 hero band).
+  qa=1 hides the glyphs and labels so the backdrop behind them can be measured.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Cover: GPA steps</title>
+<style>
+  :root { --navy: #070d2b; --gold: #f1d9a2; --green: #3f9b4d; --blue: #1e3a9e; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1400px; height: 788px; overflow: hidden; background: #eaf0fa; }
+  .art { position: relative; width: 1400px; height: 788px; overflow: hidden; font-family: "Lato", "Noto Sans", "Liberation Sans", Arial, sans-serif; color: var(--navy);
+    background: radial-gradient(ellipse 60% 70% at 50% 40%, #fbfcff 0, rgba(251, 252, 255, 0) 72%), linear-gradient(180deg, #e6edf9, #f1f5fc 52%, #dde7f6); }
+  .paper { position: absolute; inset: 0; background-image: linear-gradient(rgba(30, 58, 158, .07) 1px, transparent 1px), linear-gradient(90deg, rgba(30, 58, 158, .07) 1px, transparent 1px); background-size: 44px 44px;
+    -webkit-mask-image: radial-gradient(ellipse 55% 65% at 50% 48%, #000 0, transparent 85%); mask-image: radial-gradient(ellipse 55% 65% at 50% 48%, #000 0, transparent 85%); }
+  svg.draw { position: absolute; inset: 0; width: 1400px; height: 788px; }
+  .lab { position: absolute; text-align: center; line-height: 1; }
+  .lab .n { font-weight: 900; font-size: 29px; letter-spacing: -.01em; white-space: nowrap; }
+  .lab .c { margin-top: 7px; font-weight: 800; font-size: 14px; letter-spacing: .14em; text-transform: uppercase; line-height: 1.25; }
+  .stripe { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: linear-gradient(90deg, var(--green), var(--blue)); }
+  html.qa .glyph { display: none !important; }
+</style>
+<script>if (new URLSearchParams(location.search).get('qa')) document.documentElement.className = 'qa';</script>
+</head>
+<body>
+<div class="art">
+  <div class="paper"></div>
+  <svg class="draw" id="draw" viewBox="0 0 1400 788" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div id="labels"></div>
+  <div class="stripe"></div>
+</div>
+<script>
+(function () {
+  var NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('draw'), labels = document.getElementById('labels');
+  function el(name, attrs, parent) { var e = document.createElementNS(NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); (parent || svg).appendChild(e); return e; }
+  var defs = el('defs', {});
+  var sh = el('filter', { id: 'sh', x: '-20%', y: '-30%', width: '140%', height: '180%' }, defs); el('feGaussianBlur', { stdDeviation: '18' }, sh);
+  var gl = el('filter', { id: 'gl', x: '-60%', y: '-60%', width: '220%', height: '220%' }, defs); el('feGaussianBlur', { stdDeviation: '16' }, gl);
+  function vgrad(id, top, bottom) { var g = el('linearGradient', { id: id, x1: '0', y1: '0', x2: '0', y2: '1' }, defs); el('stop', { offset: '0', 'stop-color': top }, g); el('stop', { offset: '1', 'stop-color': bottom }, g); }
+  vgrad('s1', '#d9e1f3', '#c3cfe9'); vgrad('s2', '#5169b4', '#3c529f'); vgrad('s3', '#32479a', '#25397f'); vgrad('s4', '#10194a', '#070d2b');
+  var gg = el('linearGradient', { id: 'gold', x1: '0', y1: '0', x2: '1', y2: '1' }, defs); el('stop', { offset: '0', 'stop-color': '#fff1c9' }, gg); el('stop', { offset: '1', 'stop-color': '#d9bd7f' }, gg);
+
+  // a stepped pyramid, widest at the bottom (Pass) and narrowest at the top (First Class): it is centred, so every crop of the picture keeps its top
+  var TIERS = [
+    { fill: 's4', w: 250, n: '4.4 to 5.0', c: 'First Class',        ink: '#f1d9a2' },
+    { fill: 's3', w: 390, n: '3.5 to 4.3', c: 'Upper Second',       ink: '#ffffff' },
+    { fill: 's2', w: 530, n: '2.7 to 3.4', c: 'Lower Second',       ink: '#ffffff' },
+    { fill: 's1', w: 670, n: '2.0 to 2.6', c: 'Pass',               ink: '#070d2b' }
+  ];
+  var TH = 78, TG = 6, BASE = 620, TOP = BASE - (TIERS.length * TH + (TIERS.length - 1) * TG);   // top of the highest tier
+  el('ellipse', { cx: 700, cy: BASE + 20, rx: 380, ry: 22, fill: '#1e3a9e', 'fill-opacity': '.22', filter: 'url(#sh)' });
+  TIERS.forEach(function (t, i) {
+    var x = 700 - t.w / 2, y = TOP + i * (TH + TG);
+    el('rect', { x: x, y: y, width: t.w, height: TH, rx: 15, fill: 'url(#' + t.fill + ')' });
+    el('rect', { x: x + 15, y: y + 1.5, width: t.w - 30, height: 3, rx: 1.5, fill: '#fff', 'fill-opacity': i === 0 ? '.18' : '.45' });
+    var d = document.createElement('div'); d.className = 'lab glyph'; d.style.cssText = 'left:' + x + 'px;top:' + (y + 16) + 'px;width:' + t.w + 'px;color:' + t.ink;
+    d.innerHTML = '<div class="n">' + t.n + '</div><div class="c">' + t.c + '</div>'; labels.appendChild(d);
+  });
+  // gold edge on the top tier
+  var tx = 700 - TIERS[0].w / 2;
+  el('rect', { x: tx + 15, y: TOP, width: TIERS[0].w - 30, height: 5, rx: 2.5, fill: 'url(#gold)' });
+  // the cap, resting on the top tier
+  var cx = 700, cy = TOP - 66;
+  el('ellipse', { cx: cx, cy: cy + 8, rx: 110, ry: 62, fill: '#f1d9a2', 'fill-opacity': '.55', filter: 'url(#gl)' });
+  var cap = el('g', { transform: 'translate(' + cx + ' ' + cy + ') scale(1.45)' });
+  el('path', { d: 'M-34 8 V30 C-34 40 -18 46 0 46 C18 46 34 40 34 30 V8 Z', fill: '#b99a58' }, cap);
+  el('path', { d: 'M-34 8 V30 C-34 40 -18 46 0 46 C18 46 34 40 34 30 V8 C34 17 18 23 0 23 C-18 23 -34 17 -34 8 Z', fill: '#d9bd7f' }, cap);
+  el('path', { d: 'M0 -34 L-62 -4 L0 26 L62 -4 Z', fill: 'url(#gold)', stroke: '#fff', 'stroke-opacity': '.6', 'stroke-width': '2' }, cap);
+  el('path', { d: 'M0 -4 L52 -4 V28', fill: 'none', stroke: '#b99a58', 'stroke-width': '4', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, cap);
+  el('circle', { cx: 52, cy: 31, r: 6, fill: '#b99a58' }, cap);
+})();
+</script>
+</body>
+</html>

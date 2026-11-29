@@ -1,0 +1,88 @@
+<!doctype html>
+<!--
+  Cover for "Phone Storage Full? How to Free Up Space Without Losing Photos" (phone-storage-full-how-to-free-up-space). NOT a page of the site:
+  scripts/tools/make-cover-ex1.mjs opens it in headless Chromium and saves assets/posts/phone-storage-full-how-to-free-up-space.webp.
+  Drawn in code. No phone brand, no app logo, no real figures: a storage ring that is almost closed, in four stretches that stand for the four things the post
+  walks through (photos and videos, chat media, apps, other junk) and one thin mint stretch left open (the free space the reader is after). Each stretch carries one
+  plain glyph. The sizes of the stretches are only a picture, they are not data. Inside the middle 788 px; the ring is about 480 px across.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Cover: storage ring</title>
+<style>
+  :root { --navy: #070d2b; --gold: #f1d9a2; --green: #3f9b4d; --blue: #1e3a9e; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1400px; height: 788px; overflow: hidden; background: #110e0c; }
+  .art { position: relative; width: 1400px; height: 788px; overflow: hidden; font-family: "Lato", "Noto Sans", "Liberation Sans", Arial, sans-serif;
+    background:
+      radial-gradient(ellipse 36% 60% at 50% 50%, rgba(241, 217, 162, .20) 0, rgba(241, 217, 162, 0) 72%),
+      radial-gradient(ellipse 70% 50% at 0% 100%, rgba(30, 58, 158, .40) 0, rgba(30, 58, 158, 0) 70%),
+      linear-gradient(180deg, #17120f, #110e0c 55%, #0d0a0e); }
+  .ticks { position: absolute; inset: 0; }
+  svg.draw { position: absolute; inset: 0; width: 1400px; height: 788px; }
+  .stripe { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: linear-gradient(90deg, var(--green), var(--blue)); }
+</style>
+</head>
+<body>
+<div class="art">
+  <svg class="draw" id="draw" viewBox="0 0 1400 788" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div class="stripe"></div>
+</div>
+<script>
+(function () {
+  var NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('draw');
+  function el(name, attrs, parent) { var e = document.createElementNS(NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); (parent || svg).appendChild(e); return e; }
+  var defs = el('defs', {});
+  var gl = el('filter', { id: 'gl', filterUnits: 'userSpaceOnUse', x: '0', y: '0', width: '1400', height: '788' }, defs); el('feGaussianBlur', { stdDeviation: '20' }, gl);
+  var gl2 = el('filter', { id: 'gl2', x: '-60%', y: '-60%', width: '220%', height: '220%' }, defs); el('feGaussianBlur', { stdDeviation: '20' }, gl2);
+  var gg = el('linearGradient', { id: 'gold', x1: '0', y1: '0', x2: '1', y2: '1' }, defs); el('stop', { offset: '0', 'stop-color': '#fff1c9' }, gg); el('stop', { offset: '1', 'stop-color': '#d9bd7f' }, gg);
+
+  var CX = 700, CY = 394, R = 186, SW = 58, GAPDEG = 3.4, CAPDEG = (SW / 2) / R * 180 / Math.PI;
+  // fine tick marks outside the ring, like a gauge
+  for (var t = 0; t < 120; t++) {
+    var a = t / 120 * Math.PI * 2, r1 = R + SW / 2 + 16, r2 = r1 + (t % 5 === 0 ? 14 : 7);
+    el('line', { x1: CX + Math.cos(a) * r1, y1: CY + Math.sin(a) * r1, x2: CX + Math.cos(a) * r2, y2: CY + Math.sin(a) * r2, stroke: '#f1d9a2', 'stroke-opacity': t % 5 === 0 ? '.34' : '.16', 'stroke-width': t % 5 === 0 ? 2.2 : 1.4, 'stroke-linecap': 'round' });
+  }
+  // a track under the ring
+  el('circle', { cx: CX, cy: CY, r: R, fill: 'none', stroke: '#fff', 'stroke-opacity': '.07', 'stroke-width': SW });
+  function pt(deg, r) { var a = (deg - 90) * Math.PI / 180; return [CX + Math.cos(a) * r, CY + Math.sin(a) * r]; }
+  function arc(d0, d1) { var p0 = pt(d0, R), p1 = pt(d1, R), large = (d1 - d0) > 180 ? 1 : 0; return 'M' + p0[0] + ' ' + p0[1] + ' A' + R + ' ' + R + ' 0 ' + large + ' 1 ' + p1[0] + ' ' + p1[1]; }
+  // photos and videos, chat media, apps, other junk, and the thin free stretch
+  var PARTS = [
+    { n: 'photos', w: 136, c: '#f1d9a2' },
+    { n: 'chat',   w: 80,  c: '#5fd68f' },
+    { n: 'apps',   w: 62,  c: '#6fb1ff' },
+    { n: 'junk',   w: 50,  c: '#9aa6c4' },
+    { n: 'free',   w: 20,  c: '#ffffff' }
+  ];
+  var total = PARTS.reduce(function (s, p) { return s + p.w; }, 0), avail = 360 - GAPDEG * PARTS.length, d = 0;
+  PARTS.forEach(function (p) {
+    var span = p.w / total * avail, d0 = d + GAPDEG / 2, d1 = d + span + GAPDEG / 2; d += span + GAPDEG;
+    if (p.n !== 'free') { d0 += CAPDEG; d1 -= CAPDEG; }       // round caps add half the stroke at each end: take it off so the gaps stay open
+    if (p.n !== 'free') el('path', { d: arc(d0, d1), fill: 'none', stroke: p.c, 'stroke-opacity': '.38', 'stroke-width': SW + 18, 'stroke-linecap': 'round', filter: 'url(#gl)' });
+    if (p.n === 'free') {
+      // the open stretch: a thin mint line with a glow, not a block (the space the reader is after)
+      el('path', { d: arc(d0 + 2, d1 - 2), fill: 'none', stroke: '#5fd68f', 'stroke-opacity': '.6', 'stroke-width': 16, 'stroke-linecap': 'round', filter: 'url(#gl)' });
+      el('path', { d: arc(d0 + 2, d1 - 2), fill: 'none', stroke: '#5fd68f', 'stroke-width': 8, 'stroke-linecap': 'round' });
+    } else el('path', { d: arc(d0, d1), fill: 'none', stroke: p.c, 'stroke-width': SW, 'stroke-linecap': 'round' });
+    p.mid = (d0 + d1) / 2;
+  });
+  // glyphs on the stretches (white or navy, 30 px)
+  function glyph(part, draw) { var m = pt(part.mid, R); var g = el('g', { transform: 'translate(' + m[0] + ' ' + m[1] + ')', fill: 'none', stroke: '#070d2b', 'stroke-width': '3', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }); draw(g); }
+  glyph(PARTS[0], function (g) { el('rect', { x: -15, y: -10, width: 30, height: 22, rx: 5 }, g); el('circle', { cx: 0, cy: 1, r: 6 }, g); el('path', { d: 'M-7 -10 L-4 -15 H4 L7 -10' }, g); });             // camera
+  glyph(PARTS[1], function (g) { el('path', { d: 'M-14 -10 H14 V8 H-2 L-9 15 V8 H-14 Z' }, g); });                                                                                    // chat bubble
+  glyph(PARTS[2], function (g) { el('rect', { x: -13, y: -13, width: 11, height: 11, rx: 3 }, g); el('rect', { x: 2, y: -13, width: 11, height: 11, rx: 3 }, g); el('rect', { x: -13, y: 2, width: 11, height: 11, rx: 3 }, g); el('rect', { x: 2, y: 2, width: 11, height: 11, rx: 3 }, g); });   // app grid
+  glyph(PARTS[3], function (g) { el('path', { d: 'M-14 -9 H-5 L-1 -5 H14 V11 H-14 Z' }, g); });                                                                                       // folder
+  // the memory card in the middle: label on top, contacts along the bottom, one bevelled corner
+  var cg = el('g', { transform: 'translate(' + CX + ' ' + (CY + 4) + ')' });
+  el('ellipse', { cx: 0, cy: 6, rx: 100, ry: 118, fill: '#f1d9a2', 'fill-opacity': '.18', filter: 'url(#gl2)' }, cg);
+  el('path', { d: 'M-58 -96 H26 L58 -64 V90 Q58 98 50 98 H-50 Q-58 98 -58 90 Z', fill: 'url(#gold)', stroke: '#fff', 'stroke-opacity': '.7', 'stroke-width': '3' }, cg);
+  el('rect', { x: -40, y: -66, width: 80, height: 62, rx: 9, fill: '#070d2b', 'fill-opacity': '.12' }, cg);
+  el('path', { d: 'M-26 -46 H26 M-26 -26 H8', stroke: '#070d2b', 'stroke-opacity': '.55', 'stroke-width': '6', 'stroke-linecap': 'round' }, cg);
+  for (var k = 0; k < 6; k++) el('rect', { x: -41 + k * 14.4, y: 38, width: 9, height: 44, rx: 3, fill: '#070d2b', 'fill-opacity': '.45' }, cg);
+})();
+</script>
+</body>
+</html>

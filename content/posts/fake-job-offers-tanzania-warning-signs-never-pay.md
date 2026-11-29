@@ -5,9 +5,9 @@ author: Mclean Mbaga
 category: jobs-and-internships
 excerpt: How to spot a fake job or internship offer, a five-minute check before you reply, and what to do if someone asked you to pay or you shared documents.
 image: assets/posts/fake-job-offers-tanzania-warning-signs-never-pay.webp
-imageAlt: An open combination padlock standing on a laptop keyboard
-imageCredit: "Photo: CC0, via rawpixel"
-imageSource: https://www.rawpixel.com/image/5908216/image-background-public-domain-laptop
+imageAlt: A fishing hook holding an envelope marked JOB OFFER in its curve, like bait, on a dark green background
+imageCredit: "Photo: AntanO, CC BY-SA 4.0, via Wikimedia Commons. Cropped and graded, with an envelope drawn into the hook's bend by Mayobe Bros, shared under the same licence"
+imageSource: https://commons.wikimedia.org/wiki/File:Fish-hook.JPG
 tags: [scams, jobs, online safety, job search]
 ---
 

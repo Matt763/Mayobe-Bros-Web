@@ -1,0 +1,235 @@
+/* Mayobe Bros: the past-papers search bar under the hero of "Examination Past Papers" (built by scripts/lib/papers-search.mjs, driven by js/papers-search.js).
+   Colours come from the site's own tokens, so light and dark follow the rest of the site. Motion: opacity and transform; the results panel's height is eased
+   by script (Web Animations). Everything moves only when the reader of the page has not asked for reduced motion. Keyframe names start with pps-. */
+.pps {
+  /* light mode: the bar and its results must stand out on the white page (2026-11-12, owner's request) */
+  --pps-card-bd: #b3bfd4; --pps-shadow: 0 22px 44px -22px rgba(30, 58, 158, 0.42), 0 3px 10px -2px rgba(11, 18, 32, 0.08);
+  --pps-accent: linear-gradient(90deg, #1e3a9e, #3b6fe0 55%, #1e3a9e);
+  --pps-field-bg: #f4f7fc; --pps-field-bd: #a3b0c7; --pps-label: var(--text-2);
+  --pps-panel-bg: #eef3fb; --pps-panel-bd: #c9d4e6; --pps-item-bd: #c3cee0; --pps-stripe: #1e3a9e;
+  --pps-year-bg: #dfe9ff; --pps-year-text: #14296e; --pps-mark: #c9d9ff; --pps-btn-bd: #8d9fc6;
+  display: none; position: relative; width: 100%; max-width: 76rem; margin: 0 auto clamp(1.25rem, 3vw, 2rem); container: pps / inline-size; } /* as wide as the cards under it at 1280 px (2026-11-12: wider, so long subject names have room) */
+html.js .pps { display: block; }
+:root.dark .pps {
+  --pps-card-bd: var(--line-soft); --pps-shadow: var(--shadow-md); --pps-accent: none;
+  --pps-field-bg: var(--bg); --pps-field-bd: var(--line); --pps-label: var(--text-3);
+  --pps-panel-bg: transparent; --pps-panel-bd: transparent; --pps-item-bd: var(--line-soft); --pps-stripe: transparent;
+  --pps-year-bg: transparent; --pps-year-text: var(--link); --pps-mark: color-mix(in srgb, var(--link) 20%, transparent); --pps-btn-bd: var(--line);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) .pps {
+    --pps-card-bd: var(--line-soft); --pps-shadow: var(--shadow-md); --pps-accent: none;
+    --pps-field-bg: var(--bg); --pps-field-bd: var(--line); --pps-label: var(--text-3);
+    --pps-panel-bg: transparent; --pps-panel-bd: transparent; --pps-item-bd: var(--line-soft); --pps-stripe: transparent;
+    --pps-year-bg: transparent; --pps-year-text: var(--link); --pps-mark: color-mix(in srgb, var(--link) 20%, transparent); --pps-btn-bd: var(--line);
+  }
+}
+.pps.is-intro { animation: pps-rise 0.75s var(--ease) both; }
+.pps [hidden] { display: none !important; }
+.pps *, .pps *::before, .pps *::after { box-sizing: border-box; }
+.pps-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.pps-ico { width: 20px; height: 20px; flex: none; display: block; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- the bar */
+.pps-card {
+  --pps-gap: 0.85rem; --pps-pad: clamp(1rem, 2.4vw, 1.4rem);
+  display: grid; gap: var(--pps-gap); align-items: end; padding: var(--pps-pad);
+  padding-bottom: calc(var(--pps-pad) - var(--pps-gap)); /* the row of the Clear button is closed until the bar is in use; its gap is taken from the padding, so the card is not taller than the fields */
+  grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "level year" "subject subject" "go go"; /* small screens: Level, then Year, then Subject (owner's request 2026-11-12); Clear opens under them */
+  position: relative; background: var(--surface); border: 1px solid var(--pps-card-bd); border-radius: var(--radius-lg); box-shadow: var(--pps-shadow);
+  transition: box-shadow 0.35s var(--ease), border-color 0.35s var(--ease), padding-bottom 0.3s var(--ease);
+}
+.pps.is-dirty .pps-card { padding-bottom: var(--pps-pad); }
+.pps-card::before { content: ""; position: absolute; top: -1px; left: -1px; right: -1px; height: 5px; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--pps-accent); pointer-events: none; }
+.pps-card:focus-within { border-color: var(--line); box-shadow: var(--shadow-lg); }
+.pps-field--level { grid-area: level; } .pps-field--subject { grid-area: subject; } .pps-field--year { grid-area: year; }
+.pps-field { display: grid; gap: 0.4rem; min-width: 0; }
+.pps-label { font-size: 0.8125rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--pps-label); }
+.pps-control {
+  display: block; width: 100%; height: 3.25rem; padding: 0 0.95rem; border: 1px solid var(--pps-field-bd); border-radius: 12px;
+  background: var(--pps-field-bg); color: var(--text); font: inherit; font-size: 1rem; line-height: 1.2;
+  transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease), background-color 0.2s var(--ease);
+}
+.pps-control:hover { border-color: var(--text-3); }
+.pps-control:focus-visible { outline: none; border-color: var(--text); box-shadow: 0 0 0 1px var(--text); background: var(--surface); }
+.pps-select, .pps-combo { position: relative; display: block; }
+/* Level and Year: a button that opens the site's own list (js/papers-search.js) */
+.pps-selbtn { display: flex; align-items: center; padding-right: 2.6rem; text-align: left; cursor: pointer; }
+.pps-selname { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pps-selbtn[aria-expanded="true"] { border-color: var(--link); background: var(--surface); box-shadow: 0 0 0 3px color-mix(in srgb, var(--link) 20%, transparent); }
+.pps-select:has(.pps-selbtn[aria-expanded="true"]) .pps-ico--caret { transform: rotate(180deg); color: var(--link); }
+.pps-card .pps-sel-list { right: auto; width: max-content; min-width: 100%; max-width: min(26rem, calc(100vw - 2rem)); max-height: clamp(9rem, var(--pps-room, 34rem), 34rem); } /* as wide as its longest line, never narrower than the field; the height follows the room on screen */
+.pps-lv { position: relative; gap: 0.75rem; min-height: 2.75rem; }
+.pps-lv > span { min-width: 0; overflow-wrap: anywhere; font-size: 0.95rem; }
+.pps-lv--all { font-weight: 800; }
+/* a heading you can choose (O-Level), then its exams, a step in with a thin guide line */
+.pps-lv--head, .pps-lv--solo { font-weight: 800; margin-top: 0.3rem; }
+.pps-lv--all + .pps-lv--head, .pps-lv--all + .pps-lv--solo { margin-top: 0.15rem; }
+.pps-lv--head::after { content: ""; position: absolute; left: 0.8rem; right: 0.8rem; top: -0.2rem; height: 1px; background: var(--pps-item-bd); pointer-events: none; }
+.pps-lv--all + .pps-lv--head::after { display: none; }
+.pps-lv--item { margin-left: 0.6rem; padding-left: 0.95rem; font-weight: 600; border-radius: 10px; }
+.pps-lv--item::before { content: ""; position: absolute; left: 0; top: 0.3rem; bottom: 0.3rem; width: 2px; border-radius: 2px; background: var(--pps-item-bd); }
+.pps-lv--item[aria-selected="true"]::before { background: var(--link); }
+.pps-ico--caret { z-index: 1; position: absolute; right: 0.8rem; top: 50%; width: 18px; height: 18px; margin-top: -9px; color: var(--text-3); pointer-events: none; transition: transform 0.25s var(--ease); }
+.pps-select:focus-within .pps-ico--caret { transform: rotate(180deg); }
+.pps-ico--lead { position: absolute; left: 0.9rem; top: 50%; margin-top: -10px; color: var(--link); pointer-events: none; }
+.pps-input { padding-left: 2.6rem; padding-right: 2.9rem; }
+.pps-input::placeholder { color: var(--text-3); opacity: 1; }
+.pps-clear {
+  position: absolute; right: 0.35rem; top: 50%; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; margin-top: -1.375rem; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; color: var(--text-3); cursor: pointer;
+  transition: background-color 0.2s var(--ease), color 0.2s var(--ease), transform 0.2s var(--ease);
+}
+.pps-clear:hover { background: var(--soft); color: var(--text); }
+.pps-clear:active { transform: scale(0.9); }
+.pps-clear .pps-ico { width: 16px; height: 16px; }
+/* Clear (2026-11-12, owner's request: the Search button is gone, the search is live): it takes the old button's place and opens only while the bar is in use
+   (.is-dirty on .pps: something typed or chosen, or a list open; set by js/papers-search.js). Small screens: a full-width row that grows under the fields;
+   wide screens: it grows out of the right edge of the row. At rest it takes no room at all. The inner box has 4 px of padding and the same margin
+   outside, so the focus ring is not clipped by its overflow. */
+.pps-clearwrap {
+  grid-area: go; display: grid; grid-template-rows: 0fr; min-width: 0; opacity: 0; visibility: hidden;
+  transition: grid-template-rows 0.3s var(--ease), max-width 0.3s var(--ease), opacity 0.2s var(--ease), visibility 0s linear 0.3s;
+}
+.pps-clearwrap > div { min-height: 0; min-width: 0; overflow: hidden; padding: 4px; margin: -4px; }
+.pps.is-dirty .pps-clearwrap { grid-template-rows: 1fr; opacity: 1; visibility: visible; transition-delay: 0s; }
+.pps-clearall {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.55rem; width: 100%; min-width: 7rem; height: 3.25rem; padding: 0 1.4rem; white-space: nowrap;
+  border: 1px solid var(--pps-field-bd); border-radius: 12px; background: var(--surface); color: var(--text); font: inherit; font-size: 1rem; font-weight: 800; cursor: pointer;
+  transition: background-color 0.2s var(--ease), border-color 0.2s var(--ease), color 0.2s var(--ease), transform 0.2s var(--ease);
+}
+.pps-clearall:hover { background: var(--soft); border-color: var(--link); color: var(--soft-text); }
+.pps-clearall:active { transform: scale(0.97); }
+.pps-clearall .pps-ico { width: 18px; height: 18px; }
+@container pps (min-width: 30rem) and (max-width: 51.99rem) { /* tablets: a compact button at the right, not a bar across the whole card */
+  .pps-clearwrap { justify-self: end; }
+  .pps-clearall { width: auto; min-width: 10rem; }
+}
+@container pps (min-width: 52rem) { /* wide screens: one row; Clear grows out of the right edge, Subject stretches into the gap meanwhile so nothing is left over at rest */
+  .pps-card, .pps.is-dirty .pps-card { grid-template-columns: minmax(12rem, 0.9fr) minmax(11.5rem, 0.85fr) minmax(0, 1.8fr) auto; grid-template-areas: "level year subject go"; padding-bottom: var(--pps-pad); }
+  .pps-clearwrap { grid-template-rows: 1fr; max-width: 0; }
+  .pps.is-dirty .pps-clearwrap { max-width: 9rem; }
+  .pps-card .pps-field--subject { margin-right: calc(-1 * var(--pps-gap)); transition: margin-right 0.3s var(--ease); }
+  .pps.is-dirty .pps-card .pps-field--subject { margin-right: 0; }
+  .pps-card > .pps-subject-list { grid-column: subject-start / -1; }
+}
+
+/* phones: Level, Year and Subject each get a full row, in that order, so their names and counts are never cut ("All levels (127)") */
+@container pps (max-width: 29.99rem) {
+  .pps-card { --pps-gap: 0.7rem; grid-template-columns: minmax(0, 1fr); grid-template-areas: "level" "year" "subject" "go"; }
+}
+@container pps (max-width: 29.99rem) {
+  .pps-btn { flex: 1 1 auto; min-width: max-content; }
+  .pps-item { padding: 0.75rem 0.8rem; }
+}
+.pps { -webkit-tap-highlight-color: transparent; }
+.pps-control { touch-action: manipulation; }
+.pps-btn, .pps-more, .pps-clearall, .pps-chip { touch-action: manipulation; }
+
+/* the subject list under the field */
+.pps-options {
+  position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 8px); max-height: min(18rem, 50vh); overflow: auto; margin: 0; padding: 0.4rem; list-style: none; overscroll-behavior: contain; scrollbar-width: thin;
+  background: var(--surface); border: 1px solid var(--pps-card-bd); border-radius: 16px; box-shadow: var(--pps-shadow); transform-origin: top center; animation: pps-pop 0.22s var(--ease) both;
+}
+/* the subject list is a child of the card: it sits in the grid area of the subject field (its row) and runs from that field to the card's right edge, so a long name is not wrapped in a narrow strip;
+   its height follows the room the screen has (--pps-room is set by js/papers-search.js from the visible area, which the keyboard and the cookie notice shrink) */
+.pps-card > .pps-subject-list { grid-column: 1 / -1; grid-row: subject-start / subject-end; left: 0; right: 0; top: calc(100% + 8px); max-height: clamp(8.5rem, var(--pps-room, 18rem), 26rem); }
+.pps-options::before { content: ""; position: absolute; top: -1px; left: 14px; right: 14px; height: 3px; border-radius: 0 0 3px 3px; background: var(--pps-accent); pointer-events: none; }
+.pps-option { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 2.75rem; padding: 0.4rem 0.8rem; border-radius: 10px; cursor: pointer; transition: background-color 0.15s var(--ease); }
+.pps-option > span { min-width: 0; overflow-wrap: break-word; } /* a long name wraps inside its own space and never runs under the count */
+.pps-option small { flex: none; min-width: 2rem; padding: 0.1rem 0.55rem; border-radius: 999px; background: var(--soft); text-align: center; font-size: 0.8125rem; font-weight: 700; color: var(--soft-text); font-variant-numeric: tabular-nums; }
+.pps-option:hover, .pps-option.is-active { background: var(--soft); color: var(--soft-text); }
+.pps-option small { transition: background-color 0.15s var(--ease); }
+.pps-option:hover small, .pps-option.is-active small { background: var(--surface); }
+.pps-option[aria-selected="true"] { font-weight: 800; color: var(--link); background: color-mix(in srgb, var(--link) 11%, transparent); }
+.pps-option[aria-selected="true"].is-active { background: color-mix(in srgb, var(--link) 20%, transparent); }
+.pps-option--none { cursor: default; color: var(--text-3); }
+.pps-option--none:hover { background: transparent; color: var(--text-3); }
+.pps mark { background: var(--pps-mark); color: inherit; padding: 0 1px; border-radius: 3px; }
+
+/* ------------------------------------------------------------ focus
+   While a list of the bar is open (subject, level or year) the bar steps forward: the page behind dims (the scrim is made by the script and sits in <body>, because
+   .pps is a container and would trap a fixed child), the bar rises above it and the results under the list dim too, so the list reads as the front layer instead of
+   overlapping the cards. The page glides so the field sits under the header and the list has room (js/papers-search.js). The header (z-index 40) stays clear. */
+.pps.is-focus { z-index: 39; }
+.pps-scrim {
+  position: fixed; inset: 0; z-index: 38; background: rgba(11, 18, 32, 0.5); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.28s var(--ease), visibility 0s linear 0.28s;
+}
+.pps-scrim.is-on { opacity: 1; visibility: visible; pointer-events: auto; transition-delay: 0s; }
+:root.dark .pps-scrim { background: rgba(0, 0, 0, 0.62); }
+@media (prefers-color-scheme: dark) { :root:not(.light) .pps-scrim { background: rgba(0, 0, 0, 0.62); } }
+.pps .pps-out { transition: opacity 0.25s var(--ease); }
+.pps.is-focus .pps-out { opacity: 0.32; }
+
+/* ------------------------------------------------------------ the results */
+.pps-out { margin-top: 1rem; }
+.pps-out.is-moving { overflow: hidden; }
+.pps-out-in { container: ppsout / inline-size; padding: 0.9rem 0.9rem 0.95rem; background: var(--pps-panel-bg); border: 1px solid var(--pps-panel-bd); border-radius: var(--radius-lg); }
+:root.dark .pps-out-in { padding: 0 0 0.25rem; }
+@media (prefers-color-scheme: dark) { :root:not(.light) .pps-out-in { padding: 0 0 0.25rem; } }
+.pps-count { margin: 0 0.25rem 0.75rem; font-size: 0.95rem; font-weight: 700; color: var(--text-2); min-height: 1.4em; }
+.pps-results { display: grid; gap: 0.65rem; margin: 0; padding: 0; list-style: none; }
+.pps-item {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.6rem 1rem; align-items: center; padding: 0.85rem 1rem;
+  background: var(--surface); border: 1px solid var(--pps-item-bd); border-radius: var(--radius); box-shadow: inset 4px 0 0 var(--pps-stripe), var(--shadow-sm);
+  transition: box-shadow 0.3s var(--ease), border-color 0.25s var(--ease);
+}
+.pps-year { display: grid; place-items: center; min-width: 3.1rem; padding: 0.55rem 0.5rem; border-radius: 12px; background: var(--pps-year-bg); color: var(--pps-year-text); font-size: 1.3rem; font-weight: 800; line-height: 1; letter-spacing: -0.01em; }
+:root.dark .pps-year { padding: 0; }
+@media (prefers-color-scheme: dark) { :root:not(.light) .pps-year { padding: 0; } }
+.pps-main { min-width: 0; }
+.pps-title { margin: 0; font-size: 1.05rem; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
+.pps-meta { margin: 0.2rem 0 0; font-size: 0.9rem; font-weight: 600; color: var(--text-3); }
+.pps-fail { margin: 0.45rem 0 0; font-size: 0.9375rem; font-weight: 600; color: var(--err); }
+.pps-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.pps-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.75rem; padding: 0 1.05rem; border-radius: 999px; font: inherit; font-size: 0.95rem; font-weight: 800; cursor: pointer; text-decoration: none;
+  transition: background-color 0.2s var(--ease), color 0.2s var(--ease), border-color 0.2s var(--ease), transform 0.2s var(--ease), box-shadow 0.25s var(--ease);
+}
+.pps-btn--fill { border: 1px solid var(--btn-bg); background: var(--btn-bg); color: var(--btn-text); }
+.pps-btn--fill:hover { background: var(--btn-bg-hover); box-shadow: 0 10px 20px -12px var(--btn-bg); }
+.pps-btn--line { border: 1px solid var(--pps-btn-bd); background: var(--surface); color: var(--link); }
+.pps-btn--line:hover { background: var(--soft); border-color: var(--link); color: var(--soft-text); }
+.pps-btn:active { transform: scale(0.96); }
+.pps-btn.is-busy { opacity: 0.7; }
+.pps-btn--line .pps-ico--btn { transition: transform 0.25s var(--ease); }
+.pps-btn--line:hover .pps-ico--btn { transform: translateX(3px); }
+.pps-ico--btn { width: 18px; height: 18px; }
+@container ppsout (min-width: 40rem) { /* with room for the title beside the two buttons (View paper and Open page take about 18rem, the title keeps at least 15rem) */
+  .pps-item { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .pps-actions { grid-column: auto; justify-content: flex-end; flex-wrap: nowrap; }
+}
+@media (hover: hover) { .pps-item:hover { border-color: var(--line); box-shadow: inset 4px 0 0 var(--pps-stripe), var(--shadow-md); } }
+.pps-foot { display: flex; justify-content: center; margin-top: 0.85rem; }
+.pps-more {
+  min-height: 2.75rem; padding: 0 1.4rem; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--link); font: inherit; font-weight: 800; cursor: pointer;
+  transition: background-color 0.2s var(--ease), border-color 0.2s var(--ease), transform 0.2s var(--ease);
+}
+.pps-more:hover { background: var(--soft); border-color: var(--link); }
+.pps-more:active { transform: scale(0.96); }
+
+/* nothing matches / could not load */
+.pps-empty, .pps-error { padding: 1.6rem 1rem; text-align: center; background: var(--surface); border: 1px dashed var(--pps-btn-bd); border-radius: var(--radius); }
+.pps-empty h3 { margin: 0.5rem 0 0.2rem; font-size: 1.15rem; }
+.pps-empty p, .pps-error p { margin: 0 0 0.8rem; color: var(--text-3); }
+.pps-ico--big { width: 40px; height: 40px; margin: 0 auto; color: var(--link); }
+.pps-suggest { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; }
+.pps-chip { min-height: 2.75rem; padding: 0 1rem; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--link); font: inherit; font-weight: 700; cursor: pointer; transition: background-color 0.2s var(--ease), border-color 0.2s var(--ease), transform 0.2s var(--ease); }
+.pps-chip:hover { background: var(--soft); border-color: var(--link); }
+.pps-chip:active { transform: scale(0.96); }
+
+/* while the data arrives */
+.pps-item--skel { grid-template-columns: 3.1rem minmax(0, 1fr) 7.5rem; min-height: 4.6rem; pointer-events: none; }
+.pps-skel { position: relative; display: block; height: 1.1rem; overflow: hidden; border-radius: 8px; background: var(--surface-2); }
+.pps-skel--year { min-width: 3.1rem; }
+.pps-skel--year { height: 1.5rem; } .pps-skel--btn { height: 2.5rem; border-radius: 999px; }
+.pps-skel::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--bg) 70%, transparent), transparent); animation: pps-shimmer 1.2s var(--ease) infinite; }
+
+@keyframes pps-rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+@keyframes pps-pop { from { opacity: 0; transform: translateY(-6px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes pps-shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .pps, .pps * , .pps *::before, .pps *::after, .pps-scrim { animation: none !important; transition: none !important; }
+}

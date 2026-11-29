@@ -1,0 +1,89 @@
+<!doctype html>
+<!--
+  Cover for "AI Voice and Video Scams: How to Check Before You Send Money" (ai-voice-and-video-scams-how-to-check). NOT a page of the site:
+  scripts/tools/make-cover-ex1.mjs opens it in headless Chromium and saves assets/posts/ai-voice-and-video-scams-how-to-check.webp.
+  Photograph: "Elegant steel microphone (Unsplash)" by Claus Gruenstaeudl, CC0 (Wikimedia Commons), untouched copy in data/cover-ex1/voice-microphone.webp.
+  Design added by Mayobe Bros: the photograph is reduced and placed left of centre (its own background is a flat dark teal, extended to the cover's width),
+  the small maker's badge on the grille is covered by a gold "voice" disc, and a waveform leaves the disc: the first half is the voice (smooth gold bars),
+  the second half is a copy of it drawn as pixel blocks (the same shape, but built from squares). Two small captions say so. Nothing here claims how a real
+  scam sounds: it is a picture of the idea "a copy that matches".
+  Safe zone: microphone, disc and waveform are inside the middle 788 px; the waveform band is about 260 px tall (inside the 3:1 hero band).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Cover: voice scams</title>
+<style>
+  :root { --navy: #070d2b; --gold: #f1d9a2; --green: #3f9b4d; --blue: #1e3a9e; --bg: #000a12; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1400px; height: 788px; overflow: hidden; background: var(--bg); }
+  .art { position: relative; width: 1400px; height: 788px; overflow: hidden; font-family: "Lato", "Noto Sans", "Liberation Sans", Arial, sans-serif; color: #fff;
+    background: #000a12; }
+  .photo { position: absolute; left: 122px; top: 0; width: 1050px; height: 787px; background-size: 100% 100%; background-repeat: no-repeat;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 16%, #000 84%, transparent 100%), linear-gradient(180deg, #000 0, #000 100%); -webkit-mask-composite: source-in; mask-composite: intersect; }
+  .glow { position: absolute; left: 560px; top: 90px; width: 600px; height: 500px; background: radial-gradient(ellipse at 18% 50%, rgba(241, 217, 162, .17) 0, rgba(241, 217, 162, 0) 62%); }
+  svg.wave { position: absolute; inset: 0; width: 1400px; height: 788px; }
+  .cap { position: absolute; top: 520px; font-weight: 800; font-size: 16px; letter-spacing: .26em; text-transform: uppercase; color: rgba(255, 255, 255, .88); line-height: 1; white-space: nowrap; }
+  .cap b { display: inline-block; width: 8px; height: 8px; margin-right: 12px; transform: rotate(45deg); vertical-align: 1px; }
+  .stripe { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: linear-gradient(90deg, var(--green), var(--blue)); }
+  html.qa .glyph { display: none !important; }
+</style>
+<script>
+  (function () {
+    var p = new URLSearchParams(location.search);
+    if (p.get('qa')) document.documentElement.className = 'qa';
+    var css = document.createElement('style');
+    css.textContent = '.photo { background-image: url("' + (p.get('photo') || 'data/cover-ex1/voice-microphone.webp') + '"); }';
+    document.head.appendChild(css);
+  })();
+</script>
+</head>
+<body>
+<div class="art">
+  <div class="glow"></div>
+  <div class="photo"></div>
+  <svg class="wave" id="wave" viewBox="0 0 1400 788" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div class="cap glyph" style="left: 668px"><b style="background:#f1d9a2"></b>Voice</div>
+  <div class="cap glyph" style="left: 899px"><b style="background:#7fb6ff"></b>Copy</div>
+  <div class="stripe"></div>
+</div>
+<script>
+(function () {
+  var NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('wave');
+  function el(name, attrs, parent) { var e = document.createElementNS(NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); (parent || svg).appendChild(e); return e; }
+  var CY = 342, X0 = 668, PITCH = 18, N = 11, BW = 11;       // centre line, first bar, bar pitch, bars per half
+  var defs = el('defs', {});
+  var lg = el('linearGradient', { id: 'gold', x1: '0', y1: '0', x2: '0', y2: '1' }, defs);
+  el('stop', { offset: '0', 'stop-color': '#fff3d2' }, lg); el('stop', { offset: '1', 'stop-color': '#e2c68a' }, lg);
+  var df = el('filter', { id: 'dsh', x: '-50%', y: '-50%', width: '200%', height: '200%' }, defs); el('feGaussianBlur', { stdDeviation: '9' }, df);
+  // the shape of a spoken word: swells, dips, swells again
+  var env = [0.30, 0.52, 0.80, 0.62, 1.00, 0.74, 0.92, 0.50, 0.66, 0.38, 0.24];
+  var MAXH = 250;
+  // voice: smooth rounded bars, mirrored around the centre line
+  for (var i = 0; i < N; i++) {
+    var h = env[i] * MAXH, x = X0 + i * PITCH;
+    el('rect', { x: x, y: CY - h / 2, width: BW, height: h, rx: BW / 2, fill: 'url(#gold)', opacity: (0.7 + 0.3 * env[i]).toFixed(2) });
+  }
+  // the divider: a thin line with a small diamond
+  var DX = X0 + N * PITCH + 11;
+  el('line', { x1: DX, y1: CY - 150, x2: DX, y2: CY + 150, stroke: '#fff', 'stroke-opacity': '.35', 'stroke-width': '1.5', 'stroke-dasharray': '2 7', 'stroke-linecap': 'round' });
+  el('rect', { x: DX - 5, y: CY - 5, width: 10, height: 10, fill: '#f1d9a2', transform: 'rotate(45 ' + DX + ' ' + CY + ')' });
+  // copy: the same shape, built from small squares (pixel blocks), a little off in the heights
+  var X1 = DX + 22, SQ = 11, GAP = 4;
+  for (var j = 0; j < N; j++) {
+    var hh = env[j] * MAXH, rows = Math.max(1, Math.round(hh / (SQ + GAP) / 2) * 2 + 1), x2 = X1 + j * PITCH;
+    for (var r = 0; r < rows; r++) {
+      var y = CY - (rows * (SQ + GAP) - GAP) / 2 + r * (SQ + GAP);
+      el('rect', { x: x2, y: y, width: SQ, height: SQ, rx: 2, fill: '#7fb6ff', opacity: (0.55 + 0.45 * env[j]).toFixed(2) });
+    }
+  }
+  // the gold disc over the grille's badge (the photograph shows the maker's mark there: it is covered on purpose)
+  el('circle', { cx: 626, cy: CY + 2, r: 44, fill: '#f1d9a2', 'fill-opacity': '.45', filter: 'url(#dsh)' });
+  el('circle', { cx: 626, cy: CY, r: 31, fill: 'url(#gold)', stroke: '#fff', 'stroke-opacity': '.75', 'stroke-width': '2.5' });
+  var gl = el('g', { class: 'glyph', transform: 'translate(626 ' + CY + ')', fill: 'none', stroke: '#070d2b', 'stroke-width': '4', 'stroke-linecap': 'round' });
+  el('path', { d: 'M-14 0 V0 M-7 -9 V9 M0 -15 V15 M7 -9 V9 M14 0 V0' }, gl);
+})();
+</script>
+</body>
+</html>

@@ -18,6 +18,12 @@
         "image": "assets/img/topics/study-tips-2560.webp"
       },
       {
+        "name": "A-Level Subjects",
+        "slug": "a-level-subjects",
+        "description": "What each A-Level subject covers in Tanzania, topic by topic, with study advice and links to the right combinations.",
+        "image": "assets/img/topics/a-level-subjects-2560.webp"
+      },
+      {
         "name": "Career Development",
         "slug": "career-development",
         "description": "Building skills and a career, step by step.",
@@ -114,6 +120,58 @@
             "image": "assets/img/heroes/results-guides.webp"
           }
         ]
+      },
+      {
+        "name": "Examination Past Papers",
+        "short": "Past Papers",
+        "slug": "examination-past-papers",
+        "description": "Past examination papers for Tanzanian students, with plain guidance on how to practise with them.",
+        "image": "assets/img/topics/examination-past-papers-2560.webp",
+        "search": "papers",
+        "sections": [
+          {
+            "name": "NECTA CSEE Past Papers",
+            "short": "CSEE",
+            "slug": "csee",
+            "description": "Form Four (CSEE) past papers set by NECTA, from 1988 to 2025: one page for each year, every subject, with solutions where we have them.",
+            "image": "assets/img/heroes/papers-csee.webp"
+          },
+          {
+            "name": "NECTA ACSEE Past Papers",
+            "short": "ACSEE",
+            "slug": "acsee",
+            "description": "Form Six (ACSEE) past papers set by NECTA, from 1990 to 2025: one page for each year, every subject, with solutions where we have them.",
+            "image": "assets/img/heroes/papers-acsee.webp"
+          },
+          {
+            "name": "NECTA PSLE Past Papers",
+            "short": "PSLE",
+            "slug": "psle",
+            "description": "Standard Seven (PSLE) past papers set by NECTA, from 2004 to 2024: one page for each year, every subject, with solutions where we have them.",
+            "image": "assets/img/heroes/papers-psle.webp"
+          },
+          {
+            "name": "NECTA FTNA Past Papers",
+            "short": "FTNA",
+            "slug": "ftna",
+            "description": "Form Two (FTNA) past papers set by NECTA, from 1986 to 2025: one page for each year, every subject, with solutions where we have them.",
+            "image": "assets/img/heroes/papers-ftna.webp"
+          },
+          {
+            "name": "NECTA QT Past Papers",
+            "short": "QT",
+            "slug": "qt",
+            "description": "Qualifying Test (QT) past papers set by NECTA for private candidates, from 2006 to 2020, with the worked solution for every year.",
+            "image": "assets/img/heroes/papers-qt.webp"
+          },
+          {
+            "name": "NECTA Teachers Education Past Papers",
+            "short": "Teachers",
+            "slug": "teachers-education",
+            "description": "Teachers Education past papers set by NECTA: GATCE and DSEE from 1999 to 2024, DTEE from 2000 to 2020, with solutions where we have them.",
+            "image": "assets/img/heroes/papers-teachers-education.webp"
+          }
+        ]
       }
     ]
   },
@@ -155,7 +213,14 @@
     "slug": "video-games-updates",
     "description": "Video game news, reviews and updates.",
     "image": "assets/img/topics/video-games-updates-2560.webp",
-    "labels": []
+    "labels": [
+      {
+        "name": "Classic Games",
+        "slug": "classic-games",
+        "description": "Older games explained: what made them special and whether they are still worth playing today.",
+        "image": "assets/img/topics/classic-games-2560.webp"
+      }
+    ]
   },
   {
     "name": "Technology Solutions",

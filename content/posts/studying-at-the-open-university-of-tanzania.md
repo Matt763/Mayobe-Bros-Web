@@ -6,9 +6,8 @@ category: educational
 label: online-learning
 excerpt: How open and distance study at the Open University of Tanzania works, how to apply, what the Foundation Certificate route is, and what to confirm first.
 image: assets/posts/studying-at-the-open-university-of-tanzania.webp
-imageAlt: Spiral notebook open to a blank page with coloured pens and pencils behind it
-imageCredit: Photo: CC0, via rawpixel
-imageSource: https://www.rawpixel.com/image/5916411/photo-image-public-domain-notebook-pens
+imageAlt: A dot map of Tanzania with lines from Dar es Salaam, marked by a graduation cap, to places across the country
+imageCredit: Cover drawn by Mayobe Bros. Outline of Tanzania from Natural Earth (public domain).
 tags: [university, online learning, education, tanzania]
 ---
 

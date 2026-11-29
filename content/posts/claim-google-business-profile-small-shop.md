@@ -6,9 +6,9 @@ category: business-ideas
 label: marketing
 excerpt: How to check if your shop is on Google Maps, claim or add a Business Profile, verify it, fill it in honestly and add photos. No one can sell you a better rank.
 image: assets/posts/claim-google-business-profile-small-shop.webp
-imageAlt: A small roadside shop with a tin roof and a wooden counter in Karatu, Tanzania, with buckets of charcoal in front
-imageCredit: Photo: Michelle Maria, CC BY 3.0, via Wikimedia Commons
-imageSource: https://commons.wikimedia.org/wiki/File:Fruit_Stand_in_Karatu,_Tanzania_-_panoramio.jpg
+imageAlt: A business profile card with a photo of a small shop in Zanzibar and a painted sign, on a night map with a gold pin
+imageCredit: "Photo: Marinda.Mostert, CC BY-SA 4.0, via Wikimedia Commons. Cropped, with a map, card and pin added by Mayobe Bros, shared under the same licence"
+imageSource: https://commons.wikimedia.org/wiki/File:Jambo_Jambo.jpg
 tags: [small business, marketing, google business profile, tanzania]
 ---
 

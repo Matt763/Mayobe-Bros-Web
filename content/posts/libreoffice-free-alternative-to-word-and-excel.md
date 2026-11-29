@@ -6,9 +6,8 @@ category: technology-solutions
 label: software
 excerpt: LibreOffice is a free, open source office suite. Learn how to install it safely, open Word and Excel files, and what may look different.
 image: assets/posts/libreoffice-free-alternative-to-word-and-excel.webp
-imageAlt: A woman typing on a laptop keyboard beside an open booklet and a smartphone on a dark table
-imageCredit: Photo: CC0, via rawpixel
-imageSource: https://www.rawpixel.com/image/5921173/photo-image-background-public-domain-hands
+imageAlt: Three stacked windows in isometric view: a text page, a spreadsheet and a chart slide, above the labels .docx .xlsx .pptx
+imageCredit: Cover drawn by Mayobe Bros.
 tags: [software, windows, free resources, students]
 ---
 

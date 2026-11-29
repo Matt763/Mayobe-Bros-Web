@@ -6,9 +6,8 @@ category: technology-solutions
 label: ai-tools
 excerpt: Treat the chat box like a public noticeboard. See what to keep out of AI chatbots, what Google and Anthropic say about your chats and what to do after a slip.
 image: assets/posts/what-not-to-paste-into-ai-chatbots.webp
-imageAlt: An open combination padlock standing on the keyboard of a laptop
-imageCredit: Photo: CC0, via rawpixel
-imageSource: https://www.rawpixel.com/image/5908216/image-background-public-domain-laptop
+imageAlt: A message box with lines of text, three of them blacked out beside a key, a phone and an ID card icon
+imageCredit: Cover drawn by Mayobe Bros.
 tags: [ai tools, online safety, students, small business]
 ---
 

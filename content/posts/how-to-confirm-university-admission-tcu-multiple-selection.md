@@ -7,9 +7,8 @@ label: results
 section: [guides]
 excerpt: Selected by more than one university in Tanzania? Learn the one-confirmation rule, how the confirmation code works, and what to ask your university.
 image: assets/posts/how-to-confirm-university-admission-tcu-multiple-selection.webp
-imageAlt: A woman's hand holding a smartphone beside a laptop and a glass of water on a white table
-imageCredit: Photo: CC0, via rawpixel
-imageSource: https://www.rawpixel.com/image/5975225/photo-image-public-domain-technology-person
+imageAlt: Three paper offer letters with a university icon; the front one has a green tick and a six-box code strip
+imageCredit: Cover drawn by Mayobe Bros.
 tags: [tcu, admission, university, students, tanzania]
 ---
 

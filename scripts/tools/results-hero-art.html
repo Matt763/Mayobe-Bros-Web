@@ -6,6 +6,7 @@
        acsee   Form Six results: a bar staircase rising to a mortarboard and a columned building. Violet + amber. Strong diagonal.
        psle    Standard Seven results: notebook, pencil, ruler, bag, ABC blocks, star, paper plane. Amber/orange + sky blue. Centred and round.
        guides  Results guides: open guidebook, checklist, magnifier over a highlighted line, light bulb. Cyan + rose-pink. Weight on the left.
+     (2026-11-29: the other eight sections are drawn by hero-res-art.html, one scene each; only these four come from this file.)
      To regenerate the WebP files: screenshot each scene at 1920x1080 and convert with cwebp (see docs/hero-art.md).
      Everything is drawn in code from original shapes: no photographs, no logos or emblems, no words. Letters (grades, Roman numerals)
      are drawn as stroked paths, so they do not depend on any font. Nothing is requested from the network. -->
@@ -459,7 +460,7 @@ var SCENES = {
             blobs: [['A', 300, 220, 800, 580, 0.5], ['C', 1640, 880, 820, 600, 0.4], ['B', 240, 930, 700, 460, 0.55, 'screen'], ['B', 990, 170, 560, 340, 0.5, 'screen'], ['B', 1700, 1000, 520, 300, 0.45, 'screen']], draw: psle },
   guides: { bg: ['#040a1c', '#082350', '#0c3a73'], a: '#22d3ee', b: '#f472b6', c: '#2f6bff', calm: '#040c24', calmOp: 0.5,
             blobs: [['A', 400, 600, 800, 660, 0.7], ['B', 1700, 900, 760, 560, 0.5], ['C', 1560, 160, 640, 420, 0.5], ['B', 120, 100, 460, 300, 0.3]], draw: guides },
-  /* added 2026-11-10: the five newer exams reuse the drawings above with their own palettes */
+  /* added 2026-11-10: the newer exams reused the drawings above with their own palettes. SUPERSEDED 2026-11-29: ftna, sfna, dsee, dpee, dppee, dspee, dte and qt now have their own drawings in hero-res-art.html (made by hero-res-make.mjs); the entries below are kept only so old links to ?scene=<name> still show something */
   ftna:   { bg: ['#05140b', '#0f3b26', '#1b5a3a'], a: '#4ade80', b: '#fbbf24', c: '#2dd4bf', calm: '#04120a', calmOp: 0.4,
             blobs: [['A', 260, 200, 720, 560, 0.55], ['B', 1560, 540, 760, 700, 1], ['C', 760, 1020, 760, 420, 0.5], ['B', 1500, 100, 520, 360, 0.35]], draw: csee },
   sfna:   { bg: ['#1a0a05', '#4a1f0c', '#7a3410'], a: '#fb923c', b: '#fde047', c: '#38bdf8', calm: '#1a0a05', calmOp: 0.4,

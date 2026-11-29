@@ -35,7 +35,7 @@
   "pageHeroes": {
       "privacy-policy": "assets/img/heroes/privacy-policy.webp",
       "terms-of-service": "assets/img/heroes/terms-of-service.webp",
-      "ai-use-terms": "assets/img/heroes/terms-of-service.webp",
+      "ai-use-terms": "assets/img/heroes/ai-use-terms.webp",
       "cookie-policy": "assets/img/heroes/cookie-policy.webp",
       "cache-policy": "assets/img/heroes/cache-policy.webp",
       "editorial-policy": "assets/img/heroes/editorial-policy.webp",
@@ -45,10 +45,15 @@
       "contact": "assets/img/heroes/contact.webp",
       "advertise": "assets/img/heroes/advertise.webp",
       "author/mclean-mbaga": "assets/img/heroes/author.webp",
-      "authors": "assets/img/heroes/author.webp",
+      "authors": "assets/img/heroes/authors.webp",
       "search": "assets/img/heroes/search.webp",
-      "sitemap": "assets/img/heroes/search.webp",
-      "rss": "assets/img/heroes/search.webp"
+      "sitemap": "assets/img/heroes/sitemap.webp",
+      "rss": "assets/img/heroes/rss.webp",
+      "all-posts": "assets/img/heroes/all-posts.webp",
+      "popular": "assets/img/heroes/popular.webp",
+      "categories": "assets/img/heroes/categories.webp",
+      "topics": "assets/img/heroes/topics.webp",
+      "labels": "assets/img/heroes/labels.webp"
   },
 
   "postsPerPage": 15,

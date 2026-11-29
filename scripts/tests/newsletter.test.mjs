@@ -278,6 +278,49 @@ test('resubscribing after unsubscribe returns to pending, deletes the old tokens
   assert.equal(sent[0].body.subject, 'Please confirm your Mayobe Bros subscription');
 });
 
+// The goodbye email says "If you unsubscribed by mistake, you can subscribe again". Someone who subscribed today (the welcome email carries the
+// unsubscribe link) and unsubscribed by mistake has already used today's one confirmation email for their address; the 1-a-day rule used to swallow
+// the new one, while the page said "Check your inbox". The unsubscribe was their own act (it needs the link in their mailbox), so the sign-up that
+// revives the address may send one new confirmation. It still counts against the day, so pressing Subscribe again once the address is pending sends nothing.
+test('subscribing again on the day the address first signed up still sends a new confirmation after the person\'s own unsubscribe, once', async () => {
+  // Resend refuses (409) a request that reuses an Idempotency-Key with a different body, and sends nothing: model that, so a second confirmation
+  // the same day only counts as delivered when its key is its own
+  const seen = new Map();
+  const delivered = [];
+  resendFn = (n, body) => {
+    const key = sent[n - 1].headers['Idempotency-Key'];
+    if (seen.has(key) && seen.get(key) !== body.html) return new Response(JSON.stringify({ name: 'invalid_idempotent_request' }), { status: 409 });
+    if (!seen.has(key)) { seen.set(key, body.html); delivered.push(body); }
+    return new Response(JSON.stringify({ id: `msg_${n}` }), { status: 200 });
+  };
+  const confirmations = () => delivered.filter((m) => m.subject === 'Please confirm your Mayobe Bros subscription');
+  const u = await active('sameday@example.com'); // signed up and confirmed today: today's confirmation for this address is used
+  assert.equal(confirmations().length, 1);
+  assert.equal((await call('/v1/newsletter/unsubscribe', { body: { token: u } })).status, 200);
+  assert.equal(rows('SELECT status FROM newsletter_subscribers')[0].status, 'unsubscribed');
+  const r = await sub('sameday@example.com', {}, { ip: '6.1.0.1' });
+  assert.deepEqual(r, { status: 200, json: { ok: true } });
+  assert.equal(rows('SELECT status FROM newsletter_subscribers')[0].status, 'pending');
+  assert.equal(confirmations().length, 2, 'the new confirmation was delivered (its own idempotency key, so Resend does not refuse it)');
+  assert.notEqual(confirmations()[0].html, confirmations()[1].html, 'a fresh link');
+  assert.match(confirmations()[1].html, /newsletter\/#c=[A-Za-z0-9_-]{32,64}/);
+  // the address is pending now: the 1-a-day rule applies again
+  await sub('sameday@example.com', {}, { ip: '6.1.0.2' });
+  assert.equal(confirmations().length, 2, 'no third confirmation the same day');
+});
+
+test('the same-day exception is only for an address that unsubscribed: a pending or active address still gets one confirmation a day', async () => {
+  await sub('pend@example.com', {}, { ip: '6.2.0.1' });
+  assert.equal(sent.length, 1);
+  await sub('pend@example.com', {}, { ip: '6.2.0.2' });
+  await sub('pend@example.com', {}, { ip: '6.2.0.3' });
+  assert.equal(sent.length, 1, 'pending: still one a day');
+  await active('act@example.com');
+  sent.length = 0;
+  await sub('act@example.com', {}, { ip: '6.2.0.4' });
+  assert.equal(sent.length, 0, 'active: nothing is sent');
+});
+
 // ---- Task 2: unsubscribe ----
 const UNSUB = 'You have unsubscribed from Mayobe Bros';
 const farewells = () => sent.filter((m) => m.body.subject === UNSUB);
@@ -1420,4 +1463,221 @@ test('the first run ever seeds results pages with everything else and sends noth
   assert.equal(sent.length, 0);
   await run();
   assert.equal(sent.length, 0);
+});
+
+// ---- A-Level combination guides (jobs-for-<code>-combination): the second batch kind, one email, never one per guide ----
+const GUIDE_CODES = ['pcm', 'pcb', 'hgl', 'egm', 'hgk', 'cbg', 'hkl', 'hge', 'pgm', 'cbn'];
+const guideEntry = (code, d) => entry(`jobs-for-${code}-combination`, d, { u: `/post/educational/jobs-for-${code}-combination/`, t: `Jobs for ${code.toUpperCase()} combination` });
+const GUIDES = GUIDE_CODES.map((c, i) => guideEntry(c, dayOf(-2 + (i > 5 ? 0 : -1))));
+const guideMails = () => sent.filter((m) => m.body.subject.includes('combination guide'));
+const resultsMails = () => sent.filter((m) => m.body.subject.includes('NECTA results'));
+
+test('a batch of combination guides goes out as ONE email per subscriber that lists every guide; none is emailed alone', async () => {
+  await seeded();
+  sendOn();
+  const a = addSub('a@example.com');
+  const b = addSub('b@example.com');
+  searchList = [...OLD_LIST, ...GUIDES];
+  const r = await run();
+  assert.equal(r.stopped, null);
+  assert.equal(postMails().length, 0, 'no per-guide email');
+  assert.equal(sent.length, 2);
+  assert.deepEqual(guideMails().map(to).sort(), ['a@example.com', 'b@example.com']);
+  const m = guideMails()[0].body;
+  assert.equal(m.subject, 'New on Mayobe Bros: 10 combination guides for Form Four and Form Six leavers');
+  for (const g of GUIDES) assert.ok(m.html.includes(`https://mayobebros.com${g.u}`) && m.text.includes(`https://mayobebros.com${g.u}`), g.s);
+  assert.ok(m.html.includes('/assets/email/thumb-jobs-for-pcm-combination.jpg?v=5eed5eed'), 'thumbnails come from the search.json entry');
+  assert.ok(m.html.includes('https://mayobebros.com/post/educational/combination-na-aina-ya-kazi-utakayofanya/'));
+  assert.ok(/newsletter\/#u=[A-Za-z0-9_-]{32,64}/.test(m.html), 'the real unsubscribe link');
+  assert.match(r.guidesDigest.slug, /^guides-digest-\d+$/);
+  assert.deepEqual(r.guidesDigest, { slug: r.posts[0].slug, posts: 10 });
+  assert.equal(r.digest, undefined, 'no results batch in this run');
+  const del = rows('SELECT slug, subscriber_id, status FROM newsletter_deliveries ORDER BY subscriber_id').map((x) => ({ ...x }));
+  assert.deepEqual(del, [{ slug: r.guidesDigest.slug, subscriber_id: a, status: 'sent' }, { slug: r.guidesDigest.slug, subscriber_id: b, status: 'sent' }]);
+  const rowsLeft = rows("SELECT sent_at, seeded FROM newsletter_sent WHERE slug GLOB 'jobs-for-*-combination'");
+  assert.equal(rowsLeft.length, 10);
+  assert.ok(rowsLeft.every((x) => x.sent_at > 0 && x.seeded === 0), 'every guide is closed, none seeded');
+  const key = r.guidesDigest.slug;
+  await run();
+  assert.equal(sent.length, 2, 'a second run sends nothing');
+  assert.equal(rows('SELECT DISTINCT slug FROM newsletter_deliveries')[0].slug, key, 'the key is stable');
+});
+
+test('a guide added while the batch is still going out joins it; one added after it finished starts the next email', async () => {
+  await seeded();
+  sendOn();
+  for (let i = 1; i <= 3; i++) addSub(`s${i}@example.com`);
+  searchList = [...OLD_LIST, ...GUIDES.slice(0, 5)];
+  await run({ subrequestLimit: 14 });
+  const n = guideMails().length;
+  assert.ok(n >= 1 && n < 3, `sent ${n}`);
+  searchList = [...OLD_LIST, ...GUIDES.slice(0, 8)];
+  await run();
+  assert.equal(guideMails().length, 3, 'still one email each');
+  assert.ok(guideMails().at(-1).body.text.includes('We added 8 guides'), 'readers served later see the added guides');
+  assert.equal(rows("SELECT COUNT(*) AS n FROM newsletter_sent WHERE slug GLOB 'jobs-for-*-combination' AND sent_at IS NULL")[0].n, 0);
+  searchList = [...OLD_LIST, ...GUIDES.slice(0, 8), guideEntry('zzz', dayOf(0))];
+  await run();
+  assert.equal(guideMails().length, 6, 'the later guide is a new email to everyone');
+  assert.ok(guideMails().at(-1).body.text.includes('We added 1 guide.'));
+  assert.equal(new Set(rows('SELECT slug FROM newsletter_deliveries').map((x) => x.slug)).size, 2);
+});
+
+test('results batch and guides batch in the same run send two separate emails and never touch each other', async () => {
+  await seeded();
+  sendOn();
+  addSub('a@example.com');
+  searchList = [...OLD_LIST, entry('fresh-post', dayOf(0)), ...RESULT_PAGES.slice(0, 5), ...GUIDES];
+  const r = await run();
+  assert.equal(postMails().length, 1);
+  assert.equal(resultsMails().length, 1);
+  assert.equal(guideMails().length, 1);
+  assert.equal(sent.length, 3);
+  assert.equal(r.digest.posts, 5);
+  assert.equal(r.guidesDigest.posts, 10);
+  assert.match(r.digest.slug, /^results-digest-/);
+  assert.match(r.guidesDigest.slug, /^guides-digest-/);
+  assert.ok(!resultsMails()[0].body.text.includes('jobs-for-') && !guideMails()[0].body.text.includes('necta-'));
+  assert.equal(rows("SELECT COUNT(*) AS n FROM newsletter_sent WHERE sent_at IS NULL AND seeded = 0")[0].n, 0, 'every row closed');
+});
+
+test('only one kind pending: closing one batch leaves the other open', async () => {
+  await seeded();
+  sendOn();
+  addSub('a@example.com');
+  searchList = [...OLD_LIST, ...RESULT_PAGES.slice(0, 5), ...GUIDES.slice(0, 3)];
+  await run({ subrequestLimit: 8 }); // too short for everything
+  const open = rows('SELECT slug FROM newsletter_sent WHERE sent_at IS NULL AND seeded = 0').map((x) => x.slug);
+  const done = rows('SELECT slug FROM newsletter_sent WHERE sent_at IS NOT NULL AND seeded = 0').map((x) => x.slug);
+  assert.ok(open.length + done.length === 8);
+  for (const kind of [/^necta-/, /^jobs-for-/]) {
+    const states = new Set([...open.filter((s) => kind.test(s)).map(() => 'open'), ...done.filter((s) => kind.test(s)).map(() => 'done')]);
+    assert.equal(states.size, 1, `one kind is never half closed: ${kind}`);
+  }
+  await run();
+  assert.equal(sent.length, 2);
+});
+
+test('a guide older than 14 days is recorded, never emailed; a younger one is; other posts keep the 7-day rule', async () => {
+  await seeded();
+  sendOn();
+  addSub('a@example.com');
+  searchList = [...OLD_LIST, guideEntry('pcm', dayOf(-15)), guideEntry('hgl', dayOf(-13)), entry('week-old-post', dayOf(-10))];
+  const r = await run();
+  assert.deepEqual(r.tooOld.sort(), ['jobs-for-pcm-combination', 'week-old-post']);
+  assert.equal(guideMails().length, 1);
+  assert.ok(guideMails()[0].body.subject.includes('1 combination guide for'));
+  assert.ok(!guideMails()[0].body.text.includes('jobs-for-pcm-combination'));
+  assert.equal(postMails().length, 0);
+});
+
+test('a slug that only looks like a guide (hyphen in the code) is an ordinary post, emailed alone', async () => {
+  await seeded();
+  sendOn();
+  addSub('a@example.com');
+  searchList = [...OLD_LIST, entry('jobs-for-a-b-combination', dayOf(0))];
+  await run();
+  assert.equal(postMails().length, 1);
+  assert.equal(guideMails().length, 0);
+});
+
+test('ordinary posts are still emailed one by one next to a guides batch', async () => {
+  await seeded();
+  sendOn();
+  addSub('a@example.com');
+  searchList = [...OLD_LIST, entry('news-a', dayOf(-1)), entry('news-b', dayOf(0)), ...GUIDES.slice(0, 4)];
+  await run();
+  assert.equal(postMails().length, 2);
+  assert.equal(guideMails().length, 1);
+});
+
+test('a dry run reports the guides email and changes no row; count shows the waiting guides as one line', async () => {
+  await seeded();
+  sendOn();
+  for (let i = 1; i <= 3; i++) addSub(`s${i}@example.com`);
+  searchList = [...OLD_LIST, ...GUIDES];
+  const before = JSON.stringify(rows('SELECT * FROM newsletter_sent'));
+  const d = (await admin('/v1/admin/newsletter/run', { method: 'POST', body: { mode: 'dry' } })).json;
+  assert.equal(d.guidesDigest.posts, 10);
+  assert.deepEqual(d.posts.map((p) => [p.recipients, p.posts]), [[3, 10]]);
+  assert.equal(JSON.stringify(rows('SELECT * FROM newsletter_sent')), before);
+  assert.equal(sent.length, 0);
+  await run({ subrequestLimit: 14 });
+  const n = guideMails().length;
+  assert.ok(n >= 1 && n < 3, `sent ${n}`);
+  const c = (await admin('/v1/admin/newsletter/count')).json;
+  assert.equal(c.queue.length, 1);
+  assert.match(c.queue[0].slug, /^guides-digest-\d+$/);
+  assert.deepEqual({ posts: c.queue[0].posts, sent: c.queue[0].sent, left: c.queue[0].left }, { posts: 10, sent: n, left: 3 - n });
+});
+
+// ---- Past papers (necta-<exam>-past-papers-<year>): the third batch kind, ONE announcement, once, exempt from seed ----
+const PAPER_EXAMS = ['csee', 'acsee', 'psle', 'ftna'];
+// dated months ago on purpose (the owner dates them Sep-Oct so listings show the newest year first)
+const PAPERS = PAPER_EXAMS.flatMap((x) => [2025, 2024, 2023].map((y, i) => entry(`necta-${x}-past-papers-${y}`, dayOf(-60 - i), { u: `/post/educational/examination-past-papers/necta-${x}-past-papers-${y}/` })));
+const paperMails = () => sent.filter((m) => m.body.subject.startsWith('Past papers are now on Mayobe Bros'));
+
+test('past papers: seed does not swallow them; the next run sends ONE announcement per subscriber, even though the posts are months old', async () => {
+  await seeded();
+  const a = addSub('a@example.com');
+  const b = addSub('b@example.com');
+  searchList = [...OLD_LIST, ...PAPERS, entry('some-fresh-post', dayOf(-1))];
+  const s = await run({ mode: 'seed' });
+  assert.deepEqual(s.seeded, ['some-fresh-post'], 'only the ordinary post is seeded');
+  assert.equal(rows("SELECT COUNT(*) AS n FROM newsletter_sent WHERE slug GLOB 'necta-*-past-papers-*'")[0].n, 0, 'no papers row written by seed');
+  sendOn();
+  const d = (await admin('/v1/admin/newsletter/run', { method: 'POST', body: { mode: 'dry' } })).json;
+  assert.deepEqual(d.posts.map((p) => [p.slug, p.recipients, p.posts]), [['papers-digest-announcement', 2, 12]]);
+  const r = await run();
+  assert.equal(r.stopped, null);
+  assert.equal(postMails().length, 0, 'no per-post email');
+  assert.equal(sent.length, 2);
+  assert.deepEqual(paperMails().map(to).sort(), ['a@example.com', 'b@example.com']);
+  const m = paperMails()[0].body;
+  assert.equal(m.subject, 'Past papers are now on Mayobe Bros: CSEE, ACSEE, FTNA, PSLE and more');
+  assert.ok(m.subject.length <= 70);
+  assert.ok(m.html.includes('/post/educational/examination-past-papers/necta-csee-past-papers-2025/'));
+  assert.ok(m.text.includes('Copyright NECTA.') && /newsletter\/#u=[A-Za-z0-9_-]{32,64}/.test(m.html));
+  assert.deepEqual(r.papersDigest, { slug: 'papers-digest-announcement', posts: 12 });
+  const del = rows('SELECT slug, subscriber_id, status FROM newsletter_deliveries ORDER BY subscriber_id').map((x) => ({ ...x }));
+  assert.deepEqual(del, [{ slug: 'papers-digest-announcement', subscriber_id: a, status: 'sent' }, { slug: 'papers-digest-announcement', subscriber_id: b, status: 'sent' }]);
+  const sentinel = rows("SELECT sent_at, seeded FROM newsletter_sent WHERE slug = 'papers-digest-announcement'")[0];
+  assert.ok(sentinel.sent_at > 0 && sentinel.seeded === 1, 'the one-time sentinel is written');
+  await run();
+  assert.equal(sent.length, 2, 'a second run sends nothing');
+});
+
+test('past papers: a year added after the announcement never triggers a second email, not even for a new subscriber', async () => {
+  await seeded();
+  addSub('a@example.com');
+  searchList = [...OLD_LIST, ...PAPERS];
+  sendOn();
+  await run();
+  assert.equal(paperMails().length, 1);
+  addSub('late@example.com');
+  searchList = [...OLD_LIST, ...PAPERS, entry('necta-csee-past-papers-2022', dayOf(-1), { u: '/post/educational/examination-past-papers/necta-csee-past-papers-2022/' })];
+  const r = await run();
+  assert.equal(paperMails().length, 1, 'no second email');
+  assert.deepEqual(r.tooOld, ['necta-csee-past-papers-2022'], 'recorded as already handled');
+  assert.equal(r.papersDigest, undefined);
+  await run();
+  assert.equal(sent.length, 1);
+});
+
+test('past papers: a run cut short keeps the announcement open; count shows one line; the guarantee is the delivery key', async () => {
+  await seeded();
+  for (let i = 1; i <= 3; i++) addSub(`s${i}@example.com`);
+  searchList = [...OLD_LIST, ...PAPERS];
+  sendOn();
+  await run({ subrequestLimit: 14 });
+  const n = paperMails().length;
+  assert.ok(n >= 1 && n < 3, `sent ${n}`);
+  assert.equal(rows("SELECT COUNT(*) AS n FROM newsletter_sent WHERE slug = 'papers-digest-announcement'")[0].n, 0, 'not finished: no sentinel yet');
+  const c = (await admin('/v1/admin/newsletter/count')).json;
+  assert.equal(c.queue.length, 1);
+  assert.deepEqual({ slug: c.queue[0].slug, posts: c.queue[0].posts, sent: c.queue[0].sent, left: c.queue[0].left }, { slug: 'papers-digest-announcement', posts: 12, sent: n, left: 3 - n });
+  await run();
+  assert.equal(paperMails().length, 3, 'everyone got exactly one');
+  assert.equal(rows('SELECT COUNT(*) AS n FROM newsletter_deliveries')[0].n, 3);
+  assert.equal(rows("SELECT COUNT(*) AS n FROM newsletter_sent WHERE slug = 'papers-digest-announcement' AND sent_at > 0")[0].n, 1);
 });
