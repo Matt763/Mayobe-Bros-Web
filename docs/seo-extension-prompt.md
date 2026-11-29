@@ -26,7 +26,7 @@ You are helping the owner of https://mayobebros.com move readers and search rank
 </rules>
 
 <stage_1 title="Check what is live (read only)">
-For every line in the redirect list: open the NEW address (right side) and write down its HTTP result as the page shows it (loads, or "Page not found"). Report any that do not load. KNOWN AND ON PURPOSE: the 6 targets under /category/educational/examination-past-papers/ show "Page not found" until the past papers library is published. Report them, but never press "Request indexing" or submit them to Bing. Then open the 11 combination guides below and, for each, read the browser tab title and report it; the title should be in Swahili.
+For every line in the redirect list: open the NEW address (right side) and write down its HTTP result as the page shows it (loads, or "Page not found"). Report any that do not load. Then open the 11 combination guides below and, for each, read the browser tab title and report it; the title should be in Swahili.
 https://mayobebros.com/post/educational/study-tips/jobs-for-pcb-combination/
 https://mayobebros.com/post/educational/study-tips/jobs-for-pcm-combination/
 https://mayobebros.com/post/educational/study-tips/jobs-for-pgm-combination/
@@ -48,14 +48,14 @@ Also open https://mayobebros.com/post/educational/combination-na-aina-ya-kazi-ut
 4. In Blogger > Theme > Edit HTML, only LOOK (do not edit): search the code for "http-equiv" and report how many refresh lines exist and whether the 'MayobeMoveNotice' script sits right after <head>. Report if the meta-refresh blocks are missing.
 </stage_2>
 
-<stage_3 title="Install the meta-refresh blocks (SKIP: the script with all 98 redirects is already saved and tested; do this stage only if stage 2 found it missing)">
+<stage_3 title="Install the meta-refresh blocks (only if stage 2 found them missing)">
 [ASK] I will give you the text of the file PASTE-THIS-2-meta-refresh.html; paste it right after the closing line of the first script (still inside <head>), then press Save. If Blogger shows an error such as "could not be parsed" or an unknown variable, do NOT retry with changes: tell me the exact error, and I will give you the fallback file. Afterwards repeat stage 2 steps 2 and 3 on three old addresses.
 </stage_3>
 
 <stage_4 title="Google Search Console">
 1. Open https://search.google.com/search-console. List the properties. Is there one for mbagamc.blogspot.com and one for mayobebros.com (domain or URL prefix)? Report which are verified.
 2. In the mayobebros.com property open Sitemaps. Report each sitemap and its status. Do not submit anything yet. Then open URL inspection for these new addresses (inspect only, no "Request indexing" yet): the overview post, the PCB guide, the GTA 5 post https://mayobebros.com/post/video-games-updates/classic-games/gta-5-worth-playing-today/ and the A-Level hub https://mayobebros.com/post/educational/a-level-subjects/a-level-tanzania-subjects-combinations-and-syllabus-guide/. Report for each: "URL is on Google" or not, last crawl, and the user-declared and Google-selected canonical.
-3. [ASK] For each new address in the redirect list that is NOT on Google yet (up to 10 today, Google limits requests, skip the 6 past-papers targets), press "Request indexing". Start with the 11 combination guides and the overview, then the GTA and FIFA posts and the A-Level hub. Say how many you used.
+3. [ASK] For each new address in the redirect list that is NOT on Google yet (up to 10 today, Google limits requests), press "Request indexing". Say how many you used.
 4. If a property for mbagamc.blogspot.com exists: open URL inspection on 5 old addresses and run "Test live URL". Report what Google sees (redirect target, "Page is not indexable", or the page itself) and the Google-selected canonical.
 5. Open Settings in the mayobebros.com property and look for "Change of address". Do NOT use it; just report whether the tool is offered for a blogspot.com property (I expect it is not).
 </stage_4>
