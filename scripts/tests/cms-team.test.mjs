@@ -132,8 +132,8 @@ test('cms team: invite refuses existing users, taken names, bad values; 503 with
   assert.equal((await inv({ email: 'wait@example.com', name: 'Waiting One', role: 'publisher' })).status, 200);
   r = await inv({ email: 'wait@example.com', name: 'Waiting One', role: 'publisher' });
   assert.deepEqual([r.status, r.json], [409, { error: 'user_exists' }]);
-  // taken names: another user (any case, spacing), a site author
-  for (const name of ['peter  PUB', 'Old Writer', 'mclean mbaga', 'Waiting One']) {
+  // taken names: another user (any case, spacing), a site author with another email (authors without one: round 1 tests)
+  for (const name of ['peter  PUB', 'mclean mbaga', 'Waiting One']) {
     r = await inv({ email: 'x@example.com', name, role: 'publisher' });
     assert.deepEqual([r.status, r.json], [422, { error: 'invalid', fields: { name: 'That name is taken.' } }], name);
   }
@@ -285,4 +285,91 @@ test('cms audit: newest first, pages with before, limit checked, detail parsed',
     r = await call(env, 'GET', `/v1/audit?${q}`, { token: owner.token });
     assert.deepEqual([r.status, r.json], [400, { error: 'bad_request' }], q);
   }
+});
+
+// ---------- round 1 ----------
+
+const AUTHOR_MAIL = { name: 'Mail Writer', slug: 'mail-writer', role: 'Writer', email: 'mail@example.com', bio: 'z'.repeat(200) };
+
+function setupAuthors() {
+  setClock(() => Date.now());
+  resetTokenCache();
+  resetCatalogCache();
+  const files = new Map([
+    ['content/categories.json', JSON.stringify([{ slug: 'educational', name: 'Education' }])],
+    ['site.config.json', JSON.stringify({ name: 'Mayobe Bros', author: 'Mclean Mbaga', authors: [OWNER_AUTHOR, SITE_ONLY, AUTHOR_MAIL] })],
+    ['data/search.json', '[]'],
+  ]);
+  return makeEnv({ GITHUB: new FakeGitHub({ files }), GH_APP_ID: '123456', GH_INSTALLATION_ID: '987', GH_APP_KEY: PEM });
+}
+
+test('cms team: invite may use the name of an author without email, or of the author with the invited email; linksTo says so', async () => {
+  const env = setupAuthors();
+  const { owner } = await team(env);
+  const inv = (body) => call(env, 'POST', '/v1/team/invite', { token: owner.token, body });
+  // an author with another email: refused
+  let r = await inv({ email: 'x@example.com', name: 'Mail Writer', role: 'publisher' });
+  assert.deepEqual([r.status, r.json.fields], [422, { name: 'That name is taken.' }]);
+  // the author with the invited email: allowed, linked by email
+  r = await inv({ email: 'MAIL@example.com', name: 'mail  writer', role: 'publisher' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(Object.keys(r.json).sort(), ['code', 'linksTo']);
+  assert.equal(r.json.linksTo, 'mail-writer');
+  // an author without email: allowed by name, linked
+  r = await inv({ email: 'old@example.com', name: 'OLD writer', role: 'publisher' });
+  assert.deepEqual([r.status, r.json.linksTo], [200, 'old-writer']);
+  const acc = await call(env, 'POST', '/v1/setup/accept', { body: { email: 'old@example.com', code: r.json.code, key: KEY } });
+  assert.equal(acc.status, 200);
+  // now a user holds that name
+  r = await inv({ email: 'old2@example.com', name: 'Old Writer', role: 'publisher' });
+  assert.deepEqual([r.status, r.json.fields], [422, { name: 'That name is taken.' }]);
+  // an ordinary invite has no linksTo
+  r = await inv({ email: 'plain@example.com', name: 'Plain Person', role: 'publisher' });
+  assert.deepEqual([r.status, Object.keys(r.json)], [200, ['code']]);
+});
+
+test('cms team: an author without email already linked to a user is not offered again by name', async () => {
+  const env = setupAuthors();
+  const { owner, pub } = await team(env);
+  await env.DB.prepare("UPDATE users SET author_slug = 'old-writer' WHERE id = ?").bind(pub.id).run();
+  const r = await call(env, 'POST', '/v1/team/invite', { token: owner.token, body: { email: 'o@example.com', name: 'Old Writer', role: 'publisher' } });
+  assert.deepEqual([r.status, r.json.fields], [422, { name: 'That name is taken.' }]);
+});
+
+test('cms team: reset clears the account lockout; a deactivated user cannot be reset', async () => {
+  const { env } = setup();
+  const { owner, admin, pub } = await team(env);
+  await env.DB.prepare('INSERT INTO login_fails (key, n, first_at, until, locks) VALUES (?, 5, ?, ?, 2)').bind('acct:admin@example.com', Date.now(), Date.now() + 3600000).run();
+  await env.DB.prepare('INSERT INTO login_fails (key, n, first_at) VALUES (?, 1, ?)').bind('acct:pub@example.com', Date.now()).run();
+  let r = await call(env, 'POST', `/v1/team/${admin.id}/reset`, { token: owner.token });
+  assert.equal(r.status, 200);
+  assert.equal(await env.DB.prepare('SELECT 1 FROM login_fails WHERE key = ?').bind('acct:admin@example.com').first(), null);
+  assert.notEqual(await env.DB.prepare('SELECT 1 FROM login_fails WHERE key = ?').bind('acct:pub@example.com').first(), null);
+
+  await call(env, 'PATCH', `/v1/team/${pub.id}`, { token: owner.token, body: { active: false } });
+  const before = await row(env, pub.id);
+  r = await call(env, 'POST', `/v1/team/${pub.id}/reset`, { token: owner.token });
+  assert.deepEqual([r.status, r.json], [409, { error: 'inactive' }]);
+  assert.equal((await row(env, pub.id)).pw_hash, before.pw_hash);
+  assert.equal((await audits(env, 'team.reset')).length, 1);
+});
+
+test('cms session: no session is made for a user without a password or an inactive user', async () => {
+  const { env } = setup();
+  const { pub } = await team(env);
+  await env.DB.prepare('UPDATE users SET pw_hash = NULL WHERE id = ?').bind(pub.id).run();
+  assert.equal(await startSession(env, pub.id, 'x'), null);
+  await env.DB.prepare("UPDATE users SET pw_hash = 'h', active = 0 WHERE id = ?").bind(pub.id).run();
+  assert.equal(await startSession(env, pub.id, 'x'), null);
+  assert.equal(await startSession(env, 9999, 'x'), null);
+  assert.equal(await sessionCount(env, pub.id), 1); // only the one from the invite
+});
+
+test('cms team: the owner ending their own sessions signs themselves out', async () => {
+  const { env } = setup();
+  const { owner } = await team(env);
+  const r = await call(env, 'DELETE', `/v1/team/${owner.id}/sessions`, { token: owner.token });
+  assert.equal(r.status, 204);
+  const after = await call(env, 'GET', '/v1/team', { token: owner.token });
+  assert.deepEqual([after.status, after.json], [401, { error: 'signed_out' }]);
 });

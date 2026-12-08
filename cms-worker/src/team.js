@@ -42,9 +42,10 @@ export async function teamListRoute(request, _m, env) {
   return json(results.map((u) => entryOf(u, u.last_seen)));
 }
 
-// POST /v1/team/invite {email, name, role: admin|publisher} -> {code} (shown once; only its SHA-256 is stored).
-// 400 bad_request for unknown keys or wrong types; 422 fields for values (a name equal, as compared by nameKey, to a
-// user's or a site author's is taken); 409 user_exists for any existing email (a reset is the way back in);
+// POST /v1/team/invite {email, name, role: admin|publisher} -> {code, linksTo?} (code shown once; only its SHA-256 is
+// stored; linksTo = the slug of the site author the user will be linked to). 400 bad_request for unknown keys or wrong
+// types; 422 fields for values (a name equal, as compared by nameKey, to a user's or to a site author's other than the
+// one it links to is taken); 409 user_exists for any existing email (a reset is the way back in);
 // 503 catalog_unavailable when the site's authors cannot be read.
 export async function inviteRoute(request, _m, env) {
   const { user } = await owner(env, request);
@@ -69,9 +70,19 @@ export async function inviteRoute(request, _m, env) {
   } catch {
     return error(503, 'catalog_unavailable');
   }
+  // The site author this invite will link to, as profile.js linkedAuthor() will on the first profile save: the author
+  // whose email is the invited email; else an author WITHOUT an email whose name is the invited name. Never one another
+  // user already holds. That author's name is free for this invite; every other author's name, and every user's, is taken.
   const key = nameKey(name);
-  const taken = new Set(authors.filter((a) => a && typeof a.name === 'string').map((a) => nameKey(a.name)));
-  const { results } = await env.DB.prepare('SELECT name, name_key FROM users').all();
+  const { results } = await env.DB.prepare('SELECT name, name_key, author_slug FROM users').all();
+  const held = new Set(results.map((u) => u.author_slug).filter(Boolean));
+  const listed = authors.filter((a) => a && typeof a === 'object' && typeof a.name === 'string' && typeof a.slug === 'string');
+  const hasEmail = (a) => typeof a.email === 'string' && a.email.trim() !== '';
+  const byEmail = listed.find((a) => hasEmail(a) && normEmail(a.email) === email);
+  const link = byEmail
+    ? (held.has(byEmail.slug) ? null : byEmail)
+    : listed.find((a) => !hasEmail(a) && !held.has(a.slug) && nameKey(a.name) === key) || null;
+  const taken = new Set(authors.filter((a) => a && typeof a.name === 'string' && a !== link).map((a) => nameKey(a.name)));
   for (const u of results) taken.add(u.name_key || nameKey(u.name));
   if (taken.has(key)) return invalid({ name: 'That name is taken.' });
 
@@ -86,8 +97,8 @@ export async function inviteRoute(request, _m, env) {
     throw e;
   }
   const u = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
-  await audit(env, user.id, 'team.invite', target(u.id), { email, role: body.role });
-  return json({ code });
+  await audit(env, user.id, 'team.invite', target(u.id), link ? { email, role: body.role, linksTo: link.slug } : { email, role: body.role });
+  return json(link ? { code, linksTo: link.slug } : { code });
 }
 
 // The team member :id, or a ready Response: 404 not_found, or 403 forbidden for the owner (never a target).
@@ -129,16 +140,19 @@ export async function patchRoute(request, m, env) {
 }
 
 // POST /v1/team/:id/reset -> {code}. Clears the password (with a new salt), the phone code (secret, pending secret,
-// last step) and the recovery codes, ends every session and gives a new invite code (same format and 7 days as an
-// invite). Keeps the profile, author link, name and drafts. The user goes through first-login setup again.
+// last step), the recovery codes and the account lockout, ends every session and gives a new invite code (same format
+// and 7 days as an invite). Keeps the profile, author link, name and drafts. The user goes through first-login setup
+// again. A deactivated user is 409 inactive (reactivate first).
 export async function resetRoute(request, m, env) {
   const { user } = await owner(env, request);
   const u = await member(env, m[1]);
+  if (u.active !== 1) return error(409, 'inactive'); // reactivate first; an inactive user could not accept the code
   const code = newInviteCode();
   await env.DB.batch([
     env.DB.prepare(
       "UPDATE users SET pw_hash = NULL, salt = ?, totp_enc = NULL, totp_on = 0, totp_pending = NULL, totp_pending_at = NULL, totp_last_step = 0 WHERE id = ? AND role != 'owner'",
     ).bind(newSalt(), u.id),
+    env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind(`acct:${u.email}`),
     env.DB.prepare('DELETE FROM recovery_codes WHERE user_id = ?').bind(u.id),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id),
     env.DB.prepare(

@@ -12,14 +12,17 @@ const TOKEN_RE = /^Bearer ([A-Za-z0-9_-]{43})$/;
 // Routes that answer before first-login setup is finished. Everything else is 403 setup_required until then.
 const SETUP_PATHS = /^\/v1\/(me(\/.*)?|auth\/.*|setup\/.*)$/;
 
-// Starts a session for userId and returns the plain token (given to the app once).
-export async function startSession(env, userId, device = '') {
+// Starts a session for userId and returns the plain token (given to the app once), or null when the user is not
+// active or has no password at that moment (a reset or deactivation that landed after the caller's check), or, when
+// pwHash is given, no longer has that password. The check and the insert are one statement.
+export async function startSession(env, userId, device = '', { pwHash = null } = {}) {
   const token = randomToken(32);
   const now = Date.now();
-  await env.DB.prepare('INSERT INTO sessions (id, user_id, token_hash, device, created_at, seen_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(randomToken(16), userId, await sha256Hex(token), String(device || '').slice(0, 80), now, now, now + SESSION_DAYS * DAY)
+  const r = await env.DB.prepare(
+    'INSERT INTO sessions (id, user_id, token_hash, device, created_at, seen_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND active = 1 AND pw_hash IS NOT NULL AND (? IS NULL OR pw_hash = ?))',
+  ).bind(randomToken(16), userId, await sha256Hex(token), String(device || '').slice(0, 80), now, now, now + SESSION_DAYS * DAY, userId, pwHash, pwHash)
     .run();
-  return token;
+  return r.meta?.changes ? token : null;
 }
 
 // True when the user has done everything first login asks for: password, profile and, for owner and admin, TOTP.

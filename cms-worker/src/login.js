@@ -194,8 +194,11 @@ export async function loginRoute(request, _m, env) {
     if (!ok) return (await fail(env, slots, now, u.id, method)).res;
   }
 
+  // Only while the password checked is still the user's (a reset or deactivation may have landed since): else the
+  // same answer as a wrong password.
+  const token = await startSession(env, u.id, device, { pwHash: u.pw_hash });
+  if (!token) return (await fail(env, slots, now, u.id, 'password')).res;
   await succeeded(env, slots);
-  const token = await startSession(env, u.id, device);
   await audit(env, u.id, 'auth.login', `user:${u.id}`, { method });
   return json({ token, me: meOf(u) });
 }

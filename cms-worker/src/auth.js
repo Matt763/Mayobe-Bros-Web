@@ -156,7 +156,8 @@ export async function acceptRoute(request, _m, env) {
     env.DB.prepare('DELETE FROM invites WHERE user_id = ? AND code_hash = ?').bind(row.id, given),
   ]);
   if (!claimed?.results?.length) return error(400, 'invite_invalid');
-  const token = await startSession(env, row.id, device);
+  const token = await startSession(env, row.id, device, { pwHash });
+  if (!token) return error(400, 'invite_invalid'); // reset or deactivated between the claim and now
   await audit(env, row.id, 'invite.accepted', `user:${row.id}`);
   const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(row.id).first();
   return json({ token, me: meOf(u) });
