@@ -14,6 +14,8 @@ export const EXCLUDED_PREFIXES = [
 export const EXCLUDED_ROOT_FILES = [
   'CLAUDE.md', 'README.md', 'DEPLOY.md', 'package.json', 'package-lock.json', '.build-manifest.json',
   '.share-cards.json', '.email-images.json', '.gitattributes', '.gitignore',
+  // owner email, ids and Worker addresses; only the build and scripts/serve.mjs read it, from disk
+  'site.config.json',
 ];
 
 // relPath: a file path relative to the repository root, with forward slashes.

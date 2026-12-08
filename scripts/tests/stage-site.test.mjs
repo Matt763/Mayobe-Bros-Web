@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { EXCLUDED_PREFIXES, EXCLUDED_ROOT_FILES, isPublic, stageSite } from '../lib/public-files.mjs';
+import { isPublic, stageSite } from '../lib/public-files.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -29,7 +29,7 @@ test('isPublic: hides sources and secrets', () => {
     'papers-worker/src/index.js', 'node_modules/x/index.js', '.claude/settings.json', '.wrangler/state',
     'README.md', 'DEPLOY.md', 'package-lock.json', '.build-manifest.json', '.share-cards.json',
     '.email-images.json', '.gitattributes', '.gitignore', 'assets/video/home/.hero-video.json',
-    'worker/.dev.vars', '.env', '.well-known',
+    'worker/.dev.vars', '.env', '.well-known', 'site.config.json',
   ]) assert.equal(isPublic(p), false, p);
 });
 
@@ -41,10 +41,18 @@ test('isPublic: a source folder name deeper in the tree is not a source folder',
 test('stageSite: nothing served today is lost', () => {
   const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean);
   assert.ok(tracked.length > 1000, 'git ls-files returned the tracked files');
-  const listed = (p) => EXCLUDED_PREFIXES.some((x) => p.startsWith(x)) || EXCLUDED_ROOT_FILES.includes(p)
-    || p.split('/').some((s, i, a) => s.startsWith('.') && !(s === '.well-known' && i < a.length - 1));
-  const lost = tracked.filter((p) => !listed(p) && !isPublic(p));
-  assert.deepEqual(lost, []);
+  // Written out by hand (not derived from the rules), so a too-wide rule makes this test fail.
+  const expectedFolders = ['content/', 'scripts/', 'worker/', 'results-worker/', 'papers-worker/', 'docs/', '.github/'];
+  const expectedFiles = [
+    '.build-manifest.json', '.email-images.json', '.gitattributes', '.gitignore', '.nojekyll', '.share-cards.json',
+    'CLAUDE.md', 'DEPLOY.md', 'README.md', 'package.json', 'package-lock.json', 'site.config.json',
+    'assets/video/home/.hero-video.json',
+  ];
+  const expected = (p) => expectedFolders.some((x) => p.startsWith(x)) || expectedFiles.includes(p);
+  const lost = tracked.filter((p) => !isPublic(p) && !expected(p));
+  assert.deepEqual(lost, [], 'tracked files that would no longer be served');
+  // every file named above really is kept out
+  for (const p of tracked.filter(expected)) assert.equal(isPublic(p), false, p);
   // the served core is really in the public set
   for (const p of ['index.html', 'robots.txt', 'results-shell.html', 'css/style.css', 'js/site.js', 'sitemap.xml']) {
     if (tracked.includes(p)) assert.equal(isPublic(p), true, p);
