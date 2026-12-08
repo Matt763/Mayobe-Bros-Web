@@ -1,0 +1,73 @@
+// Small HTTP helpers for the CMS Worker. No dependencies.
+// The only client is the desktop admin app, never a browser page: no CORS headers are ever sent.
+
+const HEADERS = {
+  'content-type': 'application/json; charset=utf-8',
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+};
+
+// Every answer is JSON with the same three headers.
+export function json(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: HEADERS });
+}
+
+// { "error": code } plus an optional short message ("Draft changed.").
+export function error(status, code, message) {
+  return json(message ? { error: code, message } : { error: code }, status);
+}
+
+// Reads a JSON object body of at most maxBytes bytes. On a problem it THROWS a ready Response
+// (413 too_large, 400 bad_json); the router returns a thrown Response as the answer.
+// The size is checked twice: the announced Content-Length (refused before reading) and the bytes really read
+// (a missing or lying Content-Length cannot get a bigger body through).
+export async function readJson(request, maxBytes) {
+  const announced = Number(request.headers.get('content-length'));
+  if (Number.isFinite(announced) && announced > maxBytes) throw error(413, 'too_large');
+  const chunks = [];
+  let size = 0;
+  if (request.body) {
+    const reader = request.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        reader.cancel().catch(() => {});
+        throw error(413, 'too_large');
+      }
+      chunks.push(value);
+    }
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { bytes.set(c, at); at += c.byteLength; }
+  let value;
+  try {
+    value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw error(400, 'bad_json');
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw error(400, 'bad_json');
+  return value;
+}
+
+// table: [[method, RegExp on the path, handler(request, match)], ...]. The first row whose path matches and whose method fits wins.
+// A path that matches only under another method is 405; no match at all is 404. A thrown Response is returned as the answer.
+export async function route(table, request, ...rest) {
+  const path = new URL(request.url).pathname;
+  let pathMatched = false;
+  for (const [method, re, handler] of table) {
+    const m = path.match(re);
+    if (!m) continue;
+    pathMatched = true;
+    if (method !== request.method) continue;
+    try {
+      return await handler(request, m, ...rest);
+    } catch (e) {
+      if (e instanceof Response) return e;
+      throw e;
+    }
+  }
+  return pathMatched ? error(405, 'method_not_allowed') : error(404, 'not_found');
+}
