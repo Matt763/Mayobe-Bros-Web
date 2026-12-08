@@ -82,9 +82,3 @@ export async function endSessionRoute(request, m, env) {
   if (!r.meta?.changes) return error(404, 'not_found');
   return noContent();
 }
-
-// GET /v1/posts: placeholder so the setup gate has a target (Task 9 replaces it).
-export async function postsPlaceholderRoute(request, _m, env) {
-  await requireSession(env, request);
-  return json({ posts: [] });
-}

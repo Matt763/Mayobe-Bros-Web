@@ -399,6 +399,75 @@ test('cms drafts: audit rows carry no body text', async () => {
   assert.ok(results.every((a) => !a.detail_json.includes('SECRET-BODY-TEXT')));
 });
 
+test('cms drafts: app is refused in draft data (nobody can make a results or papers post)', async () => {
+  const { env } = setup();
+  const { owner, pub } = await team(env);
+  for (const who of [owner, pub]) {
+    const r = await call(env, 'POST', '/v1/drafts', { token: who.token, body: { slug: 'sneaky', data: { title: 'x', app: 'results' } } });
+    assert.deepEqual([r.status, r.json], [400, { error: 'bad_data' }]);
+  }
+  const d = await newDraft(env, pub);
+  const r = await call(env, 'PUT', `/v1/drafts/${d.id}`, { token: pub.token, body: { data: { title: 'x', app: 'papers' }, body: '', rev: 1 } });
+  assert.deepEqual([r.status, r.json], [400, { error: 'bad_data' }]);
+});
+
+test('cms drafts: empty list items and non-boolean featured/draft/sample are field errors', async () => {
+  const { env } = setup();
+  const { pub } = await team(env);
+  const d = await newDraft(env, pub);
+  const put = (data) => call(env, 'PUT', `/v1/drafts/${d.id}`, { token: pub.token, body: { data, body: '', rev: 1 } });
+  let r = await put({ tags: ['', 'a'] });
+  assert.deepEqual([r.status, r.json], [422, { error: 'invalid', fields: { tags: 'Tags cannot be empty.' } }]);
+  r = await put({ aliases: ['  '] });
+  assert.deepEqual([r.status, r.json.fields], [422, { aliases: 'Aliases cannot be empty.' }]);
+  r = await put({ section: ['csee', ''] });
+  assert.equal(r.json.fields.section, 'Section cannot be empty.');
+  for (const key of ['featured', 'draft', 'sample']) {
+    r = await put({ [key]: 'true' });
+    assert.deepEqual([r.status, r.json.fields], [422, { [key]: 'Must be true or false.' }], key);
+  }
+  r = await call(env, 'POST', '/v1/drafts', { token: pub.token, body: { slug: 'x-y', data: { tags: ['a', ''] } } });
+  assert.equal(r.status, 422);
+  r = await put({ featured: true, draft: false, tags: ['a'] });
+  assert.deepEqual([r.status, r.json], [200, { rev: 2 }]);
+});
+
+test('cms drafts: a slug used by a live post or another open draft is a field error; the own live slug is fine', async () => {
+  const { env } = setup();
+  const { owner, pub, pub2 } = await team(env);
+  const used = { error: 'invalid', fields: { slug: 'That slug is already used.' } };
+  let r = await call(env, 'POST', '/v1/drafts', { token: pub.token, body: { slug: 'first-post', data: { title: 'Copy' } } });
+  assert.deepEqual([r.status, r.json], [422, used]);
+  const d = await newDraft(env, pub);
+  r = await call(env, 'POST', '/v1/drafts', { token: pub2.token, body: { slug: 'habari-za-leo' } }); // another publisher's draft holds it
+  assert.deepEqual([r.status, r.json], [422, used]);
+  r = await call(env, 'PUT', `/v1/drafts/${d.id}`, { token: pub.token, body: { data: NEW_DATA, body: '', rev: 1, slug: 'first-post' } });
+  assert.deepEqual([r.status, r.json], [422, used]);
+  const other = (await call(env, 'POST', '/v1/drafts', { token: pub.token, body: { slug: 'other-post' } })).json;
+  r = await call(env, 'PUT', `/v1/drafts/${other.id}`, { token: pub.token, body: { data: {}, body: '', rev: 1, slug: 'habari-za-leo' } });
+  assert.deepEqual([r.status, r.json], [422, used]);
+  r = await call(env, 'PUT', `/v1/drafts/${d.id}`, { token: pub.token, body: { data: NEW_DATA, body: '', rev: 1, slug: 'habari-mpya' } });
+  assert.deepEqual([r.status, r.json], [200, { rev: 2 }]);
+
+  const live = (await call(env, 'POST', '/v1/drafts', { token: owner.token, body: { fromLive: 'first-post' } })).json;
+  r = await call(env, 'PUT', `/v1/drafts/${live.id}`, { token: owner.token, body: { data: live.data, body: live.body, rev: 1, slug: 'first-post' } });
+  assert.deepEqual([r.status, r.json], [200, { rev: 2 }]);
+
+  // a draft whose slug matches a live post (live_slug NULL) never pairs with that post
+  await env.DB.prepare("INSERT INTO drafts (id, slug, author_id, data_json, body, status, rev, updated_at) VALUES ('stray0000000000000000', 'necta-csee-results-2025', ?, '{}', '', 'draft', 1, 1)").bind(owner.id).run();
+  const view = await call(env, 'GET', '/v1/posts/necta-csee-results-2025', { token: owner.token });
+  assert.equal(view.json.draft, null);
+});
+
+test('cms drafts: CRLF and CR in the body are stored as LF', async () => {
+  const { env } = setup();
+  const { pub } = await team(env);
+  const d = await newDraft(env, pub, { body: 'one\r\ntwo\rthree\n' });
+  assert.equal(d.body, 'one\ntwo\nthree\n');
+  await call(env, 'PUT', `/v1/drafts/${d.id}`, { token: pub.token, body: { data: NEW_DATA, body: 'a\r\n\r\nb', rev: 1 } });
+  assert.equal((await call(env, 'GET', `/v1/drafts/${d.id}`, { token: pub.token })).json.body, 'a\n\nb');
+});
+
 test('cms posts: when the site cannot be read the answer is 503 catalog_unavailable', async () => {
   const { env, fake } = setup();
   const { pub } = await team(env);

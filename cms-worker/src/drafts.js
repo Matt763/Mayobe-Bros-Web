@@ -86,29 +86,51 @@ async function liveFile(env, slug) {
   return { data, body, oid: f.oid };
 }
 
-// Front matter from the app: a plain object whose keys are known post keys and whose values are strings (one line),
-// lists of strings for tags/aliases/section, or true/false for featured/draft/sample. THROWS a ready Response.
+// Front matter from the app: a plain object whose keys are known post keys (never app:) and whose values are strings
+// (one line), lists of non-empty strings for tags/aliases/section, and true/false for featured/draft/sample.
+// THROWS a ready Response: 400 bad_data for a wrong shape or key, 413 too_large, 422 invalid with field messages.
 function checkData(data) {
   if (!isPlainObject(data)) throw error(400, 'bad_data');
   const fields = {};
   for (const key of Object.keys(data)) {
-    if (FORBIDDEN_KEYS.has(key) || !KEYS.has(key)) throw error(400, 'bad_data');
+    if (FORBIDDEN_KEYS.has(key) || !KEYS.has(key) || key === 'app') throw error(400, 'bad_data');
     const v = data[key];
+    if (BOOL_KEYS.has(key)) {
+      if (typeof v !== 'boolean') fields[key] = 'Must be true or false.';
+      continue;
+    }
     const strings = LIST_KEYS.has(key) ? v : [v];
-    if (BOOL_KEYS.has(key) && typeof v === 'boolean') continue;
     if (!Array.isArray(strings)) throw error(400, 'bad_data');
     for (const s of strings) {
       if (typeof s !== 'string' || !wellFormed(s)) throw error(400, 'bad_data');
       if (/[\r\n]/.test(s)) fields[key] = 'One line only.';
+      else if (LIST_KEYS.has(key) && s.trim() === '') fields[key] = `${key[0].toUpperCase()}${key.slice(1)} cannot be empty.`;
     }
   }
   if (utf8Bytes(JSON.stringify(data)) > DATA_MAX) throw error(413, 'too_large');
   if (Object.keys(fields).length) throw invalid(fields);
 }
 
+// The body with every line ending as \n. THROWS 400 bad_data or 413 too_large.
 function checkBody(body) {
   if (typeof body !== 'string' || !wellFormed(body)) throw error(400, 'bad_data');
-  if (utf8Bytes(body) > BODY_MAX) throw error(413, 'too_large');
+  const text = body.replace(/\r\n?/g, '\n');
+  if (utf8Bytes(text) > BODY_MAX) throw error(413, 'too_large');
+  return text;
+}
+
+const isUnique = (e) => /UNIQUE constraint failed/i.test(String(e?.message ?? e));
+const slugUsed = () => invalid({ slug: 'That slug is already used.' });
+
+// THROWS 422 slug used when slug belongs to a live post other than ownLive, or to another open draft.
+async function checkSlugFree(env, slug, { draftId = null, ownLive = null } = {}) {
+  if (!slug) return;
+  const other = await env.DB.prepare("SELECT 1 FROM drafts WHERE status = 'draft' AND slug = ? AND (? IS NULL OR id != ?) LIMIT 1")
+    .bind(slug, draftId, draftId).first();
+  if (other) throw slugUsed();
+  if (slug === ownLive) return;
+  const c = await fromSite(() => catalog(env));
+  if (c.postFiles.has(slug)) throw slugUsed();
 }
 
 function checkSlug(slug) {
@@ -137,7 +159,10 @@ async function commitSave(env, id, expectedRev, dataJson, body, slug, userId) {
       .bind(userId, id, newRev),
     env.DB.prepare('DELETE FROM draft_versions WHERE draft_id = ? AND n <= (SELECT rev FROM drafts WHERE id = ?) - ?')
       .bind(id, id, KEEP_VERSIONS),
-  ]);
+  ]).catch((e) => {
+    if (isUnique(e)) throw slugUsed(); // another open draft took the slug a moment ago (index drafts_open_slug)
+    throw e;
+  });
   return out[0]?.results?.length === 1 ? out[0].results[0].rev : null;
 }
 
@@ -243,10 +268,13 @@ export async function postRoute(request, m, env) {
   const slug = m[1];
   if (!SLUG_RE.test(slug)) return error(404, 'not_found');
   const live = await liveFile(env, slug);
-  const own = isPrivileged(user) ? '' : ' AND author_id = ?';
-  let stmt = env.DB.prepare(`SELECT * FROM drafts WHERE status = 'draft' AND (live_slug = ? OR (live_slug IS NULL AND slug = ?))${own}
+  // With a live post only its own draft (live_slug) belongs here; a new draft is matched by slug only when no live
+  // post has that slug.
+  const own = !isPrivileged(user);
+  const match = live ? 'live_slug = ?1' : '(live_slug = ?1 OR (live_slug IS NULL AND slug = ?1))';
+  let stmt = env.DB.prepare(`SELECT * FROM drafts WHERE status = 'draft' AND ${match}${own ? ' AND author_id = ?2' : ''}
     ORDER BY live_slug IS NULL, updated_at DESC LIMIT 1`);
-  stmt = own ? stmt.bind(slug, slug, user.id) : stmt.bind(slug, slug);
+  stmt = own ? stmt.bind(slug, user.id) : stmt.bind(slug);
   const row = await stmt.first();
   if (!live && !row) return error(404, 'not_found');
   return json({
@@ -291,7 +319,8 @@ export async function createDraftRoute(request, _m, env) {
     body = input.body ?? '';
     checkSlug(slug);
     checkData(data);
-    checkBody(body);
+    body = checkBody(body);
+    await checkSlugFree(env, slug);
     dataJson = JSON.stringify(data);
   }
 
@@ -304,7 +333,9 @@ export async function createDraftRoute(request, _m, env) {
         .bind(user.id, id),
     ]);
   } catch (e) {
-    if (!liveSlug) throw e; // only the one-open-draft index can refuse this insert
+    if (!isUnique(e)) throw e;
+    if (!liveSlug) throw slugUsed(); // drafts_open_slug: another open draft took the slug a moment ago
+    // else drafts_one_open_per_live: someone started a draft of this live post a moment ago (answered below)
   }
   const row = await env.DB.prepare('SELECT * FROM drafts WHERE id = ?').bind(id).first();
   if (!row) {
@@ -330,8 +361,12 @@ export async function saveDraftRoute(request, m, env) {
   if (!Number.isSafeInteger(input.rev) || input.rev < 1) return error(400, 'bad_data');
   if (input.slug !== undefined) checkSlug(input.slug);
   checkData(input.data);
-  checkBody(input.body);
-  const rev = await commitSave(env, row.id, input.rev, JSON.stringify(input.data), input.body, input.slug, user.id);
+  const body = checkBody(input.body);
+  // Checked when the slug changes (a GitHub read); publish checks it again against the head it commits on.
+  if (input.slug !== undefined && input.slug !== row.slug) {
+    await checkSlugFree(env, input.slug, { draftId: row.id, ownLive: row.live_slug });
+  }
+  const rev = await commitSave(env, row.id, input.rev, JSON.stringify(input.data), body, input.slug, user.id);
   if (rev === null) return saveRefused(env, row.id);
   return json({ rev });
 }

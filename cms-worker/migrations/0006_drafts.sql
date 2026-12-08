@@ -5,3 +5,6 @@ CREATE UNIQUE INDEX drafts_one_open_per_live ON drafts(live_slug) WHERE live_slu
 
 -- "Is this picture name already used by another draft?" (one picture never goes on two posts).
 CREATE INDEX draft_media_name ON draft_media(name);
+
+-- Two open drafts never hold the same slug (a new draft may also not take a live post's slug; that is checked in code).
+CREATE UNIQUE INDEX drafts_open_slug ON drafts(slug) WHERE status = 'draft' AND slug != '';
