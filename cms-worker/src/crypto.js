@@ -1,0 +1,136 @@
+// Crypto for the CMS Worker: random tokens, SHA-256, HMAC, constant-time compare, TOTP (RFC 6238) and sealed secrets.
+// WebCrypto only (crypto.subtle, crypto.getRandomValues): global in Workers and in Node 22+. No dependencies.
+// Anything that uses crypto.subtle is async and returns a Promise.
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; // RFC 4648
+
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+function b64url(bytes) {
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function unb64url(s) {
+  if (typeof s !== 'string' || !/^[A-Za-z0-9_-]*$/.test(s)) throw new Error('bad base64url');
+  const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+// Base32 without padding.
+export function base32Encode(bytes) {
+  let out = '';
+  let bits = 0;
+  let value = 0;
+  for (const b of bytes) {
+    value = (value << 8) | b;
+    bits += 8;
+    while (bits >= 5) {
+      out += B32[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += B32[(value << (5 - bits)) & 31];
+  return out;
+}
+
+// Accepts lowercase, spaces and '=' padding; throws on any other character.
+export function base32Decode(s) {
+  const clean = String(s).toUpperCase().replace(/[\s=]/g, '');
+  const out = [];
+  let bits = 0;
+  let value = 0;
+  for (const c of clean) {
+    const i = B32.indexOf(c);
+    if (i < 0) throw new Error('bad base32');
+    value = ((value << 5) | i) & 0xffff;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Uint8Array.from(out);
+}
+
+// `bytes` random bytes as base64url (32 bytes = 43 characters).
+export function randomToken(bytes = 32) {
+  return b64url(crypto.getRandomValues(new Uint8Array(bytes)));
+}
+
+export async function sha256Hex(s) {
+  return hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+}
+
+// HMAC-SHA-256 of msg under keyString (e.g. the server PEPPER), as hex.
+export async function hmacHex(keyString, msg) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(keyString), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
+}
+
+// Constant-time string compare: always walks the longer length, folds the length difference into the result.
+export function safeEqual(a, b) {
+  const x = String(a);
+  const y = String(b);
+  const n = Math.max(x.length, y.length);
+  let diff = x.length ^ y.length;
+  for (let i = 0; i < n; i++) diff |= (x.charCodeAt(i) | 0) ^ (y.charCodeAt(i) | 0);
+  return diff === 0;
+}
+
+// 20 random bytes as base32 (32 characters), for an authenticator app.
+export function newTotpSecret() {
+  return base32Encode(crypto.getRandomValues(new Uint8Array(20)));
+}
+
+// RFC 6238 TOTP: HMAC-SHA-1, 30 s step, 6 digits with leading zeros.
+export async function totpCode(secretBase32, unixSeconds) {
+  const key = await crypto.subtle.importKey('raw', base32Decode(secretBase32), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  const counter = Math.floor(unixSeconds / 30);
+  const msg = new Uint8Array(8);
+  const view = new DataView(msg.buffer);
+  view.setUint32(0, Math.floor(counter / 2 ** 32));
+  view.setUint32(4, counter >>> 0);
+  const h = new Uint8Array(await crypto.subtle.sign('HMAC', key, msg));
+  const o = h[h.length - 1] & 15;
+  const bin = ((h[o] & 0x7f) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3];
+  return String(bin % 1e6).padStart(6, '0');
+}
+
+// True when code (exactly 6 ASCII digits after trimming) matches the step of unixSeconds or one step either side.
+export async function verifyTotp(secretBase32, code, unixSeconds) {
+  if (typeof code !== 'string') return false;
+  const c = code.trim();
+  if (!/^[0-9]{6}$/.test(c)) return false;
+  let ok = false;
+  for (const d of [-1, 0, 1]) {
+    if (safeEqual(await totpCode(secretBase32, unixSeconds + d * 30), c)) ok = true;
+  }
+  return ok;
+}
+
+// AES-GCM key from a high-entropy secret (e.g. TOTP_KEY): SHA-256 of the string, 256 bits.
+async function aesKey(keyString) {
+  const raw = await crypto.subtle.digest('SHA-256', enc.encode(keyString));
+  return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+// Encrypts text for storage: "v1.<base64url iv>.<base64url ciphertext+tag>", a random 12-byte IV each time.
+export async function seal(text, keyString) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(keyString), enc.encode(text));
+  return `v1.${b64url(iv)}.${b64url(new Uint8Array(ct))}`;
+}
+
+// Opens a sealed string. Throws on a wrong version, a wrong key or any changed byte.
+export async function unseal(sealed, keyString) {
+  const parts = String(sealed).split('.');
+  if (parts.length !== 3 || parts[0] !== 'v1') throw new Error('bad sealed value');
+  const iv = unb64url(parts[1]);
+  if (iv.length !== 12) throw new Error('bad sealed value');
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, await aesKey(keyString), unb64url(parts[2]));
+  return dec.decode(pt);
+}
