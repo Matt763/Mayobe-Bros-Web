@@ -1,0 +1,247 @@
+import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { ROUTES, type RouteName } from '../src/main/routes';
+import { createApi, cmsBaseUrl, MAX_RESPONSE } from '../src/main/api';
+
+const TOKEN = 'T'.repeat(42) + 'A';
+const KEY = 'K'.repeat(42) + 'A';
+const BASE = 'http://127.0.0.1:8790';
+
+type Call = { url: string; init: RequestInit };
+
+function jsonRes(data: unknown, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
+}
+
+function setup(answer: (c: Call) => Response | Promise<Response> = () => jsonRes({ ok: 1 })) {
+  const calls: Call[] = [];
+  const fetch = vi.fn(async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return answer({ url, init });
+  });
+  const vault = { save: vi.fn(async () => {}), load: vi.fn(async () => TOKEN as string | null), clear: vi.fn(async () => {}), canRemember: vi.fn(() => true) };
+  const emit = vi.fn();
+  const derive = vi.fn(async () => KEY);
+  const api = createApi({ baseUrl: BASE, fetch, vault, emit, device: 'test', derive });
+  return { api, calls, fetch, vault, emit, derive };
+}
+
+async function signedIn(answer?: (c: Call) => Response | Promise<Response>) {
+  const s = setup(answer);
+  await s.api.restore({ lock: false }); // loads TOKEN from the vault
+  return s;
+}
+
+describe('ROUTES matches the server route table', () => {
+  const src = readFileSync(fileURLToPath(new URL('../../cms-worker/src/index.js', import.meta.url)), 'utf8');
+  const server = [...src.matchAll(/\['(GET|POST|PUT|PATCH|DELETE)',\s*\/(.+?)\/,\s*\w+\]/g)].map(([, method, re]) => ({ method, re: new RegExp(re) }));
+  const SAMPLE: Record<string, string> = {
+    userId: '12', draftId: 'abcDEF_-12', sessionId: 'sess_ID-1', slug: 'my-post', name: 'cover.webp', n: '3', oid: 'a'.repeat(40),
+  };
+  const fill = (path: string) => path.replace(/:(\w+)/g, (_m, k: string) => SAMPLE[k] ?? `MISSING_${k}`);
+
+  it('parses the server list', () => {
+    expect(server.length).toBeGreaterThan(30);
+  });
+  it('every server route has exactly one entry', () => {
+    for (const s of server) {
+      const hits = Object.entries(ROUTES).filter(([, r]) => r.method === s.method && s.re.test(fill(r.path)));
+      expect(hits.map(([n]) => n), `${s.method} ${s.re}`).toHaveLength(1);
+    }
+  });
+  it('every entry is a server route', () => {
+    for (const [name, r] of Object.entries(ROUTES)) {
+      expect(fill(r.path), name).not.toMatch(/MISSING_/);
+      const hits = server.filter((s) => s.method === r.method && s.re.test(fill(r.path)));
+      expect(hits, name).toHaveLength(1);
+    }
+  });
+});
+
+describe('call', () => {
+  it('rejects an unknown route name', async () => {
+    const { api, fetch } = await signedIn();
+    await expect(api.call('nope' as RouteName)).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('validates the body before any request', async () => {
+    const { api, fetch } = await signedIn();
+    await expect(api.call('team.invite', {}, { role: 'owner' })).rejects.toThrow();
+    await expect(api.call('team.invite', {}, { email: 'a@b.co', name: 'Ann', role: 'owner' })).rejects.toThrow();
+    await expect(api.call('team.patch', { userId: '../x' }, { active: true })).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('refuses routes that carry password keys (only main uses those)', async () => {
+    const { api, fetch } = await signedIn();
+    for (const n of ['auth.salt', 'auth.login', 'auth.unlock', 'setup.accept', 'me.password'] as RouteName[]) {
+      await expect(api.call(n, {}, {})).rejects.toThrow();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('adds the token, encodes params, sends JSON, no redirects, with a timeout', async () => {
+    const { api, calls } = await signedIn(() => jsonRes({ id: 3, role: 'admin' }));
+    const r = await api.call('team.patch', { userId: '3' }, { role: 'admin' });
+    expect(r).toEqual({ ok: true, data: { id: 3, role: 'admin' } });
+    const [c] = calls;
+    expect(c.url).toBe(`${BASE}/v1/team/3`);
+    expect(c.init.method).toBe('PATCH');
+    expect(c.init.redirect).toBe('error');
+    expect(c.init.signal).toBeInstanceOf(AbortSignal);
+    const h = new Headers(c.init.headers);
+    expect(h.get('authorization')).toBe(`Bearer ${TOKEN}`);
+    expect(h.get('content-type')).toBe('application/json');
+    expect(JSON.parse(String(c.init.body))).toEqual({ role: 'admin' });
+  });
+
+  it('puts params that are not in the path into the query string, encoded', async () => {
+    const { api, calls } = await signedIn(() => jsonRes({}));
+    await api.call('posts.get', { slug: 'a b' });
+    await api.call('audit', { before: '12', limit: '50' });
+    await api.call('status', { oid: 'a'.repeat(40), slug: 'my-post' });
+    expect(calls.map((c) => c.url)).toEqual([
+      `${BASE}/v1/posts/a%20b`,
+      `${BASE}/v1/audit?before=12&limit=50`,
+      `${BASE}/v1/status/${'a'.repeat(40)}?slug=my-post`,
+    ]);
+  });
+
+  it('a 401 on a signed-in route clears the token and the vault and tells every window', async () => {
+    let n = 0;
+    const { api, vault, emit, calls } = await signedIn(() => (n++ === 0 ? jsonRes({ error: 'session_expired' }, 401) : jsonRes({})));
+    const r = await api.call('me.get');
+    expect(r).toMatchObject({ ok: false, status: 401, error: 'session_expired' });
+    expect(vault.clear).toHaveBeenCalled();
+    expect(emit).toHaveBeenCalledWith('app:signed-out');
+    expect(api.signedIn()).toBe(false);
+    const again = await api.call('me.get');
+    expect(again).toMatchObject({ ok: false, error: 'signed_out' });
+    expect(calls).toHaveLength(1); // no request without a token
+  });
+
+  it('returns 403/404/409/422 answers with their fields', async () => {
+    const { api } = await signedIn(() => jsonRes({ error: 'invalid', fields: { name: 'Name is required.' }, ok: true, status: 1 }, 422));
+    const r = await api.call('me.profile', {}, { name: '', slug: 'x', roleLine: 'x', bio: 'x' });
+    expect(r).toEqual({ ok: false, status: 422, error: 'invalid', fields: { name: 'Name is required.' } });
+  });
+
+  it('turns a network failure into an answer', async () => {
+    const { api } = await signedIn(() => { throw new TypeError('fetch failed'); });
+    expect(await api.call('me.get')).toEqual({ ok: false, status: 0, error: 'network' });
+  });
+
+  it('refuses answers over 2 MB', async () => {
+    const big = 'x'.repeat(MAX_RESPONSE + 10);
+    const { api } = await signedIn(() => new Response(JSON.stringify({ big }), { headers: { 'content-type': 'application/json' } }));
+    expect(await api.call('site')).toMatchObject({ ok: false, error: 'too_large' });
+  });
+
+  it('sends WebP bytes for picture uploads and gets bytes back', async () => {
+    const webp = new Uint8Array([82, 73, 70, 70, 0, 0, 0, 0, 87, 69, 66, 80]);
+    const { api, calls } = await signedIn((c) => (c.init.method === 'GET' ? new Response(webp, { headers: { 'content-type': 'image/webp' } }) : jsonRes({ path: 'assets/posts/a.webp' })));
+    expect(await api.call('media.put', { draftId: 'abc', name: 'a.webp' }, webp)).toEqual({ ok: true, data: { path: 'assets/posts/a.webp' } });
+    expect(new Headers(calls[0].init.headers).get('content-type')).toBe('image/webp');
+    const got = await api.call('media.get', { draftId: 'abc', name: 'a.webp' });
+    expect(got.ok && got.data).toEqual(webp);
+    await expect(api.call('media.put', { draftId: 'abc', name: 'a.webp' }, { not: 'bytes' })).rejects.toThrow();
+  });
+
+  it('while locked, nothing is sent until unlock', async () => {
+    const { api, fetch } = await signedIn();
+    api.lock();
+    expect(await api.call('me.get')).toMatchObject({ ok: false, error: 'locked' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('password flows', () => {
+  const ME = { id: 1, email: 'ann@example.com' };
+  const server = (c: Call) => {
+    const path = new URL(c.url).pathname;
+    if (path === '/v1/auth/salt') return jsonRes({ salt: 'c2FsdHNhbHRzYWx0c2FsdA', kdf: { alg: 'argon2id', m: 65536, t: 3, p: 4, len: 32 } });
+    if (path === '/v1/auth/login' || path === '/v1/setup/accept') return jsonRes({ token: TOKEN, me: ME });
+    if (path === '/v1/me') return jsonRes(ME);
+    return new Response(null, { status: 204 });
+  };
+
+  it('login derives the key in main, keeps the token in main and never sends the password', async () => {
+    const { api, calls, vault, derive } = setup(server);
+    const r = await api.login('ann@example.com', 'correct horse battery', '123456');
+    expect(r).toEqual({ ok: true, data: { me: ME } });
+    expect(JSON.stringify(r)).not.toContain(TOKEN);
+    expect(derive).toHaveBeenCalledWith('correct horse battery', 'c2FsdHNhbHRzYWx0c2FsdA', expect.objectContaining({ m: 65536 }));
+    expect(JSON.parse(String(calls[1].init.body))).toEqual({ email: 'ann@example.com', key: KEY, totp: '123456', device: 'test' });
+    for (const c of calls) expect(String(c.init.body ?? '')).not.toContain('correct horse battery');
+    expect(vault.save).toHaveBeenCalledWith(TOKEN);
+    expect(api.signedIn()).toBe(true);
+  });
+
+  it('a wrong password at login or unlock does not sign anybody out', async () => {
+    const { api, emit } = setup((c) => (new URL(c.url).pathname === '/v1/auth/salt' ? server(c) : jsonRes({ error: 'sign_in_failed' }, 401)));
+    expect(await api.login('ann@example.com', 'wrong password!!')).toMatchObject({ ok: false, status: 401, error: 'sign_in_failed' });
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('accept needs 12 characters and sends email, code and key', async () => {
+    const { api, calls } = setup(server);
+    await expect(api.acceptInvite('ann@example.com', 'ABCDE23456', 'short')).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+    expect(await api.acceptInvite('ann@example.com', 'ABCDE23456', 'a long password 1')).toEqual({ ok: true, data: { me: ME } });
+    expect(JSON.parse(String(calls[1].init.body))).toEqual({ email: 'ann@example.com', code: 'ABCDE23456', key: KEY, device: 'test' });
+  });
+
+  it('unlock reads the email from the server, derives and unlocks', async () => {
+    const { api, calls } = await signedIn(server);
+    api.lock();
+    expect(await api.unlock('correct horse battery')).toEqual({ ok: true, data: null });
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(['/v1/me', '/v1/auth/salt', '/v1/auth/unlock']);
+    expect(JSON.parse(String(calls[2].init.body))).toEqual({ key: KEY });
+    expect(await api.call('me.get')).toMatchObject({ ok: true });
+  });
+
+  it('password change sends key, newKey and the code', async () => {
+    const { api, calls, derive } = await signedIn(server);
+    expect(await api.changePassword('correct horse battery', 'a brand new password', undefined, 'ABCD-EFGH')).toEqual({ ok: true, data: null });
+    expect(derive).toHaveBeenCalledTimes(2);
+    const last = calls[calls.length - 1];
+    expect(new URL(last.url).pathname).toBe('/v1/me/password');
+    expect(JSON.parse(String(last.init.body))).toEqual({ key: KEY, newKey: KEY, recovery: 'ABCD-EFGH' });
+    await expect(api.changePassword('correct horse battery', 'too short')).rejects.toThrow();
+  });
+
+  it('logout forgets the token', async () => {
+    const { api, vault } = await signedIn(server);
+    expect(await api.call('auth.logout')).toEqual({ ok: true, data: null });
+    expect(vault.clear).toHaveBeenCalled();
+    expect(api.signedIn()).toBe(false);
+  });
+});
+
+describe('restore', () => {
+  it('a remembered session starts locked: nothing is sent until the password is given', async () => {
+    const s = setup();
+    expect(await s.api.restore()).toEqual({ signedIn: true, locked: true });
+    expect(await s.api.call('me.get')).toMatchObject({ ok: false, error: 'locked' });
+    expect(s.fetch).not.toHaveBeenCalled();
+  });
+  it('with nothing remembered it is signed out', async () => {
+    const s = setup();
+    s.vault.load.mockResolvedValueOnce(null);
+    expect(await s.api.restore()).toEqual({ signedIn: false, locked: false });
+  });
+});
+
+describe('cmsBaseUrl', () => {
+  it('takes the build URL, and in dev an env override on https or localhost only', () => {
+    expect(cmsBaseUrl('https://cms.example.dev', true, 'http://127.0.0.1:1')).toBe('https://cms.example.dev');
+    expect(cmsBaseUrl('https://cms.example.dev', false, 'http://127.0.0.1:8790')).toBe('http://127.0.0.1:8790');
+    expect(cmsBaseUrl('https://cms.example.dev', false, 'http://evil.example')).toBe('https://cms.example.dev');
+    expect(cmsBaseUrl('https://cms.example.dev/', false, 'http://localhost:8790/')).toBe('http://localhost:8790');
+    expect(cmsBaseUrl('http://evil.example', true, undefined)).toBeNull();
+    expect(cmsBaseUrl('https://u:p@cms.example.dev', true, undefined)).toBeNull();
+    expect(cmsBaseUrl('', true, undefined)).toBeNull();
+  });
+});

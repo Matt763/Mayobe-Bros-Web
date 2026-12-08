@@ -1,0 +1,25 @@
+// IPC names shared by the main process and the preload. Every channel has the fixed 'cms:' prefix.
+export const CHANNELS = Object.freeze({
+  call: 'cms:call',
+  login: 'cms:login',
+  accept: 'cms:accept',
+  unlock: 'cms:unlock',
+  password: 'cms:password',
+  pickImage: 'cms:pick-image',
+} as const);
+
+/** Events main sends to every window; the only ones the renderer may listen to. */
+export const EVENTS = Object.freeze({
+  signedOut: 'app:signed-out',
+  locked: 'app:locked',
+} as const);
+
+export type AppEvent = (typeof EVENTS)[keyof typeof EVENTS];
+export const APP_EVENTS: readonly string[] = Object.freeze(Object.values(EVENTS));
+
+/** What every server call answers. `data` is parsed JSON, a Uint8Array for pictures, or null for 204. */
+export type CallResult =
+  | { ok: true; data: unknown }
+  | { ok: false; status: number; error: string; fields?: Record<string, string>; [k: string]: unknown };
+
+export type PickResult = { name: string; bytes: Uint8Array } | { error: 'too_big' | 'not_webp' } | null;

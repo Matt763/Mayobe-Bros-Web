@@ -1,6 +1,13 @@
-import { app, BrowserWindow, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, safeStorage, shell } from 'electron';
 import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { hostname } from 'node:os';
 import { windowOptions, hardenApp, externalHosts, rendererDevUrl } from './window';
+import { createVault } from './vault';
+import { createApi, cmsBaseUrl } from './api';
+import { registerIpc, senderCheck, pickWebp } from './ipc';
+import { startIdleLock } from './idle';
+import { EVENTS, type AppEvent } from '../shared/ipc';
 
 declare const __CMS_URL__: string; // set at build time from CMS_URL by electron.vite.config.ts ('' when unset)
 
@@ -8,15 +15,51 @@ declare const __CMS_URL__: string; // set at build time from CMS_URL by electron
 app.enableSandbox();
 hardenApp(app, { openExternal: (url) => shell.openExternal(url), hosts: externalHosts(__CMS_URL__) });
 
+const RENDERER_FILE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
+const devUrl = rendererDevUrl(app.isPackaged, process.env.ELECTRON_RENDERER_URL);
+
+function emit(event: AppEvent): void {
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w.isDestroyed()) w.webContents.send(event);
+  }
+}
+
 function createWindow(): void {
   const win = new BrowserWindow(windowOptions());
   win.once('ready-to-show', () => win.show());
-  const devUrl = rendererDevUrl(app.isPackaged, process.env.ELECTRON_RENDERER_URL);
   if (devUrl) {
     void win.loadURL(devUrl);
   } else {
-    void win.loadFile(fileURLToPath(new URL('../renderer/index.html', import.meta.url)));
+    void win.loadFile(RENDERER_FILE);
   }
+}
+
+async function start(): Promise<void> {
+  const vault = createVault({ safeStorage, file: join(app.getPath('userData'), 'session.bin'), platform: process.platform });
+  await vault.init();
+  const api = createApi({
+    baseUrl: cmsBaseUrl(__CMS_URL__, app.isPackaged, process.env.CMS_URL),
+    fetch: (url, init) => net.fetch(url, init),
+    vault,
+    emit,
+    device: hostname().slice(0, 80),
+  });
+  await api.restore();
+  registerIpc({
+    ipcMain,
+    api,
+    pickImage: (event) => pickWebp(dialog, BrowserWindow.fromWebContents((event as Electron.IpcMainInvokeEvent).sender) ?? undefined),
+    isTrusted: senderCheck({ rendererFile: RENDERER_FILE, devUrl }),
+  });
+  startIdleLock({
+    powerMonitor,
+    isLocked: api.isLocked,
+    isSignedIn: api.signedIn,
+    onLock: () => {
+      if (api.lock()) emit(EVENTS.locked);
+    },
+  });
+  createWindow();
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -29,8 +72,8 @@ if (!app.requestSingleInstanceLock()) {
       win.focus();
     }
   });
-  app.whenReady().then(() => {
-    createWindow();
+  app.whenReady().then(async () => {
+    await start();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });

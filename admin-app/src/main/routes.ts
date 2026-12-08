@@ -1,0 +1,146 @@
+// The closed table of CMS server routes (cms-worker/src/index.js). Nothing else can be called.
+// `params` are the path's :names plus any query keys (a param that is not in the path goes into the query string);
+// both params and body are checked with zod BEFORE any request. The server checks every value again.
+// internal: only main may call it (it carries a password key or returns a token); the renderer's call() refuses it.
+import { z } from 'zod';
+
+const MEDIA_MAX = 250 * 1024; // the server's picture limit (drafts.js PICTURE_MAX)
+const PHOTO_MAX = 120 * 1024; // the server's photo limit (profile.js PHOTO_MAX)
+
+const str = (max: number) => z.string().max(max);
+const pid = (re: RegExp) => z.coerce.string().regex(re);
+const NO_CONTROL = /^[^\u0000-\u001f\u007f]*$/;
+
+const P = {
+  none: z.strictObject({}),
+  userId: z.strictObject({ userId: pid(/^[0-9]{1,12}$/) }),
+  sessionId: z.strictObject({ sessionId: pid(/^[A-Za-z0-9_-]{1,64}$/) }),
+  slug: z.strictObject({ slug: z.string().min(1).max(200).regex(NO_CONTROL) }),
+  draftId: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/) }),
+  restore: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/), n: pid(/^[0-9]{1,9}$/) }),
+  media: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/), name: z.string().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/) }),
+  audit: z.strictObject({ before: pid(/^[1-9][0-9]{0,15}$/).optional(), limit: pid(/^[1-9][0-9]{0,2}$/).optional() }),
+  status: z.strictObject({ oid: pid(/^[0-9a-f]{40}$/), slug: z.string().max(200).regex(NO_CONTROL).optional() }),
+};
+
+const key = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const codes = { totp: str(16).optional(), recovery: str(32).optional() };
+const email = str(254);
+const reason = z.strictObject({ reason: str(2000).nullable().optional() }).optional();
+const role = z.enum(['admin', 'publisher']);
+const data = z.record(z.string(), z.unknown());
+const webp = (max: number) => z.instanceof(Uint8Array).refine((b) => b.byteLength > 0 && b.byteLength <= max, 'picture too big');
+const social = z.strictObject({
+  facebook: str(300).nullable().optional(),
+  twitter: str(300).nullable().optional(),
+  instagram: str(300).nullable().optional(),
+  linkedin: str(300).nullable().optional(),
+});
+
+export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+export interface RouteDef {
+  method: Method;
+  path: string;
+  /** Sends the session token; a 401 signed_out / session_expired then signs the app out. */
+  auth: boolean;
+  params: z.ZodType;
+  body?: z.ZodType;
+  /** Main only: carries a password key or answers a token. */
+  internal?: boolean;
+  /** The body is raw bytes of this type (not JSON). */
+  raw?: 'image/webp';
+  /** The answer is raw bytes (a picture). */
+  bytes?: boolean;
+  /** The renderer sends `password`; main swaps it for the derived `key`. */
+  passwordKey?: boolean;
+}
+
+const r = (method: Method, path: string, params: z.ZodType, extra: Partial<RouteDef> = {}): RouteDef =>
+  Object.freeze({ method, path, auth: true, params, ...extra });
+
+export const ROUTES = Object.freeze({
+  // sign-in (main only)
+  'auth.salt': r('POST', '/v1/auth/salt', P.none, { auth: false, internal: true, body: z.strictObject({ email }) }),
+  'auth.login': r('POST', '/v1/auth/login', P.none, {
+    auth: false, internal: true, body: z.strictObject({ email, key, ...codes, device: str(80).optional() }),
+  }),
+  'auth.unlock': r('POST', '/v1/auth/unlock', P.none, { internal: true, body: z.strictObject({ key }) }),
+  'auth.logout': r('POST', '/v1/auth/logout', P.none),
+  'setup.accept': r('POST', '/v1/setup/accept', P.none, {
+    auth: false, internal: true, body: z.strictObject({ email, code: str(64), key, device: str(80).optional() }),
+  }),
+  // me
+  'me.get': r('GET', '/v1/me', P.none),
+  'me.sessions': r('GET', '/v1/me/sessions', P.none),
+  'me.endSession': r('DELETE', '/v1/me/sessions/:sessionId', P.sessionId),
+  'me.password': r('POST', '/v1/me/password', P.none, { internal: true, body: z.strictObject({ key, newKey: key, ...codes }) }),
+  'me.totpStart': r('POST', '/v1/me/totp/start', P.none, {
+    passwordKey: true, body: z.strictObject({ password: str(1024).optional(), ...codes }).optional(),
+  }),
+  'me.totpConfirm': r('POST', '/v1/me/totp/confirm', P.none, { body: z.strictObject({ code: str(16) }) }),
+  'me.profile': r('PUT', '/v1/me/profile', P.none, {
+    body: z.strictObject({
+      name: str(200).nullable().optional(),
+      slug: str(200).nullable().optional(),
+      roleLine: str(400).nullable().optional(),
+      bio: str(4000).nullable().optional(),
+      photoAlt: str(400).nullable().optional(),
+      social: social.nullable().optional(),
+    }),
+  }),
+  'me.photoPut': r('PUT', '/v1/me/photo', P.none, { raw: 'image/webp', body: webp(PHOTO_MAX) }),
+  'me.photoGet': r('GET', '/v1/me/photo', P.none, { bytes: true }),
+  // team (owner)
+  'team.list': r('GET', '/v1/team', P.none),
+  'team.invite': r('POST', '/v1/team/invite', P.none, { body: z.strictObject({ email, name: str(200), role }) }),
+  'team.patch': r('PATCH', '/v1/team/:userId', P.userId, { body: z.strictObject({ role: role.optional(), active: z.boolean().optional() }) }),
+  'team.reset': r('POST', '/v1/team/:userId/reset', P.userId),
+  'team.sessions': r('GET', '/v1/team/:userId/sessions', P.userId),
+  'team.endSessions': r('DELETE', '/v1/team/:userId/sessions', P.userId),
+  audit: r('GET', '/v1/audit', P.audit),
+  // site, posts, drafts
+  site: r('GET', '/v1/site', P.none),
+  'posts.list': r('GET', '/v1/posts', P.none),
+  'posts.get': r('GET', '/v1/posts/:slug', P.slug),
+  'posts.delete': r('DELETE', '/v1/posts/:slug', P.slug, { body: reason }),
+  'posts.unpublish': r('POST', '/v1/posts/:slug/unpublish', P.slug, { body: reason }),
+  'drafts.create': r('POST', '/v1/drafts', P.none, {
+    body: z.union([
+      z.strictObject({ fromLive: str(200) }),
+      z.strictObject({ slug: str(200).optional(), data: data.optional(), body: z.string().optional() }),
+    ]),
+  }),
+  'drafts.get': r('GET', '/v1/drafts/:draftId', P.draftId),
+  'drafts.save': r('PUT', '/v1/drafts/:draftId', P.draftId, {
+    body: z.strictObject({ data, body: z.string(), rev: z.number().int().min(1), slug: str(200).optional() }),
+  }),
+  'drafts.versions': r('GET', '/v1/drafts/:draftId/versions', P.draftId),
+  'drafts.restore': r('POST', '/v1/drafts/:draftId/restore/:n', P.restore),
+  'media.put': r('PUT', '/v1/drafts/:draftId/media/:name', P.media, { raw: 'image/webp', body: webp(MEDIA_MAX) }),
+  'media.get': r('GET', '/v1/drafts/:draftId/media/:name', P.media, { bytes: true }),
+  'media.delete': r('DELETE', '/v1/drafts/:draftId/media/:name', P.media),
+  'drafts.publish': r('POST', '/v1/drafts/:draftId/publish', P.draftId, { body: reason }),
+  status: r('GET', '/v1/status/:oid', P.status),
+} satisfies Record<string, RouteDef>);
+
+export type RouteName = keyof typeof ROUTES;
+
+export const isRouteName = (n: unknown): n is RouteName => typeof n === 'string' && Object.prototype.hasOwnProperty.call(ROUTES, n);
+
+/** The path with its :params filled in (encodeURIComponent) and the rest as a query string. Params must be checked first. */
+export function buildPath(path: string, params: Record<string, unknown>): string {
+  const used = new Set<string>();
+  const filled = path.replace(/:(\w+)/g, (_m, k: string) => {
+    used.add(k);
+    const v = params[k];
+    if (v === undefined || v === null || v === '') throw new Error(`missing_param:${k}`);
+    return encodeURIComponent(String(v));
+  });
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (!used.has(k) && v !== undefined && v !== null) q.append(k, String(v));
+  }
+  const qs = q.toString();
+  return qs ? `${filled}?${qs}` : filled;
+}

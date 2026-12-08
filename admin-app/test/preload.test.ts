@@ -1,0 +1,61 @@
+import { describe, it, expect, vi } from 'vitest';
+import { CHANNELS, EVENTS } from '../src/shared/ipc';
+
+const exposed = new Map<string, any>();
+const invoke = vi.fn(async (..._a: unknown[]) => 'answer');
+const listeners = new Map<string, Set<(...a: unknown[]) => void>>();
+
+vi.mock('electron', () => ({
+  contextBridge: { exposeInMainWorld: (k: string, v: unknown) => exposed.set(k, v) },
+  ipcRenderer: {
+    invoke: (...a: unknown[]) => invoke(...a),
+    on: (ch: string, fn: (...a: unknown[]) => void) => {
+      if (!listeners.has(ch)) listeners.set(ch, new Set());
+      listeners.get(ch)!.add(fn);
+    },
+    removeListener: (ch: string, fn: (...a: unknown[]) => void) => listeners.get(ch)?.delete(fn),
+  },
+}));
+
+await import('../src/preload/index');
+
+describe('preload', () => {
+  it('exposes only window.cms (and the app version) and nothing else', () => {
+    expect([...exposed.keys()].sort()).toEqual(['cms', 'mayobe']);
+    const cms = exposed.get('cms');
+    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'changePassword', 'deriveAndLogin', 'on', 'pickImage', 'unlock']);
+    expect(Object.isFrozen(cms)).toBe(true);
+    expect(Object.keys(exposed.get('mayobe'))).toEqual(['version']);
+    for (const v of Object.values(cms)) expect(typeof v).toBe('function');
+  });
+
+  it('forwards to the fixed channels', async () => {
+    const cms = exposed.get('cms');
+    expect(await cms.call('me.get')).toBe('answer');
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.call, 'me.get', undefined, undefined);
+    await cms.deriveAndLogin('a@b.co', 'pw', '123456');
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.login, 'a@b.co', 'pw', '123456', undefined);
+    await cms.acceptInvite('a@b.co', 'CODE', 'pw');
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.accept, 'a@b.co', 'CODE', 'pw');
+    await cms.unlock('pw');
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.unlock, 'pw');
+    await cms.changePassword('a', 'b', undefined, 'R');
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.password, 'a', 'b', undefined, 'R');
+    await cms.pickImage();
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.pickImage);
+  });
+
+  it('on() takes only the allowed events, hides the IPC event and can unsubscribe', () => {
+    const cms = exposed.get('cms');
+    expect(() => cms.on('cms:call', () => {})).toThrow();
+    expect(() => cms.on('app:signed-out', 'not a function')).toThrow();
+    const cb = vi.fn();
+    const off = cms.on(EVENTS.signedOut, cb);
+    for (const fn of listeners.get(EVENTS.signedOut) ?? []) fn({ sender: 'ipc internals' }, 'extra');
+    expect(cb).toHaveBeenCalledTimes(1);
+    expect(cb).toHaveBeenCalledWith();
+    off();
+    expect(listeners.get(EVENTS.signedOut)?.size).toBe(0);
+    expect(typeof cms.on(EVENTS.locked, () => {})).toBe('function');
+  });
+});
