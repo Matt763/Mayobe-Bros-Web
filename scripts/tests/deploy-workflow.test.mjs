@@ -19,16 +19,28 @@ test('deploy workflow: pinned, least privilege, gated', () => {
   assert.ok(runsOn.length >= 2, 'expected runs-on for build and deploy');
   for (const l of runsOn) assert.match(l, /runs-on:\s*ubuntu-24\.04\s*$/, l);
 
-  // Exactly one permissions block, at workflow level, with the three permissions and nothing else.
+  // Permissions per job: build may only read; only deploy gets pages and id-token. The workflow level grants nothing.
   const permIdx = lines.map((l, i) => (/^\s*permissions:/.test(l) ? i : -1)).filter((i) => i >= 0);
-  assert.equal(permIdx.length, 1, 'one permissions block only');
-  assert.match(lines[permIdx[0]], /^permissions:\s*$/, 'permissions set at workflow level');
-  const perms = [];
-  for (let i = permIdx[0] + 1; i < lines.length && /^\s+\S/.test(lines[i]); i++) {
-    if (/^\s+#/.test(lines[i])) continue;
-    perms.push(lines[i].trim());
+  const blocks = {};
+  for (const idx of permIdx) {
+    const indent = lines[idx].match(/^\s*/)[0].length;
+    if (indent === 0) {
+      assert.match(lines[idx], /^permissions:\s*\{\}\s*$/, 'workflow-level permissions must be {}');
+      continue;
+    }
+    let job = null;
+    for (let j = idx - 1; j >= 0; j--) { const m = lines[j].match(/^ {2}([\w-]+):\s*$/); if (m) { job = m[1]; break; } }
+    const perms = [];
+    for (let i = idx + 1; i < lines.length; i++) {
+      const ind = lines[i].match(/^\s*/)[0].length;
+      if (!lines[i].trim() || /^\s*#/.test(lines[i])) continue;
+      if (ind <= indent) break;
+      perms.push(lines[i].trim());
+    }
+    assert.ok(!blocks[job], `one permissions block per job (${job})`);
+    blocks[job] = perms.sort();
   }
-  assert.deepEqual(perms.sort(), ['contents: read', 'id-token: write', 'pages: write']);
+  assert.deepEqual(blocks, { build: ['contents: read'], deploy: ['id-token: write', 'pages: write'] });
 
   assert.match(yml, /cancel-in-progress:\s*false/);
 
@@ -42,6 +54,24 @@ test('deploy workflow: pinned, least privilege, gated', () => {
   assert.ok(/^ {2}deploy:/m.test(yml), 'deploy job missing');
   assert.match(deploy, /if:\s*vars\.PAGES_VIA_ACTIONS == 'true'/);
   assert.match(deploy, /environment:/);
+
+  // Whether generated files are tracked is decided from git (an early step), never from disk after the build.
+  const stepOf = (name) => {
+    const at = yml.indexOf(`- name: ${name}`);
+    assert.ok(at >= 0, `step "${name}" missing`);
+    const next = yml.indexOf('\n      - name:', at + 1);
+    return yml.slice(at, next < 0 ? undefined : next);
+  };
+  const tracked = stepOf('Are generated files tracked');
+  assert.match(tracked, /id:\s*tracked/);
+  assert.match(tracked, /git ls-files -- post \| head -n1/);
+  assert.match(tracked, /GITHUB_OUTPUT/);
+  assert.ok(yml.indexOf('- name: Are generated files tracked') < yml.indexOf('- name: Build\n'), 'tracked check runs before the build');
+  assert.match(stepOf('Restore link-preview and email pictures'), /if:\s*steps\.tracked\.outputs\.generated != 'true'/);
+  assert.match(stepOf('Parity with the committed files'), /if:\s*steps\.tracked\.outputs\.generated == 'true'/);
+  assert.doesNotMatch(yml, /hashFiles\(/);
+  // Both builds draw share cards with the runner's Chrome.
+  assert.equal((yml.match(/CHROME_BIN:\s*\/usr\/bin\/google-chrome/g) || []).length, 2);
 
   // _site holds only staged public files; .well-known/ must reach Pages (the upload action drops dot-paths by default).
   assert.match(yml, /include-hidden-files:\s*true/);

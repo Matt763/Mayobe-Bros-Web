@@ -9,10 +9,8 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+# Nothing at workflow level; each job asks only for what it needs.
+permissions: {}
 
 concurrency:
   group: pages
@@ -21,11 +19,23 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Decided from what git tracks, before the build writes post/ to disk.
+      - name: Are generated files tracked
+        id: tracked
+        run: |
+          if [ -n "$(git ls-files -- post | head -n1)" ]; then
+            echo "generated=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "generated=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -35,7 +45,10 @@ jobs:
       - name: Install picture tools and fonts
         run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-lato fonts-noto-core
 
+      # Only once the pictures are no longer committed: restoring a cache over tracked
+      # files would bring back an older manifest and stale cards.
       - name: Restore link-preview and email pictures
+        if: steps.tracked.outputs.generated != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -49,11 +62,12 @@ jobs:
       - name: Build
         env:
           TZ: Africa/Dar_es_Salaam
+          CHROME_BIN: /usr/bin/google-chrome
         run: node scripts/build.mjs
 
       # Only while the generated files are still committed: the CI build must equal them.
       - name: Parity with the committed files
-        if: hashFiles('post/**/index.html') != ''
+        if: steps.tracked.outputs.generated == 'true'
         run: |
           changed="$(git status --porcelain -- . ':!content/popular.json')"
           if [ -n "$changed" ]; then
@@ -72,6 +86,7 @@ jobs:
       - name: Build again with the new order
         env:
           TZ: Africa/Dar_es_Salaam
+          CHROME_BIN: /usr/bin/google-chrome
         run: node scripts/build.mjs
 
       - name: Stage the public files
@@ -88,6 +103,9 @@ jobs:
     if: vars.PAGES_VIA_ACTIONS == 'true'
     needs: build
     runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
