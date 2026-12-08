@@ -43,6 +43,9 @@ test('deploy workflow: pinned, least privilege, gated', () => {
   assert.match(deploy, /if:\s*vars\.PAGES_VIA_ACTIONS == 'true'/);
   assert.match(deploy, /environment:/);
 
+  // _site holds only staged public files; .well-known/ must reach Pages (the upload action drops dot-paths by default).
+  assert.match(yml, /include-hidden-files:\s*true/);
+
   assert.doesNotMatch(yml, /workflows:/);
   assert.doesNotMatch(yml, /write-all/);
   assert.doesNotMatch(yml, /set -x/);
