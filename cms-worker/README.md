@@ -18,8 +18,13 @@ and (for sign-in) the phone code; every role must turn the phone code on during 
 extra check (NIST SP 800-63B-4 does not count email as an authenticator). Codes: 5 characters from
 `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, valid 10 minutes, used once, 5 tries, at most one email a minute and 5 an hour per
 person and 200 a day for the whole CMS; every try counts toward the normal lockout. A recovery code may stand in for the
-phone code or the email code, never both. If an email cannot be sent the answer is `503 mail_unavailable`, and for the
-next 10 minutes the phone code plus a recovery code sign in without it (an invite cannot be accepted without mail).
+phone code at any time (lost phone), never both codes. If an email cannot be sent the answer is
+`503 mail_unavailable`. Only a **passing** failure (Cloudflare's rate or daily limit, `E_RATE_LIMIT_EXCEEDED`,
+`E_DAILY_LIMIT_EXCEEDED`, or an unknown or network error) lets the phone code plus a recovery code sign in without the
+email, for the next 10 minutes. A **setup** failure never does: an unverified address (`E_RECIPIENT_NOT_ALLOWED`), the
+plan (`E_RECIPIENT_PLAN_RESTRICTED`), the sender or domain (`E_SENDER_*`), a missing `EMAIL` binding or `MAIL_FROM`
+(`E_NOT_CONFIGURED`), a malformed message, or the CMS's own 200-a-day cap. Those stay `mail_unavailable` until the
+owner fixes the setup; the activity log shows the error code (`mail.fail`). An invite cannot be accepted without mail.
 
 The app sends a device id with every sign-in; the server keeps its SHA-256 per person. A sign-in from a device not seen
 before (or removed) emails an alert to the person and, when the person is not the owner, to the owner.

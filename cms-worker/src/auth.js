@@ -5,6 +5,7 @@ import { json, error, readJson } from './http.js';
 import { sha256Hex, hmacHex, safeEqual } from './crypto.js';
 import { startSession } from './session.js';
 import { audit } from './audit.js';
+import { oneLine } from './mail.js';
 import { reserve, fail, succeeded, lockKeys, lockedAnswer } from './lockout.js';
 import { issueCode, takeTry, codeMatches, claim, needOf, isDeviceId, isChallengeId } from './challenge.js';
 import { rememberDevice, forgetNewDevice, newDeviceAlerts } from './devices.js';
@@ -163,7 +164,7 @@ export async function acceptRoute(request, _m, env, ctx) {
   // The emailed code: asked for first, then checked (each check a counted try of the lockout) and used up.
   const e = normEmail(email);
   const deviceHash = await sha256Hex(deviceId);
-  const name = (device || '').trim().slice(0, 80);
+  const name = oneLine(device || '', 80);
   if (challenge === undefined) return issueCode(env, { id: row.id, email: e, totp_on: 0 }, 'accept', deviceHash, name, now);
   if (emailCode === undefined) return json({ error: 'code_needed', challenge, need: needOf({ totp_on: 0 }, 'accept') }, 401);
   const { wait, slots } = await reserve(env, lockKeys(request, e), now);

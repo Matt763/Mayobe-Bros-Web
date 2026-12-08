@@ -8,8 +8,9 @@
 // A try is counted on the challenge BEFORE comparing, in one statement that refuses a 6th (takeTry); the challenge is
 // marked used by the statement that accepts it (claim), so two requests can never both use one code.
 // Sending is limited per person (one email a minute: the open challenge is answered again instead; 5 an hour) and for
-// the whole CMS (200 a day), all counted before the email goes out. A failed send deletes the challenge, answers
-// 503 mail_unavailable and is remembered for 10 minutes (a phone code + recovery code may then sign in without it).
+// the whole CMS (200 a day), all counted before the email goes out. A failed send deletes the challenge and answers
+// 503 mail_unavailable; a transient failure is remembered for 10 minutes (a phone code + recovery code may then sign in
+// without the email; see opensHatch).
 import { json, error } from './http.js';
 import { hmacHex, safeEqual, randomToken } from './crypto.js';
 import { randomCode } from './auth.js';
@@ -40,13 +41,21 @@ const needed = (id, need, resendMs) => json({ error: 'code_needed', challenge: i
 // What the final step must carry: the email code always; the phone code when the person's TOTP is on (sign-in only).
 export const needOf = (u, purpose) => ({ totp: purpose === 'login' && u.totp_on === 1, email: true });
 
-// A failed send: remembered for the recovery path, audited with the error code only (never the address).
+// Send failures that are the setup's fault (the owner fixes them: sender domain, unverified address, plan, missing
+// binding or MAIL_FROM, a malformed message) or the CMS's own daily cap. They never let the phone + recovery code stand
+// in for the email. Only transient failures do: Cloudflare's rate or daily limit (E_RATE_LIMIT_EXCEEDED,
+// E_DAILY_LIMIT_EXCEEDED) and unknown or network errors.
+const SETUP_FAILURES = new Set(['E_NOT_CONFIGURED', 'E_BAD_REQUEST', 'E_DAILY_LIMIT_CMS', 'E_RECIPIENT_NOT_ALLOWED', 'E_RECIPIENT_PLAN_RESTRICTED']);
+export const opensHatch = (code) => !SETUP_FAILURES.has(code) && !/^E_(SENDER|RECIPIENT)_/.test(code);
+
+// A failed send: audited with the error code only (never the address); remembered for 10 minutes (the phone code +
+// a recovery code may then stand in for the email) only when the failure is transient.
 export async function mailFailed(env, userId, code, now) {
-  await env.DB.prepare("INSERT INTO mail_log (user_id, kind, at) VALUES (?, 'fail', ?)").bind(userId, now).run();
+  if (opensHatch(code)) await env.DB.prepare("INSERT INTO mail_log (user_id, kind, at) VALUES (?, 'fail', ?)").bind(userId, now).run();
   await audit(env, userId, 'mail.fail', userId == null ? null : `user:${userId}`, { code });
 }
 
-// True when a send to this person failed in the last 10 minutes.
+// True when a send to this person failed in the last 10 minutes with a transient error.
 export async function mailFailedRecently(env, userId, now) {
   const row = await env.DB.prepare("SELECT 1 AS x FROM mail_log WHERE user_id = ? AND kind = 'fail' AND at > ? LIMIT 1")
     .bind(userId, now - FAIL_GRACE_MS).first();
@@ -96,8 +105,10 @@ export async function issueCode(env, u, purpose, deviceHash, deviceName, now) {
   const id = randomToken(16);
   const code = randomCode(5);
   await env.DB.batch([
-    // one open code per person and purpose: a new one replaces the earlier (its tries stay in the lockout count)
-    env.DB.prepare('UPDATE login_challenges SET used_at = ? WHERE user_id = ? AND purpose = ? AND used_at IS NULL').bind(now, u.id, purpose),
+    // one open code per person, purpose and device: a new one replaces the earlier code of the SAME device only (so
+    // someone with the password elsewhere cannot cancel the real person's code; its tries stay in the lockout count)
+    env.DB.prepare('UPDATE login_challenges SET used_at = ? WHERE user_id = ? AND purpose = ? AND device_hash = ? AND used_at IS NULL')
+      .bind(now, u.id, purpose, deviceHash),
     env.DB.prepare('DELETE FROM login_challenges WHERE expires_at < ?').bind(now - DAY),
     env.DB.prepare('DELETE FROM mail_log WHERE at < ?').bind(now - DAY),
     env.DB.prepare('DELETE FROM mail_daily WHERE day < ?').bind(today(now - DAY)),

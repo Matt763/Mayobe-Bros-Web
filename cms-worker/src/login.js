@@ -8,6 +8,7 @@ import { hmacHex, safeEqual, sha256Hex, totpCode, unseal } from './crypto.js';
 import { normEmail, isKey, meOf } from './auth.js';
 import { startSession, requireSession } from './session.js';
 import { audit } from './audit.js';
+import { oneLine } from './mail.js';
 import { reserve, fail, succeeded, refund, lockKeys, lockedAnswer, netKey } from './lockout.js';
 import { issueCode, takeTry, codeMatches, claim, needOf, isDeviceId, isChallengeId, mailFailedRecently } from './challenge.js';
 import { rememberDevice, forgetNewDevice, newDeviceAlerts } from './devices.js';
@@ -55,12 +56,13 @@ async function useRecovery(env, u, code, now) {
   return row != null;
 }
 
-// '' when absent, the trimmed name when it is a string of at most 80 characters, otherwise null (bad request).
+// '' when absent; for a string of at most 80 characters (trimmed) the name on one line (control characters, line
+// breaks, C1 and line separators become spaces); otherwise null (bad request).
 function deviceOf(d) {
   if (d === undefined) return '';
   if (typeof d !== 'string') return null;
   const t = d.trim();
-  return t.length <= DEVICE_MAX ? t : null;
+  return t.length <= DEVICE_MAX ? oneLine(t, DEVICE_MAX) : null;
 }
 
 // POST /v1/auth/login, two steps (owner's decision 2026-12-09). Body {email, key, deviceId, device?, totp?, recovery?,
@@ -71,10 +73,12 @@ function deviceOf(d) {
 //      The try is given back (code_needed counts nothing).
 //   2. challenge + the codes -> {token, me}. Checked in this order, each failure a counted try of the lockout
 //      (401 code_expired or code_wrong; never given back): the key, the challenge (open, this person's, this device's,
-//      purpose login: else code_expired), the emailed code, then the phone code or a recovery code. With TOTP on, two
-//      of the three are needed: emailCode + totp, emailCode + recovery (no phone), or totp + recovery (no email);
-//      without TOTP (first login, setup follows) the emailCode alone. Too few -> 401 code_needed (not counted); all
-//      three, or a phone/recovery code with TOTP off -> 400 bad_request.
+//      purpose login: else code_expired), the emailed code, then the phone code, then (after the challenge is claimed,
+//      so a race loser never spends one) a recovery code. With TOTP on, two of the three are needed: emailCode + totp,
+//      emailCode + recovery (lost phone), or totp + recovery (no email) ONLY within 10 minutes of a transient send
+//      failure for this person (otherwise 401 code_needed, counted); without TOTP (first login, setup follows) the
+//      emailCode alone. Too few -> 401 code_needed (not counted); all three, or a phone/recovery code with TOTP off ->
+//      400 bad_request.
 // totp + recovery WITHOUT a challenge is taken only within 10 minutes of a failed send to this person (the email
 // could not go out); otherwise such a request is a first step.
 export async function loginRoute(request, _m, env, ctx) {
@@ -125,12 +129,17 @@ export async function loginRoute(request, _m, env, ctx) {
     await giveBack();
     return json({ error: 'code_needed', challenge, need: needOf(u, 'login') }, 401);
   }
+  // A recovery code stands in for the email code only after a real (transient) send failure: else counted, refused.
+  if (!has.e && !(await mailFailedRecently(env, u.id, now))) {
+    await fail(env, slots, now, u.id, 'recovery_for_email');
+    return json({ error: 'code_needed', challenge, need: needOf(u, 'login') }, 401);
+  }
   const ch = await takeTry(env, challenge, u.id, 'login', deviceHash, now);
   if (!ch) return wrong('email_code', 'code_expired');
   if (has.e && !(await codeMatches(env, ch, emailCode))) return wrong('email_code');
   if (has.t && !(await useTotp(env, u, secret, totp, now))) return wrong('totp');
-  if (has.r && !(await useRecovery(env, u, recovery, now))) return wrong('recovery');
   if (!(await claim(env, ch, now))) return wrong('email_code', 'code_expired');
+  if (has.r && !(await useRecovery(env, u, recovery, now))) return wrong('recovery');
   const method = !totpOn ? 'email' : !has.e ? 'totp+recovery' : has.t ? 'totp+email' : 'recovery+email';
   return finish(env, ctx, u, slots, now, { deviceHash, device, method });
 }

@@ -213,6 +213,44 @@ test('cms devices: the invite acceptance remembers its device too', async () => 
   assert.deepEqual(alerts(env).map((m) => m.to).sort(), ['new@example.com', 'owner@example.com']);
 });
 
+test('cms devices: device names are cleaned (control characters, line breaks, C1, line separators) and cut to 80', async () => {
+  const env = makeEnv();
+  const { pub } = await team(env);
+  const ls = String.fromCharCode(0x2028);
+  const c1 = String.fromCharCode(0x85);
+  const token = await signInOn(env, pub, LAPTOP, `Work\r\nBcc: x\u0007 ${ls}PC${c1}end`);
+  const d = (await call(env, 'GET', '/v1/me/devices', { token })).json.devices.find((x) => x.current);
+  assert.equal(d.name, 'Work Bcc: x PC end');
+  const s = await env.DB.prepare('SELECT device FROM sessions WHERE device_id = ?').bind(d.id).first();
+  assert.equal(s.device, 'Work Bcc: x PC end');
+  // the invite acceptance cleans and cuts too
+  const code = await createInvite(env, { email: 'new@example.com', name: 'New One', role: 'publisher' });
+  const r = await acceptInvite(env, { email: 'new@example.com', code, key: KEY, deviceId: PHONE, device: `A\nB${'x'.repeat(100)}` });
+  const n = (await call(env, 'GET', '/v1/me/devices', { token: r.json.token })).json.devices[0].name;
+  assert.equal(n, `A B${'x'.repeat(77)}`);
+});
+
+test('cms devices: owner reset and deactivation mark the person\'s devices removed, so the next sign-in alerts again', async () => {
+  const env = makeEnv();
+  const { owner, pub, admin } = await team(env);
+  await signInOn(env, pub, LAPTOP, 'Laptop');
+  await signInOn(env, admin, LAPTOP, 'Laptop');
+  const active = async (id) => (await env.DB.prepare('SELECT COUNT(*) AS n FROM devices WHERE user_id = ? AND removed_at IS NULL').bind(id).first()).n;
+  assert.equal(await active(pub.id), 2);
+  // deactivate, reactivate: the devices are gone
+  assert.equal((await call(env, 'PATCH', `/v1/team/${pub.id}`, { token: owner.token, body: { active: false } })).status, 200);
+  assert.equal(await active(pub.id), 0);
+  assert.equal((await call(env, 'PATCH', `/v1/team/${pub.id}`, { token: owner.token, body: { active: true } })).status, 200);
+  env.EMAIL.sent.length = 0;
+  await signInOn(env, pub, LAPTOP, 'Laptop');
+  assert.deepEqual(alerts(env).map((m) => m.to).sort(), ['owner@example.com', 'pub@example.com']);
+  // reset: the devices are gone too
+  assert.equal(await active(admin.id), 2);
+  assert.equal((await call(env, 'POST', `/v1/team/${admin.id}/reset`, { token: owner.token })).status, 200);
+  assert.equal(await active(admin.id), 0);
+  assert.equal(await active(owner.id), 1); // nobody else's
+});
+
 test('cms dev mail: the dev server writes emails to outbox.jsonl (mode 600), prints the code, and can be made to fail', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cms-mail-'));
   try {

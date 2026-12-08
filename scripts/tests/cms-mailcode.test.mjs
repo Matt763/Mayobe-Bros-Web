@@ -259,12 +259,22 @@ test('cms mail code: a recovery code replaces the phone code OR the email code, 
   let x = await login(env, { email: 'ana@example.com', key: KEY, challenge: r.json.challenge, emailCode: code, recovery: 'aaaa-2222' });
   assert.equal(x.status, 200, JSON.stringify(x.json));
   assert.equal((await audits(env, 'auth.login')).at(-1).detail_json, JSON.stringify({ method: 'recovery+email' }));
-  // recovery instead of the email code (the email did not arrive)
+  // recovery instead of the email code: refused while no send failed (counted, the recovery code stays unused)
   await ageMail(env);
   ({ r } = await start(env));
+  await clearLocks(env);
+  x = await login(env, { email: 'ana@example.com', key: KEY, challenge: r.json.challenge, totp: await phone(env, id, secret), recovery: 'BBBB-3333' });
+  assert.equal(x.status, 401);
+  assert.equal(x.json.error, 'code_needed');
+  assert.equal(x.json.token, undefined);
+  assert.equal(await fails(env, 'acct:ana@example.com'), 1);
+  assert.equal((await env.DB.prepare('SELECT used_at FROM recovery_codes WHERE code_hash = ?').bind(await sha256Hex('BBBB3333')).first()).used_at, null);
+  // after a real (transient) send failure in the last 10 minutes it is taken
+  await env.DB.prepare("INSERT INTO mail_log (user_id, kind, at) VALUES (?, 'fail', ?)").bind(id, Date.now() - MIN).run();
   x = await login(env, { email: 'ana@example.com', key: KEY, challenge: r.json.challenge, totp: await phone(env, id, secret), recovery: 'BBBB-3333' });
   assert.equal(x.status, 200, JSON.stringify(x.json));
   assert.equal((await audits(env, 'auth.login')).at(-1).detail_json, JSON.stringify({ method: 'totp+recovery' }));
+  await env.DB.prepare("DELETE FROM mail_log WHERE kind = 'fail'").run();
   // only a recovery code: refused, nothing used
   await ageMail(env);
   ({ r, code } = await start(env));
@@ -305,31 +315,94 @@ test('cms mail code: every role needs the phone code; a publisher without one si
   }
 });
 
-test('cms mail code: a failed send answers mail_unavailable, deletes the challenge and audits only the error code', async () => {
-  for (const failure of ['E_RECIPIENT_PLAN_RESTRICTED', 'E_RECIPIENT_NOT_ALLOWED']) {
-    const env = makeEnv();
-    const { id, secret } = await member(env);
-    env.EMAIL.failWith = failure;
-    const r = await login(env, { email: 'ana@example.com', key: KEY });
-    assert.deepEqual([r.status, r.json], [503, { error: 'mail_unavailable' }]);
+// A user whose sign-in email fails with `failure` (an error code, or a function that throws). Returns the 503 answer.
+async function failedSend(failure) {
+  const env = makeEnv();
+  const m = await member(env);
+  await env.DB.prepare('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)').bind(m.id, await sha256Hex('AAAA2222')).run();
+  if (typeof failure === 'function') env.EMAIL.send = failure;
+  else env.EMAIL.failWith = failure;
+  const r = await login(env, { email: 'ana@example.com', key: KEY });
+  return { env, ...m, r };
+}
+
+test('cms mail code: a transient send failure answers mail_unavailable and lets phone + recovery sign in for 10 minutes', async () => {
+  const transient = [['E_RATE_LIMIT_EXCEEDED'], ['E_DAILY_LIMIT_EXCEEDED'], [async () => { throw new Error('network down'); }, 'E_UNKNOWN']];
+  for (const [failure, logged = failure] of transient) {
+    const { env, id, secret, r } = await failedSend(failure);
+    assert.deepEqual([r.status, r.json], [503, { error: 'mail_unavailable' }], logged);
     assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM login_challenges WHERE purpose = 'login'").first()).n, 0);
     const a = await audits(env, 'mail.fail');
     assert.equal(a.length, 1);
-    assert.deepEqual(JSON.parse(a[0].detail_json), { code: failure });
+    assert.deepEqual(JSON.parse(a[0].detail_json), { code: logged });
     assert.equal(JSON.stringify(a).includes('ana@example.com'), false);
-    // with the email unavailable, the phone code and a recovery code still sign in (no challenge in that form)
-    await env.DB.prepare('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)').bind(id, await sha256Hex('AAAA2222')).run();
     const x = await login(env, { email: 'ana@example.com', key: KEY, totp: await phone(env, id, secret), recovery: 'AAAA-2222' });
-    assert.equal(x.status, 200, JSON.stringify(x.json));
+    assert.equal(x.status, 200, `${logged} ${JSON.stringify(x.json)}`);
     assert.equal((await audits(env, 'auth.login')).at(-1).detail_json, JSON.stringify({ method: 'totp+recovery' }));
   }
-  // a send that throws a TypeError (malformed message) is mail_unavailable too
+});
+
+test('cms mail code: a setup failure (sender, recipient, plan, config, malformed) answers mail_unavailable and opens nothing', async () => {
+  const permanent = [['E_RECIPIENT_NOT_ALLOWED'], ['E_RECIPIENT_PLAN_RESTRICTED'], ['E_SENDER_NOT_VERIFIED'], ['E_SENDER_DOMAIN_NOT_AVAILABLE'],
+    [async () => { throw new TypeError('bad'); }, 'E_BAD_REQUEST']];
+  for (const [failure, logged = failure] of permanent) {
+    const { env, id, secret, r } = await failedSend(failure);
+    assert.deepEqual([r.status, r.json], [503, { error: 'mail_unavailable' }], logged);
+    assert.deepEqual(JSON.parse((await audits(env, 'mail.fail'))[0].detail_json), { code: logged });
+    assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM mail_log WHERE kind = 'fail'").first()).n, 0, logged);
+    const x = await login(env, { email: 'ana@example.com', key: KEY, totp: await phone(env, id, secret), recovery: 'AAAA-2222' });
+    assert.notEqual(x.status, 200, logged);
+    assert.equal((await env.DB.prepare('SELECT used_at FROM recovery_codes WHERE user_id = ?').bind(id).first()).used_at, null, logged);
+  }
+  // no binding or no MAIL_FROM at all
+  for (const over of [{ EMAIL: undefined }, { MAIL_FROM: '' }]) {
+    const env = makeEnv(over);
+    const code = await createInvite(env, { email: 'new@example.com', name: 'New', role: 'publisher' });
+    const r = await accept(env, { email: 'new@example.com', code, key: KEY });
+    assert.deepEqual([r.status, r.json], [503, { error: 'mail_unavailable' }]);
+    assert.deepEqual(JSON.parse((await audits(env, 'mail.fail'))[0].detail_json), { code: 'E_NOT_CONFIGURED' });
+    assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM mail_log WHERE kind = 'fail'").first()).n, 0);
+  }
+});
+
+test('cms mail code: the CMS daily cap answers mail_unavailable, audits, and never opens phone + recovery', async () => {
   const env = makeEnv();
-  await member(env);
-  env.EMAIL.send = async () => { throw new TypeError('bad'); };
+  const { id, secret } = await member(env);
+  await env.DB.prepare('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)').bind(id, await sha256Hex('AAAA2222')).run();
+  const day = new Date().toISOString().slice(0, 10);
+  await env.DB.prepare('INSERT INTO mail_daily (day, n) VALUES (?, 200) ON CONFLICT(day) DO UPDATE SET n = 200').bind(day).run();
   const r = await login(env, { email: 'ana@example.com', key: KEY });
   assert.deepEqual([r.status, r.json], [503, { error: 'mail_unavailable' }]);
-  assert.deepEqual(JSON.parse((await audits(env, 'mail.fail'))[0].detail_json), { code: 'E_BAD_REQUEST' });
+  assert.deepEqual(JSON.parse((await audits(env, 'mail.fail')).at(-1).detail_json), { code: 'E_DAILY_LIMIT_CMS' });
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM mail_log WHERE kind = 'fail'").first()).n, 0);
+  const x = await login(env, { email: 'ana@example.com', key: KEY, totp: await phone(env, id, secret), recovery: 'AAAA-2222' });
+  assert.notEqual(x.status, 200);
+  assert.equal((await env.DB.prepare('SELECT used_at FROM recovery_codes WHERE user_id = ?').bind(id).first()).used_at, null);
+});
+
+test('cms mail code: a new code from another device does not cancel the open code of this device', async () => {
+  const env = makeEnv();
+  const { id, secret } = await member(env);
+  const a = await start(env);
+  await env.DB.prepare('UPDATE mail_log SET at = at - ?').bind(61000).run();
+  await env.DB.prepare('UPDATE login_challenges SET sent_at = sent_at - ?').bind(61000).run();
+  const b = await login(env, { email: 'ana@example.com', key: KEY, deviceId: OTHER_DEVICE });
+  assert.equal(b.json.error, 'code_needed');
+  assert.notEqual(b.json.challenge, a.r.json.challenge);
+  const x = await login(env, { email: 'ana@example.com', key: KEY, challenge: a.r.json.challenge, emailCode: a.code, totp: await phone(env, id, secret) });
+  assert.equal(x.status, 200, JSON.stringify(x.json));
+});
+
+test('cms mail code: a race loser never spends a recovery code (the email code is claimed first)', async () => {
+  const env = makeEnv();
+  const { id } = await member(env);
+  for (const c of ['AAAA2222', 'BBBB3333']) await env.DB.prepare('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)').bind(id, await sha256Hex(c)).run();
+  const { r, code } = await start(env);
+  const body = (rc) => ({ email: 'ana@example.com', key: KEY, challenge: r.json.challenge, emailCode: code, recovery: rc });
+  const rs = await Promise.all([login(env, body('AAAA-2222')), login(env, body('BBBB-3333'))]);
+  assert.deepEqual(rs.map((x) => x.status).sort(), [200, 401]);
+  const used = (await env.DB.prepare('SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id = ? AND used_at IS NOT NULL').bind(id).first()).n;
+  assert.equal(used, 1);
 });
 
 test('cms mail code: phone + recovery without a challenge works only within 10 minutes of a failed send', async () => {

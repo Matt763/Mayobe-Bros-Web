@@ -134,13 +134,16 @@ export async function patchRoute(request, m, env) {
     notes.push(['team.active', { active: active === 1 }]);
   }
   if (notes.some(([a]) => a === 'team.role') || active === 0) steps.push(env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id));
+  // deactivation forgets the person's devices too, so a sign-in after reactivation alerts again
+  if (active === 0) steps.push(env.DB.prepare('UPDATE devices SET removed_at = ? WHERE user_id = ? AND removed_at IS NULL').bind(Date.now(), u.id));
   if (steps.length) await env.DB.batch(steps);
   for (const [action, detail] of notes) await audit(env, user.id, action, target(u.id), detail);
   return json(await entry(env, u.id));
 }
 
 // POST /v1/team/:id/reset -> {code}. Clears the password (with a new salt), the phone code (secret, pending secret,
-// last step), the recovery codes and the account lockout, ends every session and gives a new invite code (same format
+// last step), the recovery codes and the account lockout, ends every session, forgets the person's devices (the next
+// sign-in from any of them alerts again) and gives a new invite code (same format
 // and 7 days as an invite). Keeps the profile, author link, name and drafts. The user goes through first-login setup
 // again. A deactivated user is 409 inactive (reactivate first).
 export async function resetRoute(request, m, env) {
@@ -155,6 +158,7 @@ export async function resetRoute(request, m, env) {
     env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind(`acct:${u.email}`),
     env.DB.prepare('DELETE FROM recovery_codes WHERE user_id = ?').bind(u.id),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id),
+    env.DB.prepare('UPDATE devices SET removed_at = ? WHERE user_id = ? AND removed_at IS NULL').bind(Date.now(), u.id),
     env.DB.prepare(
       'INSERT INTO invites (user_id, code_hash, expires_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at',
     ).bind(u.id, await sha256Hex(code), Date.now() + INVITE_DAYS * DAY),
