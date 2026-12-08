@@ -51,7 +51,7 @@ async function team(env) {
 test('cms devices: every migration applies in order on a fresh database', () => {
   const db = new DatabaseSync(':memory:');
   const names = fs.readdirSync(MIGRATIONS).filter((n) => n.endsWith('.sql')).sort();
-  assert.equal(names.at(-1), '0009_email_codes_devices.sql');
+  assert.equal(names.at(-1), '0010_session_ends.sql');
   names.forEach((n, i) => assert.ok(n.startsWith(String(i + 1).padStart(4, '0')), n));
   for (const n of names) db.exec(fs.readFileSync(new URL(n, MIGRATIONS), 'utf8'));
   const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
@@ -137,7 +137,7 @@ test('cms devices: removing a device ends its sessions; its next sign-in alerts 
   const dev = list.find((d) => d.name === 'Laptop');
   const r = await call(env, 'DELETE', `/v1/me/devices/${dev.id}`, { token: phone });
   assert.equal(r.status, 204);
-  assert.deepEqual((await call(env, 'GET', '/v1/me', { token: laptop })).json, { error: 'signed_out' });
+  assert.deepEqual((await call(env, 'GET', '/v1/me', { token: laptop })).json, { error: 'device_removed' });
   assert.equal((await call(env, 'GET', '/v1/me', { token: phone })).status, 200);
   assert.equal((await call(env, 'GET', '/v1/me/devices', { token: phone })).json.devices.some((d) => d.id === dev.id), false);
   const rm = await audits(env, 'device.remove');
@@ -176,7 +176,7 @@ test('cms devices: only the owner lists or removes other people\'s devices', asy
   assert.equal((await call(env, 'DELETE', `/v1/team/${pub.id}/devices/999999`, { token: owner.token })).status, 404);
   const z = await call(env, 'DELETE', `/v1/team/${pub.id}/devices/${laptop.id}`, { token: owner.token });
   assert.equal(z.status, 204);
-  assert.deepEqual((await call(env, 'GET', '/v1/me', { token: pubLaptop })).json, { error: 'signed_out' });
+  assert.deepEqual((await call(env, 'GET', '/v1/me', { token: pubLaptop })).json, { error: 'device_removed' });
   assert.equal((await call(env, 'GET', '/v1/me', { token: pub.token })).status, 200);
   const rm = await audits(env, 'device.remove');
   assert.equal(rm.at(-1).actor_id, owner.id);

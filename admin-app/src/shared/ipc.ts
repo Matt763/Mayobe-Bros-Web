@@ -11,13 +11,19 @@ export const CHANNELS = Object.freeze({
   pickImage: 'cms:pick-image',
   pickPhoto: 'cms:pick-photo',
   saveText: 'cms:save-text',
+  copyText: 'cms:copy-text',
   state: 'cms:state',
 } as const);
 
-/** Events main sends to every window; the only ones the renderer may listen to. */
+/** Events main sends to every window; the only ones the renderer may listen to. A sign-out sends exactly one of
+ * signedOut, accountOff or deviceRemoved. */
 export const EVENTS = Object.freeze({
   signedOut: 'app:signed-out',
   locked: 'app:locked',
+  /** Signed out because the owner switched the account off (the server's 401 account_off). */
+  accountOff: 'app:account-off',
+  /** Signed out because this computer was removed from the account (401 device_removed). */
+  deviceRemoved: 'app:device-removed',
 } as const);
 
 export type AppEvent = (typeof EVENTS)[keyof typeof EVENTS];

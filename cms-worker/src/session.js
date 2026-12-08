@@ -11,6 +11,27 @@ const SEEN_EVERY_MS = 5 * 60 * 1000; // seen_at is written at most this often (o
 const TOKEN_RE = /^Bearer ([A-Za-z0-9_-]{43})$/;
 // Routes that answer before first-login setup is finished. Everything else is 403 setup_required until then.
 const SETUP_PATHS = /^\/v1\/(me(\/.*)?|auth\/.*|setup\/.*)$/;
+// session_ends (migration 0010): why sessions were ended by someone else, kept this long, answered as these errors.
+export const ENDS_KEEP_MS = 30 * DAY;
+const END_ERRORS = { deactivated: 'account_off', device_removed: 'device_removed', reset: 'signed_out' };
+
+// Two statements for a batch, placed BEFORE the DELETE FROM sessions they explain: rows older than 30 days go, then
+// every session matched by `where` (a condition on sessions, with `binds`) is recorded with `reason`.
+export function recordEnds(env, reason, where, binds, now = Date.now()) {
+  return [
+    env.DB.prepare('DELETE FROM session_ends WHERE at < ?').bind(now - ENDS_KEEP_MS),
+    env.DB.prepare(
+      `INSERT INTO session_ends (token_hash, reason, at) SELECT token_hash, ?, ? FROM sessions WHERE ${where}
+       ON CONFLICT(token_hash) DO UPDATE SET reason = excluded.reason, at = excluded.at`,
+    ).bind(reason, now, ...binds),
+  ];
+}
+
+// The error for a token with no session: account_off, device_removed or signed_out (also for an unknown token).
+async function endedAs(env, tokenHash, now) {
+  const r = await env.DB.prepare('SELECT reason FROM session_ends WHERE token_hash = ? AND at >= ?').bind(tokenHash, now - ENDS_KEEP_MS).first();
+  return END_ERRORS[r?.reason] || 'signed_out';
+}
 
 // Starts a session for userId and returns the plain token (given to the app once), or null when the user is not
 // active or has no password at that moment (a reset or deactivation that landed after the caller's check), or, when
@@ -34,24 +55,27 @@ export function setupDone(u) {
 }
 
 // Checks the Bearer token and returns { user, session }, or THROWS a ready Response:
-// 401 signed_out (no, unknown token, or an inactive user, whose sessions are all ended),
+// 401 signed_out (no, unknown token, or an inactive user, whose sessions are all ended), or for a session ended by
+//   someone else (session_ends) 401 account_off (deactivated) or device_removed,
 // 401 session_expired (idle 12 h or 30 days old; the row is deleted),
 // 403 setup_required (setup not finished; only honoured as skipped when allowSetup is set AND the path is a setup path),
 // 403 forbidden (role not in roles).
 export async function requireSession(env, request, { roles, allowSetup = false } = {}) {
   const m = (request.headers.get('authorization') || '').match(TOKEN_RE);
   if (!m) throw error(401, 'signed_out');
-  const session = await env.DB.prepare('SELECT * FROM sessions WHERE token_hash = ?').bind(await sha256Hex(m[1])).first();
-  if (!session) throw error(401, 'signed_out');
+  const hash = await sha256Hex(m[1]);
+  const session = await env.DB.prepare('SELECT * FROM sessions WHERE token_hash = ?').bind(hash).first();
   const now = Date.now();
+  if (!session) throw error(401, await endedAs(env, hash, now));
   if (now - session.seen_at > IDLE_MS || now >= session.expires_at) {
     await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(session.id).run();
     throw error(401, 'session_expired');
   }
   const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(session.user_id).first();
   if (!user || user.active !== 1) {
-    await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(session.user_id).run();
-    throw error(401, 'signed_out');
+    if (user) await env.DB.batch([...recordEnds(env, 'deactivated', 'user_id = ?', [user.id], now), env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id)]);
+    else await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(session.user_id).run();
+    throw error(401, user ? 'account_off' : 'signed_out');
   }
   if (now - session.seen_at >= SEEN_EVERY_MS) {
     // the device's last use follows the session's, at most every 5 minutes too

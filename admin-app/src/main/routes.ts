@@ -88,6 +88,10 @@ export const ROUTES = Object.freeze({
   'me.endSession': r('DELETE', '/v1/me/sessions/:sessionId', P.sessionId),
   'me.devices': r('GET', '/v1/me/devices', P.none),
   'me.removeDevice': r('DELETE', '/v1/me/devices/:deviceId', P.deviceId),
+  // new recovery codes from Account: the password (made a key in main) and a current phone code, never a recovery code
+  'me.recovery': r('POST', '/v1/me/recovery', P.none, {
+    passwordKey: true, body: z.strictObject({ password: str(1024), totp: str(16) }),
+  }),
   'me.password': r('POST', '/v1/me/password', P.none, { internal: true, body: z.strictObject({ key, newKey: key, ...codes }) }),
   'me.totpStart': r('POST', '/v1/me/totp/start', P.none, {
     passwordKey: true, body: z.strictObject({ password: str(1024).optional(), ...codes }).optional(),

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mkdtempSync, writeFileSync, readFileSync, statSync, chmodSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, statSync, chmodSync, symlinkSync, lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -50,13 +50,14 @@ describe('registerIpc', () => {
   const pickImage = vi.fn(async () => null);
   const pickPhoto = vi.fn(async () => null);
   const saveText = vi.fn(async () => ({ saved: true }));
+  const copyText = vi.fn(() => undefined);
   const own = { senderFrame: frame('app://own') };
   const foreign = { senderFrame: frame('https://evil.example/') };
 
   beforeEach(() => {
     handlers.clear();
     vi.clearAllMocks();
-    registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, isTrusted: (e) => (e as typeof own).senderFrame?.url === 'app://own' });
+    registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copyText, isTrusted: (e) => (e as typeof own).senderFrame?.url === 'app://own' });
   });
 
   it('registers exactly the agreed channels, all with the fixed prefix', () => {
@@ -74,6 +75,16 @@ describe('registerIpc', () => {
     expect(pickImage).not.toHaveBeenCalled();
     expect(pickPhoto).not.toHaveBeenCalled();
     expect(saveText).not.toHaveBeenCalled();
+    expect(copyText).not.toHaveBeenCalled();
+  });
+
+  it('copyText takes one string of at most 200 characters and answers nothing', async () => {
+    expect(await handlers.get(CHANNELS.copyText)!(own, 'ABCDE23456')).toBeUndefined();
+    expect(copyText).toHaveBeenCalledWith('ABCDE23456');
+    for (const bad of [['x'.repeat(201)], [42], [], ['a', 'b']]) {
+      await expect(Promise.resolve().then(() => handlers.get(CHANNELS.copyText)!(own, ...bad))).rejects.toThrow();
+    }
+    expect(copyText).toHaveBeenCalledTimes(1);
   });
 
   it('saveText takes a short name and at most 4 KB of text', async () => {
@@ -228,6 +239,28 @@ describe('saveTextFile', () => {
     expect(statSync(f).mode & 0o777).toBe(0o600);
     const opts = (d.showSaveDialog.mock.calls[0] as unknown[]).at(-1) as { defaultPath: string };
     expect(opts.defaultPath).toBe('passwd.txt');
+  });
+  it('writes a temporary file and renames it over the target: no leftovers, a link at the target is replaced, not followed', async () => {
+    const sub = mkdtempSync(join(dir, 'tmp-'));
+    const other = join(sub, 'other.txt');
+    writeFileSync(other, 'keep me');
+    const f = join(sub, 'codes.txt');
+    symlinkSync(other, f);
+    expect(await saveTextFile(dialog(f), undefined, 'codes.txt', 'NEW-CODES\n')).toEqual({ saved: true });
+    expect(readFileSync(other, 'utf8')).toBe('keep me');
+    expect(lstatSync(f).isSymbolicLink()).toBe(false);
+    expect(readFileSync(f, 'utf8')).toBe('NEW-CODES\n');
+    expect(statSync(f).mode & 0o777).toBe(0o600);
+    expect(readdirSync(sub).sort()).toEqual(['codes.txt', 'other.txt']);
+  });
+  it('a failed write leaves the existing file as it was and no temporary file', async () => {
+    const sub = mkdtempSync(join(dir, 'fail-'));
+    const f = join(sub, 'codes.txt');
+    writeFileSync(f, 'OLD');
+    // the write is made to fail (a full disk, say)
+    await expect(saveTextFile(dialog(f), undefined, 'codes.txt', 'x', { write: async () => { throw new Error('disk full'); } })).rejects.toThrow('disk full');
+    expect(readFileSync(f, 'utf8')).toBe('OLD');
+    expect(readdirSync(sub)).toEqual(['codes.txt']);
   });
   it('adds .txt to a name without one', () => {
     expect(textFileName('codes')).toBe('codes.txt');

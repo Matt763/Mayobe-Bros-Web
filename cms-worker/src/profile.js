@@ -149,6 +149,34 @@ export async function recoveryRegenerateRoute(request, _m, env) {
   return json({ recoveryCodes: codes });
 }
 
+// POST /v1/me/recovery {key, totp} -> {recoveryCodes}: new recovery codes from the Account screen (Task 15). Needs the
+// current password key AND a current phone code (never a recovery code: 400 for one), checked through the sign-in
+// lockout (a wrong key or code is counted; 401 code_needed without a code counts nothing; 429 when locked). The earlier
+// codes are replaced by 10 new ones, shown this once, and recovery_acked goes to 0: the setup gate stays shut until the
+// app says they are saved (POST /v1/setup/recovery-ack). This is the one way setup turns undone for a set-up user, and
+// it needed the password and the phone. 409 totp_off when TOTP is not on.
+export async function myRecoveryRoute(request, _m, env) {
+  const { user } = await requireSession(env, request, { allowSetup: true });
+  const body = await readJson(request, JSON_LIMIT);
+  if (!Object.keys(body).every((k) => k === 'key' || k === 'totp')) return error(400, 'bad_request');
+  if (body.totp !== undefined && typeof body.totp !== 'string') return error(400, 'bad_request');
+  if (!isKey(body.key)) return error(400, 'bad_key');
+  if (user.totp_on !== 1) return error(409, 'totp_off');
+  const refused = await checkCurrent(env, request, user, { key: body.key, code: true, totp: body.totp }, 'recovery_regenerate');
+  if (refused) return refused.res;
+  const codes = recoveryCodes();
+  const still = 'EXISTS (SELECT 1 FROM users WHERE id = ? AND totp_on = 1)';
+  const results = await env.DB.batch([
+    env.DB.prepare(`DELETE FROM recovery_codes WHERE user_id = ? AND ${still}`).bind(user.id, user.id),
+    ...(await Promise.all(codes.map(async (c) => env.DB.prepare(`INSERT INTO recovery_codes (user_id, code_hash) SELECT ?, ? WHERE ${still}`)
+      .bind(user.id, await sha256Hex(c.replace('-', '')), user.id)))),
+    env.DB.prepare('UPDATE users SET recovery_acked = 0 WHERE id = ? AND totp_on = 1 RETURNING id').bind(user.id),
+  ]);
+  if (!results.at(-1)?.results?.length) return error(409, 'totp_off');
+  await audit(env, user.id, 'recovery.regenerate', `user:${user.id}`, { count: RECOVERY_COUNT });
+  return json({ recoveryCodes: codes });
+}
+
 // ---------- profile ----------
 
 const FIELDS = new Set(['name', 'slug', 'roleLine', 'bio', 'photoAlt', 'social']);

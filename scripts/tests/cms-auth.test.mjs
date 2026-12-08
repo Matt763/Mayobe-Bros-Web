@@ -437,7 +437,7 @@ test('cms sessions: missing or unknown token is signed_out; idle 12 h and 30 day
   // an inactive user is signed out everywhere
   const t3 = (await login(env, { email: 'ana@example.com', key: KEY })).json.token;
   await env.DB.prepare('UPDATE users SET active = 0 WHERE id = ?').bind(id).run();
-  assert.deepEqual((await call(env, 'GET', '/v1/me', { token: t3 })).json, { error: 'signed_out' });
+  assert.deepEqual((await call(env, 'GET', '/v1/me', { token: t3 })).json, { error: 'account_off' });
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?').bind(id).first()).n, 0);
 });
 

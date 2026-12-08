@@ -1,13 +1,13 @@
 <script lang="ts">
-  // The app's screens: sign-in, first-login setup, then Posts. The lock is an overlay above the open screen, which
+  // The app's screens: sign-in, first-login setup, then the menu's pages (Shell: Posts, Team, Activity, Account). The lock is an overlay above the open screen, which
   // stays mounted (inert) underneath so nothing typed is lost.
   import { onMount, tick } from 'svelte';
   import { cms } from './lib/cms';
   import { MESSAGES } from './lib/forms';
-  import { locked, screen, me, reloadMe, route, signedOut } from './lib/stores';
+  import { locked, screen, me, reloadMe, route, signedOut, PAGES, type Page } from './lib/stores';
   import SignIn from './screens/SignIn.svelte';
   import Setup from './screens/Setup.svelte';
-  import Posts from './screens/Posts.svelte';
+  import Shell from './screens/Shell.svelte';
   import Unlock from './screens/Unlock.svelte';
 
   // Where the reader was when the app locked: the focused element and, in a text field, the caret or selection.
@@ -65,10 +65,13 @@
   });
 
   onMount(() => {
-    const offOut = cms.on('app:signed-out', () => {
+    const out = (message: string) => () => {
       spot = null;
-      signedOut(MESSAGES.signedOut);
-    });
+      signedOut(message);
+    };
+    const offOut = cms.on('app:signed-out', out(MESSAGES.signedOut));
+    const offOff = cms.on('app:account-off', out(MESSAGES.accountOff));
+    const offRemoved = cms.on('app:device-removed', out(MESSAGES.deviceRemoved));
     const offLock = cms.on('app:locked', () => {
       if (!$locked) remember();
       locked.set(true);
@@ -81,6 +84,8 @@
     })();
     return () => {
       offOut();
+      offOff();
+      offRemoved();
       offLock();
     };
   });
@@ -91,8 +96,8 @@
     <SignIn />
   {:else if $screen === 'setup' && $me}
     <Setup />
-  {:else if $screen === 'posts' && $me}
-    <Posts />
+  {:else if PAGES.includes($screen as Page) && $me}
+    <Shell />
   {:else}
     <main class="screen" aria-busy="true"><p class="brand">Mayobe Bros Admin</p></main>
   {/if}

@@ -1,0 +1,400 @@
+<script lang="ts">
+  // The owner's Team screen: everyone's account (name, email, role, setup, last seen), inviting a person (the code is
+  // shown once with Copy), and per person: role, switch off or on, reset (a new code), sessions with "Sign out
+  // everywhere", and computers with Remove. Device names are typed by people: shown as text only.
+  import { onMount, tick } from 'svelte';
+  import { cms, safe, type Fail } from '../lib/cms';
+  import { emailProblem } from '../lib/forms';
+  import { describedBy, focusFirstError } from '../lib/focus';
+  import { me, syncState } from '../lib/stores';
+  import {
+    TEAM_TEXT, asTeam, asList, inviteMessage, teamMessage, when, type Member, type Session, type Device,
+  } from '../lib/team';
+  import ConfirmDialog from './ConfirmDialog.svelte';
+
+  let team = $state<Member[]>([]);
+  let loadError = $state('');
+  let loading = $state(true);
+
+  // invite
+  let email = $state('');
+  let name = $state('');
+  let role = $state<'publisher' | 'admin'>('publisher');
+  let errors = $state<Record<string, string>>({});
+  let formError = $state('');
+  let inviting = $state(false);
+  /** The code shown once (after an invite or a reset). */
+  let shown = $state<{ code: string; who: string; invite: boolean } | null>(null);
+  let copyStatus = $state('');
+
+  // the person opened below the list
+  let openId = $state<number | null>(null);
+  let sessions = $state<Session[]>([]);
+  let devices = $state<Device[]>([]);
+  let newRole = $state<'publisher' | 'admin'>('publisher');
+  let status = $state('');
+  let actError = $state('');
+  let acting = $state(false);
+  let confirm = $state<{ title: string; text: string; label: string; run: () => Promise<void> } | null>(null);
+
+  const open = $derived(team.find((m) => m.id === openId) ?? null);
+  const ORDER = ['email', 'name', 'role'];
+  const idOf = (k: string) => `ti-${k}`;
+
+  async function failed(r: Fail): Promise<string> {
+    await syncState(); // a 401 has signed out already; anything else stays here
+    return teamMessage(r);
+  }
+
+  async function load() {
+    const r = await safe(() => cms.call('team.list'));
+    loading = false;
+    if (!r.ok) {
+      loadError = await failed(r);
+      return;
+    }
+    const t = asTeam(r.data);
+    if (!t) {
+      loadError = TEAM_TEXT.loadFailed;
+      return;
+    }
+    loadError = '';
+    team = t;
+  }
+
+  async function loadPerson(id: number) {
+    const params = { userId: String(id) };
+    const [s, d] = await Promise.all([safe(() => cms.call('team.sessions', params)), safe(() => cms.call('team.devices', params))]);
+    if (openId !== id) return;
+    if (!s.ok || !d.ok) {
+      actError = await failed((!s.ok ? s : d) as Fail);
+      return;
+    }
+    sessions = asList<Session>(s.data, 'sessions') ?? [];
+    devices = asList<Device>(d.data, 'devices') ?? [];
+  }
+
+  async function manage(m: Member) {
+    if (openId === m.id) {
+      openId = null;
+      return;
+    }
+    openId = m.id;
+    newRole = m.role === 'admin' ? 'admin' : 'publisher';
+    status = '';
+    actError = '';
+    sessions = [];
+    devices = [];
+    await tick();
+    document.getElementById('person-title')?.focus();
+    await loadPerson(m.id);
+  }
+
+  async function invite(e: SubmitEvent) {
+    e.preventDefault();
+    if (inviting) return;
+    formError = '';
+    const next: Record<string, string> = {};
+    const ep = emailProblem(email);
+    if (ep) next.email = ep;
+    const n = name.trim();
+    if ([...n].length < 2 || [...n].length > 60) next.name = TEAM_TEXT.nameRequired;
+    errors = next;
+    if (Object.keys(next).length) return focusFirstError(next, ORDER, idOf);
+    inviting = true;
+    const r = await safe(() => cms.call('team.invite', {}, { email: email.trim(), name: n, role }));
+    inviting = false;
+    if (!r.ok) {
+      const m = inviteMessage(r);
+      await syncState();
+      if ('fields' in m) {
+        errors = m.fields;
+        return focusFirstError(m.fields, ORDER, idOf);
+      }
+      formError = m.form;
+      return;
+    }
+    const code = (r.data as { code?: unknown })?.code;
+    if (typeof code !== 'string') {
+      formError = TEAM_TEXT.loadFailed;
+      return;
+    }
+    await showCode({ code, who: email.trim(), invite: true });
+    email = '';
+    name = '';
+    role = 'publisher';
+    await load();
+  }
+
+  async function showCode(c: { code: string; who: string; invite: boolean }) {
+    shown = c;
+    copyStatus = '';
+    await tick();
+    document.getElementById('code-title')?.focus();
+  }
+
+  async function copy() {
+    if (!shown) return;
+    try {
+      await cms.copyText(shown.code);
+      copyStatus = TEAM_TEXT.copied;
+    } catch {
+      copyStatus = TEAM_TEXT.notCopied;
+    }
+  }
+
+  /** Runs one change on the open person; the list and the person are read again afterwards. */
+  async function act(run: () => ReturnType<typeof cms.call>, ok: string, after?: (data: unknown) => Promise<void>) {
+    if (acting || openId == null) return;
+    acting = true;
+    status = '';
+    actError = '';
+    const id = openId;
+    const r = await safe(run);
+    acting = false;
+    if (!r.ok) {
+      actError = await failed(r);
+      return;
+    }
+    status = ok;
+    await after?.(r.data);
+    await load();
+    if (openId === id) await loadPerson(id);
+    await tick();
+    // the pressed button may be gone (Switch off becomes Switch on): focus stays with the person
+    if (document.activeElement === document.body) document.getElementById('person-title')?.focus();
+  }
+
+  const uid = () => ({ userId: String(openId) });
+
+  function saveRole() {
+    void act(() => cms.call('team.patch', uid(), { role: newRole }), TEAM_TEXT.roleSaved);
+  }
+
+  function ask(title: string, text: string, label: string, run: () => Promise<void>) {
+    confirm = { title, text, label, run };
+  }
+
+  function switchOff() {
+    if (!open) return;
+    ask(`Switch off ${open.name}?`, 'They are signed out at once and cannot sign in until you switch the account on again.', 'Switch off',
+      () => act(() => cms.call('team.patch', uid(), { active: false }), TEAM_TEXT.switchedOff));
+  }
+
+  function switchOn() {
+    void act(() => cms.call('team.patch', uid(), { active: true }), TEAM_TEXT.switchedOn);
+  }
+
+  function reset() {
+    if (!open) return;
+    const who = open.email;
+    ask(`Reset ${open.name}?`, 'Their password, phone codes and recovery codes are cleared and they are signed out. They set up again with a new code. Their profile and drafts stay.', 'Reset',
+      () => act(() => cms.call('team.reset', uid()), TEAM_TEXT.resetDone, async (data) => {
+        const code = (data as { code?: unknown })?.code;
+        if (typeof code === 'string') await showCode({ code, who, invite: false });
+      }));
+  }
+
+  function endAll() {
+    void act(() => cms.call('team.endSessions', uid()), TEAM_TEXT.sessionsEnded);
+  }
+
+  function removeDevice(d: Device) {
+    ask('Remove this computer?', `“${d.name || 'Unnamed computer'}” is signed out. A new sign-in from it sends an alert again.`, 'Remove',
+      () => act(() => cms.call('team.removeDevice', { ...uid(), deviceId: String(d.id) }), TEAM_TEXT.deviceRemoved));
+  }
+
+  async function answer(ok: boolean) {
+    const c = confirm;
+    confirm = null;
+    if (ok && c) await c.run();
+  }
+
+  onMount(load);
+</script>
+
+<div class="team">
+  <header class="head">
+    <h1 tabindex="-1">Team</h1>
+    <p class="lead">Everyone who can sign in to the admin app. Only you see this page.</p>
+  </header>
+
+  {#if shown}
+    <section class="card code-card" aria-labelledby="code-title">
+      <h2 id="code-title" tabindex="-1">{shown.invite ? 'Invite code' : 'New sign-in code'} for {shown.who}</h2>
+      <p class="code" data-testid="invite-code">{shown.code}</p>
+      <div class="actions tight">
+        <button type="button" class="btn btn-primary" onclick={copy}>Copy</button>
+        <p class="status" role="status">{copyStatus}</p>
+      </div>
+      <p class="note">{TEAM_TEXT.codeOnce}</p>
+      {#if shown.invite}<p class="note">{TEAM_TEXT.verifyAddress}</p>{/if}
+      <div class="actions tight">
+        <button type="button" class="link-btn" onclick={() => (shown = null)}>Done, hide the code</button>
+      </div>
+    </section>
+  {/if}
+
+  <div class="grid">
+    <section class="card" aria-labelledby="people-title">
+      <h2 id="people-title">People</h2>
+      {#if loading}
+        <p class="muted" role="status">Loading…</p>
+      {:else if loadError}
+        <p class="form-error" role="alert">{loadError}</p>
+        <div class="actions tight"><button type="button" class="btn btn-secondary" onclick={load}>Try again</button></div>
+      {:else}
+        <table class="table">
+          <thead>
+            <tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Setup</th><th scope="col">Last seen</th><th scope="col">Account</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr>
+          </thead>
+          <tbody>
+            {#each team as m (m.id)}
+              <tr class:sel={m.id === openId}>
+                <td><span class="name">{m.name}</span><br /><span class="muted email">{m.email}</span></td>
+                <td class="cap nowrap">{m.role}</td>
+                <td class="nowrap">{m.setupDone ? 'Done' : 'Not yet'}</td>
+                <td>{when(m.lastSeen)}</td>
+                <td class="nowrap"><span class="tag" class:on={m.active} class:off={!m.active}>{m.active ? 'On' : 'Switched off'}</span></td>
+                <td>
+                  <button type="button" class="btn btn-secondary btn-sm" aria-expanded={m.id === openId} aria-controls="person"
+                    onclick={() => manage(m)}>{m.id === openId ? 'Close' : 'Manage'}<span class="visually-hidden"> {m.name}</span></button>
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
+    </section>
+
+    <section class="card" aria-labelledby="invite-title">
+      <h2 id="invite-title">Invite a person</h2>
+      <form novalidate onsubmit={invite} aria-describedby={formError ? 'ti-form-error' : undefined}>
+        <div class="field">
+          <label for="ti-email">Email</label>
+          <input id="ti-email" type="email" autocomplete="off" bind:value={email}
+            aria-invalid={errors.email ? 'true' : undefined} aria-describedby={describedBy(errors.email && 'ti-email-error')} />
+          {#if errors.email}<p class="field-error" id="ti-email-error">{errors.email}</p>{/if}
+        </div>
+        <div class="field">
+          <label for="ti-name">Name</label>
+          <input id="ti-name" type="text" autocomplete="off" bind:value={name}
+            aria-invalid={errors.name ? 'true' : undefined} aria-describedby={describedBy('ti-name-hint', errors.name && 'ti-name-error')} />
+          <p class="hint" id="ti-name-hint">As it will appear on their articles.</p>
+          {#if errors.name}<p class="field-error" id="ti-name-error">{errors.name}</p>{/if}
+        </div>
+        <div class="field">
+          <label for="ti-role">Role</label>
+          <select id="ti-role" bind:value={role} aria-invalid={errors.role ? 'true' : undefined}
+            aria-describedby={describedBy('ti-role-hint', errors.role && 'ti-role-error')}>
+            <option value="publisher">Publisher</option>
+            <option value="admin">Admin</option>
+          </select>
+          <p class="hint" id="ti-role-hint">Publishers write drafts. Admins also publish and unpublish.</p>
+          {#if errors.role}<p class="field-error" id="ti-role-error">{errors.role}</p>{/if}
+        </div>
+        <button class="btn btn-primary btn-block" type="submit" disabled={inviting}>{inviting ? 'Inviting…' : 'Invite'}</button>
+        {#if formError}<p class="form-error" id="ti-form-error" role="alert">{formError}</p>{/if}
+      </form>
+    </section>
+  </div>
+
+  {#if open}
+    <section class="card person" id="person" aria-labelledby="person-title">
+      <h2 id="person-title" tabindex="-1">{open.name}</h2>
+      <p class="muted">{open.email}</p>
+      <p class="status" role="status">{status}</p>
+      {#if actError}<p class="form-error" role="alert">{actError}</p>{/if}
+
+      {#if open.role !== 'owner'}
+        <div class="rows">
+          <div class="row">
+            <div class="field inline">
+              <label for="tp-role">Role</label>
+              <select id="tp-role" bind:value={newRole}>
+                <option value="publisher">Publisher</option>
+                <option value="admin">Admin</option>
+              </select>
+            </div>
+            <button type="button" class="btn btn-secondary" disabled={acting || newRole === open.role} onclick={saveRole}>Save role</button>
+          </div>
+          <div class="row">
+            {#if open.active}
+              <button type="button" class="btn btn-danger" disabled={acting} onclick={switchOff}>Switch off</button>
+            {:else}
+              <button type="button" class="btn btn-secondary" disabled={acting} onclick={switchOn}>Switch on</button>
+            {/if}
+            <button type="button" class="btn btn-danger" disabled={acting || !open.active} onclick={reset}>Reset</button>
+            {#if !open.active}<p class="muted">Switch the account on to reset it.</p>{/if}
+          </div>
+        </div>
+      {:else}
+        <p class="muted">This is your own account. Change your password and codes on the Account page.</p>
+      {/if}
+
+      <div class="lists">
+        <div>
+          <h3>Sessions</h3>
+          {#if sessions.length}
+            <ul class="items" aria-label="Sessions of {open.name}">
+              {#each sessions as s (s.id)}
+                <li><span class="dev">{s.device || 'Unnamed computer'}</span><span class="muted">Started {when(s.created_at)}. Last used {when(s.seen_at)}.</span></li>
+              {/each}
+            </ul>
+            <div class="actions tight"><button type="button" class="btn btn-secondary" disabled={acting} onclick={endAll}>Sign out everywhere</button></div>
+          {:else}
+            <p class="muted">Not signed in anywhere.</p>
+          {/if}
+        </div>
+        <div>
+          <h3>Computers</h3>
+          {#if devices.length}
+            <ul class="items" aria-label="Computers of {open.name}">
+              {#each devices as d (d.id)}
+                <li>
+                  <span class="dev">{d.name || 'Unnamed computer'}{#if d.current} <span class="tag">This computer</span>{/if}</span>
+                  <span class="muted">First used {when(d.firstAt)}. Last used {when(d.lastAt)}.</span>
+                  <button type="button" class="btn btn-secondary btn-sm" disabled={acting} onclick={() => removeDevice(d)}>Remove<span class="visually-hidden"> {d.name}</span></button>
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p class="muted">No computers.</p>
+          {/if}
+        </div>
+      </div>
+    </section>
+  {/if}
+</div>
+
+{#if confirm}
+  <ConfirmDialog title={confirm.title} text={confirm.text} confirmLabel={confirm.label}
+    onConfirm={() => answer(true)} onCancel={() => answer(false)} />
+{/if}
+
+<style>
+  .team { display: grid; gap: 1.5rem; max-width: 76rem; }
+  .head .lead { margin: 0; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 1.5rem; align-items: start; }
+  .name { font-weight: 700; color: var(--text); }
+  .cap { text-transform: capitalize; }
+  .email { overflow-wrap: anywhere; }
+  tr.sel td { background: var(--bg-alt); }
+  .code-card { border-color: var(--btn-bg); }
+  .code {
+    margin: 0.5rem 0 0; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 1.6rem;
+    letter-spacing: 0.12em; color: var(--text); user-select: all;
+  }
+  .note { margin: 0.6rem 0 0; color: var(--text-2); }
+  .actions.tight { margin-top: 0.75rem; }
+  .person h3 { margin: 0 0 0.5rem; font-size: 1rem; }
+  .person .muted { margin: 0; }
+  .rows { display: grid; gap: 0.75rem; margin: 1rem 0 1.5rem; }
+  .row { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
+  .field.inline { margin: 0; min-width: 12rem; }
+  .lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem; }
+  .items { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.6rem; }
+  .items li { display: grid; gap: 0.2rem; padding: 0.65rem 0.8rem; border: 1px solid var(--line-soft); border-radius: 8px; justify-items: start; }
+  .dev { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+  @media (max-width: 70rem) { .grid, .lists { grid-template-columns: 1fr; } }
+</style>

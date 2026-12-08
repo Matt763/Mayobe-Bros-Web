@@ -23,8 +23,10 @@ const cms = Object.freeze({
   pickPhoto: () => ipcRenderer.invoke(CHANNELS.pickPhoto),
   /** Asks where to save `text` (at most 4 KB) as a .txt file readable by this user only. Answers {saved}. */
   saveText: (suggestedName: string, text: string) => ipcRenderer.invoke(CHANNELS.saveText, suggestedName, text),
+  /** Puts `text` (at most 200 characters, e.g. an invite code) on the clipboard. Answers nothing. */
+  copyText: (text: string) => ipcRenderer.invoke(CHANNELS.copyText, text),
   state: () => ipcRenderer.invoke(CHANNELS.state),
-  /** Listens to app:signed-out or app:locked; the callback gets no arguments. Returns an unsubscribe function. */
+  /** Listens to app:signed-out, app:account-off, app:device-removed or app:locked; the callback gets no arguments. Returns an unsubscribe function. */
   on: (event: string, cb: () => void): (() => void) => {
     if (!APP_EVENTS.includes(event)) throw new Error('unknown event');
     if (typeof cb !== 'function') throw new Error('callback must be a function');

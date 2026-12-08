@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, net, powerMonitor, safeStorage, shell } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { hostname } from 'node:os';
@@ -60,6 +60,7 @@ async function start(): Promise<void> {
     pickImage: (event) => pickWebp(dialog, windowOf(event)),
     pickPhoto: (event) => pickPhotoFile(dialog, windowOf(event)),
     saveText: (event, name, text) => saveTextFile(dialog, windowOf(event), name, text),
+    copyText: (text) => clipboard.writeText(text),
     isTrusted: senderCheck({ rendererFile: RENDERER_FILE, devUrl }),
   });
   cancelSignIn = () => api.cancelSignIn();

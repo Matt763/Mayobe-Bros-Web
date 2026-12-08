@@ -169,7 +169,7 @@ test('cms team: deactivating a user ends their sessions and their next request i
   assert.equal(r.json.active, false);
   assert.equal(await sessionCount(env, pub.id), 0);
   r = await call(env, 'GET', '/v1/posts', { token: pub.token });
-  assert.deepEqual([r.status, r.json], [401, { error: 'signed_out' }]);
+  assert.deepEqual([r.status, r.json], [401, { error: 'account_off' }]);
   r = await signIn(env, { email: 'pub@example.com', key: KEY });
   assert.notEqual(r.status, 200);
   const [a] = await audits(env, 'team.active');

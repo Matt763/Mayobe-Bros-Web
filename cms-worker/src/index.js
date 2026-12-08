@@ -7,7 +7,7 @@ import { saltRoute, acceptRoute } from './auth.js';
 import { loginRoute, unlockRoute, logoutRoute, passwordRoute } from './login.js';
 import { meRoute, sessionsRoute, endSessionRoute } from './session.js';
 import { teamListRoute, inviteRoute, patchRoute, resetRoute, teamSessionsRoute, teamEndSessionsRoute, auditRoute } from './team.js';
-import { totpStartRoute, totpConfirmRoute, profileRoute, photoPutRoute, photoGetRoute, recoveryAckRoute, recoveryRegenerateRoute } from './profile.js';
+import { totpStartRoute, totpConfirmRoute, profileRoute, photoPutRoute, photoGetRoute, recoveryAckRoute, recoveryRegenerateRoute, myRecoveryRoute } from './profile.js';
 import {
   siteRoute, postsRoute, postRoute, createDraftRoute, getDraftRoute, saveDraftRoute, versionsRoute, restoreRoute,
   mediaPutRoute, mediaGetRoute, mediaDeleteRoute,
@@ -34,6 +34,7 @@ const ROUTES = [
   ['GET', /^\/v1\/me\/devices$/, myDevicesRoute],
   ['DELETE', /^\/v1\/me\/devices\/([0-9]{1,12})$/, removeMyDeviceRoute],
   ['POST', /^\/v1\/me\/password$/, passwordRoute],
+  ['POST', /^\/v1\/me\/recovery$/, myRecoveryRoute],
   ['POST', /^\/v1\/me\/totp\/start$/, totpStartRoute],
   ['POST', /^\/v1\/me\/totp\/confirm$/, totpConfirmRoute],
   ['PUT', /^\/v1\/me\/profile$/, profileRoute],

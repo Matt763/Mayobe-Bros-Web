@@ -5,7 +5,7 @@
 // Removing a device ends its sessions in the same batch (device.remove). A person lists and removes only their own
 // devices; the owner lists and removes anyone's.
 import { json, error, noContent } from './http.js';
-import { requireSession } from './session.js';
+import { requireSession, recordEnds } from './session.js';
 import { sendMail, alertEmail } from './mail.js';
 import { countDaily } from './challenge.js';
 import { audit } from './audit.js';
@@ -61,7 +61,10 @@ const listOf = async (env, userId, currentId) => {
 
 // Removes one device of userId and ends its sessions, in one batch. False when it is not an active device of userId.
 async function removeDevice(env, actorId, userId, deviceId) {
-  const [done] = await env.DB.batch([
+  // the app of each ended session is told "this computer was removed" (device_removed), only for an active device
+  const active = 'device_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM devices WHERE id = ? AND user_id = ? AND removed_at IS NULL)';
+  const [, , done] = await env.DB.batch([
+    ...recordEnds(env, 'device_removed', active, [deviceId, userId, deviceId, userId]),
     env.DB.prepare('UPDATE devices SET removed_at = ? WHERE id = ? AND user_id = ? AND removed_at IS NULL RETURNING id').bind(Date.now(), deviceId, userId),
     env.DB.prepare('DELETE FROM sessions WHERE device_id = ? AND user_id = ?').bind(deviceId, userId),
   ]);

@@ -48,6 +48,8 @@ export const MESSAGES = {
   photoHeavy: 'Photo cannot be made small enough. Try a simpler picture.',
   altRequired: 'Alt text is required.',
   signedOut: 'You were signed out. Sign in again.',
+  accountOff: 'Your account is switched off. Ask the owner.',
+  deviceRemoved: 'This computer was removed. Sign in again.',
   // the code step (Task 14b): the emailed code, the phone code or a recovery code
   emailCodeRequired: 'Email code is required.',
   emailCodeShape: 'Email code is 5 characters.',

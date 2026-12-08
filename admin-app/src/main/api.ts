@@ -21,6 +21,8 @@ const MAX_PASSWORD = 1024;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 /** 401 answers that mean "wrong password or code", not "this session is gone". */
 const NOT_SIGNED_OUT = new Set(['sign_in_failed', 'code_needed']);
+/** 401 answers that say why the session was ended by someone else: their own event instead of signedOut. */
+const ENDED: Record<string, AppEvent> = { account_off: EVENTS.accountOff, device_removed: EVENTS.deviceRemoved };
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -163,12 +165,13 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     }
   }
 
-  async function forget(tell: boolean) {
+  /** `tell`: the event for the windows (signedOut, or why the session ended), or false for none. */
+  async function forget(tell: AppEvent | false) {
     token = null;
     locked = false;
     endFlow();
     await vault.clear().catch(() => {});
-    if (tell) emit(EVENTS.signedOut);
+    if (tell) emit(tell);
   }
 
   async function startSession(t: string) {
@@ -235,7 +238,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       /* not JSON: the status says enough */
     }
     const error = typeof answer.error === 'string' ? answer.error : `http_${res.status}`;
-    if (res.status === 401 && def.auth && !NOT_SIGNED_OUT.has(error) && tok === token) await forget(true);
+    if (res.status === 401 && def.auth && !NOT_SIGNED_OUT.has(error) && tok === token) await forget(Object.hasOwn(ENDED, error) ? ENDED[error] : EVENTS.signedOut);
     const { ok: _ok, status: _status, error: _error, fields, ...rest } = answer;
     const out: CallResult = { ...rest, ok: false, status: res.status, error };
     if (fields && typeof fields === 'object' && !Array.isArray(fields)) out.fields = fields as Record<string, string>;

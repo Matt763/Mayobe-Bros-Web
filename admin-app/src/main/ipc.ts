@@ -3,8 +3,9 @@
 // 'electron', so the tests run in plain Node.
 import type { BrowserWindow, Dialog, IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
-import { open } from 'node:fs/promises';
-import { basename, extname } from 'node:path';
+import { open, rename, unlink, type FileHandle } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { basename, dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CHANNELS, type AppState, type CallResult, type PickResult, type PhotoPick, type PhotoType, type SaveResult } from '../shared/ipc';
 
@@ -14,6 +15,8 @@ export const MAX_PHOTO_PICK = 10 * 1024 * 1024;
 export const MAX_PHOTO_SIDE = 8000;
 export const MAX_PHOTO_PIXELS = 40_000_000;
 export const MAX_SAVE_TEXT = 4096;
+/** The most the renderer may put on the clipboard at once (an invite code is 10 characters). */
+export const MAX_COPY_TEXT = 200;
 export const DEFAULT_TEXT_NAME = 'mayobe-recovery-codes.txt';
 
 type FrameLike = { url: string; parent: unknown } | null | undefined;
@@ -57,6 +60,8 @@ export interface IpcDeps {
   pickImage: (event: IpcMainInvokeEvent | EventLike) => Promise<PickResult>;
   pickPhoto: (event: IpcMainInvokeEvent | EventLike) => Promise<PhotoPick>;
   saveText: (event: IpcMainInvokeEvent | EventLike, name: string, text: string) => Promise<SaveResult>;
+  /** Puts text on the system clipboard (the sandboxed renderer has no clipboard access of its own). */
+  copyText: (text: string) => void;
   isTrusted: (event: EventLike) => boolean;
 }
 
@@ -74,6 +79,7 @@ const ARGS = {
   pickImage: z.tuple([]),
   pickPhoto: z.tuple([]),
   saveText: z.tuple([s(100), z.string().refine((t) => Buffer.byteLength(t, 'utf8') <= MAX_SAVE_TEXT, 'too long')]),
+  copyText: z.tuple([s(MAX_COPY_TEXT)]),
   state: z.tuple([]),
 };
 
@@ -83,7 +89,7 @@ function args<T>(schema: z.ZodType<T>, a: unknown[]): T {
   return r.data;
 }
 
-export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, isTrusted }: IpcDeps): void {
+export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copyText, isTrusted }: IpcDeps): void {
   const guard = (fn: (event: IpcMainInvokeEvent | EventLike, a: unknown[]) => unknown): Handler => (event, ...a) => {
     if (!isTrusted(event as EventLike)) throw new Error('forbidden');
     return fn(event, a);
@@ -137,6 +143,11 @@ export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, isTr
   ipcMain.handle(CHANNELS.saveText, guard((e, a) => {
     const [name, text] = args(ARGS.saveText, a);
     return saveText(e, name, text);
+  }));
+  ipcMain.handle(CHANNELS.copyText, guard((_e, a) => {
+    const [text] = args(ARGS.copyText, a);
+    copyText(text);
+    return undefined;
   }));
 }
 
@@ -290,19 +301,37 @@ export function textFileName(suggested: string): string {
   return extname(base).toLowerCase() === '.txt' ? base : `${base}.txt`;
 }
 
-/** Asks where to save `text` and writes it readable by this user only. The file is opened (created 0600, or an existing
- * one narrowed to 0600) BEFORE any byte is written, so the codes are never readable by others, not even for a moment. */
-export async function saveTextFile(dialog: SaveDialogLike, win: BrowserWindow | undefined, suggested: string, text: string): Promise<SaveResult> {
+/** Asks where to save `text` and writes it readable by this user only. The text goes first into a new temporary file
+ * in the chosen folder (created exclusively, 0600, a random name), which then replaces the target by a rename: an
+ * existing file is never cut short before the new codes are safely on disk, a link at the target is replaced (never
+ * written through), and a failed write leaves the target as it was and no temporary file behind. `write` is for tests. */
+export async function saveTextFile(
+  dialog: SaveDialogLike,
+  win: BrowserWindow | undefined,
+  suggested: string,
+  text: string,
+  { write = (fh: FileHandle, t: string) => fh.writeFile(t, { encoding: 'utf8' }) }: { write?: (fh: FileHandle, t: string) => Promise<void> } = {},
+): Promise<SaveResult> {
   const options = { title: 'Save as text file', defaultPath: textFileName(suggested), filters: [{ name: 'Text files', extensions: ['txt'] }] };
   const show = dialog.showSaveDialog as (...a: unknown[]) => Promise<{ canceled: boolean; filePath?: string }>;
   const res = await (win ? show(win, options) : show(options));
   if (res.canceled || !res.filePath) return { saved: false };
-  const fh = await open(res.filePath, 'w', 0o600); // creates with 0600; an existing file keeps its mode, so:
+  const target = res.filePath;
+  const tmp = join(dirname(target), `.${basename(target)}.${randomBytes(8).toString('hex')}.tmp`);
+  const fh = await open(tmp, 'wx', 0o600); // O_CREAT | O_EXCL: never an existing file or link
+  let done = false;
   try {
-    if (process.platform !== 'win32') await fh.chmod(0o600);
-    await fh.writeFile(text, { encoding: 'utf8' });
+    try {
+      if (process.platform !== 'win32') await fh.chmod(0o600); // whatever the umask
+      await write(fh, text);
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+    await rename(tmp, target);
+    done = true;
   } finally {
-    await fh.close();
+    if (!done) await unlink(tmp).catch(() => {});
   }
   return { saved: true };
 }

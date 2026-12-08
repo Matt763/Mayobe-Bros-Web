@@ -138,6 +138,36 @@ describe('call', () => {
     expect(calls).toHaveLength(1); // no request without a token
   });
 
+  it('a session ended by deactivation or a removed device signs out with its own event', async () => {
+    for (const [error, event] of [['account_off', 'app:account-off'], ['device_removed', 'app:device-removed']] as const) {
+      const { api, vault, emit } = await signedIn(() => jsonRes({ error }, 401));
+      const r = await api.call('me.sessions');
+      expect(r).toMatchObject({ ok: false, status: 401, error });
+      expect(vault.clear).toHaveBeenCalled();
+      expect(emit).toHaveBeenCalledTimes(1);
+      expect(emit).toHaveBeenCalledWith(event);
+      expect(api.signedIn()).toBe(false);
+    }
+  });
+
+  it('new recovery codes: the password becomes a key in main, sent with the phone code only', async () => {
+    const { api, calls, derive } = await signedIn(({ url }) => {
+      if (url.endsWith('/v1/me')) return jsonRes({ email: 'a@b.co' });
+      if (url.endsWith('/v1/auth/salt')) return jsonRes({ salt: 'S'.repeat(21) + 'A', kdf: { alg: 'argon2id', m: 65536, t: 3, p: 4, len: 32 } });
+      return jsonRes({ recoveryCodes: ['AAAA-BBBB'] });
+    });
+    const r = await api.call('me.recovery', {}, { password: 'my secret password', totp: '123456' });
+    expect(r).toEqual({ ok: true, data: { recoveryCodes: ['AAAA-BBBB'] } });
+    expect(derive).toHaveBeenCalledTimes(1);
+    const last = calls.at(-1)!;
+    expect(last.url).toBe(`${BASE}/v1/me/recovery`);
+    expect(JSON.parse(String(last.init.body))).toEqual({ key: KEY, totp: '123456' });
+    expect(JSON.stringify(calls)).not.toContain('my secret password');
+    // a recovery code is no proof here, and both fields are needed
+    await expect(api.call('me.recovery', {}, { password: 'x', recovery: 'AAAA-BBBB' })).rejects.toThrow();
+    await expect(api.call('me.recovery', {}, { password: 'x' })).rejects.toThrow();
+  });
+
   it('returns 403/404/409/422 answers with their fields', async () => {
     const { api } = await signedIn(() => jsonRes({ error: 'invalid', fields: { name: 'Name is required.' }, ok: true, status: 1 }, 422));
     const r = await api.call('me.profile', {}, { name: '', slug: 'x', roleLine: 'x', bio: 'x' });

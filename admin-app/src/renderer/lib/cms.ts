@@ -19,10 +19,11 @@ export interface CmsBridge {
   unlock(password: string): Promise<CallResult>;
   changePassword(current: string, next: string, totp?: string, recovery?: string): Promise<CallResult>;
   state(): Promise<AppState>;
-  on(event: 'app:signed-out' | 'app:locked', cb: () => void): () => void;
+  on(event: 'app:signed-out' | 'app:account-off' | 'app:device-removed' | 'app:locked', cb: () => void): () => void;
   pickImage(): Promise<PickResult>;
   pickPhoto(): Promise<PhotoPick>;
   saveText(suggestedName: string, text: string): Promise<SaveResult>;
+  copyText(text: string): Promise<void>;
 }
 
 export const cms: CmsBridge = (window as unknown as { cms: CmsBridge }).cms;

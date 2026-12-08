@@ -4,7 +4,7 @@
 import { json, error, readJson, noContent } from './http.js';
 import { sha256Hex } from './crypto.js';
 import { createInvite, newInviteCode, newSalt, normEmail, INVITE_DAYS } from './auth.js';
-import { requireSession, setupDone } from './session.js';
+import { requireSession, setupDone, recordEnds } from './session.js';
 import { tidy, nameKey, HIDDEN } from './profile.js';
 import { catalog } from './catalog.js';
 import { audit } from './audit.js';
@@ -133,6 +133,8 @@ export async function patchRoute(request, m, env) {
     steps.push(env.DB.prepare("UPDATE users SET active = ? WHERE id = ? AND role != 'owner'").bind(active, u.id));
     notes.push(['team.active', { active: active === 1 }]);
   }
+  // a deactivated person's app is told why (account_off); a role change only signs out
+  if (active === 0) steps.push(...recordEnds(env, 'deactivated', 'user_id = ?', [u.id]));
   if (notes.some(([a]) => a === 'team.role') || active === 0) steps.push(env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id));
   // deactivation forgets the person's devices too, so a sign-in after reactivation alerts again
   if (active === 0) steps.push(env.DB.prepare('UPDATE devices SET removed_at = ? WHERE user_id = ? AND removed_at IS NULL').bind(Date.now(), u.id));
@@ -157,6 +159,7 @@ export async function resetRoute(request, m, env) {
     ).bind(newSalt(), u.id),
     env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind(`acct:${u.email}`),
     env.DB.prepare('DELETE FROM recovery_codes WHERE user_id = ?').bind(u.id),
+    ...recordEnds(env, 'reset', 'user_id = ?', [u.id]),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id),
     env.DB.prepare('UPDATE devices SET removed_at = ? WHERE user_id = ? AND removed_at IS NULL').bind(Date.now(), u.id),
     env.DB.prepare(

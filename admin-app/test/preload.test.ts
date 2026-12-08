@@ -23,7 +23,7 @@ describe('preload', () => {
   it('exposes only window.cms (and the app version) and nothing else', () => {
     expect([...exposed.keys()].sort()).toEqual(['cms', 'mayobe']);
     const cms = exposed.get('cms');
-    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'cancelSignIn', 'changePassword', 'deriveAndLogin', 'on', 'pickImage', 'pickPhoto', 'resendCode', 'saveText', 'state', 'submitCodes', 'unlock']);
+    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'cancelSignIn', 'changePassword', 'copyText', 'deriveAndLogin', 'on', 'pickImage', 'pickPhoto', 'resendCode', 'saveText', 'state', 'submitCodes', 'unlock']);
     expect(Object.isFrozen(cms)).toBe(true);
     expect(Object.keys(exposed.get('mayobe'))).toEqual(['version']);
     for (const v of Object.values(cms)) expect(typeof v).toBe('function');
@@ -55,6 +55,8 @@ describe('preload', () => {
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.pickPhoto);
     await cms.saveText('codes.txt', 'ABCD-EFGH');
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.saveText, 'codes.txt', 'ABCD-EFGH');
+    await cms.copyText('ABCDE23456');
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.copyText, 'ABCDE23456');
   });
 
   it('on() takes only the allowed events, hides the IPC event and can unsubscribe', () => {
@@ -69,5 +71,7 @@ describe('preload', () => {
     off();
     expect(listeners.get(EVENTS.signedOut)?.size).toBe(0);
     expect(typeof cms.on(EVENTS.locked, () => {})).toBe('function');
+    expect(typeof cms.on(EVENTS.accountOff, () => {})).toBe('function');
+    expect(typeof cms.on(EVENTS.deviceRemoved, () => {})).toBe('function');
   });
 });
