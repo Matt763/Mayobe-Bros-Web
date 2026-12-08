@@ -5,7 +5,7 @@ import { hostname } from 'node:os';
 import { windowOptions, hardenApp, externalHosts, rendererDevUrl } from './window';
 import { createVault } from './vault';
 import { createApi, cmsBaseUrl } from './api';
-import { registerIpc, senderCheck, pickWebp } from './ipc';
+import { registerIpc, senderCheck, pickWebp, pickPhotoFile, saveTextFile } from './ipc';
 import { startIdleLock } from './idle';
 import { EVENTS, type AppEvent } from '../shared/ipc';
 
@@ -34,6 +34,9 @@ function createWindow(): void {
   }
 }
 
+const windowOf = (event: unknown): BrowserWindow | undefined =>
+  BrowserWindow.fromWebContents((event as Electron.IpcMainInvokeEvent).sender) ?? undefined;
+
 async function start(): Promise<void> {
   const vault = createVault({ safeStorage, file: join(app.getPath('userData'), 'session.bin'), platform: process.platform });
   await vault.init();
@@ -48,7 +51,9 @@ async function start(): Promise<void> {
   registerIpc({
     ipcMain,
     api,
-    pickImage: (event) => pickWebp(dialog, BrowserWindow.fromWebContents((event as Electron.IpcMainInvokeEvent).sender) ?? undefined),
+    pickImage: (event) => pickWebp(dialog, windowOf(event)),
+    pickPhoto: (event) => pickPhotoFile(dialog, windowOf(event)),
+    saveText: (event, name, text) => saveTextFile(dialog, windowOf(event), name, text),
     isTrusted: senderCheck({ rendererFile: RENDERER_FILE, devUrl }),
   });
   startIdleLock({

@@ -1,35 +1,42 @@
 <script lang="ts">
-  // Placeholder screen; the real sign-in form arrives in Task 14.
+  // The app's screens: sign-in, first-login setup, then Posts. The lock is an overlay above the open screen, which
+  // stays mounted (inert) underneath so nothing typed is lost.
+  import { onMount } from 'svelte';
+  import { cms } from './lib/cms';
+  import { MESSAGES } from './lib/forms';
+  import { locked, screen, me, reloadMe, route, signedOut } from './lib/stores';
+  import SignIn from './screens/SignIn.svelte';
+  import Setup from './screens/Setup.svelte';
+  import Posts from './screens/Posts.svelte';
+  import Unlock from './screens/Unlock.svelte';
+
+  onMount(() => {
+    const offOut = cms.on('app:signed-out', () => signedOut(MESSAGES.signedOut));
+    const offLock = cms.on('app:locked', () => locked.set(true));
+    void (async () => {
+      const st = await cms.state();
+      if (!st.signedIn) route(null);
+      else if (st.locked) locked.set(true); // a remembered session starts locked; me is read after unlocking
+      else await reloadMe();
+    })();
+    return () => {
+      offOut();
+      offLock();
+    };
+  });
 </script>
 
-<main class="signin">
-  <section class="card" aria-labelledby="signin-title">
-    <p class="brand">Mayobe Bros</p>
-    <h1 id="signin-title">Sign in</h1>
-  </section>
-</main>
-
-<style>
-  .signin {
-    min-height: 100vh;
-    display: grid;
-    place-items: center;
-    padding: 2rem;
-  }
-  .card {
-    width: min(26rem, 100%);
-    padding: 2rem;
-    background: var(--surface);
-    border: 1px solid var(--soft);
-    border-radius: 14px;
-  }
-  .brand {
-    margin: 0 0 0.25rem;
-    color: var(--link);
-    font-weight: 600;
-  }
-  h1 {
-    margin: 0;
-    font-size: 1.6rem;
-  }
-</style>
+<div class="under" inert={$locked}>
+  {#if $screen === 'signin'}
+    <SignIn />
+  {:else if $screen === 'setup' && $me}
+    <Setup />
+  {:else if $screen === 'posts' && $me}
+    <Posts />
+  {:else}
+    <main class="screen" aria-busy="true"><p class="brand">Mayobe Bros Admin</p></main>
+  {/if}
+</div>
+{#if $locked}
+  <Unlock />
+{/if}

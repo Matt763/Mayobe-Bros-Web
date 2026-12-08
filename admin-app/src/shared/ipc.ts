@@ -6,6 +6,8 @@ export const CHANNELS = Object.freeze({
   unlock: 'cms:unlock',
   password: 'cms:password',
   pickImage: 'cms:pick-image',
+  pickPhoto: 'cms:pick-photo',
+  saveText: 'cms:save-text',
   state: 'cms:state',
 } as const);
 
@@ -27,3 +29,7 @@ export type CallResult =
 export type AppState = { signedIn: boolean; locked: boolean; canRemember: boolean };
 
 export type PickResult = { name: string; bytes: Uint8Array } | { error: 'too_big' | 'not_webp' } | null;
+
+export type PhotoType = 'image/jpeg' | 'image/png' | 'image/webp';
+export type PhotoPick = { name: string; type: PhotoType; bytes: Uint8Array } | { error: 'too_big' | 'not_image' } | null;
+export type SaveResult = { saved: boolean };

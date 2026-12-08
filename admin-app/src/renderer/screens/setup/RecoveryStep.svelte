@@ -1,0 +1,78 @@
+<script lang="ts">
+  // The ten recovery codes, shown this once. Continue opens only after "I saved them" is ticked.
+  import { onMount } from 'svelte';
+  import { cms } from '../../lib/cms';
+  import { MESSAGES } from '../../lib/forms';
+
+  let { codes, onDone }: { codes: string[]; onDone: () => void } = $props();
+
+  let savedIt = $state(false);
+  let status = $state('');
+  let heading: HTMLHeadingElement | undefined = $state();
+
+  onMount(() => heading?.focus());
+
+  function fileText(): string {
+    const day = new Date().toISOString().slice(0, 10);
+    return [
+      'Mayobe Bros Admin: recovery codes',
+      `Made on ${day}. Each code signs you in once when your phone is not at hand.`,
+      'Keep this file somewhere safe and private.',
+      '',
+      ...codes,
+      '',
+    ].join('\n');
+  }
+
+  async function saveFile() {
+    status = '';
+    try {
+      const r = await cms.saveText('mayobe-recovery-codes.txt', fileText());
+      status = r.saved ? MESSAGES.saved : '';
+    } catch {
+      status = MESSAGES.notSaved;
+    }
+  }
+</script>
+
+<h2 id="step-title" tabindex="-1" bind:this={heading}>Save your recovery codes</h2>
+<p class="lead">If your phone is lost, each of these codes signs you in once. They are shown only now.</p>
+
+<ul class="codes" data-testid="recovery-codes" aria-label="Recovery codes">
+  {#each codes as c (c)}
+    <li>{c}</li>
+  {/each}
+</ul>
+
+<div class="actions">
+  <button type="button" class="btn btn-secondary" onclick={saveFile}>Save as text file</button>
+  <p class="status" role="status">{status}</p>
+</div>
+
+<div class="confirm">
+  <label class="check"><input type="checkbox" bind:checked={savedIt} aria-describedby="codes-hint" /> I saved them</label>
+  <p class="hint" id="codes-hint">Continue opens once this is ticked. The codes cannot be shown again.</p>
+</div>
+<div class="actions">
+  <button type="button" class="btn btn-primary" disabled={!savedIt} onclick={onDone}>Continue</button>
+</div>
+
+<style>
+  .codes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, max-content));
+    gap: 0.5rem 2.5rem;
+    margin: 0;
+    padding: 1.25rem 1.5rem;
+    list-style: none;
+    background: var(--bg-alt);
+    border-radius: 8px;
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 1.0625rem;
+    letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+    user-select: all;
+  }
+  .confirm { margin-top: 1.75rem; display: grid; gap: 0.35rem; }
+  h2:focus { outline: none; }
+</style>

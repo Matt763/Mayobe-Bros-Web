@@ -1,0 +1,69 @@
+// Starts the CMS dev server (cms-worker/dev.mjs --reset) in a fresh folder on a free port, reads the owner's invite
+// code it prints and hands both to the tests through the environment. The returned function stops it.
+import { spawn, execFileSync } from 'node:child_process';
+import { createServer } from 'node:net';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const DEV = fileURLToPath(new URL('../../../cms-worker/dev.mjs', import.meta.url));
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = createServer();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address() as { port: number };
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+/** A Node with node:sqlite (22.5 or newer): this one, or ~/tools/node. */
+function nodeBin(): string {
+  const [maj, min] = process.versions.node.split('.').map(Number);
+  if (maj > 22 || (maj === 22 && min >= 5)) return process.execPath;
+  const tools = join(homedir(), 'tools', 'node', 'bin', 'node');
+  execFileSync(tools, ['--version']);
+  return tools;
+}
+
+export default async function globalSetup(): Promise<() => Promise<void>> {
+  const root = join(homedir(), '.cache', 'mayobe-cms-e2e');
+  mkdirSync(root, { recursive: true });
+  const dir = mkdtempSync(join(root, 'run-'));
+  const port = await freePort();
+  const child = spawn(nodeBin(), ['--no-warnings', DEV, '--reset', '--port', String(port)], {
+    env: { ...process.env, MAYOBE_CMS_DEV_DIR: join(dir, 'cms') },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  const invite = await new Promise<{ code: string; name: string }>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`dev server did not start:\n${out}`)), 30_000);
+    const read = (b: Buffer) => {
+      out += b.toString();
+      const m = out.match(/invite code \(email owner@dev\.local, name ([^)]+)\): (\S+)/);
+      if (m && /Listening on/.test(out)) {
+        clearTimeout(timer);
+        resolve({ name: m[1], code: m[2] });
+      }
+    };
+    child.stdout.on('data', read);
+    child.stderr.on('data', read);
+    child.once('exit', (c) => reject(new Error(`dev server exited (${c}):\n${out}`)));
+  });
+  process.env.CMS_URL = `http://127.0.0.1:${port}`;
+  process.env.E2E_INVITE = invite.code;
+  process.env.E2E_OWNER_NAME = invite.name;
+  process.env.E2E_DIR = dir;
+  return async () => {
+    if (child.exitCode === null) {
+      const exited = new Promise((r) => child.once('exit', r));
+      child.kill('SIGTERM');
+      await exited;
+    }
+    // the run's dev data and app profiles (a fresh folder made above; nothing else is ever removed)
+    if (process.env.E2E_KEEP !== '1') rmSync(dir, { recursive: true, force: true });
+  };
+}

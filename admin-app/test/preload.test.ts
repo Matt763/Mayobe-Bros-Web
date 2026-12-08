@@ -23,7 +23,7 @@ describe('preload', () => {
   it('exposes only window.cms (and the app version) and nothing else', () => {
     expect([...exposed.keys()].sort()).toEqual(['cms', 'mayobe']);
     const cms = exposed.get('cms');
-    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'changePassword', 'deriveAndLogin', 'on', 'pickImage', 'state', 'unlock']);
+    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'changePassword', 'deriveAndLogin', 'on', 'pickImage', 'pickPhoto', 'saveText', 'state', 'unlock']);
     expect(Object.isFrozen(cms)).toBe(true);
     expect(Object.keys(exposed.get('mayobe'))).toEqual(['version']);
     for (const v of Object.values(cms)) expect(typeof v).toBe('function');
@@ -45,6 +45,10 @@ describe('preload', () => {
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.state);
     await cms.pickImage();
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.pickImage);
+    await cms.pickPhoto();
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.pickPhoto);
+    await cms.saveText('codes.txt', 'ABCD-EFGH');
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.saveText, 'codes.txt', 'ABCD-EFGH');
   });
 
   it('on() takes only the allowed events, hides the IPC event and can unsubscribe', () => {

@@ -15,6 +15,10 @@ const cms = Object.freeze({
   changePassword: (current: string, next: string, totp?: string, recovery?: string) =>
     ipcRenderer.invoke(CHANNELS.password, current, next, totp, recovery),
   pickImage: () => ipcRenderer.invoke(CHANNELS.pickImage),
+  /** A JPEG, PNG or WebP of at most 10 MB for the author photo (cropped and made WebP in the renderer). */
+  pickPhoto: () => ipcRenderer.invoke(CHANNELS.pickPhoto),
+  /** Asks where to save `text` (at most 4 KB) as a .txt file readable by this user only. Answers {saved}. */
+  saveText: (suggestedName: string, text: string) => ipcRenderer.invoke(CHANNELS.saveText, suggestedName, text),
   state: () => ipcRenderer.invoke(CHANNELS.state),
   /** Listens to app:signed-out or app:locked; the callback gets no arguments. Returns an unsubscribe function. */
   on: (event: string, cb: () => void): (() => void) => {

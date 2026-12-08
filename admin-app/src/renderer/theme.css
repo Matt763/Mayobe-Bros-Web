@@ -1,22 +1,40 @@
 /* Colour tokens copied from the site's css/style.css (:root and :root.dark). Change them together. */
 :root {
   --bg: #ffffff;
+  --bg-alt: #f3f6fb;
   --surface: #ffffff;
   --text: #0b1220;
+  --text-2: #1b2434;
+  --text-3: #364154;
+  --line: #bcc6d8;
+  --line-soft: #dde4ef;
   --link: #1e3a9e;
   --btn-bg: #1e3a9e;
+  --btn-bg-hover: #142a78;
+  --btn-text: #ffffff;
   --soft: #dfe9ff;
   --ok: #0b5d1e;
+  --err: #a11212;
+  --radius: 14px;
+  --radius-lg: 20px;
   color-scheme: light;
 }
 :root.dark {
   --bg: #070b14;
+  --bg-alt: #0d1424;
   --surface: #101a2e;
   --text: #f8fafc;
+  --text-2: #e6ecf6;
+  --text-3: #c5cfe2;
+  --line: #3a4d78;
+  --line-soft: #1f2d4d;
   --link: #a8c8ff;
   --btn-bg: #8ab6ff;
+  --btn-bg-hover: #b0cdff;
+  --btn-text: #04112b;
   --soft: #15285a;
   --ok: #7ee19a;
+  --err: #ff9b9b;
   color-scheme: dark;
 }
 
