@@ -44,6 +44,8 @@ type Flow = {
   invite?: string;
   key: string;
   challenge: string | null;
+  /** The server answered mail_unavailable for this flow: phone + recovery code may stand in (sign-in only). */
+  mailFailed: boolean;
   until: number;
 };
 
@@ -130,6 +132,25 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
   let locked = false;
   let busy = false; // a password flow (Argon2id) or a code step is running; a second one is refused, never queued
   let flow: Flow | null = null; // the sign-in waiting for its codes (key and challenge stay here, in main)
+  let flowTimer: ReturnType<typeof setTimeout> | null = null; // drops the flow after FLOW_MS
+  let gen = 0; // bumped by every end of a flow (cancel, lock, sign-out): a derivation started earlier is dropped
+
+  /** Ends the open flow (its key and challenge leave memory) and anything still on its way to start one. */
+  function endFlow(): void {
+    flow = null;
+    gen++;
+    if (flowTimer) clearTimeout(flowTimer);
+    flowTimer = null;
+  }
+
+  function setFlow(f: Flow): void {
+    endFlow();
+    flow = f;
+    flowTimer = setTimeout(() => {
+      if (flow === f) endFlow();
+    }, FLOW_MS);
+    (flowTimer as { unref?: () => void }).unref?.();
+  }
 
   /** Runs one password flow at a time: a renderer cannot pile up key derivations. */
   async function exclusive(fn: () => Promise<CallResult>): Promise<CallResult> {
@@ -145,7 +166,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
   async function forget(tell: boolean) {
     token = null;
     locked = false;
-    flow = null;
+    endFlow();
     await vault.clear().catch(() => {});
     if (tell) emit(EVENTS.signedOut);
   }
@@ -251,7 +272,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
 
   /** The open flow, or null when there is none or its time is up (then it is dropped). */
   function liveFlow(): Flow | null {
-    if (flow && now() > flow.until) flow = null;
+    if (flow && now() > flow.until) endFlow();
     return flow;
   }
 
@@ -271,7 +292,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       return fail(0, 'flow_gone');
     }
     if (r.ok) {
-      flow = null;
+      endFlow();
       const a = signInAnswer.safeParse(r.data);
       if (!a.success) return fail(0, 'bad_answer');
       await startSession(a.data.token);
@@ -280,32 +301,37 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     if (r.error === 'code_needed') {
       const a = codeNeeded.safeParse(r);
       if (!a.success) {
-        flow = null;
+        endFlow();
         return fail(0, 'bad_answer');
       }
       f.challenge = a.data.challenge;
+      f.mailFailed = false;
       const step: CodeStep = { step: 'codes', need: a.data.need, resendIn: a.data.resendIn ?? 0, email: f.email };
       return { ok: true, data: step };
     }
     if (r.error === 'mail_unavailable') {
       f.challenge = null; // the server deleted it; a sign-in may go on with the phone and a recovery code
-      if (f.kind === 'accept') flow = null; // an invite has no way in without the email
+      f.mailFailed = true;
+      if (f.kind === 'accept') endFlow(); // an invite has no way in without the email
       return r;
     }
     // kept for another try: a wrong or expired code, the wait before a new code, a network problem
     if (['code_wrong', 'code_expired', 'code_wait', 'network', 'timeout'].includes(r.error)) return r;
-    flow = null; // anything else (a lockout, a refused key, a bad request) ends the flow
+    endFlow(); // anything else (a lockout, a refused key, a bad request) ends the flow
     return r;
   }
 
   /** The first step of a sign-in or invite acceptance: the key is derived once and kept with the flow. */
-  async function startFlow(f: Omit<Flow, 'key' | 'challenge' | 'until'>, pw: string): Promise<CallResult> {
-    flow = null;
+  async function startFlow(f: Omit<Flow, 'key' | 'challenge' | 'mailFailed' | 'until'>, pw: string): Promise<CallResult> {
+    endFlow();
     if (token) await signOut(); // a new sign-in replaces the old session
+    const started = gen;
     const k = await keyFor(f.email, pw);
     if ('fail' in k) return k.fail;
-    const next: Flow = { ...f, key: k.key, challenge: null, until: now() + FLOW_MS };
-    flow = next;
+    // cancelled, locked or signed out while the key was being derived: the key is dropped, nothing is sent
+    if (gen !== started) return fail(0, 'flow_gone');
+    const next: Flow = { ...f, key: k.key, challenge: null, mailFailed: false, until: now() + FLOW_MS };
+    setFlow(next);
     return flowStep(next, {});
   }
 
@@ -364,8 +390,9 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
         if (c.totp !== undefined) codes.totp = c.totp.trim();
         if (c.recovery !== undefined) codes.recovery = c.recovery.trim();
         if (f.challenge === null) {
-          // no code email went out: only the phone code and a recovery code together may stand in for it
-          if (f.kind !== 'login' || codes.emailCode !== undefined || codes.totp === undefined || codes.recovery === undefined) return fail(401, 'code_expired');
+          // the code email could not be sent for this flow: only the phone code and a recovery code together may
+          // stand in for it (no challenge for any other reason, e.g. a wait, means there is no code to send)
+          if (f.kind !== 'login' || !f.mailFailed || codes.emailCode !== undefined || codes.totp === undefined || codes.recovery === undefined) return fail(401, 'code_expired');
           return flowStep(f, codes);
         }
         return flowStep(f, { challenge: f.challenge, ...codes });
@@ -383,8 +410,11 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
 
     /** Ends the open flow: its key and challenge are forgotten. */
     cancelSignIn(): void {
-      flow = null;
+      endFlow();
     },
+
+    /** Whether a sign-in is waiting for its codes (for tests and the window hooks; never the key). */
+    hasFlow: (): boolean => liveFlow() != null,
 
     async unlock(pw: unknown): Promise<CallResult> {
       const p = check(password(1), pw, 'password');
@@ -438,7 +468,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
 
     /** Locks the app (idle or the computer locked). The token stays; unlock() needs the password. */
     lock(): boolean {
-      flow = null; // a sign-in waiting for codes is given up too
+      endFlow(); // a sign-in waiting for codes is given up too
       if (!token || locked) return false;
       locked = true;
       return true;

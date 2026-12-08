@@ -71,6 +71,8 @@
   }
 
   async function refused(kind: 'login' | 'accept', r: Fail) {
+    // the password form shows again: no code step follows, so main must not keep the key (a network failure keeps it)
+    await cms.cancelSignIn().catch(() => {});
     formError = r.error === 'mail_unavailable' ? codeMessage(r, { kind, fallback: false }) : signInMessage(r, false);
     await syncState();
     await tick();

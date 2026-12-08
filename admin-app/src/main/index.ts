@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, safeStorage, sh
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { hostname } from 'node:os';
-import { windowOptions, hardenApp, externalHosts, rendererDevUrl } from './window';
+import { windowOptions, hardenApp, externalHosts, rendererDevUrl, cancelSignInWith } from './window';
 import { createVault } from './vault';
 import { createApi, cmsBaseUrl } from './api';
 import { registerIpc, senderCheck, pickWebp, pickPhotoFile, saveTextFile } from './ipc';
@@ -25,9 +25,13 @@ function emit(event: AppEvent): void {
   }
 }
 
+/** Gives up a sign-in waiting for its codes (set once the api exists). */
+let cancelSignIn: () => void = () => {};
+
 function createWindow(): void {
   const win = new BrowserWindow(windowOptions());
   win.once('ready-to-show', () => win.show());
+  cancelSignInWith(win, () => cancelSignIn());
   if (devUrl) {
     void win.loadURL(devUrl);
   } else {
@@ -58,6 +62,7 @@ async function start(): Promise<void> {
     saveText: (event, name, text) => saveTextFile(dialog, windowOf(event), name, text),
     isTrusted: senderCheck({ rendererFile: RENDERER_FILE, devUrl }),
   });
+  cancelSignIn = () => api.cancelSignIn();
   // a sign-in waiting for its codes is given up when the computer locks (its key leaves memory)
   powerMonitor.on('lock-screen', () => api.cancelSignIn());
   startIdleLock({

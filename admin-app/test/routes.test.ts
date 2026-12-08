@@ -311,6 +311,59 @@ describe('password flows', () => {
     expect(s.vault.save).not.toHaveBeenCalled();
   });
 
+  it('a lock, cancel or sign-out during the key derivation drops the key: no flow, no sign-in request', async () => {
+    for (const stop of ['lock', 'cancel', 'logout'] as const) {
+      const s = setup(server);
+      let release!: () => void;
+      s.derive.mockImplementationOnce(() => new Promise<string>((res) => { release = () => res(KEY); }));
+      const pending = s.api.login('ann@example.com', 'correct horse battery');
+      await new Promise((r) => setTimeout(r, 5));
+      if (stop === 'lock') s.api.lock();
+      else if (stop === 'cancel') s.api.cancelSignIn();
+      else await s.api.call('auth.logout');
+      release();
+      expect(await pending, stop).toMatchObject({ ok: false, error: 'flow_gone' });
+      expect(s.calls.filter((c) => path(c) === '/v1/auth/login'), stop).toHaveLength(0);
+      expect(await s.api.resendCode(), stop).toMatchObject({ error: 'flow_gone' });
+    }
+  });
+
+  it('the flow is dropped by a timer after 10 minutes, even when nothing asks for it', async () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup(server, { t: 0 });
+      await s.api.login('ann@example.com', 'correct horse battery');
+      expect(s.api.hasFlow()).toBe(true);
+      vi.advanceTimersByTime(10 * 60 * 1000 - 1000);
+      expect(s.api.hasFlow()).toBe(true);
+      vi.advanceTimersByTime(1001);
+      expect(s.api.hasFlow()).toBe(false);
+      // a new flow gets its own full time; the old timer does not end it
+      await s.api.login('ann@example.com', 'correct horse battery');
+      vi.advanceTimersByTime(5 * 60 * 1000);
+      s.api.cancelSignIn();
+      await s.api.login('ann@example.com', 'correct horse battery');
+      vi.advanceTimersByTime(6 * 60 * 1000);
+      expect(s.api.hasFlow()).toBe(true);
+      expect(vi.getTimerCount()).toBe(1);
+      s.api.cancelSignIn();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('phone + recovery code without a challenge only after this flow had a mail_unavailable', async () => {
+    let wait = true;
+    const { api, calls } = setup((c) => (path(c) === '/v1/auth/login' && !body(c).challenge && wait ? jsonRes({ error: 'code_wait', retryAfter: 30 }, 429) : server(c)));
+    expect(await api.login('ann@example.com', 'correct horse battery')).toMatchObject({ error: 'code_wait' });
+    const n = calls.length;
+    // no code email failed: the stand-in form is not sent
+    expect(await api.submitCodes({ totp: '123456', recovery: 'ABCD-EFGH' })).toMatchObject({ ok: false, error: 'code_expired' });
+    expect(calls).toHaveLength(n);
+    wait = false;
+  });
+
   it('submitCodes checks its codes before anything is sent', async () => {
     const { api, calls } = setup(server);
     await api.login('ann@example.com', 'correct horse battery');

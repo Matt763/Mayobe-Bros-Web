@@ -120,12 +120,17 @@
       countFrom(0);
       return focusFirst();
     }
+    if (r.error === 'mail_unavailable' && fallbackTry) {
+      // the phone and recovery codes could not stand in either (the email setup is broken): only the owner can help
+      formError = MESSAGES.mailSetup;
+      return;
+    }
     if (r.error === 'code_wait') {
       formError = codeMessage(r, { kind, fallback: fallbackTry });
       if (!fallbackTry) countFrom(typeof r.retryAfter === 'number' ? r.retryAfter : 60);
       return;
     }
-    if (r.error === 'code_wrong' || r.error === 'code_expired' || r.error === 'network' || r.error === 'timeout' || r.error === 'busy' || fallbackTry) {
+    if (r.error === 'code_wrong' || r.error === 'code_expired' || r.error === 'network' || r.error === 'timeout' || r.error === 'busy') {
       formError = codeMessage(r, { kind, fallback: fallbackTry });
       if (r.error === 'code_expired') emailCode = '';
       if (mode !== 'wait') await focusFirst();

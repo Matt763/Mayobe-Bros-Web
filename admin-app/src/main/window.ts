@@ -108,3 +108,15 @@ export function hardenApp(app: App, { openExternal, hosts }: HardenOptions): voi
     contents.session.setDevicePermissionHandler(() => false);
   });
 }
+
+type Emitter = { on(event: string, fn: (...a: never[]) => void): unknown };
+
+/** A sign-in waiting for its codes belongs to the screen that started it: a reload or new page in the window, a crashed
+ * renderer or a closed window gives it up (main forgets the key at once instead of after 10 minutes). */
+export function cancelSignInWith(win: Emitter & { webContents: Emitter }, cancel: () => void): void {
+  win.webContents.on('did-start-navigation', (d: { isMainFrame?: boolean; isSameDocument?: boolean }) => {
+    if (d?.isMainFrame && !d.isSameDocument) cancel();
+  });
+  win.webContents.on('render-process-gone', () => cancel());
+  win.on('closed', () => cancel());
+}

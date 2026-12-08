@@ -147,3 +147,23 @@ describe('hardenApp', () => {
   });
 });
 
+
+describe('cancelSignInWith', () => {
+  it('a reload, a crashed renderer or a closed window gives up a sign-in waiting for its codes', async () => {
+    const { cancelSignInWith } = await import('../src/main/window');
+    let n = 0;
+    const contents = new EventEmitter();
+    const win = Object.assign(new EventEmitter(), { webContents: contents });
+    cancelSignInWith(win as never, () => { n++; });
+    contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+    expect(n).toBe(1);
+    // an in-page change or a sub frame is not a reload
+    contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true });
+    contents.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
+    expect(n).toBe(1);
+    contents.emit('render-process-gone', {}, { reason: 'crashed' });
+    expect(n).toBe(2);
+    win.emit('closed');
+    expect(n).toBe(3);
+  });
+});

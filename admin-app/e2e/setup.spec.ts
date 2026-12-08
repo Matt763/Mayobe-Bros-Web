@@ -5,7 +5,11 @@
 // The specs run in order (serial, one worker) and depend on each other: the first one accepts the dev server's single
 // owner invite and turns on TOTP, and the later ones sign in as that owner with its password, phone and recovery codes.
 // Codes are read from the dev server's outbox. The server sends one code a minute per person (a sign-in from a new
-// app profile in that minute waits: the app shows the countdown) and 5 an hour: these specs use exactly 5.
+// app profile in that minute waits: the app shows the countdown) and 5 an hour. BUDGET: these specs use exactly 5
+// (invite, the sign-in after the restart, a sign-in, its new code, the lost-phone sign-in); a 6th would wait an hour.
+// Every run starts on a fresh dev server (global-setup: a new mkdtemp folder and dev.mjs --reset), so the budget and
+// the lockout (4 counted failures here: wrong unlock, wrong password, wrong email code, reused recovery code; the 5th
+// would lock for 15 minutes) start at zero. Add a spec that needs another code or failure only with a second server.
 import { test, expect, type Page, type ElectronApplication } from '@playwright/test';
 import { readFileSync, statSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -145,6 +149,12 @@ test('first login: invite, emailed code, phone code, recovery codes, profile, th
     const deviceId = JSON.parse(readFileSync(deviceFile, 'utf8')).id as string;
     expect(deviceId).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(statSync(deviceFile).mode & 0o777).toBe(0o600);
+    await expect(win.getByRole('heading', { name: 'Turn on phone codes' })).toBeVisible({ timeout: 20_000 });
+    // main keeps it: not in the page, not in anything the bridge answers
+    expect(await win.evaluate(() => document.documentElement.outerHTML)).not.toContain(deviceId);
+    expect(await win.evaluate(() => Object.values((window as any).cms).map(String).join('\n'))).not.toContain(deviceId);
+    expect(JSON.stringify(await win.evaluate(() => (window as any).cms.state()))).not.toContain(deviceId);
+    expect(JSON.stringify(await win.evaluate(() => (window as any).cms.call('me.get')))).not.toContain(deviceId);
 
     // phone code
     await expect(win.getByRole('heading', { name: 'Turn on phone codes' })).toBeVisible({ timeout: 20_000 });
@@ -345,6 +355,14 @@ test('a lost phone: the emailed code and a recovery code sign in', async () => {
     await shoot(win, '9-sign-in-recovery');
     await win.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(win.getByRole('heading', { name: 'Posts' })).toBeVisible({ timeout: 20_000 });
+    // the same recovery code is refused a second time (checked where no code email is needed: a password change)
+    const reused = await win.evaluate(
+      ([pw, rc]) => (window as any).cms.changePassword(pw, `${pw}-new`, undefined, rc),
+      [PASSWORD, recoveryCodes[0]] as const,
+    );
+    expect(reused).toMatchObject({ ok: false, status: 401 });
+    // a refused code does not end the session
+    expect(await win.evaluate(() => (window as any).cms.state())).toMatchObject({ signedIn: true });
   } finally {
     await app.close();
   }

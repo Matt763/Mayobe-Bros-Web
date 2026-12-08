@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { mkdtempSync, readFileSync, statSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, statSync, writeFileSync, existsSync, readdirSync, symlinkSync, lstatSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { deviceIdStore, deviceName } from '../src/main/device';
@@ -41,6 +41,34 @@ describe('deviceId', () => {
       expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ id });
       expect(statSync(file).mode & 0o777).toBe(0o600);
     }
+  });
+
+  it('a link, a big file or a folder in its place is never followed, read or changed', async () => {
+    const file = join(dir, 'device.json');
+    const target = join(dir, 'elsewhere.json');
+    const good = JSON.stringify({ id: 'B'.repeat(43) });
+    writeFileSync(target, good, { mode: 0o644 });
+    symlinkSync(target, file);
+    const id = await deviceIdStore(file)();
+    expect(id).not.toBe('B'.repeat(43));
+    expect(lstatSync(file).isSymbolicLink()).toBe(false);
+    expect(readFileSync(target, 'utf8')).toBe(good);
+    expect(statSync(target).mode & 0o777).toBe(0o644);
+
+    writeFileSync(file, JSON.stringify({ id: 'C'.repeat(43), pad: 'x'.repeat(2000) }));
+    expect(await deviceIdStore(file)()).not.toBe('C'.repeat(43));
+
+    const folder = join(dir, 'sub');
+    mkdirSync(join(folder, 'device.json'), { recursive: true });
+    await expect(deviceIdStore(join(folder, 'device.json'))()).rejects.toThrow();
+    expect(readdirSync(folder)).toEqual(['device.json']);
+  });
+
+  it('an existing file with wider rights is narrowed to 0600', async () => {
+    const file = join(dir, 'device.json');
+    writeFileSync(file, JSON.stringify({ id: 'D'.repeat(43) }), { mode: 0o644 });
+    expect(await deviceIdStore(file)()).toBe('D'.repeat(43));
+    expect(statSync(file).mode & 0o777).toBe(0o600);
   });
 
   it('a different computer (folder) gets a different id', async () => {
