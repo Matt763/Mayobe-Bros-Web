@@ -180,6 +180,9 @@ async function publishOnce(env, user, row, reason) {
     for (const a of e.a) if (!aliasOwner.has(a)) aliasOwner.set(a, s);
     if (s !== row.live_slug) for (const pp of e.p) if (!pictureOwner.has(pp)) pictureOwner.set(pp, s);
   }
+  // a picture this post's own live version already uses stays allowed, even when another post shares it (two such
+  // pairs exist on the site from before the CMS)
+  if (row.live_slug) for (const pp of index.get(row.live_slug)?.p ?? []) pictureOwner.delete(pp);
   const owner = aliasOwner.get(slug);
   if (owner !== undefined && owner !== row.live_slug) throw slugUsed();
 

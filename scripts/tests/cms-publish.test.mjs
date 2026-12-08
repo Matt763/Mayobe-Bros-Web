@@ -714,3 +714,25 @@ test('cms publish: a stale claim whose commit already landed is only marked publ
   assert.equal(r.json.url, 'https://mayobebros.com/post/educational/study-tips/habari-za-leo/');
   assert.equal((await env.DB.prepare('SELECT status FROM drafts WHERE id = ?').bind(d.id).first()).status, 'published');
 });
+
+test('cms publish: two posts already sharing a picture can each be edited; a third post choosing it is refused', async () => {
+  const shared = (title) => `---\ntitle: ${title}\ndate: 2026-05-02\nauthor: Mclean Mbaga\ncategory: business-ideas\nimage: assets/posts/shared-pic.webp\nimageAlt: A shared picture\n---\n\nBody.\n`;
+  const { env, fake } = setup({ extraFiles: [
+    ['content/posts/shared-a.md', shared('Shared A')],
+    ['content/posts/shared-b.md', shared('Shared B')],
+    ['assets/posts/shared-pic.webp', pic(20)],
+  ] });
+  const { owner } = await team(env);
+  for (const slug of ['shared-a', 'shared-b']) {
+    const live = (await call(env, 'POST', '/v1/drafts', { token: owner.token, body: { fromLive: slug } })).json;
+    const s = await call(env, 'PUT', `/v1/drafts/${live.id}`, { token: owner.token, body: { data: live.data, body: cleanBody(), rev: live.rev } });
+    assert.equal(s.status, 200);
+    const r = await publish(env, owner, live.id, { reason: 'Edit of a shared post.' });
+    assert.equal(r.status, 200, `${slug}: ${JSON.stringify(r.json)}`);
+  }
+  const third = await newDraft(env, owner, { slug: 'third-post', picture: null, data: { ...DATA, image: 'assets/posts/shared-pic.webp' } });
+  const r = await publish(env, owner, third.id, { reason: 'Reusing the shared picture.' });
+  assert.equal(r.status, 422);
+  assert.equal(r.json.fields.image, 'That picture belongs to another post.');
+  assert.equal(fake.commits.length, 2);
+});

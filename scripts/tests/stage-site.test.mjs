@@ -42,7 +42,7 @@ test('stageSite: nothing served today is lost', () => {
   const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean);
   assert.ok(tracked.length > 1000, 'git ls-files returned the tracked files');
   // Written out by hand (not derived from the rules), so a too-wide rule makes this test fail.
-  const expectedFolders = ['content/', 'scripts/', 'worker/', 'results-worker/', 'papers-worker/', 'docs/', '.github/'];
+  const expectedFolders = ['content/', 'scripts/', 'worker/', 'results-worker/', 'papers-worker/', 'cms-worker/', 'docs/', '.github/'];
   const expectedFiles = [
     '.build-manifest.json', '.email-images.json', '.gitattributes', '.gitignore', '.nojekyll', '.share-cards.json',
     'CLAUDE.md', 'DEPLOY.md', 'README.md', 'package.json', 'package-lock.json', 'site.config.json',
