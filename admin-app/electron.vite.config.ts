@@ -8,7 +8,9 @@ const pkg = JSON.parse(readFileSync(here('./package.json'), 'utf8'));
 const siteLib = here('../scripts/lib');
 
 export default defineConfig({
-  main: {},
+  main: {
+    define: { __CMS_URL__: JSON.stringify(process.env.CMS_URL ?? '') },
+  },
   preload: {
     define: { __APP_VERSION__: JSON.stringify(pkg.version) },
     build: {
