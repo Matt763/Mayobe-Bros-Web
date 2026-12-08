@@ -23,7 +23,7 @@ describe('preload', () => {
   it('exposes only window.cms (and the app version) and nothing else', () => {
     expect([...exposed.keys()].sort()).toEqual(['cms', 'mayobe']);
     const cms = exposed.get('cms');
-    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'changePassword', 'deriveAndLogin', 'on', 'pickImage', 'unlock']);
+    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'changePassword', 'deriveAndLogin', 'on', 'pickImage', 'state', 'unlock']);
     expect(Object.isFrozen(cms)).toBe(true);
     expect(Object.keys(exposed.get('mayobe'))).toEqual(['version']);
     for (const v of Object.values(cms)) expect(typeof v).toBe('function');
@@ -41,6 +41,8 @@ describe('preload', () => {
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.unlock, 'pw');
     await cms.changePassword('a', 'b', undefined, 'R');
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.password, 'a', 'b', undefined, 'R');
+    await cms.state();
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.state);
     await cms.pickImage();
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.pickImage);
   });

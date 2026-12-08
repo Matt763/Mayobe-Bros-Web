@@ -22,7 +22,7 @@ export function checkKdf(k: unknown): Kdf {
   const o = k as Partial<Kdf> | null;
   if (!o || typeof o !== 'object') throw new Error('bad_kdf');
   if (o.alg !== 'argon2id' || o.len !== 32) throw new Error('bad_kdf');
-  if (!int(o.m, SERVER_KDF.m, LIMITS.mMax) || !int(o.t, SERVER_KDF.t, LIMITS.tMax) || !int(o.p, 1, LIMITS.pMax)) throw new Error('bad_kdf');
+  if (!int(o.m, SERVER_KDF.m, LIMITS.mMax) || !int(o.t, SERVER_KDF.t, LIMITS.tMax) || !int(o.p, SERVER_KDF.p, LIMITS.pMax)) throw new Error('bad_kdf');
   return { alg: 'argon2id', m: o.m!, t: o.t!, p: o.p!, len: 32 };
 }
 

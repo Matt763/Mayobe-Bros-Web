@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { open } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CHANNELS, type CallResult, type PickResult } from '../shared/ipc';
+import { CHANNELS, type AppState, type CallResult, type PickResult } from '../shared/ipc';
 
 export const MAX_PICK = 300 * 1024;
 
@@ -37,6 +37,7 @@ export interface IpcApi {
   acceptInvite(email: unknown, code: unknown, password: unknown): Promise<CallResult>;
   unlock(password: unknown): Promise<CallResult>;
   changePassword(current: unknown, next: unknown, totp?: unknown, recovery?: unknown): Promise<CallResult>;
+  state(): AppState;
 }
 
 type Handler = (event: IpcMainInvokeEvent | EventLike, ...args: unknown[]) => unknown;
@@ -57,6 +58,7 @@ const ARGS = {
   unlock: z.tuple([s(1024)]),
   password: z.tuple([s(1024), s(1024), opt(32), opt(32)]),
   pickImage: z.tuple([]),
+  state: z.tuple([]),
 };
 
 function args<T>(schema: z.ZodType<T>, a: unknown[]): T {
@@ -89,6 +91,11 @@ export function registerIpc({ ipcMain, api, pickImage, isTrusted }: IpcDeps): vo
   ipcMain.handle(CHANNELS.password, guard((_e, a) => {
     const [cur, next, totp, recovery] = args(ARGS.password, a);
     return api.changePassword(cur, next, totp, recovery);
+  }));
+  ipcMain.handle(CHANNELS.state, guard((_e, a) => {
+    args(ARGS.state, a);
+    const { signedIn, locked, canRemember } = api.state();
+    return { signedIn, locked, canRemember };
   }));
   ipcMain.handle(CHANNELS.pickImage, guard((e, a) => {
     args(ARGS.pickImage, a);

@@ -9,18 +9,19 @@ const PHOTO_MAX = 120 * 1024; // the server's photo limit (profile.js PHOTO_MAX)
 
 const str = (max: number) => z.string().max(max);
 const pid = (re: RegExp) => z.coerce.string().regex(re);
-const NO_CONTROL = /^[^\u0000-\u001f\u007f]*$/;
+// The site's slug shape (scripts/lib/validate.mjs SLUG_RE): also keeps '.', '..' and '/' out of every path.
+const SLUG = z.string().max(200).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 
 const P = {
   none: z.strictObject({}),
   userId: z.strictObject({ userId: pid(/^[0-9]{1,12}$/) }),
   sessionId: z.strictObject({ sessionId: pid(/^[A-Za-z0-9_-]{1,64}$/) }),
-  slug: z.strictObject({ slug: z.string().min(1).max(200).regex(NO_CONTROL) }),
+  slug: z.strictObject({ slug: SLUG }),
   draftId: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/) }),
   restore: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/), n: pid(/^[0-9]{1,9}$/) }),
   media: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/), name: z.string().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/) }),
   audit: z.strictObject({ before: pid(/^[1-9][0-9]{0,15}$/).optional(), limit: pid(/^[1-9][0-9]{0,2}$/).optional() }),
-  status: z.strictObject({ oid: pid(/^[0-9a-f]{40}$/), slug: z.string().max(200).regex(NO_CONTROL).optional() }),
+  status: z.strictObject({ oid: pid(/^[0-9a-f]{40}$/), slug: SLUG.optional() }),
 };
 
 const key = z.string().regex(/^[A-Za-z0-9_-]{43}$/);

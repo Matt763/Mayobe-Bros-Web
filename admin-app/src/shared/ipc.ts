@@ -6,6 +6,7 @@ export const CHANNELS = Object.freeze({
   unlock: 'cms:unlock',
   password: 'cms:password',
   pickImage: 'cms:pick-image',
+  state: 'cms:state',
 } as const);
 
 /** Events main sends to every window; the only ones the renderer may listen to. */
@@ -21,5 +22,8 @@ export const APP_EVENTS: readonly string[] = Object.freeze(Object.values(EVENTS)
 export type CallResult =
   | { ok: true; data: unknown }
   | { ok: false; status: number; error: string; fields?: Record<string, string>; [k: string]: unknown };
+
+/** What the renderer may know about the session (never the token). */
+export type AppState = { signedIn: boolean; locked: boolean; canRemember: boolean };
 
 export type PickResult = { name: string; bytes: Uint8Array } | { error: 'too_big' | 'not_webp' } | null;

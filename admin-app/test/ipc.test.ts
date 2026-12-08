@@ -42,6 +42,7 @@ describe('registerIpc', () => {
     acceptInvite: vi.fn(async () => ({ ok: true as const, data: {} })),
     unlock: vi.fn(async () => ({ ok: true as const, data: null })),
     changePassword: vi.fn(async () => ({ ok: true as const, data: null })),
+    state: vi.fn(() => ({ signedIn: false, locked: false, canRemember: true })),
   };
   const pickImage = vi.fn(async () => null);
   const own = { senderFrame: frame('app://own') };
@@ -64,6 +65,7 @@ describe('registerIpc', () => {
     }
     expect(api.call).not.toHaveBeenCalled();
     expect(api.login).not.toHaveBeenCalled();
+    expect(api.state).not.toHaveBeenCalled();
     expect(pickImage).not.toHaveBeenCalled();
   });
 
@@ -74,6 +76,11 @@ describe('registerIpc', () => {
     expect(api.login).toHaveBeenCalledWith('a@b.co', 'pw', '123456', undefined);
     await handlers.get(CHANNELS.password)!(own, 'old password', 'new password!!', undefined, 'ABCD-EFGH');
     expect(api.changePassword).toHaveBeenCalledWith('old password', 'new password!!', undefined, 'ABCD-EFGH');
+  });
+
+  it('state answers only the three flags', async () => {
+    expect(await handlers.get(CHANNELS.state)!(own)).toEqual({ signedIn: false, locked: false, canRemember: true });
+    await expect(Promise.resolve().then(() => handlers.get(CHANNELS.state)!(own, 'extra'))).rejects.toThrow();
   });
 
   it('refuses arguments of the wrong type', async () => {

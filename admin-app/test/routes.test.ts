@@ -43,6 +43,8 @@ describe('ROUTES matches the server route table', () => {
 
   it('parses the server list', () => {
     expect(server.length).toBeGreaterThan(30);
+    // every route regex literal in the file was understood (a route written in another form fails here)
+    expect(server.length).toBe(src.match(/\/\^\\\/v1\\\//g)?.length);
   });
   it('every server route has exactly one entry', () => {
     for (const s of server) {
@@ -74,6 +76,17 @@ describe('call', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('refuses slugs that are not the site slug shape, before any request', async () => {
+    const { api, fetch } = await signedIn();
+    for (const slug of ['.', '..', 'a/b', 'A', 'a b', '-a', 'a--b', 'a'.repeat(201), '']) {
+      await expect(api.call('posts.get', { slug })).rejects.toThrow();
+      await expect(api.call('posts.unpublish', { slug })).rejects.toThrow();
+      await expect(api.call('posts.delete', { slug })).rejects.toThrow();
+      if (slug !== '') await expect(api.call('status', { oid: 'a'.repeat(40), slug })).rejects.toThrow();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('refuses routes that carry password keys (only main uses those)', async () => {
     const { api, fetch } = await signedIn();
     for (const n of ['auth.salt', 'auth.login', 'auth.unlock', 'setup.accept', 'me.password'] as RouteName[]) {
@@ -99,11 +112,11 @@ describe('call', () => {
 
   it('puts params that are not in the path into the query string, encoded', async () => {
     const { api, calls } = await signedIn(() => jsonRes({}));
-    await api.call('posts.get', { slug: 'a b' });
+    await api.call('posts.get', { slug: 'my-post' });
     await api.call('audit', { before: '12', limit: '50' });
     await api.call('status', { oid: 'a'.repeat(40), slug: 'my-post' });
     expect(calls.map((c) => c.url)).toEqual([
-      `${BASE}/v1/posts/a%20b`,
+      `${BASE}/v1/posts/my-post`,
       `${BASE}/v1/audit?before=12&limit=50`,
       `${BASE}/v1/status/${'a'.repeat(40)}?slug=my-post`,
     ]);
@@ -210,6 +223,88 @@ describe('password flows', () => {
     expect(new URL(last.url).pathname).toBe('/v1/me/password');
     expect(JSON.parse(String(last.init.body))).toEqual({ key: KEY, newKey: KEY, recovery: 'ABCD-EFGH' });
     await expect(api.changePassword('correct horse battery', 'too short')).rejects.toThrow();
+  });
+
+  it('logout forgets locally even when the server fails or times out', async () => {
+    for (const answer of [() => { throw new TypeError('fetch failed'); }, () => jsonRes({ error: 'server_error' }, 500)]) {
+      const { api, vault } = await signedIn(answer as () => Response);
+      const r = await api.call('auth.logout');
+      expect(r.ok).toBe(false);
+      expect(vault.clear).toHaveBeenCalled();
+      expect(api.signedIn()).toBe(false);
+    }
+  });
+
+  it('logout is the one call allowed while locked', async () => {
+    const { api, calls, vault } = await signedIn(server);
+    api.lock();
+    expect(await api.call('me.get')).toMatchObject({ error: 'locked' });
+    expect(await api.call('auth.logout')).toEqual({ ok: true, data: null });
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(['/v1/auth/logout']);
+    expect(vault.clear).toHaveBeenCalled();
+    expect(api.signedIn()).toBe(false);
+    expect(api.isLocked()).toBe(false);
+  });
+
+  it('an unlock refused because the server ended the session (429 or 401) signs out at once', async () => {
+    for (const status of [429, 401]) {
+      let meCalls = 0;
+      const { api, emit } = await signedIn((c) => {
+        const p = new URL(c.url).pathname;
+        if (p === '/v1/auth/unlock') return jsonRes(status === 429 ? { error: 'locked', retryAfter: 900 } : { error: 'sign_in_failed' }, status);
+        // the first /v1/me gives the email; the check after the refused unlock finds the session gone
+        if (p === '/v1/me' && meCalls++ > 0) return jsonRes({ error: 'signed_out' }, 401);
+        return server(c);
+      });
+      api.lock();
+      const r = await api.unlock('a wrong password');
+      expect(r).toMatchObject({ ok: false, status });
+      expect(api.signedIn()).toBe(false);
+      expect(emit).toHaveBeenCalledWith('app:signed-out');
+    }
+  });
+
+  it('a wrong unlock password keeps the session when the server still has it', async () => {
+    const { api, emit } = await signedIn((c) => (new URL(c.url).pathname === '/v1/auth/unlock' ? jsonRes({ error: 'sign_in_failed' }, 401) : server(c)));
+    api.lock();
+    expect(await api.unlock('a wrong password')).toMatchObject({ ok: false, status: 401, error: 'sign_in_failed' });
+    expect(api.signedIn()).toBe(true);
+    expect(api.isLocked()).toBe(true);
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('only one key derivation runs at a time', async () => {
+    const s = setup(server);
+    let release!: () => void;
+    s.derive.mockImplementationOnce(() => new Promise<string>((res) => { release = () => res(KEY); }));
+    const first = s.api.login('ann@example.com', 'correct horse battery');
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await s.api.login('ann@example.com', 'correct horse battery')).toEqual({ ok: false, status: 0, error: 'busy' });
+    expect(await s.api.acceptInvite('ann@example.com', 'ABCDE23456', 'a long password 1')).toMatchObject({ error: 'busy' });
+    release();
+    expect(await first).toMatchObject({ ok: true });
+    expect(await s.api.login('ann@example.com', 'correct horse battery')).toMatchObject({ ok: true });
+  });
+
+  it('login while signed in ends the old session first, then replaces it', async () => {
+    const OLD = 'O'.repeat(42) + 'A';
+    const s = setup(server);
+    s.vault.load.mockResolvedValueOnce(OLD);
+    await s.api.restore({ lock: false });
+    expect(await s.api.login('ann@example.com', 'correct horse battery')).toMatchObject({ ok: true });
+    const logout = s.calls.find((c) => new URL(c.url).pathname === '/v1/auth/logout');
+    expect(new Headers(logout!.init.headers).get('authorization')).toBe(`Bearer ${OLD}`);
+    const me = await s.api.call('me.get');
+    expect(me.ok).toBe(true);
+    expect(new Headers(s.calls.at(-1)!.init.headers).get('authorization')).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('state() tells signed in, locked and remember, never the token', async () => {
+    const { api } = await signedIn(server);
+    expect(api.state()).toEqual({ signedIn: true, locked: false, canRemember: true });
+    api.lock();
+    expect(api.state()).toEqual({ signedIn: true, locked: true, canRemember: true });
+    expect(JSON.stringify(api.state())).not.toContain(TOKEN);
   });
 
   it('logout forgets the token', async () => {

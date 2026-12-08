@@ -15,6 +15,7 @@ const cms = Object.freeze({
   changePassword: (current: string, next: string, totp?: string, recovery?: string) =>
     ipcRenderer.invoke(CHANNELS.password, current, next, totp, recovery),
   pickImage: () => ipcRenderer.invoke(CHANNELS.pickImage),
+  state: () => ipcRenderer.invoke(CHANNELS.state),
   /** Listens to app:signed-out or app:locked; the callback gets no arguments. Returns an unsubscribe function. */
   on: (event: string, cb: () => void): (() => void) => {
     if (!APP_EVENTS.includes(event)) throw new Error('unknown event');

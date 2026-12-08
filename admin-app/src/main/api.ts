@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { ROUTES, isRouteName, buildPath, type RouteName, type RouteDef } from './routes';
 import { deriveKey, checkKdf } from './kdf';
 import type { Vault } from './vault';
-import { EVENTS, type AppEvent, type CallResult } from '../shared/ipc';
+import { EVENTS, type AppEvent, type AppState, type CallResult } from '../shared/ipc';
 
 export const MAX_RESPONSE = 2 * 1024 * 1024;
 export const TIMEOUT_MS = 20_000;
@@ -96,6 +96,18 @@ const meAnswer = z.object({ email: z.string().min(3) });
 export function createApi({ baseUrl, fetch, vault, emit, device, derive = deriveKey }: ApiDeps) {
   let token: string | null = null;
   let locked = false;
+  let busy = false; // a password flow (Argon2id) is running; a second one is refused, never queued
+
+  /** Runs one password flow at a time: a renderer cannot pile up key derivations. */
+  async function exclusive(fn: () => Promise<CallResult>): Promise<CallResult> {
+    if (busy) return fail(0, 'busy');
+    busy = true;
+    try {
+      return await fn();
+    } finally {
+      busy = false;
+    }
+  }
 
   async function forget(tell: boolean) {
     token = null;
@@ -111,12 +123,13 @@ export function createApi({ baseUrl, fetch, vault, emit, device, derive = derive
   }
 
   /** One request for a checked route. Never throws: every problem is an answer. */
-  async function send(name: RouteName, params: Record<string, unknown>, body: unknown): Promise<CallResult> {
+  /** `tok`: the session to use (default the current one). A 401 signs out only while that session is still current. */
+  async function send(name: RouteName, params: Record<string, unknown>, body: unknown, tok: string | null = token): Promise<CallResult> {
     const def: RouteDef = ROUTES[name];
     if (!baseUrl) return fail(0, 'no_server');
-    if (def.auth && !token) return fail(401, 'signed_out');
+    if (def.auth && !tok) return fail(401, 'signed_out');
     const headers = new Headers({ accept: def.bytes ? 'image/webp' : 'application/json' });
-    if (def.auth) headers.set('authorization', `Bearer ${token}`);
+    if (def.auth) headers.set('authorization', `Bearer ${tok}`);
     let payload: BodyInit | undefined;
     if (body !== undefined) {
       if (def.raw) {
@@ -167,7 +180,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, derive = derive
       /* not JSON: the status says enough */
     }
     const error = typeof answer.error === 'string' ? answer.error : `http_${res.status}`;
-    if (res.status === 401 && def.auth && !NOT_SIGNED_OUT.has(error)) await forget(true);
+    if (res.status === 401 && def.auth && !NOT_SIGNED_OUT.has(error) && tok === token) await forget(true);
     const { ok: _ok, status: _status, error: _error, fields, ...rest } = answer;
     const out: CallResult = { ...rest, ok: false, status: res.status, error };
     if (fields && typeof fields === 'object' && !Array.isArray(fields)) out.fields = fields as Record<string, string>;
@@ -195,8 +208,17 @@ export function createApi({ baseUrl, fetch, vault, emit, device, derive = derive
     return a.success ? { email: a.data.email } : { fail: fail(0, 'bad_answer') };
   }
 
+  /** Ends the current session: forgotten here at once (memory and vault), then the server is told (best effort). */
+  async function signOut(): Promise<CallResult> {
+    const old = token;
+    await forget(false);
+    return send('auth.logout', {}, undefined, old);
+  }
+
   async function signIn(route: 'auth.login' | 'setup.accept', body: Record<string, unknown>): Promise<CallResult> {
-    const r = await send(route, {}, check(ROUTES[route].body!, body, 'body'));
+    const checked = check(ROUTES[route].body!, body, 'body');
+    if (token) await signOut(); // a new sign-in replaces the old session
+    const r = await send(route, {}, checked);
     if (!r.ok) return r;
     const a = signInAnswer.safeParse(r.data);
     if (!a.success) return fail(0, 'bad_answer');
@@ -214,18 +236,19 @@ export function createApi({ baseUrl, fetch, vault, emit, device, derive = derive
       let b: unknown;
       if (def.body) b = check(def.body, body, 'body');
       else if (body !== undefined && body !== null) throw new Error('bad_body: no body expected');
+      if (name === 'auth.logout') return signOut(); // the one call allowed while locked; always forgets locally
       if (locked) return fail(423, 'locked');
       if (def.passwordKey && b && typeof (b as { password?: unknown }).password === 'string') {
         const { password: pw, ...restBody } = b as { password: string } & Record<string, unknown>;
-        const me = await myEmail();
-        if ('fail' in me) return me.fail;
-        const k = await keyFor(me.email, pw);
-        if ('fail' in k) return k.fail;
-        b = { ...restBody, key: k.key };
+        return exclusive(async () => {
+          const me = await myEmail();
+          if ('fail' in me) return me.fail;
+          const k = await keyFor(me.email, pw);
+          if ('fail' in k) return k.fail;
+          return send(name, p, { ...restBody, key: k.key });
+        });
       }
-      const r = await send(name, p, b);
-      if (name === 'auth.logout' && r.ok) await forget(false);
-      return r;
+      return send(name, p, b);
     },
 
     async login(email: unknown, pw: unknown, totp?: unknown, recovery?: unknown): Promise<CallResult> {
@@ -233,30 +256,42 @@ export function createApi({ baseUrl, fetch, vault, emit, device, derive = derive
       const p = check(password(1), pw, 'password');
       const t = check(codeArg, totp, 'totp');
       const rc = check(codeArg, recovery, 'recovery');
-      const k = await keyFor(e, p);
-      if ('fail' in k) return k.fail;
-      return signIn('auth.login', { email: e, key: k.key, totp: t, recovery: rc, device });
+      return exclusive(async () => {
+        const k = await keyFor(e, p);
+        if ('fail' in k) return k.fail;
+        return signIn('auth.login', { email: e, key: k.key, totp: t, recovery: rc, device });
+      });
     },
 
     async acceptInvite(email: unknown, code: unknown, pw: unknown): Promise<CallResult> {
       const e = check(emailArg, email, 'email');
       const c = check(z.string().trim().min(1).max(64), code, 'code');
       const p = check(password(MIN_PASSWORD), pw, 'password');
-      const k = await keyFor(e, p);
-      if ('fail' in k) return k.fail;
-      return signIn('setup.accept', { email: e, code: c, key: k.key, device });
+      return exclusive(async () => {
+        const k = await keyFor(e, p);
+        if ('fail' in k) return k.fail;
+        return signIn('setup.accept', { email: e, code: c, key: k.key, device });
+      });
     },
 
     async unlock(pw: unknown): Promise<CallResult> {
       const p = check(password(1), pw, 'password');
       if (!token) return fail(401, 'signed_out');
-      const me = await myEmail();
-      if ('fail' in me) return me.fail;
-      const k = await keyFor(me.email, p);
-      if ('fail' in k) return k.fail;
-      const r = await send('auth.unlock', {}, { key: k.key });
-      if (r.ok) locked = false;
-      return r;
+      return exclusive(async () => {
+        const me = await myEmail();
+        if ('fail' in me) return me.fail;
+        const k = await keyFor(me.email, p);
+        if ('fail' in k) return k.fail;
+        const r = await send('auth.unlock', {}, { key: k.key });
+        if (r.ok) {
+          locked = false;
+        } else if (r.status === 401 || r.status === 429) {
+          // A refusal that locked the account also ended this session on the server; ask once and, if it is gone,
+          // sign out now (send() forgets and tells the windows on the 401).
+          await send('me.get', {}, undefined);
+        }
+        return r;
+      });
     },
 
     async changePassword(current: unknown, next: unknown, totp?: unknown, recovery?: unknown): Promise<CallResult> {
@@ -265,13 +300,15 @@ export function createApi({ baseUrl, fetch, vault, emit, device, derive = derive
       const t = check(codeArg, totp, 'totp');
       const rc = check(codeArg, recovery, 'recovery');
       if (locked) return fail(423, 'locked');
-      const me = await myEmail();
-      if ('fail' in me) return me.fail;
-      const a = await keyFor(me.email, cur);
-      if ('fail' in a) return a.fail;
-      const b = await keyFor(me.email, nxt);
-      if ('fail' in b) return b.fail;
-      return send('me.password', {}, check(ROUTES['me.password'].body!, { key: a.key, newKey: b.key, totp: t, recovery: rc }, 'body'));
+      return exclusive(async () => {
+        const me = await myEmail();
+        if ('fail' in me) return me.fail;
+        const a = await keyFor(me.email, cur);
+        if ('fail' in a) return a.fail;
+        const b = await keyFor(me.email, nxt);
+        if ('fail' in b) return b.fail;
+        return send('me.password', {}, check(ROUTES['me.password'].body!, { key: a.key, newKey: b.key, totp: t, recovery: rc }, 'body'));
+      });
     },
 
     /** At start: a remembered token is taken back, locked by default (the password is asked before anything is sent). */
@@ -294,6 +331,8 @@ export function createApi({ baseUrl, fetch, vault, emit, device, derive = derive
       return true;
     },
     isLocked: () => locked,
+    /** What the renderer may know; never the token. */
+    state: (): AppState => ({ signedIn: token != null, locked, canRemember: vault.canRemember() }),
     signedIn: () => token != null,
   };
 }
