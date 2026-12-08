@@ -1,0 +1,95 @@
+# Builds the site on GitHub Actions, proves the CI build equals the committed files (parity),
+# and stages only the public files. The deploy job stays off until the owner sets the
+# repository variable PAGES_VIA_ACTIONS to true (Settings > Secrets and variables > Actions).
+# Every action is pinned to a full commit SHA; the comment names the release it came from.
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install picture tools and fonts
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-lato fonts-noto-core
+
+      - name: Restore link-preview and email pictures
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            assets/share
+            assets/email
+            .share-cards.json
+            .email-images.json
+          key: pictures-${{ github.run_id }}
+          restore-keys: pictures-
+
+      - name: Build
+        env:
+          TZ: Africa/Dar_es_Salaam
+        run: node scripts/build.mjs
+
+      # Only while the generated files are still committed: the CI build must equal them.
+      - name: Parity with the committed files
+        if: hashFiles('post/**/index.html') != ''
+        run: |
+          changed="$(git status --porcelain -- . ':!content/popular.json')"
+          if [ -n "$changed" ]; then
+            echo "The CI build differs from the committed files:"
+            echo "$changed"
+            exit 1
+          fi
+          echo "Parity: the CI build equals the committed files."
+
+      - name: Refresh the Popular order
+        continue-on-error: true
+        env:
+          ADMIN_TOKEN: ${{ secrets.ENGAGE_ADMIN_TOKEN }}
+        run: node scripts/popular-sync.mjs
+
+      - name: Build again with the new order
+        env:
+          TZ: Africa/Dar_es_Salaam
+        run: node scripts/build.mjs
+
+      - name: Stage the public files
+        run: node scripts/stage-site.mjs _site
+
+      - name: Upload the Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+  deploy:
+    if: vars.PAGES_VIA_ACTIONS == 'true'
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
