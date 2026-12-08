@@ -149,31 +149,44 @@ test('cms totp: confirm turns it on and gives 10 recovery codes once, stored has
   assert.equal(r.status, 200);
 });
 
-test('cms totp: starting again while TOTP is on needs a current code; the old secret stays until the new one is confirmed', async () => {
+test('cms totp: starting again while TOTP is on needs the password AND a current code; the old secret stays until confirm, which ends other sessions', async () => {
   const { env } = setup();
   const ana = await member(env, 'ana@example.com', 'Ana Juma', 'admin');
   const { secret, codes } = await enrol(env, ana.token);
   const before = await row(env, ana.id);
+  const other = (await login(env, { email: 'ana@example.com', key: KEY, totp: await totpCode(secret, now() + 30) })).json.token;
+  assert.ok(other);
+  const start = (body) => call(env, 'POST', '/v1/me/totp/start', { token: ana.token, body });
 
-  let r = await call(env, 'POST', '/v1/me/totp/start', { token: ana.token, body: {} });
+  let r = await start({});
+  assert.deepEqual([r.status, r.json], [400, { error: 'bad_key' }]);
+  r = await start({ totp: '123456' }); // a code alone is not enough
+  assert.deepEqual([r.status, r.json], [400, { error: 'bad_key' }]);
+  r = await start({ key: KEY });
   assert.deepEqual([r.status, r.json], [401, { error: 'code_needed' }]);
-  r = await call(env, 'POST', '/v1/me/totp/start', { token: ana.token, body: { totp: 5 } });
+  r = await start({ key: KEY, totp: 5 });
   assert.equal(r.status, 400);
-  r = await call(env, 'POST', '/v1/me/totp/start', { token: ana.token, body: { totp: '000000' } });
+  r = await start({ key: KEY, totp: '000000' });
   assert.deepEqual([r.status, r.json], [401, { error: 'sign_in_failed' }]);
   assert.equal((await env.DB.prepare(`SELECT n FROM login_fails WHERE key = 'acct:ana@example.com'`).first()).n, 1); // counted
+  r = await start({ key: KEY2, recovery: codes[5] }); // wrong password: counted, the recovery code not spent
+  assert.deepEqual([r.status, r.json], [401, { error: 'sign_in_failed' }]);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM recovery_codes WHERE used_at IS NOT NULL').first()).n, 0);
   assert.equal((await row(env, ana.id)).totp_pending, null);
 
-  r = await call(env, 'POST', '/v1/me/totp/start', { token: ana.token, body: { totp: await totpCode(secret, now() + 30) } });
+  r = await start({ key: KEY, totp: await totpCode(secret, now() + 30) });
+  assert.equal(r.status, 401); // the step was used by the login above: replay refused
+  r = await start({ key: KEY, recovery: codes[1] });
   assert.equal(r.status, 200);
   const fresh = r.json.secret;
   let u = await row(env, ana.id);
   assert.equal(u.totp_enc, before.totp_enc); // still the old one
   assert.equal(u.totp_on, 1);
   assert.equal(await unseal(u.totp_pending, env.TOTP_KEY), fresh);
+  assert.equal((await call(env, 'GET', '/v1/me', { token: other })).status, 200); // a start alone ends nothing
 
-  // a recovery code also allows a new start (lost phone)
-  r = await call(env, 'POST', '/v1/me/totp/start', { token: ana.token, body: { recovery: codes[0] } });
+  // a second start (recovery code again) replaces the pending secret
+  r = await start({ key: KEY, recovery: codes[0] });
   assert.equal(r.status, 200);
   r = await call(env, 'POST', '/v1/me/totp/confirm', { token: ana.token, body: { code: await totpCode(r.json.secret, now() + 30) } });
   assert.equal(r.status, 200);
@@ -183,8 +196,105 @@ test('cms totp: starting again while TOTP is on needs a current code; the old se
   const all = await env.DB.prepare('SELECT code_hash FROM recovery_codes WHERE user_id = ?').bind(ana.id).all();
   assert.equal(all.results.length, 10);
   const fresh2 = new Set(all.results.map((x) => x.code_hash));
-  assert.ok(!fresh2.has(await sha256Hex(codes[1].replace('-', ''))));
+  assert.ok(!fresh2.has(await sha256Hex(codes[2].replace('-', ''))));
   assert.equal(r.json.recoveryCodes.length, 10);
+  // the new secret ended every other session; this one stays
+  assert.equal((await call(env, 'GET', '/v1/me', { token: other })).status, 401);
+  assert.equal((await call(env, 'GET', '/v1/me', { token: ana.token })).status, 200);
+});
+
+test('cms totp: first enrolment ends no session; after setup is done, turning TOTP on needs the password', async () => {
+  const { env } = setup();
+  const pub = await member(env, 'pub@example.com', 'Pub Lisher', 'publisher');
+  const other = (await login(env, { email: 'pub@example.com', key: KEY })).json.token;
+  assert.equal((await call(env, 'PUT', '/v1/me/profile', { token: pub.token, body: profile({ name: 'Pub Lisher', slug: 'pub' }) })).status, 200);
+  // the gate is open (a publisher needs no TOTP): a start needs the current key
+  let r = await call(env, 'POST', '/v1/me/totp/start', { token: pub.token, body: {} });
+  assert.deepEqual([r.status, r.json], [400, { error: 'bad_key' }]);
+  r = await call(env, 'POST', '/v1/me/totp/start', { token: pub.token, body: { key: KEY2 } });
+  assert.deepEqual([r.status, r.json], [401, { error: 'sign_in_failed' }]);
+  r = await call(env, 'POST', '/v1/me/totp/start', { token: pub.token, body: { key: KEY } });
+  assert.equal(r.status, 200);
+  r = await call(env, 'POST', '/v1/me/totp/confirm', { token: pub.token, body: { code: await totpCode(r.json.secret, now()) } });
+  assert.equal(r.status, 200);
+  assert.equal((await call(env, 'GET', '/v1/me', { token: other })).status, 200); // TOTP was off: no session ended
+});
+
+test('cms totp: confirm is counted by the lockout (6th wrong is 429) and a pending secret expires after 15 minutes', async () => {
+  const { env } = setup();
+  const ana = await member(env, 'ana@example.com', 'Ana Juma', 'admin');
+  const s = await call(env, 'POST', '/v1/me/totp/start', { token: ana.token, body: {} });
+  const good = await totpCode(s.json.secret, now());
+  let wrong = '000000';
+  const near = new Set([await totpCode(s.json.secret, now() - 30), good, await totpCode(s.json.secret, now() + 30)]);
+  while (near.has(wrong)) wrong = String(Number(wrong) + 1).padStart(6, '0');
+  const confirm = (code) => call(env, 'POST', '/v1/me/totp/confirm', { token: ana.token, body: { code } });
+  for (let i = 0; i < 5; i++) assert.deepEqual((await confirm(wrong)).json, { error: 'code_invalid' });
+  let r = await confirm(good);
+  assert.equal(r.status, 429);
+  assert.equal(r.json.error, 'locked');
+  assert.equal((await row(env, ana.id)).totp_on, 0);
+  assert.equal(await audits(env, 'auth.login_failed'), 5);
+
+  // expiry: a fresh user, the pending secret dated 16 minutes back
+  const bob = await member(env, 'bob@example.com', 'Bob', 'admin');
+  const s2 = await call(env, 'POST', '/v1/me/totp/start', { token: bob.token, body: {} });
+  assert.ok((await row(env, bob.id)).totp_pending_at > 0);
+  await env.DB.prepare('UPDATE users SET totp_pending_at = ? WHERE id = ?').bind(Date.now() - 16 * 60 * 1000, bob.id).run();
+  r = await call(env, 'POST', '/v1/me/totp/confirm', { token: bob.token, body: { code: await totpCode(s2.json.secret, now()) }, ip: '198.51.100.9' }); // ana's network is locked now
+  assert.deepEqual([r.status, r.json], [400, { error: 'code_expired' }]);
+  const b = await row(env, bob.id);
+  assert.equal(b.totp_pending, null);
+  assert.equal(b.totp_on, 0);
+  // 14 minutes is still fine
+  const s3 = await call(env, 'POST', '/v1/me/totp/start', { token: bob.token, body: {} });
+  await env.DB.prepare('UPDATE users SET totp_pending_at = ? WHERE id = ?').bind(Date.now() - 14 * 60 * 1000, bob.id).run();
+  r = await call(env, 'POST', '/v1/me/totp/confirm', { token: bob.token, body: { code: await totpCode(s3.json.secret, now()) }, ip: '198.51.100.9' });
+  assert.equal(r.status, 200);
+});
+
+test('cms profile: look-alike names (spaces, hidden characters, NFKC variants) are refused or taken; two saves at once cannot both win', async () => {
+  const { env } = setup();
+  const ana = await member(env, 'ana@example.com', 'Ana Juma', 'publisher');
+  const bob = await member(env, 'bob@example.com', 'Bob', 'publisher');
+  const put = (token, body) => call(env, 'PUT', '/v1/me/profile', { token, body });
+  let r = await put(ana.token, profile({ name: '  Ana   Juma ', roleLine: ' Writer,  Mayobe  Bros ' }));
+  assert.equal(r.status, 200);
+  assert.equal(r.json.profile.name, 'Ana Juma');
+  assert.equal(r.json.profile.roleLine, 'Writer, Mayobe Bros');
+  assert.equal((await row(env, ana.id)).name_key, 'ana juma');
+
+  r = await put(bob.token, profile({ name: 'Ana  Juma', slug: 'bob' }));
+  assert.deepEqual(r.json, { error: 'invalid', fields: { name: 'That name is taken.' } });
+  r = await put(bob.token, profile({ name: 'Ａna Juma', slug: 'bob' })); // fullwidth A: NFKC gives "Ana Juma"
+  assert.deepEqual(r.json, { error: 'invalid', fields: { name: 'That name is taken.' } });
+  r = await put(bob.token, profile({ name: 'Ana​ Juma', slug: 'bob', roleLine: 'Writer‮', bio: `${BIO}‍` }));
+  assert.deepEqual(r.json, { error: 'invalid', fields: {
+    name: 'Name has hidden characters.', roleLine: 'Role line has hidden characters.', bio: 'Bio has hidden characters.',
+  } });
+  r = await put(bob.token, profile({ name: 'Mclean Mbaga', slug: 'bob' })); // a site author's name with a no-break space
+  assert.deepEqual(r.json.fields, { name: 'That name is taken.' });
+
+  // two people saving the same new name at the same moment: one wins, the other is told it is taken
+  const cy = await member(env, 'cy@example.com', 'Cy', 'publisher');
+  const [x, y] = await Promise.all([put(bob.token, profile({ name: 'Same Name', slug: 'bob' })), put(cy.token, profile({ name: 'same name', slug: 'cy' }))]);
+  assert.deepEqual([x.status, y.status].sort(), [200, 422]);
+  assert.deepEqual((x.status === 422 ? x : y).json.fields, { name: 'That name is taken.' });
+});
+
+test('cms profile: an author with an email links only by that email, never by name', async () => {
+  const { env } = setup();
+  const fake = await member(env, 'other@example.com', 'Mclean Mbaga', 'publisher');
+  let r = await call(env, 'PUT', '/v1/me/profile', { token: fake.token, body: profile({ name: 'Mclean Mbaga', slug: 'mclean-mbaga' }) });
+  assert.deepEqual(r.json, { error: 'invalid', fields: { name: 'That name is taken.', slug: 'That slug is taken.' } });
+  r = await call(env, 'PUT', '/v1/me/profile', { token: fake.token, body: profile({ name: 'Someone Else', slug: 'someone' }) });
+  assert.equal(r.status, 200);
+  assert.equal((await row(env, fake.id)).author_slug, null);
+  // the real owner still links by email
+  const owner = await member(env, 'Mclean@MayobeBros.com', 'M. Mbaga', 'owner');
+  r = await call(env, 'PUT', '/v1/me/profile', { token: owner.token, body: profile({ name: 'Mclean Mbaga', slug: 'mclean-mbaga' }) });
+  assert.equal(r.status, 200);
+  assert.equal((await row(env, owner.id)).author_slug, 'mclean-mbaga');
 });
 
 test('cms password: with TOTP on the change also needs a code or a recovery code; a wrong code counts', async () => {
@@ -193,7 +303,7 @@ test('cms password: with TOTP on the change also needs a code or a recovery code
   const { secret, codes } = await enrol(env, ana.token);
   let r = await call(env, 'POST', '/v1/me/password', { token: ana.token, body: { key: KEY, newKey: KEY2 } });
   assert.deepEqual([r.status, r.json], [401, { error: 'code_needed' }]);
-  assert.equal(await env.DB.prepare(`SELECT n FROM login_fails WHERE key = 'acct:ana@example.com'`).first(), null);
+  assert.equal((await env.DB.prepare(`SELECT n FROM login_fails WHERE key = 'acct:ana@example.com'`).first())?.n ?? 0, 0); // nothing counted
   r = await call(env, 'POST', '/v1/me/password', { token: ana.token, body: { key: KEY, newKey: KEY2, totp: 123456 } });
   assert.equal(r.status, 400);
   r = await call(env, 'POST', '/v1/me/password', { token: ana.token, body: { key: KEY, newKey: KEY2, totp: '000000' } });
@@ -237,6 +347,8 @@ test('cms profile: field errors are 422 invalid with short messages', async () =
   r = await put(profile({ social: { facebook: 'https://www.facebook.com/ana', twitter: 'https://x.com/ana', instagram: 'https://instagram.com/ana', linkedin: 'https://www.linkedin.com/in/ana' } }));
   assert.equal(r.status, 200);
   assert.equal((await row(env, ana.id)).profile_json.includes('"twitter":"https://x.com/ana"'), true);
+  r = await put(profile({ social: { twitter: 'https://X.com' } }));
+  assert.deepEqual(r.json.profile.social, { twitter: 'https://x.com/' }); // the parsed address is stored
   // unknown keys, prototype keys and wrong types are bad requests
   for (const body of [
     { ...profile(), extra: 1 },

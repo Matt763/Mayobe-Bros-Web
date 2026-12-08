@@ -2,9 +2,9 @@
 // the profile photo. Also authorEntry(), the user's entry for site.config.json "authors".
 import { json, error, readJson, readBytes, noContent } from './http.js';
 import { newTotpSecret, totpCode, safeEqual, seal, unseal, sha256Hex } from './crypto.js';
-import { meOf, normEmail, parseProfile, randomCode } from './auth.js';
-import { requireSession } from './session.js';
-import { checkCurrent, codesOk } from './login.js';
+import { meOf, normEmail, parseProfile, randomCode, isKey } from './auth.js';
+import { requireSession, setupDone } from './session.js';
+import { checkCurrent, countedTry, codesOk } from './login.js';
 import { catalog } from './catalog.js';
 import { audit } from './audit.js';
 import { webpSize } from './webp.js';
@@ -16,6 +16,7 @@ const RECOVERY_COUNT = 10;
 const PHOTO_MAX = 120 * 1024;
 const PHOTO_MIN_PX = 256;
 const PHOTO_MAX_PX = 1024;
+const PENDING_MS = 15 * 60 * 1000; // a pending TOTP secret can be confirmed for this long
 
 // ---------- phone code ----------
 
@@ -41,53 +42,73 @@ function recoveryCodes() {
   return [...out];
 }
 
-// POST /v1/me/totp/start {totp? | recovery?} -> {secret, uri}. The new secret is kept sealed as PENDING: an active
-// secret is replaced only by /confirm, and starting again replaces the pending one. With TOTP already on, a current code
-// or an unused recovery code is needed (401 code_needed without one; a wrong one counts toward the lockout).
+// POST /v1/me/totp/start {key?, totp? | recovery?} -> {secret, uri}. The new secret is kept sealed as PENDING (with
+// its time; it can be confirmed for 15 minutes): an active secret is replaced only by /confirm, and starting again
+// replaces the pending one. Who must prove what (a session alone is never enough once setup is done):
+//   - TOTP on: the current password key AND a current code or an unused recovery code (400 bad_key without a key,
+//     401 code_needed without a code; a wrong key or code counts toward the lockout);
+//   - TOTP off but setup done (the gate is open): the current password key;
+//   - still in first-login setup: nothing more (the session was made from the invite or password moments ago).
 export async function totpStartRoute(request, _m, env) {
   const { user } = await requireSession(env, request, { allowSetup: true });
   const body = request.body ? await readJson(request, JSON_LIMIT) : {};
   if (!codesOk(body)) return error(400, 'bad_request');
-  if (user.totp_on === 1) {
-    const refused = await checkCurrent(env, request, user, { code: true, totp: body.totp, recovery: body.recovery }, 'totp_restart');
+  const on = user.totp_on === 1;
+  if (on || setupDone(user)) {
+    if (!isKey(body.key)) return error(400, 'bad_key');
+    const refused = await checkCurrent(env, request, user, { key: body.key, code: on, totp: body.totp, recovery: body.recovery }, 'totp_start');
     if (refused) return refused.res;
   }
   const secret = newTotpSecret();
-  await env.DB.prepare('UPDATE users SET totp_pending = ? WHERE id = ?').bind(await seal(secret, env.TOTP_KEY), user.id).run();
+  await env.DB.prepare('UPDATE users SET totp_pending = ?, totp_pending_at = ? WHERE id = ?')
+    .bind(await seal(secret, env.TOTP_KEY), Date.now(), user.id).run();
   const label = encodeURIComponent(`${ISSUER}:${user.email}`).replace(/%3A/g, ':').replace(/%40/g, '@');
   return json({ secret, uri: `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(ISSUER)}` });
 }
 
 // POST /v1/me/totp/confirm {code} -> {recoveryCodes: [10 x "XXXX-XXXX"]}, shown this once (only SHA-256 hashes of the
-// codes without the dash are kept, as login checks them). A wrong code, or nothing pending, is 400 code_invalid and
-// changes nothing. The step used is recorded (totp_last_step), so the same code cannot then sign in. Earlier recovery
-// codes are replaced. Everything happens in one batch that applies only while the same pending secret is still there.
+// codes without the dash are kept, as login checks them).
+//   - nothing pending, or a pending secret that cannot be opened: 400 code_invalid;
+//   - pending for more than 15 minutes: 400 code_expired, and the pending secret is cleared;
+//   - every code checked is a try counted by the sign-in lockout (reason totp_confirm): a wrong code is 400
+//     code_invalid, and a locked account or network is 429.
+// The step used is recorded (totp_last_step), so the same code cannot then sign in. Earlier recovery codes are replaced;
+// when TOTP was already on (a new phone), every other session of the user is ended. Everything happens in one batch
+// that applies only while the same pending secret is still there.
 export async function totpConfirmRoute(request, _m, env) {
-  const { user } = await requireSession(env, request, { allowSetup: true });
+  const { user, session } = await requireSession(env, request, { allowSetup: true });
   const { code } = await readJson(request, JSON_LIMIT);
   if (typeof code !== 'string') return error(400, 'bad_request');
   if (!user.totp_pending) return error(400, 'code_invalid');
+  if (!(Date.now() - (user.totp_pending_at ?? 0) <= PENDING_MS)) {
+    await env.DB.prepare('UPDATE users SET totp_pending = NULL, totp_pending_at = NULL WHERE id = ? AND totp_pending = ?')
+      .bind(user.id, user.totp_pending).run();
+    return error(400, 'code_expired');
+  }
   let secret;
   try {
     secret = await unseal(user.totp_pending, env.TOTP_KEY);
   } catch {
     return error(400, 'code_invalid');
   }
-  const step = await matchStep(secret, code, Date.now());
-  if (!step) return error(400, 'code_invalid');
+  let step = 0;
+  const refused = await countedTry(env, request, user, 'totp_confirm', async (now) => (step = await matchStep(secret, code, now)) > 0);
+  if (refused) return refused.res.status === 401 ? error(400, 'code_invalid') : refused.res;
 
+  const wasOn = user.totp_on === 1;
   const codes = recoveryCodes();
   const still = 'EXISTS (SELECT 1 FROM users WHERE id = ? AND totp_pending = ?)';
   const results = await env.DB.batch([
     env.DB.prepare(`DELETE FROM recovery_codes WHERE user_id = ? AND ${still}`).bind(user.id, user.id, user.totp_pending),
     ...(await Promise.all(codes.map(async (c) => env.DB.prepare(`INSERT INTO recovery_codes (user_id, code_hash) SELECT ?, ? WHERE ${still}`)
       .bind(user.id, await sha256Hex(c.replace('-', '')), user.id, user.totp_pending)))),
+    ...(wasOn ? [env.DB.prepare(`DELETE FROM sessions WHERE user_id = ? AND id != ? AND ${still}`).bind(user.id, session.id, user.id, user.totp_pending)] : []),
     env.DB.prepare(
-      'UPDATE users SET totp_enc = totp_pending, totp_pending = NULL, totp_on = 1, totp_last_step = MAX(totp_last_step, ?) WHERE id = ? AND totp_pending = ? RETURNING id',
+      'UPDATE users SET totp_enc = totp_pending, totp_pending = NULL, totp_pending_at = NULL, totp_on = 1, totp_last_step = MAX(totp_last_step, ?) WHERE id = ? AND totp_pending = ? RETURNING id',
     ).bind(step, user.id, user.totp_pending),
   ]);
   if (!results.at(-1)?.results?.length) return error(400, 'code_invalid');
-  await audit(env, user.id, 'totp.on', `user:${user.id}`);
+  await audit(env, user.id, 'totp.on', `user:${user.id}`, { replaced: wasOn });
   await audit(env, user.id, 'recovery.made', `user:${user.id}`, { count: RECOVERY_COUNT });
   return json({ recoveryCodes: codes });
 }
@@ -103,7 +124,12 @@ const SOCIAL = {
 };
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const chars = (s) => [...s].length;
-const lc = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
+// NFKC, whitespace runs (including no-break spaces) collapsed to one space, trimmed.
+const tidy = (s) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
+// The form names are compared in: tidy and lower case ('' for a non-string).
+const nameKey = (s) => (typeof s === 'string' ? tidy(s).toLowerCase() : '');
+// Control and format characters (zero-width, bidi overrides, BOM...): never allowed in name, role line or bio.
+const HIDDEN = /[\p{Cc}\p{Cf}]/u;
 const isPlain = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
 // The body's shape: only known keys (so never __proto__, constructor or prototype), strings where strings go.
@@ -122,26 +148,30 @@ function shapeOk(b) {
 }
 
 function linkError(value, hosts) {
-  if (chars(value) > 200) return 'Link can have at most 200 characters.';
-  if (!value.startsWith('https://')) return 'Link must start with https://.';
+  if (chars(value) > 200) return { bad: 'Link can have at most 200 characters.' };
+  if (!value.startsWith('https://')) return { bad: 'Link must start with https://.' };
   let u;
   try {
     u = new URL(value);
   } catch {
-    return 'Link looks incorrect.';
+    return { bad: 'Link looks incorrect.' };
   }
   const host = u.hostname.toLowerCase().replace(/^www\./, '');
-  if (u.username || u.password || u.port || !hosts.includes(host)) return `Link must be on ${hosts.join(' or ')}.`;
-  return null;
+  if (u.username || u.password || u.port || !hosts.includes(host)) return { bad: `Link must be on ${hosts.join(' or ')}.` };
+  if (chars(u.href) > 200) return { bad: 'Link can have at most 200 characters.' };
+  return { href: u.href }; // the parsed address is what gets stored and published
 }
 
 // Checks and tidies a profile body. Returns { profile, fields } (fields empty when all is well).
+// Name and role line are NFKC-normalised with whitespace runs collapsed; name, role line and bio may not hold control
+// or format characters (zero-width, bidi), which would let two names look alike.
 function checkProfile(b, hasPhoto) {
-  const str = (k) => (typeof b[k] === 'string' ? b[k].trim() : '');
-  const p = { name: str('name'), slug: str('slug'), roleLine: str('roleLine'), bio: str('bio') };
+  const raw = (k) => (typeof b[k] === 'string' ? b[k] : '');
+  const p = { name: tidy(raw('name')), slug: raw('slug').trim(), roleLine: tidy(raw('roleLine')), bio: raw('bio').trim() };
   const fields = {};
   const range = (k, label, min, max) => {
-    if (!p[k]) fields[k] = `${label} is required.`;
+    if (HIDDEN.test(raw(k))) fields[k] = `${label} has hidden characters.`;
+    else if (!p[k]) fields[k] = `${label} is required.`;
     else if (chars(p[k]) < min || chars(p[k]) > max) fields[k] = `${label} needs ${min} to ${max} characters.`;
   };
   range('name', 'Name', 2, 60);
@@ -149,10 +179,11 @@ function checkProfile(b, hasPhoto) {
   else if (!SLUG_RE.test(p.slug)) fields.slug = 'Slug can use only a to z, 0 to 9 and hyphens.';
   else if (p.slug.length < 2 || p.slug.length > 60) fields.slug = 'Slug needs 2 to 60 characters.';
   range('roleLine', 'Role line', 2, 80);
-  if (!p.bio) fields.bio = 'Bio is required.';
+  if (HIDDEN.test(raw('bio'))) fields.bio = 'Bio has hidden characters.';
+  else if (!p.bio) fields.bio = 'Bio is required.';
   else if (chars(p.bio) < 120) fields.bio = 'Bio needs at least 120 characters.';
   else if (chars(p.bio) > 600) fields.bio = 'Bio can have at most 600 characters.';
-  const alt = str('photoAlt');
+  const alt = raw('photoAlt').trim();
   if (chars(alt) > 140) fields.photoAlt = 'Alt text can have at most 140 characters.';
   else if (hasPhoto && !alt) fields.photoAlt = 'Alt text is required.';
   if (alt) p.photoAlt = alt;
@@ -160,30 +191,41 @@ function checkProfile(b, hasPhoto) {
   for (const [k, v] of Object.entries(isPlain(b.social) ? b.social : {})) {
     const value = typeof v === 'string' ? v.trim() : '';
     if (!value) continue; // an empty link is no link
-    const bad = linkError(value, SOCIAL[k]);
+    const { bad, href } = linkError(value, SOCIAL[k]);
     if (bad) fields[`social.${k}`] = bad;
-    else social[k] = value;
+    else social[k] = href;
   }
   if (Object.keys(social).length) p.social = social;
   return { profile: p, fields };
 }
 
-// The site author this user is: the one already stored, else the one whose email (or else name) matches the user's,
-// unless another user is linked to it. Returns the author object or null.
+const hasEmail = (a) => typeof a.email === 'string' && a.email.trim() !== '';
+
+// The site author this user is: the one already stored; else the author whose email equals the user's; else, only
+// among authors WITHOUT an email field, the one whose name matches the user's stored name (set by the owner at invite).
+// An author with an email links only by that email, so nobody can claim it by name. Never one another user holds.
 async function linkedAuthor(env, user, authors) {
-  const bySlug = (s) => authors.find((a) => a && a.slug === s) || null;
-  if (user.author_slug) return bySlug(user.author_slug) || { slug: user.author_slug };
-  const found = authors.find((a) => a && typeof a.email === 'string' && normEmail(a.email) === user.email)
-    || authors.find((a) => a && lc(a.name) && lc(a.name) === lc(user.name));
+  if (user.author_slug) return authors.find((a) => a.slug === user.author_slug) || { slug: user.author_slug };
+  const found = authors.find((a) => hasEmail(a) && normEmail(a.email) === user.email)
+    || authors.find((a) => !hasEmail(a) && nameKey(a.name) && nameKey(a.name) === nameKey(user.name));
   if (!found || typeof found.slug !== 'string') return null;
   const other = await env.DB.prepare('SELECT 1 FROM users WHERE author_slug = ? AND id != ?').bind(found.slug, user.id).first();
   return other ? null : found;
 }
 
+// What a UNIQUE index refusal means for the form (a save at the same moment as another).
+function uniqueFields(message) {
+  if (/name_key/.test(message)) return { name: 'That name is taken.' };
+  if (/author_slug/.test(message)) return { slug: 'That author page is already linked.' };
+  if (/users\.slug/.test(message)) return { slug: 'That slug is taken.' };
+  return null;
+}
+
 // PUT /v1/me/profile {name, slug, roleLine, bio, photoAlt?, social?} -> me. 400 bad_request for unknown keys or wrong
 // types, 422 {"error":"invalid","fields":{...}} for values, 503 catalog_unavailable when the site's authors cannot be
-// read (nothing is saved). Name (any case) and slug must be free among the other users and the site's authors, except
-// the site author this user is linked to (stored on the first save).
+// read (nothing is saved). Name (compared as nameKey) and slug must be free among the other users and the site's
+// authors, except the site author this user is linked to (stored on the first save). name_key and slug are UNIQUE in
+// the database too, so two saves at the same moment cannot both win.
 export async function profileRoute(request, _m, env) {
   const { user } = await requireSession(env, request, { allowSetup: true });
   const body = await readJson(request, JSON_LIMIT);
@@ -202,23 +244,25 @@ export async function profileRoute(request, _m, env) {
   }
   const linked = await linkedAuthor(env, user, authors);
   const others = authors.filter((a) => !linked || a.slug !== linked.slug);
-  const takenNames = new Set(others.map((a) => lc(a.name)));
-  if (typeof siteAuthor === 'string' && !(linked && lc(linked.name) === lc(siteAuthor))) takenNames.add(lc(siteAuthor));
+  const takenNames = new Set(others.map((a) => nameKey(a.name)));
+  if (typeof siteAuthor === 'string' && !(linked && nameKey(linked.name) === nameKey(siteAuthor))) takenNames.add(nameKey(siteAuthor));
   const takenSlugs = new Set(others.map((a) => a.slug));
-  const { results } = await env.DB.prepare('SELECT name, slug FROM users WHERE id != ?').bind(user.id).all();
+  const { results } = await env.DB.prepare('SELECT name, name_key, slug FROM users WHERE id != ?').bind(user.id).all();
   for (const u of results) {
-    takenNames.add(lc(u.name));
+    takenNames.add(u.name_key || nameKey(u.name));
     if (u.slug) takenSlugs.add(u.slug);
   }
-  if (takenNames.has(lc(profile.name))) fields.name = 'That name is taken.';
+  const key = nameKey(profile.name);
+  if (takenNames.has(key)) fields.name = 'That name is taken.';
   if (takenSlugs.has(profile.slug)) fields.slug = 'That slug is taken.';
   if (Object.keys(fields).length) return json({ error: 'invalid', fields }, 422);
 
   try {
-    await env.DB.prepare('UPDATE users SET name = ?, slug = ?, profile_json = ?, author_slug = COALESCE(author_slug, ?) WHERE id = ?')
-      .bind(profile.name, profile.slug, JSON.stringify(profile), linked?.slug ?? null, user.id).run();
+    await env.DB.prepare('UPDATE users SET name = ?, name_key = ?, slug = ?, profile_json = ?, author_slug = COALESCE(author_slug, ?) WHERE id = ?')
+      .bind(profile.name, key, profile.slug, JSON.stringify(profile), linked?.slug ?? null, user.id).run();
   } catch (e) {
-    if (/UNIQUE/.test(String(e?.message))) return json({ error: 'invalid', fields: { slug: 'That slug is taken.' } }, 422); // a save at the same moment
+    const taken = uniqueFields(String(e?.message));
+    if (taken) return json({ error: 'invalid', fields: taken }, 422);
     throw e;
   }
   await audit(env, user.id, 'profile.saved', `user:${user.id}`, { slug: profile.slug });

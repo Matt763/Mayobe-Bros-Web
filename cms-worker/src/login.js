@@ -220,6 +220,18 @@ export async function checkCurrent(env, request, user, { key, code = false, totp
   return null;
 }
 
+// One try counted like a sign-in try for the signed-in user, around any check: `check(now)` runs only after the try is
+// reserved and returns true when right. Returns null when right, else { res, locked } as checkCurrent does (429 when
+// locked; a wrong answer is counted, may start a lock and answers 401 sign_in_failed, which the caller may reword).
+export async function countedTry(env, request, user, reason, check) {
+  const now = Date.now();
+  const { wait, slots, account } = await reserve(env, lockKeys(request, user.email), now);
+  if (wait) return { res: lockedAnswer(wait), locked: account };
+  if (!(await check(now))) return fail(env, slots, now, user.id, reason);
+  await succeeded(env, slots);
+  return null;
+}
+
 // The optional totp and recovery fields of a body: strings or absent. False when either has another type.
 export const codesOk = (b) => (b.totp === undefined || typeof b.totp === 'string') && (b.recovery === undefined || typeof b.recovery === 'string');
 
