@@ -1,0 +1,275 @@
+// First-login setup that is not the password: the phone code (TOTP) with its recovery codes, the author profile and
+// the profile photo. Also authorEntry(), the user's entry for site.config.json "authors".
+import { json, error, readJson, readBytes, noContent } from './http.js';
+import { newTotpSecret, totpCode, safeEqual, seal, unseal, sha256Hex } from './crypto.js';
+import { meOf, normEmail, parseProfile, randomCode } from './auth.js';
+import { requireSession } from './session.js';
+import { checkCurrent, codesOk } from './login.js';
+import { catalog } from './catalog.js';
+import { audit } from './audit.js';
+import { webpSize } from './webp.js';
+import { SLUG_RE } from '../../scripts/lib/validate.mjs';
+
+const JSON_LIMIT = 64 * 1024; // same as JSON_LIMIT in index.js (not imported: index.js imports this file)
+const ISSUER = 'Mayobe Bros Admin';
+const RECOVERY_COUNT = 10;
+const PHOTO_MAX = 120 * 1024;
+const PHOTO_MIN_PX = 256;
+const PHOTO_MAX_PX = 1024;
+
+// ---------- phone code ----------
+
+// The latest 30 s step (this one or one either side) whose code is `code`, or 0.
+async function matchStep(secret, code, now) {
+  const c = code.trim();
+  if (!/^[0-9]{6}$/.test(c)) return 0;
+  const step = Math.floor(now / 30000);
+  let matched = 0;
+  for (const s of [step - 1, step, step + 1]) {
+    if (safeEqual(await totpCode(secret, s * 30), c)) matched = s;
+  }
+  return matched;
+}
+
+// XXXX-XXXX from the unambiguous alphabet (about 40 bits each).
+function recoveryCodes() {
+  const out = new Set();
+  while (out.size < RECOVERY_COUNT) {
+    const c = randomCode(8);
+    out.add(`${c.slice(0, 4)}-${c.slice(4)}`);
+  }
+  return [...out];
+}
+
+// POST /v1/me/totp/start {totp? | recovery?} -> {secret, uri}. The new secret is kept sealed as PENDING: an active
+// secret is replaced only by /confirm, and starting again replaces the pending one. With TOTP already on, a current code
+// or an unused recovery code is needed (401 code_needed without one; a wrong one counts toward the lockout).
+export async function totpStartRoute(request, _m, env) {
+  const { user } = await requireSession(env, request, { allowSetup: true });
+  const body = request.body ? await readJson(request, JSON_LIMIT) : {};
+  if (!codesOk(body)) return error(400, 'bad_request');
+  if (user.totp_on === 1) {
+    const refused = await checkCurrent(env, request, user, { code: true, totp: body.totp, recovery: body.recovery }, 'totp_restart');
+    if (refused) return refused.res;
+  }
+  const secret = newTotpSecret();
+  await env.DB.prepare('UPDATE users SET totp_pending = ? WHERE id = ?').bind(await seal(secret, env.TOTP_KEY), user.id).run();
+  const label = encodeURIComponent(`${ISSUER}:${user.email}`).replace(/%3A/g, ':').replace(/%40/g, '@');
+  return json({ secret, uri: `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(ISSUER)}` });
+}
+
+// POST /v1/me/totp/confirm {code} -> {recoveryCodes: [10 x "XXXX-XXXX"]}, shown this once (only SHA-256 hashes of the
+// codes without the dash are kept, as login checks them). A wrong code, or nothing pending, is 400 code_invalid and
+// changes nothing. The step used is recorded (totp_last_step), so the same code cannot then sign in. Earlier recovery
+// codes are replaced. Everything happens in one batch that applies only while the same pending secret is still there.
+export async function totpConfirmRoute(request, _m, env) {
+  const { user } = await requireSession(env, request, { allowSetup: true });
+  const { code } = await readJson(request, JSON_LIMIT);
+  if (typeof code !== 'string') return error(400, 'bad_request');
+  if (!user.totp_pending) return error(400, 'code_invalid');
+  let secret;
+  try {
+    secret = await unseal(user.totp_pending, env.TOTP_KEY);
+  } catch {
+    return error(400, 'code_invalid');
+  }
+  const step = await matchStep(secret, code, Date.now());
+  if (!step) return error(400, 'code_invalid');
+
+  const codes = recoveryCodes();
+  const still = 'EXISTS (SELECT 1 FROM users WHERE id = ? AND totp_pending = ?)';
+  const results = await env.DB.batch([
+    env.DB.prepare(`DELETE FROM recovery_codes WHERE user_id = ? AND ${still}`).bind(user.id, user.id, user.totp_pending),
+    ...(await Promise.all(codes.map(async (c) => env.DB.prepare(`INSERT INTO recovery_codes (user_id, code_hash) SELECT ?, ? WHERE ${still}`)
+      .bind(user.id, await sha256Hex(c.replace('-', '')), user.id, user.totp_pending)))),
+    env.DB.prepare(
+      'UPDATE users SET totp_enc = totp_pending, totp_pending = NULL, totp_on = 1, totp_last_step = MAX(totp_last_step, ?) WHERE id = ? AND totp_pending = ? RETURNING id',
+    ).bind(step, user.id, user.totp_pending),
+  ]);
+  if (!results.at(-1)?.results?.length) return error(400, 'code_invalid');
+  await audit(env, user.id, 'totp.on', `user:${user.id}`);
+  await audit(env, user.id, 'recovery.made', `user:${user.id}`, { count: RECOVERY_COUNT });
+  return json({ recoveryCodes: codes });
+}
+
+// ---------- profile ----------
+
+const FIELDS = new Set(['name', 'slug', 'roleLine', 'bio', 'photoAlt', 'social']);
+const SOCIAL = {
+  facebook: ['facebook.com'],
+  twitter: ['x.com', 'twitter.com'],
+  instagram: ['instagram.com'],
+  linkedin: ['linkedin.com'],
+};
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const chars = (s) => [...s].length;
+const lc = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
+const isPlain = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+
+// The body's shape: only known keys (so never __proto__, constructor or prototype), strings where strings go.
+function shapeOk(b) {
+  if (!Object.keys(b).every((k) => FIELDS.has(k))) return false;
+  for (const k of ['name', 'slug', 'roleLine', 'bio', 'photoAlt']) {
+    if (own(b, k) && b[k] !== null && typeof b[k] !== 'string') return false;
+  }
+  if (own(b, 'social') && b.social !== null) {
+    if (!isPlain(b.social)) return false;
+    for (const k of Object.keys(b.social)) {
+      if (!own(SOCIAL, k) || (b.social[k] !== null && typeof b.social[k] !== 'string')) return false;
+    }
+  }
+  return true;
+}
+
+function linkError(value, hosts) {
+  if (chars(value) > 200) return 'Link can have at most 200 characters.';
+  if (!value.startsWith('https://')) return 'Link must start with https://.';
+  let u;
+  try {
+    u = new URL(value);
+  } catch {
+    return 'Link looks incorrect.';
+  }
+  const host = u.hostname.toLowerCase().replace(/^www\./, '');
+  if (u.username || u.password || u.port || !hosts.includes(host)) return `Link must be on ${hosts.join(' or ')}.`;
+  return null;
+}
+
+// Checks and tidies a profile body. Returns { profile, fields } (fields empty when all is well).
+function checkProfile(b, hasPhoto) {
+  const str = (k) => (typeof b[k] === 'string' ? b[k].trim() : '');
+  const p = { name: str('name'), slug: str('slug'), roleLine: str('roleLine'), bio: str('bio') };
+  const fields = {};
+  const range = (k, label, min, max) => {
+    if (!p[k]) fields[k] = `${label} is required.`;
+    else if (chars(p[k]) < min || chars(p[k]) > max) fields[k] = `${label} needs ${min} to ${max} characters.`;
+  };
+  range('name', 'Name', 2, 60);
+  if (!p.slug) fields.slug = 'Slug is required.';
+  else if (!SLUG_RE.test(p.slug)) fields.slug = 'Slug can use only a to z, 0 to 9 and hyphens.';
+  else if (p.slug.length < 2 || p.slug.length > 60) fields.slug = 'Slug needs 2 to 60 characters.';
+  range('roleLine', 'Role line', 2, 80);
+  if (!p.bio) fields.bio = 'Bio is required.';
+  else if (chars(p.bio) < 120) fields.bio = 'Bio needs at least 120 characters.';
+  else if (chars(p.bio) > 600) fields.bio = 'Bio can have at most 600 characters.';
+  const alt = str('photoAlt');
+  if (chars(alt) > 140) fields.photoAlt = 'Alt text can have at most 140 characters.';
+  else if (hasPhoto && !alt) fields.photoAlt = 'Alt text is required.';
+  if (alt) p.photoAlt = alt;
+  const social = {};
+  for (const [k, v] of Object.entries(isPlain(b.social) ? b.social : {})) {
+    const value = typeof v === 'string' ? v.trim() : '';
+    if (!value) continue; // an empty link is no link
+    const bad = linkError(value, SOCIAL[k]);
+    if (bad) fields[`social.${k}`] = bad;
+    else social[k] = value;
+  }
+  if (Object.keys(social).length) p.social = social;
+  return { profile: p, fields };
+}
+
+// The site author this user is: the one already stored, else the one whose email (or else name) matches the user's,
+// unless another user is linked to it. Returns the author object or null.
+async function linkedAuthor(env, user, authors) {
+  const bySlug = (s) => authors.find((a) => a && a.slug === s) || null;
+  if (user.author_slug) return bySlug(user.author_slug) || { slug: user.author_slug };
+  const found = authors.find((a) => a && typeof a.email === 'string' && normEmail(a.email) === user.email)
+    || authors.find((a) => a && lc(a.name) && lc(a.name) === lc(user.name));
+  if (!found || typeof found.slug !== 'string') return null;
+  const other = await env.DB.prepare('SELECT 1 FROM users WHERE author_slug = ? AND id != ?').bind(found.slug, user.id).first();
+  return other ? null : found;
+}
+
+// PUT /v1/me/profile {name, slug, roleLine, bio, photoAlt?, social?} -> me. 400 bad_request for unknown keys or wrong
+// types, 422 {"error":"invalid","fields":{...}} for values, 503 catalog_unavailable when the site's authors cannot be
+// read (nothing is saved). Name (any case) and slug must be free among the other users and the site's authors, except
+// the site author this user is linked to (stored on the first save).
+export async function profileRoute(request, _m, env) {
+  const { user } = await requireSession(env, request, { allowSetup: true });
+  const body = await readJson(request, JSON_LIMIT);
+  if (!shapeOk(body)) return error(400, 'bad_request');
+  const { profile, fields } = checkProfile(body, user.photo_key != null);
+  if (Object.keys(fields).length) return json({ error: 'invalid', fields }, 422);
+
+  let authors;
+  let siteAuthor;
+  try {
+    const c = await catalog(env);
+    authors = c.authors.filter(isPlain);
+    siteAuthor = c.config.author;
+  } catch {
+    return error(503, 'catalog_unavailable');
+  }
+  const linked = await linkedAuthor(env, user, authors);
+  const others = authors.filter((a) => !linked || a.slug !== linked.slug);
+  const takenNames = new Set(others.map((a) => lc(a.name)));
+  if (typeof siteAuthor === 'string' && !(linked && lc(linked.name) === lc(siteAuthor))) takenNames.add(lc(siteAuthor));
+  const takenSlugs = new Set(others.map((a) => a.slug));
+  const { results } = await env.DB.prepare('SELECT name, slug FROM users WHERE id != ?').bind(user.id).all();
+  for (const u of results) {
+    takenNames.add(lc(u.name));
+    if (u.slug) takenSlugs.add(u.slug);
+  }
+  if (takenNames.has(lc(profile.name))) fields.name = 'That name is taken.';
+  if (takenSlugs.has(profile.slug)) fields.slug = 'That slug is taken.';
+  if (Object.keys(fields).length) return json({ error: 'invalid', fields }, 422);
+
+  try {
+    await env.DB.prepare('UPDATE users SET name = ?, slug = ?, profile_json = ?, author_slug = COALESCE(author_slug, ?) WHERE id = ?')
+      .bind(profile.name, profile.slug, JSON.stringify(profile), linked?.slug ?? null, user.id).run();
+  } catch (e) {
+    if (/UNIQUE/.test(String(e?.message))) return json({ error: 'invalid', fields: { slug: 'That slug is taken.' } }, 422); // a save at the same moment
+    throw e;
+  }
+  await audit(env, user.id, 'profile.saved', `user:${user.id}`, { slug: profile.slug });
+  return json(meOf(await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first()));
+}
+
+// ---------- photo ----------
+
+const invalidPhoto = (msg) => json({ error: 'invalid', fields: { photo: msg } }, 422);
+
+// PUT /v1/me/photo (body image/webp, at most 120 KB) -> 204. Square, 256 to 1024 px, not animated (read from the
+// header). Stored in R2 as photos/<userId>.webp.
+export async function photoPutRoute(request, _m, env) {
+  const { user } = await requireSession(env, request, { allowSetup: true });
+  const type = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (type !== 'image/webp') return error(415, 'unsupported_type');
+  const bytes = await readBytes(request, PHOTO_MAX);
+  const info = webpSize(bytes);
+  if (!info) return invalidPhoto('Photo must be a WebP picture.');
+  if (info.animated) return invalidPhoto('Photo must be a still picture.');
+  if (info.width !== info.height) return invalidPhoto('Photo must be square.');
+  if (info.width < PHOTO_MIN_PX || info.width > PHOTO_MAX_PX) return invalidPhoto('Photo must be 256 to 1024 pixels wide.');
+  const key = `photos/${user.id}.webp`;
+  await env.MEDIA.put(key, bytes, { httpMetadata: { contentType: 'image/webp' } });
+  await env.DB.prepare('UPDATE users SET photo_key = ? WHERE id = ?').bind(key, user.id).run();
+  await audit(env, user.id, 'photo.saved', `user:${user.id}`, { px: info.width, bytes: bytes.byteLength });
+  return noContent();
+}
+
+// GET /v1/me/photo -> the WebP, or 404 not_found.
+export async function photoGetRoute(request, _m, env) {
+  const { user } = await requireSession(env, request, { allowSetup: true });
+  const obj = user.photo_key ? await env.MEDIA.get(user.photo_key) : null;
+  if (!obj) return error(404, 'not_found');
+  return new Response(obj.body, {
+    status: 200,
+    headers: { 'content-type': 'image/webp', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
+  });
+}
+
+// ---------- site.config.json ----------
+
+// The user's entry for site.config.json "authors": { name, slug, role, bio, photo?, photoAlt?, social? }. The photo is
+// included only when one was uploaded AND it has alt text; it is published as assets/img/authors/<slug>.webp.
+export function authorEntry(user) {
+  const p = parseProfile(user.profile_json) || {};
+  const entry = { name: p.name, slug: p.slug, role: p.roleLine, bio: p.bio };
+  if (user.photo_key && p.photoAlt) {
+    entry.photo = `assets/img/authors/${p.slug}.webp`;
+    entry.photoAlt = p.photoAlt;
+  }
+  if (isPlain(p.social) && Object.keys(p.social).length) entry.social = { ...p.social };
+  return entry;
+}

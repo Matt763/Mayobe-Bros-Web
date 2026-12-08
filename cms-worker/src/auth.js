@@ -34,24 +34,27 @@ async function fakeSalt(env, email) {
   return b64url(hexBytes((await hmacHex(env.PEPPER, `salt:${email}`)).slice(0, 32)));
 }
 
-// 10 characters from the unambiguous alphabet, without modulo bias (bytes 248..255 are skipped; 248 = 8 * 31).
-export function newInviteCode() {
+// `len` characters from the unambiguous alphabet, without modulo bias (bytes 248..255 are skipped; 248 = 8 * 31).
+export function randomCode(len) {
   let out = '';
-  while (out.length < CODE_LEN) {
+  while (out.length < len) {
     for (const b of crypto.getRandomValues(new Uint8Array(16))) {
-      if (b < 248 && out.length < CODE_LEN) out += CODE_ALPHABET[b % 31];
+      if (b < 248 && out.length < len) out += CODE_ALPHABET[b % 31];
     }
   }
   return out;
 }
+
+// An invite code: 10 characters from the unambiguous alphabet.
+export const newInviteCode = () => randomCode(CODE_LEN);
 
 // True when s is canonical base64url (no padding) of exactly 32 bytes: 43 characters, the last one carrying 2 zero bits.
 export function isKey(s) {
   return typeof s === 'string' && /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(s);
 }
 
-// A profile counts as set when profile_json holds a non-empty object (the column defaults to '{}').
-function parseProfile(text) {
+// The saved profile: an object from profile_json (the column defaults to '{}', "not set"), or null.
+export function parseProfile(text) {
   if (typeof text !== 'string') return null;
   try {
     const p = JSON.parse(text);
@@ -60,6 +63,10 @@ function parseProfile(text) {
     return null;
   }
 }
+
+// A profile counts as done when it has every required field (PUT /v1/me/profile saves only checked, complete ones).
+const PROFILE_REQUIRED = ['name', 'slug', 'roleLine', 'bio'];
+const profileDone = (p) => p != null && PROFILE_REQUIRED.every((k) => typeof p[k] === 'string' && p[k].length > 0);
 
 // What the app may know about a user (a users row). Never the salt, hashes or secrets.
 export function meOf(u) {
@@ -73,7 +80,7 @@ export function meOf(u) {
       password: u.pw_hash != null,
       totp: u.totp_on === 1,
       totpRequired: u.role === 'owner' || u.role === 'admin',
-      profile: profile != null,
+      profile: profileDone(profile),
     },
     profile,
   };

@@ -200,17 +200,28 @@ export async function loginRoute(request, _m, env) {
   return json({ token, me: meOf(u) });
 }
 
-// Checks the signed-in user's current key with the same reservation as login. Returns null when right, else
-// { res, locked }: res is the answer (429, or 401 counted); locked is true only for the ACCOUNT key (it refused
-// with 429, or this failure locked it). A network-only lock (others on a shared network) is not the caller's doing.
-async function checkCurrentKey(env, request, user, key, reason) {
+// Checks the signed-in user's current key and/or second factor with the same reservation as login. `key`: checked
+// when given. `code`: when true, a TOTP code (`totp`) or an unused recovery code (`recovery`) is also needed; with
+// neither it answers 401 code_needed without counting a try. Returns null when right, else { res, locked }: res is the
+// answer (429, or 401 counted); locked is true only for the ACCOUNT key (it refused with 429, or this failure locked
+// it). A network-only lock (others on a shared network) is not the caller's doing. A wrong key never spends a code.
+export async function checkCurrent(env, request, user, { key, code = false, totp, recovery }, reason) {
+  if (code && totp === undefined && recovery === undefined) return { res: error(401, 'code_needed'), locked: false };
   const now = Date.now();
   const { wait, slots, account } = await reserve(env, lockKeys(request, user.email), now);
   if (wait) return { res: lockedAnswer(wait), locked: account };
-  if (!safeEqual(await hmacHex(env.PEPPER, key), user.pw_hash ?? NO_HASH)) return fail(env, slots, now, user.id, reason);
+  if (key !== undefined && !safeEqual(await hmacHex(env.PEPPER, key), user.pw_hash ?? NO_HASH)) return fail(env, slots, now, user.id, reason);
+  if (code) {
+    const secret = await openSecret(env, user);
+    const ok = secret != null && (totp !== undefined ? await useTotp(env, user, secret, totp, now) : await useRecovery(env, user, recovery, now));
+    if (!ok) return fail(env, slots, now, user.id, `${reason}_code`);
+  }
   await succeeded(env, slots);
   return null;
 }
+
+// The optional totp and recovery fields of a body: strings or absent. False when either has another type.
+export const codesOk = (b) => (b.totp === undefined || typeof b.totp === 'string') && (b.recovery === undefined || typeof b.recovery === 'string');
 
 // POST /v1/auth/unlock {key} (signed in) -> 204, or 401 sign_in_failed (counts toward the lockout).
 // The lock screen protects the token too: an unlock refused because the ACCOUNT is locked, or one whose failure locks
@@ -219,7 +230,7 @@ export async function unlockRoute(request, _m, env) {
   const { user, session } = await requireSession(env, request, { allowSetup: true });
   const { key } = await readJson(request, JSON_LIMIT);
   if (!isKey(key)) return error(400, 'bad_key');
-  const refused = await checkCurrentKey(env, request, user, key, 'unlock');
+  const refused = await checkCurrent(env, request, user, { key }, 'unlock');
   if (!refused) return noContent();
   if (refused.locked) await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(session.id).run();
   return refused.res;
@@ -233,12 +244,16 @@ export async function logoutRoute(request, _m, env) {
   return noContent();
 }
 
-// POST /v1/me/password {key, newKey} -> 204. The salt stays; every other session of the user is ended.
+// POST /v1/me/password {key, newKey, totp?, recovery?} -> 204. With TOTP on, a current code or an unused recovery
+// code is needed too (401 code_needed without one; a wrong one counts like a wrong key). The salt stays; every other
+// session of the user is ended.
 export async function passwordRoute(request, _m, env) {
   const { user, session } = await requireSession(env, request, { allowSetup: true });
-  const { key, newKey } = await readJson(request, JSON_LIMIT);
+  const body = await readJson(request, JSON_LIMIT);
+  const { key, newKey, totp, recovery } = body;
+  if (!codesOk(body)) return error(400, 'bad_request');
   if (!isKey(key) || !isKey(newKey)) return error(400, 'bad_key');
-  const refused = await checkCurrentKey(env, request, user, key, 'password_change');
+  const refused = await checkCurrent(env, request, user, { key, code: user.totp_on === 1, totp, recovery }, 'password_change');
   if (refused) return refused.res;
   await env.DB.batch([
     env.DB.prepare('UPDATE users SET pw_hash = ? WHERE id = ?').bind(await hmacHex(env.PEPPER, newKey), user.id),

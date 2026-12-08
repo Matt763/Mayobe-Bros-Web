@@ -261,7 +261,7 @@ async function member(env, email = 'ana@example.com', role = 'publisher', ip = '
   return { id: r.json.me.id, token: r.json.token };
 }
 const login = (env, body, ip = '203.0.113.7') => call(env, 'POST', '/v1/auth/login', { body, ip });
-const setProfile = (env, id) => env.DB.prepare(`UPDATE users SET profile_json = '{"bio":"Writer"}' WHERE id = ?`).bind(id).run();
+const setProfile = (env, id) => env.DB.prepare(`UPDATE users SET profile_json = '{"name":"Ana","slug":"ana","roleLine":"Writer","bio":"Writer"}' WHERE id = ?`).bind(id).run();
 const fails = (env, key) => env.DB.prepare('SELECT * FROM login_fails WHERE key = ?').bind(key).first();
 const unlockAll = (env) => env.DB.prepare('UPDATE login_fails SET until = ?').bind(Date.now() - 1).run();
 async function withTotp(env, id) {

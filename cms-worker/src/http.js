@@ -27,6 +27,19 @@ export function error(status, code, message) {
 // The size is checked twice: the announced Content-Length (refused before reading) and the bytes really read
 // (a missing or lying Content-Length cannot get a bigger body through).
 export async function readJson(request, maxBytes) {
+  const bytes = await readBytes(request, maxBytes);
+  let value;
+  try {
+    value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw error(400, 'bad_json');
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw error(400, 'bad_json');
+  return value;
+}
+
+// The raw body (Uint8Array) of at most maxBytes bytes; THROWS 413 too_large like readJson.
+export async function readBytes(request, maxBytes) {
   const announced = Number(request.headers.get('content-length'));
   if (Number.isFinite(announced) && announced > maxBytes) throw error(413, 'too_large');
   const chunks = [];
@@ -47,14 +60,7 @@ export async function readJson(request, maxBytes) {
   const bytes = new Uint8Array(size);
   let at = 0;
   for (const c of chunks) { bytes.set(c, at); at += c.byteLength; }
-  let value;
-  try {
-    value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-  } catch {
-    throw error(400, 'bad_json');
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw error(400, 'bad_json');
-  return value;
+  return bytes;
 }
 
 // table: [[method, RegExp on the path, handler(request, match)], ...]. The first row whose path matches and whose method fits wins.
