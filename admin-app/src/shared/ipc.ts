@@ -3,6 +3,9 @@ export const CHANNELS = Object.freeze({
   call: 'cms:call',
   login: 'cms:login',
   accept: 'cms:accept',
+  codes: 'cms:codes',
+  resend: 'cms:resend',
+  cancelSignIn: 'cms:cancel-sign-in',
   unlock: 'cms:unlock',
   password: 'cms:password',
   pickImage: 'cms:pick-image',
@@ -33,3 +36,8 @@ export type PickResult = { name: string; bytes: Uint8Array } | { error: 'too_big
 export type PhotoType = 'image/jpeg' | 'image/png' | 'image/webp';
 export type PhotoPick = { name: string; type: PhotoType; bytes: Uint8Array } | { error: 'too_big' | 'too_large_px' | 'not_image' } | null;
 export type SaveResult = { saved: boolean };
+
+/** The codes of the sign-in (or invite) code step. Main adds the kept key, the challenge and the device. */
+export type CodeInput = { emailCode?: string; totp?: string; recovery?: string };
+/** What the first step answers when codes are needed (`data` of an ok result). Never a key or a challenge. */
+export type CodeStep = { step: 'codes'; need: { totp: boolean; email: boolean }; resendIn: number; email: string };

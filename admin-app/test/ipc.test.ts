@@ -40,6 +40,9 @@ describe('registerIpc', () => {
     call: vi.fn(async () => ({ ok: true as const, data: 1 })),
     login: vi.fn(async () => ({ ok: true as const, data: {} })),
     acceptInvite: vi.fn(async () => ({ ok: true as const, data: {} })),
+    submitCodes: vi.fn(async () => ({ ok: true as const, data: {} })),
+    resendCode: vi.fn(async () => ({ ok: true as const, data: {} })),
+    cancelSignIn: vi.fn(() => undefined),
     unlock: vi.fn(async () => ({ ok: true as const, data: null })),
     changePassword: vi.fn(async () => ({ ok: true as const, data: null })),
     state: vi.fn(() => ({ signedIn: false, locked: false, canRemember: true })),
@@ -91,8 +94,16 @@ describe('registerIpc', () => {
   it('passes checked arguments on', async () => {
     await handlers.get(CHANNELS.call)!(own, 'team.patch', { userId: '3' }, { role: 'admin' });
     expect(api.call).toHaveBeenCalledWith('team.patch', { userId: '3' }, { role: 'admin' });
-    await handlers.get(CHANNELS.login)!(own, 'a@b.co', 'pw', '123456', undefined);
-    expect(api.login).toHaveBeenCalledWith('a@b.co', 'pw', '123456', undefined);
+    await handlers.get(CHANNELS.login)!(own, 'a@b.co', 'pw');
+    expect(api.login).toHaveBeenCalledWith('a@b.co', 'pw');
+    await handlers.get(CHANNELS.accept)!(own, 'a@b.co', 'ABCDE23456', 'pw');
+    expect(api.acceptInvite).toHaveBeenCalledWith('a@b.co', 'ABCDE23456', 'pw');
+    await handlers.get(CHANNELS.codes)!(own, { emailCode: 'K7P3M', totp: '123456' });
+    expect(api.submitCodes).toHaveBeenCalledWith({ emailCode: 'K7P3M', totp: '123456' });
+    await handlers.get(CHANNELS.resend)!(own);
+    expect(api.resendCode).toHaveBeenCalledTimes(1);
+    await handlers.get(CHANNELS.cancelSignIn)!(own);
+    expect(api.cancelSignIn).toHaveBeenCalledTimes(1);
     await handlers.get(CHANNELS.password)!(own, 'old password', 'new password!!', undefined, 'ABCD-EFGH');
     expect(api.changePassword).toHaveBeenCalledWith('old password', 'new password!!', undefined, 'ABCD-EFGH');
   });
@@ -100,6 +111,25 @@ describe('registerIpc', () => {
   it('state answers only the three flags', async () => {
     expect(await handlers.get(CHANNELS.state)!(own)).toEqual({ signedIn: false, locked: false, canRemember: true });
     await expect(Promise.resolve().then(() => handlers.get(CHANNELS.state)!(own, 'extra'))).rejects.toThrow();
+  });
+
+  it('the code step takes only short code strings, and resend and cancel take nothing', async () => {
+    const codes = handlers.get(CHANNELS.codes)!;
+    for (const bad of [[], ['K7P3M'], [{ emailCode: 42 }], [{ emailCode: 'x'.repeat(17) }], [{ recovery: 'x'.repeat(33) }], [{ key: 'K' }], [{}, 'extra']]) {
+      await expect(Promise.resolve().then(() => codes(own, ...bad))).rejects.toThrow();
+    }
+    await expect(Promise.resolve().then(() => handlers.get(CHANNELS.resend)!(own, 'x'))).rejects.toThrow();
+    await expect(Promise.resolve().then(() => handlers.get(CHANNELS.cancelSignIn)!(own, 'x'))).rejects.toThrow();
+    // a login with the old code arguments is refused: codes go only through the code step
+    await expect(Promise.resolve().then(() => handlers.get(CHANNELS.login)!(own, 'a@b.co', 'pw', '123456'))).rejects.toThrow();
+    expect(api.submitCodes).not.toHaveBeenCalled();
+    expect(api.resendCode).not.toHaveBeenCalled();
+    expect(api.cancelSignIn).not.toHaveBeenCalled();
+    expect(api.login).not.toHaveBeenCalled();
+  });
+
+  it('cancel answers nothing back', async () => {
+    expect(await handlers.get(CHANNELS.cancelSignIn)!(own)).toBeUndefined();
   });
 
   it('refuses arguments of the wrong type', async () => {

@@ -14,9 +14,10 @@ export function userDir(): string {
   return mkdtempSync(join(process.env.E2E_DIR || tmpdir(), 'user-'));
 }
 
-export async function launch(dir = userDir()): Promise<ElectronApplication> {
+/** `cmsUrl`: another dev server than the run's (default: the one from global-setup). */
+export async function launch(dir = userDir(), cmsUrl = process.env.CMS_URL ?? ''): Promise<ElectronApplication> {
   return electron.launch({
     args: [...extra, `--user-data-dir=${dir}`, MAIN],
-    env: { ...process.env, CMS_URL: process.env.CMS_URL ?? '' } as Record<string, string>,
+    env: { ...process.env, CMS_URL: cmsUrl } as Record<string, string>,
   });
 }

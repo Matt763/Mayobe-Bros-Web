@@ -16,6 +16,8 @@ const P = {
   none: z.strictObject({}),
   userId: z.strictObject({ userId: pid(/^[0-9]{1,12}$/) }),
   sessionId: z.strictObject({ sessionId: pid(/^[A-Za-z0-9_-]{1,64}$/) }),
+  deviceId: z.strictObject({ deviceId: pid(/^[0-9]{1,12}$/) }),
+  teamDevice: z.strictObject({ userId: pid(/^[0-9]{1,12}$/), deviceId: pid(/^[0-9]{1,12}$/) }),
   slug: z.strictObject({ slug: SLUG }),
   draftId: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/) }),
   restore: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/), n: pid(/^[0-9]{1,9}$/) }),
@@ -26,6 +28,13 @@ const P = {
 
 const key = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const codes = { totp: str(16).optional(), recovery: str(32).optional() };
+// The device (cms-worker challenge.js isDeviceId / isChallengeId) and the emailed-code step of sign-in and accept.
+const signInStep = {
+  deviceId: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  device: str(80).optional(),
+  challenge: z.string().regex(/^[A-Za-z0-9_-]{22}$/).optional(),
+  emailCode: str(16).optional(),
+};
 const email = str(254);
 const reason = z.strictObject({ reason: str(2000).nullable().optional() }).optional();
 const role = z.enum(['admin', 'publisher']);
@@ -64,12 +73,12 @@ export const ROUTES = Object.freeze({
   // sign-in (main only)
   'auth.salt': r('POST', '/v1/auth/salt', P.none, { auth: false, internal: true, body: z.strictObject({ email }) }),
   'auth.login': r('POST', '/v1/auth/login', P.none, {
-    auth: false, internal: true, body: z.strictObject({ email, key, ...codes, device: str(80).optional() }),
+    auth: false, internal: true, body: z.strictObject({ email, key, ...codes, ...signInStep }),
   }),
   'auth.unlock': r('POST', '/v1/auth/unlock', P.none, { internal: true, body: z.strictObject({ key }) }),
   'auth.logout': r('POST', '/v1/auth/logout', P.none),
   'setup.accept': r('POST', '/v1/setup/accept', P.none, {
-    auth: false, internal: true, body: z.strictObject({ email, code: str(64), key, device: str(80).optional() }),
+    auth: false, internal: true, body: z.strictObject({ email, code: str(64), key, ...signInStep }),
   }),
   'setup.recoveryAck': r('POST', '/v1/setup/recovery-ack', P.none),
   'setup.recoveryRegenerate': r('POST', '/v1/setup/recovery-regenerate', P.none),
@@ -77,6 +86,8 @@ export const ROUTES = Object.freeze({
   'me.get': r('GET', '/v1/me', P.none),
   'me.sessions': r('GET', '/v1/me/sessions', P.none),
   'me.endSession': r('DELETE', '/v1/me/sessions/:sessionId', P.sessionId),
+  'me.devices': r('GET', '/v1/me/devices', P.none),
+  'me.removeDevice': r('DELETE', '/v1/me/devices/:deviceId', P.deviceId),
   'me.password': r('POST', '/v1/me/password', P.none, { internal: true, body: z.strictObject({ key, newKey: key, ...codes }) }),
   'me.totpStart': r('POST', '/v1/me/totp/start', P.none, {
     passwordKey: true, body: z.strictObject({ password: str(1024).optional(), ...codes }).optional(),
@@ -101,6 +112,8 @@ export const ROUTES = Object.freeze({
   'team.reset': r('POST', '/v1/team/:userId/reset', P.userId),
   'team.sessions': r('GET', '/v1/team/:userId/sessions', P.userId),
   'team.endSessions': r('DELETE', '/v1/team/:userId/sessions', P.userId),
+  'team.devices': r('GET', '/v1/team/:userId/devices', P.userId),
+  'team.removeDevice': r('DELETE', '/v1/team/:userId/devices/:deviceId', P.teamDevice),
   audit: r('GET', '/v1/audit', P.audit),
   // site, posts, drafts
   site: r('GET', '/v1/site', P.none),

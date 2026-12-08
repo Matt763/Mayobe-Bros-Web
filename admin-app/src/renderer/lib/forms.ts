@@ -48,7 +48,52 @@ export const MESSAGES = {
   photoHeavy: 'Photo cannot be made small enough. Try a simpler picture.',
   altRequired: 'Alt text is required.',
   signedOut: 'You were signed out. Sign in again.',
+  // the code step (Task 14b): the emailed code, the phone code or a recovery code
+  emailCodeRequired: 'Email code is required.',
+  emailCodeShape: 'Email code is 5 characters.',
+  codesWrong: 'Code is wrong.',
+  codesExpired: 'The code expired. Send a new one.',
+  flowGone: 'The code expired. Sign in again.',
+  mailFailedSignIn: 'The code email could not be sent. Use your phone code and a recovery code, or ask the owner to check the email setup.',
+  mailSetup: 'Sign-in needs the code email. Ask the owner to check the email setup.',
+  mailFailedAccept: 'The code email could not be sent. Ask the owner to check the email setup.',
+  codeSent: 'A new code was sent.',
 } as const;
+
+/** The owner's exact mail-failure sentence (Task 14b, decision 3) is the one message allowed past 80 characters. */
+export const LONG_MESSAGES: ReadonlySet<string> = new Set(['mailFailedSignIn']);
+
+/** The alphabet of emailed codes (cms-worker: no 0, O, 1, I or L). */
+const EMAIL_CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{5}$/;
+
+/** The emailed code as the server reads it: upper case, spaces and dashes left out. */
+export function normEmailCode(s: string): string {
+  return s.toUpperCase().replace(/[\s-]+/g, '');
+}
+
+export function emailCodeProblem(s: string): string | null {
+  const c = normEmailCode(s);
+  if (!c) return MESSAGES.emailCodeRequired;
+  if (!EMAIL_CODE_RE.test(c)) return MESSAGES.emailCodeShape;
+  return null;
+}
+
+export const codeWaitText = (seconds: number) => `A new code can be sent in ${Math.max(1, Math.ceil(seconds))} s.`;
+
+/** What the code step says for a refused step. `fallback`: the phone and a recovery code were sent because the code
+ * email could not go out; if that fails for want of the email too, only the owner can help. */
+export function codeMessage(r: Extract<CallResult, { ok: false }>, ctx: { kind: 'login' | 'accept'; fallback: boolean }): string {
+  if (ctx.fallback && (r.error === 'mail_unavailable' || r.error === 'code_wait')) return MESSAGES.mailSetup;
+  if (r.error === 'mail_unavailable') return ctx.kind === 'accept' ? MESSAGES.mailFailedAccept : MESSAGES.mailFailedSignIn;
+  if (r.error === 'code_wait') return codeWaitText(typeof r.retryAfter === 'number' ? r.retryAfter : 60);
+  if (r.error === 'code_wrong') return MESSAGES.codesWrong;
+  if (r.error === 'code_expired') return MESSAGES.codesExpired;
+  if (r.error === 'flow_gone') return MESSAGES.flowGone;
+  const c = common(r);
+  if (c) return c;
+  if (r.status === 401 || r.status === 400) return MESSAGES.codesWrong;
+  return MESSAGES.server;
+}
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 export function waitText(seconds: unknown): string {

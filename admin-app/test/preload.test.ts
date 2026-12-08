@@ -23,7 +23,7 @@ describe('preload', () => {
   it('exposes only window.cms (and the app version) and nothing else', () => {
     expect([...exposed.keys()].sort()).toEqual(['cms', 'mayobe']);
     const cms = exposed.get('cms');
-    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'changePassword', 'deriveAndLogin', 'on', 'pickImage', 'pickPhoto', 'saveText', 'state', 'unlock']);
+    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'cancelSignIn', 'changePassword', 'deriveAndLogin', 'on', 'pickImage', 'pickPhoto', 'resendCode', 'saveText', 'state', 'submitCodes', 'unlock']);
     expect(Object.isFrozen(cms)).toBe(true);
     expect(Object.keys(exposed.get('mayobe'))).toEqual(['version']);
     for (const v of Object.values(cms)) expect(typeof v).toBe('function');
@@ -33,8 +33,14 @@ describe('preload', () => {
     const cms = exposed.get('cms');
     expect(await cms.call('me.get')).toBe('answer');
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.call, 'me.get', undefined, undefined);
-    await cms.deriveAndLogin('a@b.co', 'pw', '123456');
-    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.login, 'a@b.co', 'pw', '123456', undefined);
+    await cms.deriveAndLogin('a@b.co', 'pw');
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.login, 'a@b.co', 'pw');
+    await cms.submitCodes({ emailCode: 'K7P3M', totp: '123456' });
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.codes, { emailCode: 'K7P3M', totp: '123456' });
+    await cms.resendCode();
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.resend);
+    await cms.cancelSignIn();
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.cancelSignIn);
     await cms.acceptInvite('a@b.co', 'CODE', 'pw');
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.accept, 'a@b.co', 'CODE', 'pw');
     await cms.unlock('pw');

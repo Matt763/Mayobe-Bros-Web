@@ -8,9 +8,13 @@ const VERSION: string = __APP_VERSION__;
 
 const cms = Object.freeze({
   call: (name: string, params?: unknown, body?: unknown) => ipcRenderer.invoke(CHANNELS.call, name, params, body),
-  deriveAndLogin: (email: string, password: string, totp?: string, recovery?: string) =>
-    ipcRenderer.invoke(CHANNELS.login, email, password, totp, recovery),
+  /** Sign-in step 1. Answers {step:'codes', need, resendIn, email}, {me}, or a failure. Main keeps the key. */
+  deriveAndLogin: (email: string, password: string) => ipcRenderer.invoke(CHANNELS.login, email, password),
   acceptInvite: (email: string, code: string, password: string) => ipcRenderer.invoke(CHANNELS.accept, email, code, password),
+  /** Step 2: {emailCode?, totp?, recovery?} for the sign-in or invite waiting in main. */
+  submitCodes: (codes: { emailCode?: string; totp?: string; recovery?: string }) => ipcRenderer.invoke(CHANNELS.codes, codes),
+  resendCode: () => ipcRenderer.invoke(CHANNELS.resend),
+  cancelSignIn: () => ipcRenderer.invoke(CHANNELS.cancelSignIn),
   unlock: (password: string) => ipcRenderer.invoke(CHANNELS.unlock, password),
   changePassword: (current: string, next: string, totp?: string, recovery?: string) =>
     ipcRenderer.invoke(CHANNELS.password, current, next, totp, recovery),

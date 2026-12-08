@@ -7,6 +7,7 @@ import { createVault } from './vault';
 import { createApi, cmsBaseUrl } from './api';
 import { registerIpc, senderCheck, pickWebp, pickPhotoFile, saveTextFile } from './ipc';
 import { startIdleLock } from './idle';
+import { deviceIdStore, deviceName } from './device';
 import { EVENTS, type AppEvent } from '../shared/ipc';
 
 declare const __CMS_URL__: string; // set at build time from CMS_URL by electron.vite.config.ts ('' when unset)
@@ -45,7 +46,8 @@ async function start(): Promise<void> {
     fetch: (url, init) => net.fetch(url, init),
     vault,
     emit,
-    device: hostname().slice(0, 80),
+    device: deviceName(hostname()),
+    deviceId: deviceIdStore(join(app.getPath('userData'), 'device.json')),
   });
   await api.restore();
   registerIpc({
@@ -56,6 +58,8 @@ async function start(): Promise<void> {
     saveText: (event, name, text) => saveTextFile(dialog, windowOf(event), name, text),
     isTrusted: senderCheck({ rendererFile: RENDERER_FILE, devUrl }),
   });
+  // a sign-in waiting for its codes is given up when the computer locks (its key leaves memory)
+  powerMonitor.on('lock-screen', () => api.cancelSignIn());
   startIdleLock({
     powerMonitor,
     isLocked: api.isLocked,

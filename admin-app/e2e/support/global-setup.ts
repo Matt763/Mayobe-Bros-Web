@@ -1,5 +1,6 @@
 // Starts the CMS dev server (cms-worker/dev.mjs --reset) in a fresh folder on a free port, reads the owner's invite
 // code it prints and hands both to the tests through the environment. The returned function stops it.
+// startDevServer() is also used by a spec that needs a second server (one whose code emails fail).
 import { spawn, execFileSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -29,13 +30,13 @@ function nodeBin(): string {
   return tools;
 }
 
-export default async function globalSetup(): Promise<() => Promise<void>> {
-  const root = join(homedir(), '.cache', 'mayobe-cms-e2e');
-  mkdirSync(root, { recursive: true });
-  const dir = mkdtempSync(join(root, 'run-'));
+export type DevServer = { url: string; invite: string; name: string; dataDir: string; stop: () => Promise<void> };
+
+/** One dev server with its data in `dataDir` (made fresh with --reset). `env` is added to its environment. */
+export async function startDevServer(dataDir: string, env: Record<string, string> = {}): Promise<DevServer> {
   const port = await freePort();
   const child = spawn(nodeBin(), ['--no-warnings', DEV, '--reset', '--port', String(port)], {
-    env: { ...process.env, MAYOBE_CMS_DEV_DIR: join(dir, 'cms') },
+    env: { ...process.env, ...env, MAYOBE_CMS_DEV_DIR: dataDir },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';
@@ -56,16 +57,32 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     child.stderr.on('data', read);
     child.once('exit', (c) => reject(new Error(`dev server exited (${c}):\n${out}`)));
   });
-  process.env.CMS_URL = `http://127.0.0.1:${port}`;
-  process.env.E2E_INVITE = invite.code;
-  process.env.E2E_OWNER_NAME = invite.name;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    invite: invite.code,
+    name: invite.name,
+    dataDir,
+    stop: async () => {
+      if (child.exitCode === null) {
+        const exited = new Promise((r) => child.once('exit', r));
+        child.kill('SIGTERM');
+        await exited;
+      }
+    },
+  };
+}
+
+export default async function globalSetup(): Promise<() => Promise<void>> {
+  const root = join(homedir(), '.cache', 'mayobe-cms-e2e');
+  mkdirSync(root, { recursive: true });
+  const dir = mkdtempSync(join(root, 'run-'));
+  const server = await startDevServer(join(dir, 'cms'));
+  process.env.CMS_URL = server.url;
+  process.env.E2E_INVITE = server.invite;
+  process.env.E2E_OWNER_NAME = server.name;
   process.env.E2E_DIR = dir;
   return async () => {
-    if (child.exitCode === null) {
-      const exited = new Promise((r) => child.once('exit', r));
-      child.kill('SIGTERM');
-      await exited;
-    }
+    await server.stop();
     // the run's dev data and app profiles (a fresh folder made above; nothing else is ever removed)
     if (process.env.E2E_KEEP !== '1') rmSync(dir, { recursive: true, force: true });
   };

@@ -1,12 +1,21 @@
 // The typed view of the preload's window.cms bridge (src/preload/index.ts).
-import type { AppState, CallResult, PhotoPick, PickResult, SaveResult } from '../../shared/ipc';
+import type { AppState, CallResult, CodeInput, PhotoPick, PickResult, SaveResult } from '../../shared/ipc';
 
 export type Fail = Extract<CallResult, { ok: false }>;
 
+/** How the code step opens (screens/CodeStep.svelte). */
+export type CodeStart =
+  | { mode: 'codes'; need: { totp: boolean; email: boolean }; resendIn: number }
+  | { mode: 'fallback' }
+  | { mode: 'wait'; retryAfter: number };
+
 export interface CmsBridge {
   call(name: string, params?: unknown, body?: unknown): Promise<CallResult>;
-  deriveAndLogin(email: string, password: string, totp?: string, recovery?: string): Promise<CallResult>;
+  deriveAndLogin(email: string, password: string): Promise<CallResult>;
   acceptInvite(email: string, code: string, password: string): Promise<CallResult>;
+  submitCodes(codes: CodeInput): Promise<CallResult>;
+  resendCode(): Promise<CallResult>;
+  cancelSignIn(): Promise<void>;
   unlock(password: string): Promise<CallResult>;
   changePassword(current: string, next: string, totp?: string, recovery?: string): Promise<CallResult>;
   state(): Promise<AppState>;

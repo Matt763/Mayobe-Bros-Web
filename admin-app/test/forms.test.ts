@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   COMMON_PASSWORDS, passwordProblem, slugify, profileProblems, groupSecret, setupStep, isSetUp, pickQuality,
-  signInMessage, unlockMessage, MESSAGES, LIMITS,
+  signInMessage, unlockMessage, MESSAGES, LIMITS, emailCodeProblem, normEmailCode, codeMessage, codeWaitText, LONG_MESSAGES,
 } from '../src/renderer/lib/forms';
 
 const me = (setup: Partial<{ password: boolean; totp: boolean; totpRequired: boolean; recoveryAcked: boolean; profile: boolean }>) => ({
@@ -123,10 +123,46 @@ describe('messages', () => {
     expect(unlockMessage({ ok: false, status: 401, error: 'sign_in_failed' })).toBe('Password is wrong.');
   });
   it('every message is short, with no apology, plea or exclamation mark', () => {
-    for (const m of Object.values(MESSAGES)) {
+    for (const [k, m] of Object.entries(MESSAGES)) {
       expect(m).not.toMatch(/sorry|please|!/i);
-      expect(m.length).toBeLessThanOrEqual(80);
+      // the owner's exact mail-failure sentences (decision 3 of Task 14b) are the only longer ones
+      expect(m.length, k).toBeLessThanOrEqual(LONG_MESSAGES.has(k) ? 120 : 80);
     }
+    expect([...LONG_MESSAGES]).toEqual(['mailFailedSignIn']);
+  });
+
+  it('the emailed code: upper-cased, spaces and dashes ignored, 5 characters of the code alphabet', () => {
+    expect(normEmailCode(' k7p-3m ')).toBe('K7P3M');
+    expect(normEmailCode('k7p 3m')).toBe('K7P3M');
+    expect(emailCodeProblem('k7p 3m')).toBeNull();
+    expect(emailCodeProblem('')).toBe('Email code is required.');
+    expect(emailCodeProblem('  - ')).toBe('Email code is required.');
+    expect(emailCodeProblem('K7P3')).toBe('Email code is 5 characters.');
+    expect(emailCodeProblem('K7P3MM')).toBe('Email code is 5 characters.');
+    // 0, O, 1, I and L are never in a code
+    expect(emailCodeProblem('K7P3O')).toBe('Email code is 5 characters.');
+  });
+
+  it('says what happened to the codes', () => {
+    const login = { kind: 'login' as const, fallback: false };
+    expect(codeMessage({ ok: false, status: 401, error: 'code_wrong' }, login)).toBe('Code is wrong.');
+    expect(codeMessage({ ok: false, status: 401, error: 'code_expired' }, login)).toBe('The code expired. Send a new one.');
+    expect(codeMessage({ ok: false, status: 429, error: 'code_wait', retryAfter: 42 }, login)).toBe('A new code can be sent in 42 s.');
+    expect(codeMessage({ ok: false, status: 429, error: 'locked', retryAfter: 900 }, login)).toBe('Too many tries. Try again in 15 minutes.');
+    expect(codeMessage({ ok: false, status: 503, error: 'mail_unavailable' }, login)).toBe(
+      'The code email could not be sent. Use your phone code and a recovery code, or ask the owner to check the email setup.',
+    );
+    expect(codeMessage({ ok: false, status: 503, error: 'mail_unavailable' }, { kind: 'accept', fallback: false })).toBe(
+      'The code email could not be sent. Ask the owner to check the email setup.',
+    );
+    // the phone and recovery codes could not stand in either: only the owner can help
+    for (const r of [{ ok: false as const, status: 503, error: 'mail_unavailable' }, { ok: false as const, status: 429, error: 'code_wait', retryAfter: 20 }]) {
+      expect(codeMessage(r, { kind: 'login', fallback: true })).toBe('Sign-in needs the code email. Ask the owner to check the email setup.');
+    }
+    expect(codeMessage({ ok: false, status: 401, error: 'code_wrong' }, { kind: 'login', fallback: true })).toBe('Code is wrong.');
+    expect(codeMessage({ ok: false, status: 0, error: 'flow_gone' }, login)).toBe('The code expired. Sign in again.');
+    expect(codeMessage({ ok: false, status: 0, error: 'network' }, login)).toBe('The server cannot be reached.');
+    expect(codeWaitText(1)).toBe('A new code can be sent in 1 s.');
   });
   it('groups the secret in fours', () => {
     expect(groupSecret('ABCDEFGHIJKLMNOP')).toBe('ABCD EFGH IJKL MNOP');

@@ -39,8 +39,11 @@ export function senderCheck({ rendererFile, devUrl }: { rendererFile: string; de
 
 export interface IpcApi {
   call(name: never, params?: unknown, body?: unknown): Promise<CallResult>;
-  login(email: unknown, password: unknown, totp?: unknown, recovery?: unknown): Promise<CallResult>;
+  login(email: unknown, password: unknown): Promise<CallResult>;
   acceptInvite(email: unknown, code: unknown, password: unknown): Promise<CallResult>;
+  submitCodes(codes: unknown): Promise<CallResult>;
+  resendCode(): Promise<CallResult>;
+  cancelSignIn(): void;
   unlock(password: unknown): Promise<CallResult>;
   changePassword(current: unknown, next: unknown, totp?: unknown, recovery?: unknown): Promise<CallResult>;
   state(): AppState;
@@ -61,8 +64,11 @@ const s = (max: number) => z.string().max(max);
 const opt = (max: number) => z.string().max(max).optional().nullable().transform((v) => v ?? undefined);
 const ARGS = {
   call: z.tuple([s(64), z.unknown().optional(), z.unknown().optional()]),
-  login: z.tuple([s(254), s(1024), opt(32), opt(32)]),
+  login: z.tuple([s(254), s(1024)]),
   accept: z.tuple([s(254), s(64), s(1024)]),
+  codes: z.tuple([z.strictObject({ emailCode: s(16).optional(), totp: s(16).optional(), recovery: s(32).optional() })]),
+  resend: z.tuple([]),
+  cancelSignIn: z.tuple([]),
   unlock: z.tuple([s(1024)]),
   password: z.tuple([s(1024), s(1024), opt(32), opt(32)]),
   pickImage: z.tuple([]),
@@ -87,12 +93,25 @@ export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, isTr
     return api.call(name as never, params, body);
   }));
   ipcMain.handle(CHANNELS.login, guard((_e, a) => {
-    const [email, pw, totp, recovery] = args(ARGS.login, a);
-    return api.login(email, pw, totp, recovery);
+    const [email, pw] = args(ARGS.login, a);
+    return api.login(email, pw);
   }));
   ipcMain.handle(CHANNELS.accept, guard((_e, a) => {
     const [email, code, pw] = args(ARGS.accept, a);
     return api.acceptInvite(email, code, pw);
+  }));
+  ipcMain.handle(CHANNELS.codes, guard((_e, a) => {
+    const [codes] = args(ARGS.codes, a);
+    return api.submitCodes(codes);
+  }));
+  ipcMain.handle(CHANNELS.resend, guard((_e, a) => {
+    args(ARGS.resend, a);
+    return api.resendCode();
+  }));
+  ipcMain.handle(CHANNELS.cancelSignIn, guard((_e, a) => {
+    args(ARGS.cancelSignIn, a);
+    api.cancelSignIn();
+    return undefined;
   }));
   ipcMain.handle(CHANNELS.unlock, guard((_e, a) => {
     const [pw] = args(ARGS.unlock, a);
