@@ -12,6 +12,11 @@ export function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: HEADERS });
 }
 
+// 204 with no body (same caching and sniffing headers, no content type).
+export function noContent() {
+  return new Response(null, { status: 204, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
+}
+
 // { "error": code } plus an optional short message ("Draft changed.").
 export function error(status, code, message) {
   return json(message ? { error: code, message } : { error: code }, status);

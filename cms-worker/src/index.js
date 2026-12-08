@@ -4,13 +4,24 @@
 
 import { route, error } from './http.js';
 import { saltRoute, acceptRoute } from './auth.js';
+import { loginRoute, unlockRoute, logoutRoute, passwordRoute } from './login.js';
+import { meRoute, sessionsRoute, endSessionRoute, postsPlaceholderRoute } from './session.js';
 
 export const JSON_LIMIT = 64 * 1024; // the most a JSON request body may hold
 
 // [method, path RegExp, handler(request, match, env, ctx)]
+// Every route that needs a session calls requireSession(), which also applies the first-login setup gate.
 const ROUTES = [
   ['POST', /^\/v1\/auth\/salt$/, saltRoute],
+  ['POST', /^\/v1\/auth\/login$/, loginRoute],
+  ['POST', /^\/v1\/auth\/unlock$/, unlockRoute],
+  ['POST', /^\/v1\/auth\/logout$/, logoutRoute],
   ['POST', /^\/v1\/setup\/accept$/, acceptRoute],
+  ['GET', /^\/v1\/me$/, meRoute],
+  ['GET', /^\/v1\/me\/sessions$/, sessionsRoute],
+  ['DELETE', /^\/v1\/me\/sessions\/([A-Za-z0-9_-]{1,64})$/, endSessionRoute],
+  ['POST', /^\/v1\/me\/password$/, passwordRoute],
+  ['GET', /^\/v1\/posts$/, postsPlaceholderRoute], // placeholder; Task 9 replaces it
 ];
 
 export default {

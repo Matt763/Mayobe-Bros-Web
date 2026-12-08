@@ -46,7 +46,7 @@ export function newInviteCode() {
 }
 
 // True when s is canonical base64url (no padding) of exactly 32 bytes: 43 characters, the last one carrying 2 zero bits.
-function isKey(s) {
+export function isKey(s) {
   return typeof s === 'string' && /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(s);
 }
 
