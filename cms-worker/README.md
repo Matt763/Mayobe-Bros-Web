@@ -20,8 +20,9 @@ extra check (NIST SP 800-63B-4 does not count email as an authenticator). Codes:
 person and 200 a day for the whole CMS; every try counts toward the normal lockout. A recovery code may stand in for the
 phone code at any time (lost phone), never both codes. If an email cannot be sent the answer is
 `503 mail_unavailable`. Only a **passing** failure (Cloudflare's rate or daily limit, `E_RATE_LIMIT_EXCEEDED`,
-`E_DAILY_LIMIT_EXCEEDED`, or an unknown or network error) lets the phone code plus a recovery code sign in without the
-email, for the next 10 minutes. A **setup** failure never does: an unverified address (`E_RECIPIENT_NOT_ALLOWED`), the
+`E_DAILY_LIMIT_EXCEEDED`, or an error with no code, such as a network error) lets the phone code plus a recovery code
+sign in without the email, for the next 10 minutes or until a code email goes through again. Every other failure never
+does (an allow-list), for example: an unverified address (`E_RECIPIENT_NOT_ALLOWED`), the
 plan (`E_RECIPIENT_PLAN_RESTRICTED`), the sender or domain (`E_SENDER_*`), a missing `EMAIL` binding or `MAIL_FROM`
 (`E_NOT_CONFIGURED`), a malformed message, or the CMS's own 200-a-day cap. Those stay `mail_unavailable` until the
 owner fixes the setup; the activity log shows the error code (`mail.fail`). An invite cannot be accepted without mail.

@@ -41,12 +41,13 @@ const needed = (id, need, resendMs) => json({ error: 'code_needed', challenge: i
 // What the final step must carry: the email code always; the phone code when the person's TOTP is on (sign-in only).
 export const needOf = (u, purpose) => ({ totp: purpose === 'login' && u.totp_on === 1, email: true });
 
-// Send failures that are the setup's fault (the owner fixes them: sender domain, unverified address, plan, missing
-// binding or MAIL_FROM, a malformed message) or the CMS's own daily cap. They never let the phone + recovery code stand
-// in for the email. Only transient failures do: Cloudflare's rate or daily limit (E_RATE_LIMIT_EXCEEDED,
-// E_DAILY_LIMIT_EXCEEDED) and unknown or network errors.
-const SETUP_FAILURES = new Set(['E_NOT_CONFIGURED', 'E_BAD_REQUEST', 'E_DAILY_LIMIT_CMS', 'E_RECIPIENT_NOT_ALLOWED', 'E_RECIPIENT_PLAN_RESTRICTED']);
-export const opensHatch = (code) => !SETUP_FAILURES.has(code) && !/^E_(SENDER|RECIPIENT)_/.test(code);
+// Only transient send failures let the phone + recovery code stand in for the email (an ALLOW-list): Cloudflare's rate
+// or daily limit (E_RATE_LIMIT_EXCEEDED, E_DAILY_LIMIT_EXCEEDED) and E_UNKNOWN (what sendMail records when the thrown
+// error had no code: a network error). Every other code (an unverified address, the plan, the sender or domain, a
+// missing binding or MAIL_FROM, a malformed message, the CMS's own daily cap, any code not listed) opens nothing: the
+// owner fixes the setup.
+const TRANSIENT = new Set(['E_RATE_LIMIT_EXCEEDED', 'E_DAILY_LIMIT_EXCEEDED', 'E_UNKNOWN']);
+export const opensHatch = (code) => TRANSIENT.has(code);
 
 // A failed send: audited with the error code only (never the address); remembered for 10 minutes (the phone code +
 // a recovery code may then stand in for the email) only when the failure is transient.
@@ -122,6 +123,8 @@ export async function issueCode(env, u, purpose, deviceHash, deviceName, now) {
     await mailFailed(env, u.id, sent.code, now);
     return error(503, 'mail_unavailable');
   }
+  // the email works again: an open phone + recovery hatch for this person is closed
+  await env.DB.prepare("DELETE FROM mail_log WHERE user_id = ? AND kind = 'fail'").bind(u.id).run();
   return needed(id, need, RESEND_MS);
 }
 

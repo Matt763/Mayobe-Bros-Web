@@ -8,10 +8,16 @@ const EAT_MS = 3 * 3600 * 1000; // East Africa Time (Africa/Dar_es_Salaam) is UT
 const CODE_SUBJECT = 'Your Mayobe Bros Admin sign-in code';
 const ALERT_SUBJECT = 'New sign-in to Mayobe Bros Admin';
 
-// One line of plain text: control characters (also DEL, the C1 range and the Unicode line and paragraph separators)
-// become spaces, runs of spaces collapse, at most `max` characters.
+// One line of plain text: unpaired surrogates and zero-width, bidirectional and format controls (U+200B-U+200F,
+// U+202A-U+202E, U+2066-U+2069, U+FEFF) are dropped; control characters (also DEL, the C1 range and the Unicode line
+// and paragraph separators) become spaces, runs of spaces collapse, at most `max` characters.
 export function oneLine(value, max = NAME_MAX) {
-  const s = String(value ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim();
+  const s = String(value ?? '')
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '') // unpaired surrogates
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '') // zero-width, direction and format controls
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   return [...s].slice(0, max).join('');
 }
 

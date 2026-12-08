@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { makeEnv, call, codeOf, lastCodeMail, DEVICE_ID, acceptInvite, ageMail } from '../../cms-worker/test/helpers.mjs';
 import { createInvite, randomCode, meOf } from '../../cms-worker/src/auth.js';
 import { sha256Hex, seal, totpCode, newTotpSecret } from '../../cms-worker/src/crypto.js';
-import { codeEmail, alertEmail, sendMail } from '../../cms-worker/src/mail.js';
+import { codeEmail, alertEmail, sendMail, oneLine } from '../../cms-worker/src/mail.js';
+import { opensHatch } from '../../cms-worker/src/challenge.js';
 
 const KEY = Buffer.alloc(32, 7).toString('base64url');
 const KEY2 = Buffer.alloc(32, 9).toString('base64url');
@@ -344,6 +345,7 @@ test('cms mail code: a transient send failure answers mail_unavailable and lets 
 
 test('cms mail code: a setup failure (sender, recipient, plan, config, malformed) answers mail_unavailable and opens nothing', async () => {
   const permanent = [['E_RECIPIENT_NOT_ALLOWED'], ['E_RECIPIENT_PLAN_RESTRICTED'], ['E_SENDER_NOT_VERIFIED'], ['E_SENDER_DOMAIN_NOT_AVAILABLE'],
+    ['E_VALIDATION_ERROR'], ['E_SOMETHING_NEW'],
     [async () => { throw new TypeError('bad'); }, 'E_BAD_REQUEST']];
   for (const [failure, logged = failure] of permanent) {
     const { env, id, secret, r } = await failedSend(failure);
@@ -551,4 +553,38 @@ test('cms mail: texts escape HTML and keep device names on one line (no header i
   assert.deepEqual(await sendMail(env, { to: 'a@example.com', subject: 'Hi\r\nBcc: x@y.z', text: 't', html: 'h' }), { ok: true });
   assert.equal(sent[0].subject, 'Hi Bcc: x@y.z');
   assert.deepEqual(await sendMail({}, { to: 'a@example.com', subject: 's', text: 't', html: 'h' }), { ok: false, code: 'E_NOT_CONFIGURED' });
+});
+
+test('cms mail: opensHatch is an allow-list of the three transient codes', () => {
+  for (const c of ['E_RATE_LIMIT_EXCEEDED', 'E_DAILY_LIMIT_EXCEEDED', 'E_UNKNOWN']) assert.equal(opensHatch(c), true, c);
+  for (const c of ['E_VALIDATION_ERROR', 'E_NOT_CONFIGURED', 'E_BAD_REQUEST', 'E_DAILY_LIMIT_CMS', 'E_RECIPIENT_NOT_ALLOWED', 'E_SENDER_X', '', 'e_unknown', undefined, null]) {
+    assert.equal(opensHatch(c), false, String(c));
+  }
+});
+
+test('cms mail: oneLine drops unpaired surrogates and bidi/format controls, keeps real characters', () => {
+  const ch = (...codes) => String.fromCharCode(...codes);
+  const dropped = [0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff];
+  for (const c of dropped) assert.equal(oneLine(`a${ch(c)}b`), 'ab', c.toString(16));
+  assert.equal(oneLine(`Lap${ch(0xd800)}top${ch(0xdc00)}`), 'Laptop'); // lone high and low surrogates
+  const emoji = ch(0xd83d, 0xde00); // a valid pair stays
+  assert.equal(oneLine(`PC ${emoji}`), `PC ${emoji}`);
+  assert.equal(oneLine('Kompyuta ya Ofisi'), 'Kompyuta ya Ofisi');
+  const t = codeEmail({ code: 'K7P3M', device: `Evil${ch(0x202e)}gpj.exe`, at: 0 }).text;
+  assert.equal(t.includes(ch(0x202e)), false);
+});
+
+test('cms mail code: a successful send closes an open phone + recovery hatch', async () => {
+  const env = makeEnv();
+  const { id, secret } = await member(env);
+  await env.DB.prepare('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)').bind(id, await sha256Hex('AAAA2222')).run();
+  await env.DB.prepare("INSERT INTO mail_log (user_id, kind, at) VALUES (?, 'fail', ?)").bind(id, Date.now() - MIN).run();
+  const { r } = await start(env); // this email goes out
+  assert.equal(r.json.error, 'code_needed');
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM mail_log WHERE kind = 'fail' AND user_id = ?").bind(id).first()).n, 0);
+  const x = await login(env, { email: 'ana@example.com', key: KEY, totp: await phone(env, id, secret), recovery: 'AAAA-2222' });
+  assert.notEqual(x.status, 200);
+  const y = await login(env, { email: 'ana@example.com', key: KEY, challenge: r.json.challenge, totp: await phone(env, id, secret), recovery: 'AAAA-2222' });
+  assert.equal(y.json.error, 'code_needed');
+  assert.equal((await env.DB.prepare('SELECT used_at FROM recovery_codes WHERE user_id = ?').bind(id).first()).used_at, null);
 });
