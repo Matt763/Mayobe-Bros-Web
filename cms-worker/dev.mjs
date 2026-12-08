@@ -6,7 +6,8 @@
 //     never the real repository; nothing is sent to GitHub or to the live site.
 // Secrets (PEPPER, TOTP_KEY) are made once and kept in ~/.cache/mayobe-cms-dev/secrets.json (mode 600), never printed.
 //   node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset]
-// --reset deletes the dev folder first (users, drafts, sessions, secrets). MAYOBE_CMS_DEV_DIR overrides the folder.
+// --reset deletes the dev files first (users, drafts, sessions, secrets); it refuses a folder holding anything else.
+// MAYOBE_CMS_DEV_DIR overrides the folder. Needs Node 22.5 or newer (node:sqlite).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,7 +26,8 @@ const HOST = '127.0.0.1'; // this machine only
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS = path.join(HERE, 'migrations');
 const DEV_EMAIL = 'owner@dev.local';
-const BODY_MAX = 32 * 1024 * 1024; // the Worker applies its own, smaller limits
+const DEV_FILES = new Set(['cms.sqlite', 'cms.sqlite-wal', 'cms.sqlite-shm', 'cms.sqlite-journal', 'secrets.json']);
+const BODY_MAX =32 * 1024 * 1024; // the Worker applies its own, smaller limits
 
 const USAGE = `Usage: node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset]
 Local development server for the CMS Worker. It listens on ${HOST} only and talks to a fake GitHub
@@ -150,11 +152,18 @@ async function main() {
     process.exit(1);
   }
   const dir = process.env.MAYOBE_CMS_DEV_DIR || path.join(os.homedir(), '.cache', 'mayobe-cms-dev');
-  if (opt.reset) {
-    fs.rmSync(dir, { recursive: true, force: true });
+  if (opt.reset && fs.existsSync(dir)) {
+    // only ever the dev files: a folder that holds anything else (a wrong MAYOBE_CMS_DEV_DIR) is left alone
+    const other = fs.readdirSync(dir).filter((n) => !DEV_FILES.has(n));
+    if (other.length) {
+      console.error(`--reset refused: ${dir} holds files that are not dev data (${other.slice(0, 5).join(', ')}). Nothing was deleted.`);
+      process.exit(1);
+    }
+    for (const n of fs.readdirSync(dir)) fs.rmSync(path.join(dir, n), { force: true });
     console.log(`Dev data deleted: ${dir}`);
   }
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700); // also when it already existed with wider rights
 
   const repo = path.resolve(opt.repo);
   const files = repoFiles(repo);

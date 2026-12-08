@@ -164,16 +164,92 @@ test('cms status: a failed run is failed with the failing step name', async () =
   assert.equal(r.json.etaSeconds, null);
   assert.deepEqual(r.json.steps.map((s) => s.status), ['done', 'failed', 'skipped']);
 
-  // a job failing while the run is still going is failed too; a cancelled run is failed
+  // a job failing while the run is still going is failed too
   resetStatusCache();
   const { env: env2, fake: fake2 } = setup();
   const pub2 = await ready(env2, 'pub@example.com', 'Peter Pub', 'publisher');
-  fake2.addRun(OID, { status: 'completed', conclusion: 'cancelled', created_at: iso(T0), jobs: [
-    { name: 'build', status: 'completed', conclusion: 'cancelled', steps: [step('Build', 'completed', 'cancelled')] },
+  fake2.addRun(OID, { status: 'in_progress', conclusion: null, created_at: iso(T0), jobs: [
+    { name: 'build', status: 'completed', conclusion: 'failure', steps: [step('Build', 'completed', 'failure')] },
   ] });
   const r2 = await status(env2, pub2);
   assert.equal(r2.json.stage, 'failed');
   assert.equal(r2.json.failedStep, 'Build');
+});
+
+// deploy.yml runs with `concurrency: pages, cancel-in-progress: false`: a pending older run is cancelled when a newer
+// one queues, and the newer deploy carries the older commit.
+test('cms status: a commit carried by a later deploy is live', async () => {
+  const { env, fake } = setup();
+  history(fake);
+  const pub = await ready(env, 'pub@example.com', 'Peter Pub', 'publisher');
+  const base = fake.head;
+  const first = fake.moveHead();
+  const second = fake.moveHead();
+  fake.files.set('build.json', JSON.stringify({ commit: base, builtAt: iso(T0) }));
+  fake.addRun(first, { status: 'completed', conclusion: 'cancelled', created_at: iso(T0), jobs: [
+    { name: 'build', status: 'completed', conclusion: 'cancelled', steps: [step('Build', 'completed', 'cancelled')] },
+  ] });
+  const secondRun = fake.addRun(second, 'in_progress');
+
+  // cancelled, and nothing newer deployed yet: deploying (the newer run will carry it), within 4 subrequests
+  resetTokenCache();
+  let before = fake.requests.length;
+  let r = await status(env, pub, first);
+  assert.equal(r.json.stage, 'deploying');
+  assert.ok(fake.requests.length - before <= 4, `subrequests: ${fake.requests.length - before}`);
+  assert.equal(fake.requests.slice(before).filter((q) => /\/compare\//.test(q.url)).length, 1);
+
+  // the later deploy is live: the first commit is live too
+  fake.runs.find((x) => x.id === secondRun).status = 'completed';
+  fake.runs.find((x) => x.id === secondRun).conclusion = 'success';
+  fake.files.set('build.json', JSON.stringify({ commit: second, builtAt: iso(T0 + 60000) }));
+  before = fake.requests.length;
+  r = await status(env, pub, first, '?slug=first-post'); // token still valid: room left for the url
+  assert.equal(r.json.stage, 'live');
+  assert.equal(r.json.url, 'https://mayobebros.com/post/educational/first-post/');
+  assert.ok(fake.requests.length - before <= 4, `subrequests: ${fake.requests.length - before}`);
+  // with a new token to fetch there is no room for search.json: live without the url, still 4 requests
+  resetTokenCache();
+  before = fake.requests.length;
+  r = await status(env, pub, first, '?slug=first-post');
+  assert.equal(r.json.stage, 'live');
+  assert.equal('url' in r.json, false);
+  assert.equal(fake.requests.length - before, 4);
+  assert.equal((await status(env, pub, second)).json.stage, 'live');
+
+  // no run at all for a commit, but a newer deploy that contains it is live: live
+  const third = fake.moveHead();
+  const fourth = fake.moveHead();
+  fake.files.set('build.json', JSON.stringify({ commit: fourth, builtAt: iso(T0 + 120000) }));
+  // the CMS made that commit at T0 (its audit row), so the live build (T0 + 2 min) is newer and worth comparing
+  await env.DB.prepare("INSERT INTO audit (at, actor_id, action, target, detail_json) VALUES (?, ?, 'post.published', 'post:x', ?)")
+    .bind(T0, pub.id, JSON.stringify({ commit: third, slug: 'x' })).run();
+  assert.equal((await status(env, pub, third)).json.stage, 'live');
+
+  // a live build on another line of history does not count
+  fake.files.set('build.json', JSON.stringify({ commit: base, builtAt: iso(T0 + 180000) }));
+  assert.equal((await status(env, pub, third)).json.stage, 'queued');
+
+  // a genuinely failed step is still failed, whatever is live
+  const fifth = fake.moveHead();
+  fake.addRun(fifth, { status: 'completed', conclusion: 'failure', created_at: iso(T0), jobs: [
+    { name: 'build', status: 'completed', conclusion: 'failure', steps: [step('Build', 'completed', 'failure')] },
+  ] });
+  r = await status(env, pub, fifth);
+  assert.equal(r.json.stage, 'failed');
+  assert.equal(r.json.failedStep, 'Build');
+});
+
+test('fake GitHub: compare follows the commit history', async () => {
+  const { env, fake } = setup();
+  const { gh } = await import('../../cms-worker/src/github.js');
+  const a = fake.head;
+  const b = fake.moveHead();
+  const api = gh(env);
+  assert.deepEqual(await api.compare(a, b), { status: 'ahead' });
+  assert.deepEqual(await api.compare(b, a), { status: 'behind' });
+  assert.deepEqual(await api.compare(b, b), { status: 'identical' });
+  await assert.rejects(api.compare('c'.repeat(40), b));
 });
 
 test('cms status: needs a session, a 40-hex oid, and stays within 4 subrequests', async () => {
@@ -261,4 +337,52 @@ test('cms dev server: listens on 127.0.0.1 only and never on all addresses', () 
   assert.ok(src.includes("'127.0.0.1'"));
   assert.ok(!src.includes('0.0.0.0'));
   assert.ok(!src.includes('child_process'), 'dev.mjs never runs git or other commands');
+});
+
+test('cms dev server: --reset refuses a folder holding anything but the dev files', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mayobe-cms-dev-reset-'));
+  fs.writeFileSync(path.join(dir, 'secrets.json'), '{}');
+  fs.writeFileSync(path.join(dir, 'other.txt'), 'keep me');
+  try {
+    const port = await freePort();
+    const child = spawn(process.execPath, ['--no-warnings', path.join(ROOT, 'cms-worker/dev.mjs'), '--reset', '--port', String(port)], {
+      env: { ...process.env, MAYOBE_CMS_DEV_DIR: dir },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let err = '';
+    child.stderr.on('data', (d) => { err += d; });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 20000); // a server that started instead of refusing
+    const code = await new Promise((r) => child.once('exit', r));
+    clearTimeout(timer);
+    assert.notEqual(code, 0);
+    assert.match(err, /other\.txt/);
+    assert.equal(fs.readFileSync(path.join(dir, 'other.txt'), 'utf8'), 'keep me');
+    assert.ok(fs.existsSync(path.join(dir, 'secrets.json')));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cms dev server: the dev folder is made private (0700) on every start', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mayobe-cms-dev-mode-'));
+  fs.chmodSync(dir, 0o755);
+  const port = await freePort();
+  const child = spawn(process.execPath, ['--no-warnings', path.join(ROOT, 'cms-worker/dev.mjs'), '--port', String(port)], {
+    env: { ...process.env, MAYOBE_CMS_DEV_DIR: dir },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  try {
+    const deadline = Date.now() + 60000;
+    while (!out.includes('Listening')) {
+      if (child.exitCode !== null || Date.now() > deadline) throw new Error('dev.mjs did not start');
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((r) => (child.exitCode !== null ? r() : child.once('exit', r)));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -1,7 +1,8 @@
 // FakeGitHub: an in-memory stand-in for the parts of GitHub the CMS Worker uses (tests and the local dev server).
 // Answers through .fetch(url, init), chosen by URL, method and the GraphQL operation name (Head, Tree, File, Catalog, Commit):
 //   POST /app/installations/{id}/access_tokens (needs a JWT), POST /graphql (also Blobs: many files in one query,
-//   variables e0, e1, ... answered as f0, f1, ...), GET /repos/{o}/{r}/actions/...,
+//   variables e0, e1, ... answered as f0, f1, ...), GET /repos/{o}/{r}/actions/..., GET /repos/{o}/{r}/compare/{base}...{head}
+//   (from the commit history: identical, ahead, behind or diverged),
 //   and GET <any site origin>/data/<name>.json, e.g. search.json and tags.json (from the file map key data/<name>.json),
 //   and <any site origin>/build.json (file map key build.json; a query string is ignored).
 // Every request is recorded in .requests ({ method, url, headers (lower-case), op, body }).
@@ -43,6 +44,7 @@ export class FakeGitHub {
     this.moveHeadOnCommit = 0; // the next N commits find the head moved (another push landed just before)
     this.onMoveHead = null; // optional: called before such a move, to change files in that other push
     this.snapshots = new Map(); // commit oid -> Map of files
+    this.parents = new Map(); // commit oid -> parent commit oid (one line of history)
     this.seq = 0;
     this.salt = createHash('sha1').update(`${Math.random()} ${Date.now()}`).digest('hex'); // commit oids differ per instance
     this.files = new Map(files);
@@ -57,7 +59,9 @@ export class FakeGitHub {
 
   #advance(nextFiles) {
     this.files = nextFiles;
+    const parent = this.head;
     this.head = this.#newCommitOid();
+    this.parents.set(this.head, parent);
     this.snapshots.set(this.head, this.files);
     return this.head;
   }
@@ -88,6 +92,20 @@ export class FakeGitHub {
       jobs: s.jobs ?? [],
     });
     return id;
+  }
+
+  #isAncestor(a, b) {
+    for (let c = this.parents.get(b); c; c = this.parents.get(c)) if (c === a) return true;
+    return false;
+  }
+
+  // GitHub's compare status of head against base.
+  #compare(base, head) {
+    if (!this.snapshots.has(base) || !this.snapshots.has(head)) return null;
+    if (base === head) return 'identical';
+    if (this.#isAncestor(base, head)) return 'ahead';
+    if (this.#isAncestor(head, base)) return 'behind';
+    return 'diverged';
   }
 
   #resolve(expr) {
@@ -216,6 +234,11 @@ export class FakeGitHub {
       const run = this.runs.find((r) => r.id === Number(jobs[1]));
       if (!run) return json({ message: 'Not Found' }, 404);
       return json({ total_count: run.jobs.length, jobs: run.jobs });
+    }
+    const cmp = /^\/repos\/[^/]+\/[^/]+\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(u.pathname);
+    if (cmp && method === 'GET') {
+      const status = this.#compare(cmp[1], cmp[2]);
+      return status ? json({ status }) : json({ message: 'Not Found' }, 404);
     }
     const wf = /^\/repos\/[^/]+\/[^/]+\/actions\/workflows\/deploy\.yml\/runs$/.exec(u.pathname);
     if (wf && method === 'GET') {

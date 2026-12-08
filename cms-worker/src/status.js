@@ -1,11 +1,15 @@
 // Publish status: GET /v1/status/:oid[?slug=] -> { stage, steps, etaSeconds, failedStep?, url? }.
 // Stages: queued (no run yet, or the run waits), building (the build job runs), deploying (the build is done and the
 // deploy job runs, or the run succeeded but the site does not serve that commit yet), live (the site's /build.json
-// reports this commit; checked first, so live wins even when GitHub knows no run) and failed (a run or job failed or
-// was cancelled; failedStep names the first failing step).
-// At most 4 subrequests per call: build.json, then (when not live) the installation token, the commit's runs, and one
-// of: the run's jobs (needed for building / deploying / failed) or the recent deploy durations (for the estimate).
-// The durations are remembered for 10 minutes, so a run that is already going still gets an estimate.
+// reports this commit, or a commit that holds it) and failed (a job failed, or the run failed; failedStep names the
+// first failing step).
+// deploy.yml runs in the concurrency group `pages` without cancel-in-progress: a PENDING run is cancelled when a newer
+// one queues, and the newer deploy carries the older commit. So a commit whose run was cancelled, or that has no run
+// while a build made after it is live, is live when GitHub's compare says the live commit holds it ('ahead' or
+// 'identical'); a cancelled run not yet carried by a live deploy is deploying (the newer run will carry it).
+// At most 4 outbound requests per call, counted (the installation token included): build.json first, then the token
+// and the commit's runs, then compare, the run's jobs, the recent deploy durations (for the estimate) or search.json
+// (for the url) as room allows. The durations are remembered for 10 minutes, so later calls get an estimate for free.
 import { json, error } from './http.js';
 import { requireSession } from './session.js';
 import { gh, ghFetch, nowMs } from './github.js';
@@ -13,6 +17,7 @@ import { gh, ghFetch, nowMs } from './github.js';
 const OID_RE = /^[0-9a-f]{40}$/;
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const DURATIONS_TTL_MS = 10 * 60 * 1000;
+const MAX_SUB = 4; // outbound requests per call, the token included
 const BAD = new Set(['failure', 'cancelled', 'timed_out', 'startup_failure', 'action_required', 'stale']);
 const WAITING = new Set(['queued', 'waiting', 'pending', 'requested']);
 
@@ -35,19 +40,13 @@ export function etaSeconds(durations, elapsed) {
   return Math.max(0, Math.round(m - Math.max(0, elapsed)));
 }
 
-const siteUrl = (env, file) => `${env.SITE_ORIGIN}/${file}?t=${nowMs()}`; // a fresh copy, never a cached one
-const noStore = { headers: { 'User-Agent': 'mayobe-cms', 'Cache-Control': 'no-cache' }, cache: 'no-store' };
-
+// A fresh copy of a file of the live site, never a cached one (query string + no-store); null on any problem.
 async function siteJson(env, file) {
   try {
-    let res;
-    try {
-      res = await ghFetch(env, siteUrl(env, file), noStore);
-    } catch (e) {
-      // runtimes that do not know the cache option refuse it; the query string alone still skips caches
-      if (!(e instanceof TypeError)) throw e;
-      res = await ghFetch(env, siteUrl(env, file), { headers: noStore.headers });
-    }
+    const res = await ghFetch(env, `${env.SITE_ORIGIN}/${file}?t=${nowMs()}`, {
+      headers: { 'User-Agent': 'mayobe-cms', 'Cache-Control': 'no-cache' },
+      cache: 'no-store',
+    });
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -64,12 +63,19 @@ function stepStatus(s) {
 
 const isJob = (j, name) => String(j.name ?? '').toLowerCase().startsWith(name);
 
-// Seconds since the commit was made by this CMS (its audit row), or 0 when unknown.
-async function commitAge(env, oid) {
+// When this CMS made the commit (its audit row), in ms, or null when unknown.
+async function commitTime(env, oid) {
   const row = await env.DB.prepare(
     "SELECT at FROM audit WHERE action IN ('post.published', 'post.unpublished', 'post.deleted') AND instr(detail_json, ?) > 0 ORDER BY id DESC LIMIT 1",
   ).bind(oid).first();
-  return row ? Math.max(0, (nowMs() - row.at) / 1000) : 0;
+  return row ? row.at : null;
+}
+
+// An env whose outbound requests are counted, so every path can stay within MAX_SUB.
+function counted(env) {
+  const budget = { n: 0 };
+  const counter = { fetch: (url, init) => { budget.n += 1; return ghFetch(env, url, init); } };
+  return [{ ...env, GITHUB: counter }, budget];
 }
 
 async function durations(env, api, fetchNow) {
@@ -92,19 +98,35 @@ export async function statusRoute(request, m, env) {
   const oid = m[1];
   if (!OID_RE.test(oid)) return error(400, 'bad_request');
   const slug = new URL(request.url).searchParams.get('slug');
+  const [cenv, budget] = counted(env);
+  const room = () => budget.n < MAX_SUB;
 
-  const build = await siteJson(env, 'build.json');
-  if (build && build.commit === oid) {
+  const live = async () => {
     const out = { stage: 'live', steps: [], etaSeconds: 0 };
-    if (slug && slug.length <= 200 && SLUG_RE.test(slug)) {
-      const list = await siteJson(env, 'data/search.json');
+    if (slug && slug.length <= 200 && SLUG_RE.test(slug) && room()) {
+      const list = await siteJson(cenv, 'data/search.json');
       const hit = Array.isArray(list) ? list.find((p) => p && p.s === slug) : null;
       if (hit && typeof hit.u === 'string' && hit.u.startsWith('/')) out.url = `${env.SITE_ORIGIN}${hit.u}`;
     }
     return json(out);
-  }
+  };
 
-  const api = gh(env);
+  const build = await siteJson(cenv, 'build.json');
+  const liveCommit = build && typeof build.commit === 'string' && OID_RE.test(build.commit) ? build.commit : null;
+  if (liveCommit === oid) return live();
+
+  const api = gh(cenv);
+  // True when the live build already holds this commit (a later deploy carried it). One request; false on any doubt.
+  const carried = async () => {
+    if (!liveCommit || !room()) return false;
+    try {
+      const { status } = await api.compare(oid, liveCommit);
+      return status === 'ahead' || status === 'identical';
+    } catch {
+      return false;
+    }
+  };
+
   let runs;
   try {
     ({ runs } = await api.runsFor(oid));
@@ -114,15 +136,25 @@ export async function statusRoute(request, m, env) {
   const run = [...runs].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id)[0];
 
   if (!run) {
-    return json({ stage: 'queued', steps: [], etaSeconds: etaSeconds(await durations(env, api, true), await commitAge(env, oid)) });
+    const at = await commitTime(env, oid);
+    const builtAt = Date.parse(build?.builtAt);
+    // only a live build made after the commit can hold it
+    if (at != null && Number.isFinite(builtAt) && builtAt > at && (await carried())) return live();
+    const elapsed = at == null ? 0 : Math.max(0, (nowMs() - at) / 1000);
+    return json({ stage: 'queued', steps: [], etaSeconds: etaSeconds(await durations(env, api, room()), elapsed) });
   }
   const elapsed = Math.max(0, (nowMs() - Date.parse(run.created_at)) / 1000) || 0;
   if (WAITING.has(run.status)) {
-    return json({ stage: 'queued', steps: [], etaSeconds: etaSeconds(await durations(env, api, true), elapsed) });
+    return json({ stage: 'queued', steps: [], etaSeconds: etaSeconds(await durations(env, api, room()), elapsed) });
   }
   if (run.status === 'completed' && run.conclusion === 'success') {
     // the deploy finished; the site has not caught up yet (or Pages serves the branch and builds it itself)
-    return json({ stage: 'deploying', steps: [], etaSeconds: etaSeconds(await durations(env, api, true), elapsed) });
+    return json({ stage: 'deploying', steps: [], etaSeconds: etaSeconds(await durations(env, api, room()), elapsed) });
+  }
+  if (run.status === 'completed' && run.conclusion === 'cancelled') {
+    // cancelled by the concurrency group: a newer run carries this commit (a failed step makes the run 'failure')
+    if (await carried()) return live();
+    return json({ stage: 'deploying', steps: [], etaSeconds: etaSeconds(await durations(env, api, room()), elapsed) });
   }
 
   let jobs;
@@ -147,5 +179,5 @@ export async function statusRoute(request, m, env) {
   const buildJob = jobs.find((j) => isJob(j, 'build'));
   const buildDone = buildJob && buildJob.status === 'completed' && buildJob.conclusion === 'success';
   const stage = buildDone ? 'deploying' : 'building';
-  return json({ stage, steps, etaSeconds: etaSeconds(await durations(env, api, false), elapsed) });
+  return json({ stage, steps, etaSeconds: etaSeconds(await durations(env, api, room()), elapsed) });
 }

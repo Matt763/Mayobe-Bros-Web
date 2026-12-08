@@ -20,13 +20,15 @@ A Cloudflare Worker that the desktop admin app talks to. It signs the team in, k
 | --- | --- |
 | `queued` | no Actions run for the commit yet, or the run is waiting |
 | `building` | the `build` job is running |
-| `deploying` | `build` finished and `deploy` is running, or the run succeeded but the site does not serve the commit yet |
-| `live` | `https://mayobebros.com/build.json` reports this commit (checked first) |
-| `failed` | a job or the run failed or was cancelled; `failedStep` names the first failing step |
+| `deploying` | `build` finished and `deploy` is running, or the run succeeded but the site does not serve the commit yet, or the run was cancelled (a newer run will carry the commit) |
+| `live` | `https://mayobebros.com/build.json` reports this commit (checked first), or a later commit that holds it (compare answers `ahead` or `identical`; asked when the commit's run was cancelled, or when it has no run and the live build is newer than the commit) |
+| `failed` | a job or the run failed; `failedStep` names the first failing step |
 
 `etaSeconds` is the median of the last 10 successful deploys minus the time already spent (never below 0; `null` when
 there is no history). `url` is the post's address, only when `live` and the post is in the live `data/search.json`.
-At most 4 outbound requests per call.
+At most 4 outbound requests per call, the token included (`url` is left out when there is no room for `search.json`).
+A cancelled run is not a failure: `deploy.yml` runs in the concurrency group `pages` without cancel-in-progress, so a
+pending run is cancelled when a newer one queues, and the newer deploy carries the older commit.
 
 ## Running it on your computer (development only)
 
@@ -34,6 +36,7 @@ At most 4 outbound requests per call.
 node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset]
 ```
 
+- Needs Node 22.5 or newer (it uses `node:sqlite`).
 - Listens on `127.0.0.1:8790` only. It is a dev server: never expose it.
 - Uses the Worker's real code with a file-backed SQLite in place of D1 (`~/.cache/mayobe-cms-dev/cms.sqlite`, every
   migration applied once), an in-memory R2 (draft pictures are lost when it stops), and a **fake GitHub** loaded from
@@ -43,7 +46,8 @@ node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset]
 - Its own PEPPER and TOTP_KEY are made once and kept in `~/.cache/mayobe-cms-dev/secrets.json` (readable by you only).
 - It prints an invite code for the dev owner (`owner@dev.local`, the first author's name in `site.config.json`).
   Accept it in the app built with `CMS_URL=http://127.0.0.1:8790`.
-- `--reset` deletes `~/.cache/mayobe-cms-dev/` (all dev users, drafts and secrets) before starting.
+- `--reset` deletes the dev files in `~/.cache/mayobe-cms-dev/` (all dev users, drafts and secrets) before starting.
+  It refuses, deleting nothing, when the folder holds any other file. The folder is set to mode 700 on every start.
   `MAYOBE_CMS_DEV_DIR` points it at another folder.
 
 Tests: `node --no-warnings --test scripts/tests/cms-*.test.mjs`.

@@ -200,6 +200,11 @@ export function gh(env) {
       const d = await rest(env, `${repoPath}/actions/runs/${encodeURIComponent(runId)}/jobs`);
       return (d?.jobs ?? []).map((j) => ({ name: j.name, status: j.status, conclusion: j.conclusion, steps: j.steps ?? [] }));
     },
+    // How head relates to base: 'ahead' (base is in head's history), 'identical', 'behind' or 'diverged'.
+    async compare(base, head) {
+      const d = await rest(env, `${repoPath}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`);
+      return { status: d?.status };
+    },
     // Seconds each of the last n successful deploys took (newest first), for the app's progress estimate.
     async recentDurations(n = 10) {
       const per = Math.max(1, Math.min(100, Math.floor(n) || 10));
