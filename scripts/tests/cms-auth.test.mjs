@@ -620,3 +620,17 @@ test('cms unlock: a refused unlock while locked, or one that starts a lock, ends
   assert.equal(r6.status, 429);
   assert.deepEqual((await call(env, 'GET', '/v1/me', { token: t2 })).json, { error: 'signed_out' });
 });
+
+test('cms unlock: a lock on the network only (others on a shared network) answers 429 and keeps the session', async () => {
+  const env = makeEnv();
+  const { token } = await member(env, 'ana@example.com', 'publisher', '198.51.100.20');
+  for (let i = 0; i < 5; i++) await login(env, { email: `other${i}@example.com`, key: KEY2 }, '198.51.100.20');
+  const r = await call(env, 'POST', '/v1/auth/unlock', { token, body: { key: KEY }, ip: '198.51.100.20' });
+  assert.deepEqual([r.status, r.json], [429, { error: 'locked', retryAfter: 900 }]);
+  assert.equal((await call(env, 'GET', '/v1/me', { token, ip: '198.51.100.20' })).status, 200);
+  // a wrong key that only meets the network lock keeps it too, and is not counted on the account
+  const w = await call(env, 'POST', '/v1/auth/unlock', { token, body: { key: KEY2 }, ip: '198.51.100.20' });
+  assert.equal(w.status, 429);
+  assert.equal((await call(env, 'GET', '/v1/me', { token })).status, 200);
+  assert.equal((await fails(env, 'acct:ana@example.com'))?.n ?? 0, 0);
+});

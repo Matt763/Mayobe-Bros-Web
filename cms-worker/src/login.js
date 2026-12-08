@@ -84,7 +84,7 @@ async function reserve(env, keys, now) {
     if (!r.ok) {
       if (r.counted) await refund(env, key);
       for (const s of slots) await refund(env, s.key);
-      return { wait: Math.max(1, r.wait) };
+      return { wait: Math.max(1, r.wait), account: key === keys[0] }; // account: the ACCOUNT key refused
     }
     slots.push({ key, n: r.n });
   }
@@ -92,9 +92,10 @@ async function reserve(env, keys, now) {
 }
 
 // The try failed and stays counted. The try that was the 5th of its window starts the lock (only once:
-// `until IS NULL`). Audits; returns { res: 401 sign_in_failed, locked: whether a lock started }.
+// `until IS NULL`). Audits; returns { res: 401 sign_in_failed, locked: whether this try locked the ACCOUNT key }.
 async function fail(env, slots, now, userId, reason) {
   let locked = false;
+  const account = slots[0].key;
   for (const s of slots) {
     if (s.n < MAX_FAILS) continue;
     const row = await env.DB.prepare(
@@ -102,7 +103,7 @@ async function fail(env, slots, now, userId, reason) {
        WHERE key = ?4 AND until IS NULL RETURNING locks`,
     ).bind(now, LOCK_BASE_MS, LOCK_MAX_MS, s.key).first();
     if (row) {
-      locked = true;
+      if (s.key === account) locked = true;
       await audit(env, null, 'auth.locked', s.key, { locks: row.locks });
     }
   }
@@ -200,19 +201,20 @@ export async function loginRoute(request, _m, env) {
 }
 
 // Checks the signed-in user's current key with the same reservation as login. Returns null when right, else
-// { res, locked }: res is the answer (429, or 401 counted), locked is true when the account or network is locked
-// now (429) or this failure started a lock.
+// { res, locked }: res is the answer (429, or 401 counted); locked is true only for the ACCOUNT key (it refused
+// with 429, or this failure locked it). A network-only lock (others on a shared network) is not the caller's doing.
 async function checkCurrentKey(env, request, user, key, reason) {
   const now = Date.now();
-  const { wait, slots } = await reserve(env, lockKeys(request, user.email), now);
-  if (wait) return { res: lockedAnswer(wait), locked: true };
+  const { wait, slots, account } = await reserve(env, lockKeys(request, user.email), now);
+  if (wait) return { res: lockedAnswer(wait), locked: account };
   if (!safeEqual(await hmacHex(env.PEPPER, key), user.pw_hash ?? NO_HASH)) return fail(env, slots, now, user.id, reason);
   await succeeded(env, slots);
   return null;
 }
 
 // POST /v1/auth/unlock {key} (signed in) -> 204, or 401 sign_in_failed (counts toward the lockout).
-// The lock screen protects the token too: a refused unlock while locked, or one that starts a lock, ends this session.
+// The lock screen protects the token too: an unlock refused because the ACCOUNT is locked, or one whose failure locks
+// the account, ends this session. A network-only lock answers 429 and keeps the session.
 export async function unlockRoute(request, _m, env) {
   const { user, session } = await requireSession(env, request, { allowSetup: true });
   const { key } = await readJson(request, JSON_LIMIT);
