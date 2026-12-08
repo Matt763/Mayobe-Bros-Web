@@ -86,8 +86,11 @@ describe('setup steps', () => {
     expect(setupStep(me({ totp: true, recoveryAcked: false }), null)).toBe('codes');
     expect(setupStep(me({ totp: true, recoveryAcked: false, profile: true }), null)).toBe('codes');
     expect(isSetUp(me({ totp: true, recoveryAcked: false, profile: true }))).toBe(false);
-    // a publisher (TOTP optional) is never held by it
+    // a publisher without TOTP is never held by it; with an optional (or new) phone on, the codes step comes back
     expect(isSetUp(me({ totpRequired: false, recoveryAcked: false, profile: true }))).toBe(true);
+    expect(isSetUp(me({ totpRequired: false, totp: true, recoveryAcked: false, profile: true }))).toBe(false);
+    expect(setupStep(me({ totpRequired: false, totp: true, recoveryAcked: false, profile: true }), null)).toBe('codes');
+    expect(isSetUp(me({ totpRequired: false, totp: true, recoveryAcked: true, profile: true }))).toBe(true);
     expect(isSetUp(me({ totp: true, profile: true }))).toBe(true);
     expect(isSetUp(me({ profile: true }))).toBe(false);
   });

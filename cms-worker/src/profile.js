@@ -75,9 +75,10 @@ export async function totpStartRoute(request, _m, env) {
 //   - pending for more than 15 minutes: 400 code_expired, and the pending secret is cleared;
 //   - every code checked is a try counted by the sign-in lockout (reason totp_confirm): a wrong code is 400
 //     code_invalid, and a locked account or network is 429.
-// The step used is recorded (totp_last_step), so the same code cannot then sign in. Earlier recovery codes are replaced;
-// when TOTP was already on (a new phone), every other session of the user is ended. Everything happens in one batch
-// that applies only while the same pending secret is still there.
+// The step used is recorded (totp_last_step), so the same code cannot then sign in. Earlier recovery codes are replaced,
+// every other session of the user is ended (none of them gave this phone's code), and recovery_acked goes to 0, so the
+// setup gate stays shut until the app says the new codes are saved. Everything happens in one batch that applies only
+// while the same pending secret is still there.
 export async function totpConfirmRoute(request, _m, env) {
   const { user, session } = await requireSession(env, request, { allowSetup: true });
   const { code } = await readJson(request, JSON_LIMIT);
@@ -105,10 +106,10 @@ export async function totpConfirmRoute(request, _m, env) {
     env.DB.prepare(`DELETE FROM recovery_codes WHERE user_id = ? AND ${still}`).bind(user.id, user.id, user.totp_pending),
     ...(await Promise.all(codes.map(async (c) => env.DB.prepare(`INSERT INTO recovery_codes (user_id, code_hash) SELECT ?, ? WHERE ${still}`)
       .bind(user.id, await sha256Hex(c.replace('-', '')), user.id, user.totp_pending)))),
-    ...(wasOn ? [env.DB.prepare(`DELETE FROM sessions WHERE user_id = ? AND id != ? AND ${still}`).bind(user.id, session.id, user.id, user.totp_pending)] : []),
+    env.DB.prepare(`DELETE FROM sessions WHERE user_id = ? AND id != ? AND ${still}`).bind(user.id, session.id, user.id, user.totp_pending),
     env.DB.prepare(
-      'UPDATE users SET totp_enc = totp_pending, totp_pending = NULL, totp_pending_at = NULL, totp_on = 1, totp_last_step = MAX(totp_last_step, ?), recovery_acked = ? WHERE id = ? AND totp_pending = ? RETURNING id',
-    ).bind(step, wasOn ? 1 : 0, user.id, user.totp_pending),
+      'UPDATE users SET totp_enc = totp_pending, totp_pending = NULL, totp_pending_at = NULL, totp_on = 1, totp_last_step = MAX(totp_last_step, ?), recovery_acked = 0 WHERE id = ? AND totp_pending = ? RETURNING id',
+    ).bind(step, user.id, user.totp_pending),
   ]);
   if (!results.at(-1)?.results?.length) return error(400, 'code_invalid');
   await audit(env, user.id, 'totp.on', `user:${user.id}`, { replaced: wasOn });
@@ -127,13 +128,15 @@ export async function recoveryAckRoute(request, _m, env) {
   return json(meOf(await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first()));
 }
 
-// POST /v1/setup/recovery-regenerate -> {recoveryCodes}. Only while TOTP is on and the codes are NOT yet acknowledged
-// (the app was closed after turning TOTP on and before "I saved them"): the earlier codes, never seen to be saved, are
-// replaced by 10 new ones, shown this once. Any other time 409 not_allowed (new codes after setup come with a new phone,
-// which needs the password and a current code). One batch that applies only while still unacknowledged.
+// POST /v1/setup/recovery-regenerate -> {recoveryCodes}. Only while setup is NOT done because TOTP is on and its codes
+// are not yet acknowledged (the app was closed after the confirm and before "I saved them"): the earlier codes, never
+// seen to be saved, are replaced by 10 new ones, shown this once. Any other time 409 not_allowed (new codes after setup
+// come with a new phone, which needs the password and a current code). The sessions that can get here are the confirming
+// one and later sign-ins, which needed the phone's code: the confirm ended every other session. One batch that applies
+// only while still unacknowledged.
 export async function recoveryRegenerateRoute(request, _m, env) {
   const { user } = await requireSession(env, request, { allowSetup: true });
-  if (user.totp_on !== 1 || user.recovery_acked !== 0) return error(409, 'not_allowed');
+  if (user.totp_on !== 1 || user.recovery_acked !== 0 || setupDone(user)) return error(409, 'not_allowed');
   const codes = recoveryCodes();
   const still = 'EXISTS (SELECT 1 FROM users WHERE id = ? AND totp_on = 1 AND recovery_acked = 0)';
   const results = await env.DB.batch([

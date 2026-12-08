@@ -206,7 +206,7 @@ test('cms totp: starting again while TOTP is on needs the password AND a current
   assert.equal((await call(env, 'GET', '/v1/me', { token: ana.token })).status, 200);
 });
 
-test('cms totp: first enrolment ends no session; after setup is done, turning TOTP on needs the password', async () => {
+test('cms totp: any confirm ends the other sessions; a later optional enrolment sends the user back through the codes step', async () => {
   const { env } = setup();
   const pub = await member(env, 'pub@example.com', 'Pub Lisher', 'publisher');
   const other = (await login(env, { email: 'pub@example.com', key: KEY })).json.token;
@@ -220,7 +220,25 @@ test('cms totp: first enrolment ends no session; after setup is done, turning TO
   assert.equal(r.status, 200);
   r = await call(env, 'POST', '/v1/me/totp/confirm', { token: pub.token, body: { code: await totpCode(r.json.secret, now()) } });
   assert.equal(r.status, 200);
-  assert.equal((await call(env, 'GET', '/v1/me', { token: other })).status, 200); // TOTP was off: no session ended
+  const first = r.json.recoveryCodes;
+  // a session started before the confirm (it never gave a phone code) is ended: it can call nothing, not even regenerate
+  assert.deepEqual((await call(env, 'GET', '/v1/me', { token: other })).json, { error: 'signed_out' });
+  assert.equal((await call(env, 'GET', '/v1/me', { token: other })).status, 401);
+  assert.equal((await call(env, 'POST', '/v1/setup/recovery-regenerate', { token: other })).status, 401);
+  assert.equal((await call(env, 'POST', '/v1/setup/recovery-ack', { token: other })).status, 401);
+  // TOTP on with the codes not confirmed as saved: the gate is shut again, even for a role that needs no TOTP
+  const me = (await call(env, 'GET', '/v1/me', { token: pub.token })).json;
+  assert.deepEqual([me.setup.totp, me.setup.recoveryAcked, me.setup.totpRequired], [true, false, false]);
+  assert.deepEqual((await call(env, 'GET', '/v1/posts', { token: pub.token })).json, { error: 'setup_required' });
+  // the confirming session may make the codes again (the app closed), then "I saved them" opens the gate
+  r = await call(env, 'POST', '/v1/setup/recovery-regenerate', { token: pub.token });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.recoveryCodes.length, 10);
+  assert.equal(r.json.recoveryCodes.some((c) => first.includes(c)), false);
+  assert.equal((await call(env, 'POST', '/v1/setup/recovery-ack', { token: pub.token })).status, 200);
+  assert.equal((await call(env, 'GET', '/v1/posts', { token: pub.token })).status, 200);
+  r = await call(env, 'POST', '/v1/setup/recovery-regenerate', { token: pub.token });
+  assert.deepEqual([r.status, r.json], [409, { error: 'not_allowed' }]);
 });
 
 test('cms totp: confirm is counted by the lockout (6th wrong is 429) and a pending secret expires after 15 minutes', async () => {
@@ -597,7 +615,7 @@ test('cms recovery: setup waits for "I saved them"; until then the codes can be 
   assert.equal((await login(env, { email: 'adm@example.com', key: KEY, recovery: fresh[1] })).status, 200);
 });
 
-test('cms recovery: a publisher without TOTP is not held by the ack; a new phone keeps the ack', async () => {
+test('cms recovery: a publisher without TOTP is not held by the ack; an admin is open once acked', async () => {
   const { env } = setup();
   const pub = await member(env, 'pub@example.com', 'Pub', 'publisher');
   assert.equal((await call(env, 'PUT', '/v1/me/profile', { token: pub.token, body: profile({ name: 'Pub', slug: 'pub' }) })).status, 200);
@@ -622,4 +640,86 @@ test('cms recovery: migration 0008 counts users who already had TOTP on as ackno
   db.exec(fs.readFileSync(new URL(files[at], dir), 'utf8'));
   const rows = db.prepare('SELECT email, recovery_acked FROM users ORDER BY email').all();
   assert.deepEqual(rows.map((r) => [r.email, r.recovery_acked]), [['a@x.tz', 1], ['b@x.tz', 1]]);
+});
+
+test('cms recovery: a new phone (password key + code) sends the user back to setup; regenerate only from the confirming or a later session', async () => {
+  const { env } = setup();
+  const adm = await member(env, 'adm@example.com', 'Adm', 'admin');
+  assert.equal((await call(env, 'PUT', '/v1/me/profile', { token: adm.token, body: profile({ name: 'Adm', slug: 'adm' }) })).status, 200);
+  const { secret, codes: oldCodes } = await enrol(env, adm.token);
+  const regen = (token) => call(env, 'POST', '/v1/setup/recovery-regenerate', { token });
+  const posts = (token) => call(env, 'GET', '/v1/posts', { token });
+
+  // setup is done: regenerate is refused and changes nothing
+  assert.equal((await posts(adm.token)).status, 200);
+  let r = await regen(adm.token);
+  assert.deepEqual([r.status, r.json], [409, { error: 'not_allowed' }]);
+  const made = await audits(env, 'recovery.made');
+
+  // a second session, signed in (with a recovery code) before the new phone is confirmed
+  const before = (await login(env, { email: 'adm@example.com', key: KEY, recovery: oldCodes[0] })).json.token;
+  assert.ok(before);
+  assert.equal((await posts(before)).status, 200);
+
+  // a new phone: the password key and a current code from the old phone, then confirm
+  r = await call(env, 'POST', '/v1/me/totp/start', { token: adm.token, body: { key: KEY, totp: await totpCode(secret, now() + 30) } });
+  assert.equal(r.status, 200);
+  const secret2 = r.json.secret;
+  r = await call(env, 'POST', '/v1/me/totp/confirm', { token: adm.token, body: { code: await totpCode(secret2, now()) } });
+  assert.equal(r.status, 200);
+  const codes = r.json.recoveryCodes;
+  assert.equal((await row(env, adm.id)).recovery_acked, 0);
+  assert.equal(await audits(env, 'recovery.made'), made + 1);
+
+  // back in setup: the gate is shut until the new codes are confirmed as saved
+  assert.deepEqual((await posts(adm.token)).json, { error: 'setup_required' });
+  assert.equal((await call(env, 'GET', '/v1/me', { token: adm.token })).json.setup.recoveryAcked, false);
+  // the session from before the confirm is gone: it can neither regenerate nor call anything
+  assert.equal((await regen(before)).status, 401);
+  assert.equal((await call(env, 'GET', '/v1/me', { token: before })).status, 401);
+  assert.equal((await posts(before)).status, 401);
+
+  // the confirming session can make the codes again
+  r = await regen(adm.token);
+  assert.equal(r.status, 200);
+  const fresh = r.json.recoveryCodes;
+  assert.equal(fresh.length, 10);
+  assert.equal(fresh.some((c) => codes.includes(c)), false);
+  assert.equal(await audits(env, 'recovery.made'), made + 2);
+  const last = await env.DB.prepare("SELECT actor_id, target, detail_json FROM audit WHERE action = 'recovery.made' ORDER BY id DESC LIMIT 1").first();
+  assert.equal(last.actor_id, adm.id);
+  assert.equal(last.target, `user:${adm.id}`);
+  assert.deepEqual(JSON.parse(last.detail_json), { count: 10, regenerated: true });
+
+  // so can a later sign-in, which needed the new phone's code (a minute on: the codes of the last steps were used)
+  const realNow = Date.now;
+  Date.now = () => realNow() + 90_000;
+  let later;
+  try {
+    later = (await login(env, { email: 'adm@example.com', key: KEY, totp: await totpCode(secret2, now()) })).json.token;
+  } finally {
+    Date.now = realNow;
+  }
+  assert.ok(later);
+  r = await regen(later);
+  assert.equal(r.status, 200);
+  const latest = r.json.recoveryCodes;
+  assert.equal(await audits(env, 'recovery.made'), made + 3);
+
+  // "I saved them" reopens the gate, once (audited once), and regenerate is closed again
+  const acked = await audits(env, 'recovery.acked');
+  r = await call(env, 'POST', '/v1/setup/recovery-ack', { token: later });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.setup.recoveryAcked, true);
+  assert.equal((await call(env, 'POST', '/v1/setup/recovery-ack', { token: adm.token })).status, 200);
+  assert.equal(await audits(env, 'recovery.acked'), acked + 1);
+  const ackRow = await env.DB.prepare("SELECT actor_id, target FROM audit WHERE action = 'recovery.acked' ORDER BY id DESC LIMIT 1").first();
+  assert.deepEqual([ackRow.actor_id, ackRow.target], [adm.id, `user:${adm.id}`]);
+  assert.equal((await posts(adm.token)).status, 200);
+  assert.equal((await posts(later)).status, 200);
+  assert.deepEqual([(await regen(adm.token)).status, (await regen(later)).status], [409, 409]);
+  assert.equal(await audits(env, 'recovery.made'), made + 3);
+  // only the last codes made work
+  assert.equal((await login(env, { email: 'adm@example.com', key: KEY, recovery: fresh[0] })).status, 401);
+  assert.equal((await login(env, { email: 'adm@example.com', key: KEY, recovery: latest[0] })).status, 200);
 });

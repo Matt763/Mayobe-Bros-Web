@@ -186,13 +186,14 @@ export type Step = 'password' | 'phone' | 'codes' | 'profile' | 'done';
 const acked = (s: Setup) => s.recoveryAcked !== false;
 
 /** The one setup step to show: only what is missing, in order. Recovery codes come before anything else while fresh
- * ones are shown or TOTP is on without them confirmed as saved (then new ones are made: the app closed in between). */
+ * ones are shown or TOTP is on (for any role, also a new phone) without them confirmed as saved (then new ones are made:
+ * the app closed in between). */
 export function setupStep(me: Me, freshCodes: string[] | null): Step {
   const s = me.setup;
   if (!s.password) return 'password';
   if (freshCodes && freshCodes.length) return 'codes';
   if (s.totpRequired && !s.totp) return 'phone';
-  if (s.totpRequired && s.totp && !acked(s)) return 'codes';
+  if (s.totp && !acked(s)) return 'codes';
   if (!s.profile) return 'profile';
   return 'done';
 }
@@ -200,7 +201,7 @@ export function setupStep(me: Me, freshCodes: string[] | null): Step {
 /** The server's own rule (session.js setupDone). */
 export function isSetUp(me: Me): boolean {
   const s = me.setup;
-  return s.password && s.profile && (!s.totpRequired || (s.totp && acked(s)));
+  return s.password && s.profile && (!s.totpRequired || s.totp) && (!s.totp || acked(s));
 }
 
 export const QUALITIES = [0.9, 0.82, 0.74, 0.66, 0.58, 0.5, 0.42, 0.34] as const;
