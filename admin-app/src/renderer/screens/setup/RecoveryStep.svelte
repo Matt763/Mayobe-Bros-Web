@@ -4,10 +4,19 @@
   import { cms } from '../../lib/cms';
   import { MESSAGES } from '../../lib/forms';
 
-  let { codes, onDone }: { codes: string[]; onDone: () => void } = $props();
+  let { codes, onDone }: { codes: string[]; onDone: () => Promise<string | null> } = $props();
 
   let savedIt = $state(false);
   let status = $state('');
+  let error = $state('');
+  let busy = $state(false);
+
+  async function next() {
+    if (busy) return;
+    busy = true;
+    error = (await onDone()) ?? '';
+    busy = false;
+  }
   let heading: HTMLHeadingElement | undefined = $state();
 
   onMount(() => heading?.focus());
@@ -36,7 +45,7 @@
 </script>
 
 <h2 id="step-title" tabindex="-1" bind:this={heading}>Save your recovery codes</h2>
-<p class="lead">If your phone is lost, each of these codes signs you in once. They are shown only now.</p>
+<p class="lead">If your phone is lost, each of these codes signs you in once. They are shown only now; closing the app before Continue replaces them with new ones.</p>
 
 <ul class="codes" data-testid="recovery-codes" aria-label="Recovery codes">
   {#each codes as c (c)}
@@ -54,8 +63,9 @@
   <p class="hint" id="codes-hint">Continue opens once this is ticked. The codes cannot be shown again.</p>
 </div>
 <div class="actions">
-  <button type="button" class="btn btn-primary" disabled={!savedIt} onclick={onDone}>Continue</button>
+  <button type="button" class="btn btn-primary" disabled={!savedIt || busy} onclick={next}>Continue</button>
 </div>
+{#if error}<p class="form-error" role="alert">{error}</p>{/if}
 
 <style>
   .codes {

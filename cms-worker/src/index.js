@@ -7,7 +7,7 @@ import { saltRoute, acceptRoute } from './auth.js';
 import { loginRoute, unlockRoute, logoutRoute, passwordRoute } from './login.js';
 import { meRoute, sessionsRoute, endSessionRoute } from './session.js';
 import { teamListRoute, inviteRoute, patchRoute, resetRoute, teamSessionsRoute, teamEndSessionsRoute, auditRoute } from './team.js';
-import { totpStartRoute, totpConfirmRoute, profileRoute, photoPutRoute, photoGetRoute } from './profile.js';
+import { totpStartRoute, totpConfirmRoute, profileRoute, photoPutRoute, photoGetRoute, recoveryAckRoute, recoveryRegenerateRoute } from './profile.js';
 import {
   siteRoute, postsRoute, postRoute, createDraftRoute, getDraftRoute, saveDraftRoute, versionsRoute, restoreRoute,
   mediaPutRoute, mediaGetRoute, mediaDeleteRoute,
@@ -25,6 +25,8 @@ const ROUTES = [
   ['POST', /^\/v1\/auth\/unlock$/, unlockRoute],
   ['POST', /^\/v1\/auth\/logout$/, logoutRoute],
   ['POST', /^\/v1\/setup\/accept$/, acceptRoute],
+  ['POST', /^\/v1\/setup\/recovery-ack$/, recoveryAckRoute],
+  ['POST', /^\/v1\/setup\/recovery-regenerate$/, recoveryRegenerateRoute],
   ['GET', /^\/v1\/me$/, meRoute],
   ['GET', /^\/v1\/me\/sessions$/, sessionsRoute],
   ['DELETE', /^\/v1\/me\/sessions\/([A-Za-z0-9_-]{1,64})$/, endSessionRoute],

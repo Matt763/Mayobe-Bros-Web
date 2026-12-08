@@ -31,5 +31,5 @@ export type AppState = { signedIn: boolean; locked: boolean; canRemember: boolea
 export type PickResult = { name: string; bytes: Uint8Array } | { error: 'too_big' | 'not_webp' } | null;
 
 export type PhotoType = 'image/jpeg' | 'image/png' | 'image/webp';
-export type PhotoPick = { name: string; type: PhotoType; bytes: Uint8Array } | { error: 'too_big' | 'not_image' } | null;
+export type PhotoPick = { name: string; type: PhotoType; bytes: Uint8Array } | { error: 'too_big' | 'too_large_px' | 'not_image' } | null;
 export type SaveResult = { saved: boolean };

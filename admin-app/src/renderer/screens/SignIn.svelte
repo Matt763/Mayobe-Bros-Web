@@ -59,7 +59,10 @@
     if (!password) f.password = MESSAGES.passwordRequired;
     if (needCode && !code.trim()) f.code = useRecovery ? MESSAGES.recoveryRequired : MESSAGES.codeRequired;
     else if (needCode && !useRecovery && !/^\d{6}$/.test(code.trim())) f.code = MESSAGES.codeShape;
-    if (Object.keys(f).length) return show(f);
+    if (Object.keys(f).length) {
+      if (!needCode) password = ''; // waiting for a code, the password already given is kept for that one try
+      return show(f);
+    }
     errors = {};
     busy = true;
     const c = code.trim();
@@ -102,7 +105,11 @@
     if (!invite.trim()) f.invite = MESSAGES.inviteRequired;
     const p = passwordProblem(password, again, email.trim());
     if (p) f[p.field] = p.message;
-    if (Object.keys(f).length) return show(f);
+    if (Object.keys(f).length) {
+      password = '';
+      again = '';
+      return show(f);
+    }
     errors = {};
     busy = true;
     const pw = password;

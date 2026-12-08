@@ -11,11 +11,13 @@ import { resetTokenCache, setClock } from '../../cms-worker/src/github.js';
 import { authorEntry } from '../../cms-worker/src/profile.js';
 import { checkAuthor } from '../../scripts/lib/validate.mjs';
 import worker from '../../cms-worker/src/index.js';
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
 
 const KEY = Buffer.alloc(32, 7).toString('base64url');
 const KEY2 = Buffer.alloc(32, 9).toString('base64url');
 const CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/;
-const BIO = 'Ana writes about study plans, exams and money for students in Tanzania. Every article is checked against official sources and corrected openly.';
+const BIO = 'Ana writes about study plans, exams and money for students in Tanzania. Every article is checked against official sources and corrected openly when needed.';
 
 const pair = await crypto.subtle.generateKey(
   { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
@@ -57,11 +59,12 @@ const now = () => Date.now() / 1000;
 const profile = (over = {}) => ({ name: 'Ana Juma', slug: 'ana-juma', roleLine: 'Writer, Mayobe Bros', bio: BIO, ...over });
 
 // Turns TOTP on through the API. Returns { secret, codes }.
-async function enrol(env, token) {
+async function enrol(env, token, { ack = true } = {}) {
   const s = await call(env, 'POST', '/v1/me/totp/start', { token, body: {} });
   assert.equal(s.status, 200);
   const c = await call(env, 'POST', '/v1/me/totp/confirm', { token, body: { code: await totpCode(s.json.secret, now()) } });
   assert.equal(c.status, 200);
+  if (ack) assert.equal((await call(env, 'POST', '/v1/setup/recovery-ack', { token })).status, 200);
   return { secret: s.json.secret, codes: c.json.recoveryCodes };
 }
 
@@ -369,20 +372,29 @@ test('cms profile: field errors are 422 invalid with short messages', async () =
   const { env } = setup();
   const ana = await member(env, 'ana@example.com', 'Ana Juma', 'publisher');
   const put = (body) => call(env, 'PUT', '/v1/me/profile', { token: ana.token, body });
-  let r = await put(profile({ bio: 'b'.repeat(100) }));
-  assert.deepEqual([r.status, r.json], [422, { error: 'invalid', fields: { bio: 'Bio needs at least 120 characters.' } }]);
+  let r = await put(profile({ bio: 'b'.repeat(149) }));
+  assert.deepEqual([r.status, r.json], [422, { error: 'invalid', fields: { bio: 'Bio needs at least 150 characters.' } }]);
+  r = await put(profile({ bio: 'b'.repeat(701) }));
+  assert.deepEqual(r.json.fields, { bio: 'Bio can have at most 700 characters.' });
+  r = await put(profile({ roleLine: 'Ed' }));
+  assert.deepEqual(r.json.fields, { roleLine: 'Role line needs 3 to 80 characters.' });
   r = await put(profile({ social: { facebook: 'http://facebook.com/ana' } }));
   assert.deepEqual(r.json, { error: 'invalid', fields: { 'social.facebook': 'Link must start with https://.' } });
   r = await put(profile({ social: { facebook: 'https://evil.example/facebook.com', twitter: 'https://twitter.com.evil.example/ana', linkedin: `https://linkedin.com/${'a'.repeat(200)}` } }));
   assert.equal(r.status, 422);
   assert.deepEqual(Object.keys(r.json.fields).sort(), ['social.facebook', 'social.linkedin', 'social.twitter']);
-  r = await put({ name: '', slug: 'Bad Slug', roleLine: 'x', bio: 'b'.repeat(601) });
+  r = await put({ name: '', slug: 'Bad Slug', roleLine: 'x', bio: 'b'.repeat(701) });
   assert.deepEqual(r.json.fields, {
     name: 'Name is required.',
     slug: 'Slug can use only a to z, 0 to 9 and hyphens.',
-    roleLine: 'Role line needs 2 to 80 characters.',
-    bio: 'Bio can have at most 600 characters.',
+    roleLine: 'Role line needs 3 to 80 characters.',
+    bio: 'Bio can have at most 700 characters.',
   });
+  // the edges are allowed
+  r = await put(profile({ roleLine: 'Edi', bio: 'b'.repeat(700) }));
+  assert.equal(r.status, 200);
+  r = await put(profile({ bio: 'b'.repeat(150) }));
+  assert.equal(r.status, 200);
   r = await put(profile({ name: 'A', slug: 'a', photoAlt: 'p'.repeat(141) }));
   assert.deepEqual(Object.keys(r.json.fields).sort(), ['name', 'photoAlt', 'slug']);
   for (const msg of Object.values(r.json.fields)) assert.doesNotMatch(msg, /sorry|please|!/i);
@@ -464,7 +476,10 @@ test('cms gate: an admin gets through only after profile AND TOTP', async () => 
   assert.equal((await posts()).status, 403);
   assert.equal((await call(env, 'PUT', '/v1/me/profile', { token: adm.token, body: profile({ name: 'Adm', slug: 'adm' }) })).status, 200);
   assert.deepEqual((await posts()).json, { error: 'setup_required' });
-  await enrol(env, adm.token);
+  await enrol(env, adm.token, { ack: false });
+  // TOTP on but the recovery codes not yet confirmed as saved: still closed
+  assert.deepEqual((await posts()).json, { error: 'setup_required' });
+  assert.equal((await call(env, 'POST', '/v1/setup/recovery-ack', { token: adm.token })).status, 200);
   assert.equal((await posts()).status, 200);
   assert.ok(Array.isArray((await posts()).json));
   // an incomplete profile (only some fields) does not open the gate
@@ -532,4 +547,79 @@ test('cms photo: square WebP 256 to 1024 px up to 120 KB is stored in R2 and ser
   assert.deepEqual(new Uint8Array(await res.arrayBuffer()), good);
   // without a session: signed_out
   assert.equal((await call(env, 'GET', '/v1/me/photo')).status, 401);
+});
+
+// ---------- recovery codes: saved, or made again ----------
+
+test('cms recovery: setup waits for "I saved them"; until then the codes can be made again, after it never', async () => {
+  const { env } = setup();
+  const adm = await member(env, 'adm@example.com', 'Adm', 'admin');
+  const ack = () => call(env, 'POST', '/v1/setup/recovery-ack', { token: adm.token });
+  const regen = () => call(env, 'POST', '/v1/setup/recovery-regenerate', { token: adm.token });
+  const me = async () => (await call(env, 'GET', '/v1/me', { token: adm.token })).json;
+
+  // nothing to acknowledge or make again before TOTP is on
+  assert.deepEqual([(await regen()).status, (await regen()).json], [409, { error: 'not_allowed' }]);
+  assert.deepEqual([(await ack()).status, (await ack()).json], [409, { error: 'totp_off' }]);
+
+  assert.equal((await call(env, 'PUT', '/v1/me/profile', { token: adm.token, body: profile({ name: 'Adm', slug: 'adm' }) })).status, 200);
+  const { codes } = await enrol(env, adm.token, { ack: false });
+  assert.equal((await me()).setup.recoveryAcked, false);
+
+  // the app was closed before "I saved them": new codes replace the old ones, which stop working
+  let r = await regen();
+  assert.equal(r.status, 200);
+  assert.deepEqual(Object.keys(r.json), ['recoveryCodes']);
+  const fresh = r.json.recoveryCodes;
+  assert.equal(fresh.length, 10);
+  for (const c of fresh) assert.match(c, CODE_RE);
+  assert.equal(fresh.some((c) => codes.includes(c)), false);
+  const { results } = await env.DB.prepare('SELECT code_hash FROM recovery_codes WHERE user_id = ?').bind(adm.id).all();
+  assert.equal(results.length, 10);
+  const hashes = new Set(results.map((x) => x.code_hash));
+  assert.equal(hashes.has(await sha256Hex(codes[0].replace('-', ''))), false);
+  assert.equal(hashes.has(await sha256Hex(fresh[0].replace('-', ''))), true);
+  assert.equal(await audits(env, 'recovery.made'), 2);
+
+  // acknowledged once (idempotent: a second ack changes and audits nothing); the gate opens
+  r = await ack();
+  assert.equal(r.status, 200);
+  assert.equal(r.json.setup.recoveryAcked, true);
+  assert.equal((await ack()).status, 200);
+  assert.equal(await audits(env, 'recovery.acked'), 1);
+  assert.equal((await call(env, 'GET', '/v1/posts', { token: adm.token })).status, 200);
+
+  // after the ack the codes can never be made again this way
+  assert.deepEqual([(await regen()).status, (await regen()).json], [409, { error: 'not_allowed' }]);
+  assert.equal(await audits(env, 'recovery.made'), 2);
+  // a login with an old (replaced) code fails, with a fresh one works
+  assert.equal((await login(env, { email: 'adm@example.com', key: KEY, recovery: codes[1] })).status, 401);
+  assert.equal((await login(env, { email: 'adm@example.com', key: KEY, recovery: fresh[1] })).status, 200);
+});
+
+test('cms recovery: a publisher without TOTP is not held by the ack; a new phone keeps the ack', async () => {
+  const { env } = setup();
+  const pub = await member(env, 'pub@example.com', 'Pub', 'publisher');
+  assert.equal((await call(env, 'PUT', '/v1/me/profile', { token: pub.token, body: profile({ name: 'Pub', slug: 'pub' }) })).status, 200);
+  assert.equal((await call(env, 'GET', '/v1/posts', { token: pub.token })).status, 200);
+
+  const adm = await member(env, 'adm@example.com', 'Adm', 'admin');
+  assert.equal((await call(env, 'PUT', '/v1/me/profile', { token: adm.token, body: profile({ name: 'Adm', slug: 'adm' }) })).status, 200);
+  await enrol(env, adm.token);
+  assert.equal((await call(env, 'GET', '/v1/posts', { token: adm.token })).status, 200);
+  assert.equal((await row(env, adm.id)).recovery_acked, 1);
+});
+
+test('cms recovery: migration 0008 counts users who already had TOTP on as acknowledged', () => {
+  const dir = new URL('../../cms-worker/migrations/', import.meta.url);
+  const files = fs.readdirSync(dir).filter((n) => n.endsWith('.sql')).sort();
+  const at = files.findIndex((n) => n.startsWith('0008_'));
+  assert.ok(at > 0, 'migration 0008 exists');
+  const db = new DatabaseSync(':memory:');
+  for (const f of files.slice(0, at)) db.exec(fs.readFileSync(new URL(f, dir), 'utf8'));
+  db.prepare("INSERT INTO users (email, name, role, salt, totp_on, created_at) VALUES ('a@x.tz', 'A', 'admin', 's', 1, 0)").run();
+  db.prepare("INSERT INTO users (email, name, role, salt, totp_on, created_at) VALUES ('b@x.tz', 'B', 'publisher', 's2', 0, 0)").run();
+  db.exec(fs.readFileSync(new URL(files[at], dir), 'utf8'));
+  const rows = db.prepare('SELECT email, recovery_acked FROM users ORDER BY email').all();
+  assert.deepEqual(rows.map((r) => [r.email, r.recovery_acked]), [['a@x.tz', 1], ['b@x.tz', 1]]);
 });

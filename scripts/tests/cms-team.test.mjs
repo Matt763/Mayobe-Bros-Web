@@ -229,7 +229,7 @@ test('cms team: reset clears password, TOTP and recovery codes, keeps the profil
   // setup again: the code gives a session that stops at the gate until TOTP is back on
   const acc = await call(env, 'POST', '/v1/setup/accept', { body: { email: 'admin@example.com', code: r.json.code, key: KEY } });
   assert.equal(acc.status, 200);
-  assert.deepEqual(acc.json.me.setup, { password: true, totp: false, totpRequired: true, profile: true });
+  assert.deepEqual(acc.json.me.setup, { password: true, totp: false, totpRequired: true, recoveryAcked: true, profile: true });
   const g = await call(env, 'GET', '/v1/posts', { token: acc.json.token });
   assert.deepEqual([g.status, g.json], [403, { error: 'setup_required' }]);
 

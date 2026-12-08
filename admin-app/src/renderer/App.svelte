@@ -1,7 +1,7 @@
 <script lang="ts">
   // The app's screens: sign-in, first-login setup, then Posts. The lock is an overlay above the open screen, which
   // stays mounted (inert) underneath so nothing typed is lost.
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { cms } from './lib/cms';
   import { MESSAGES } from './lib/forms';
   import { locked, screen, me, reloadMe, route, signedOut } from './lib/stores';
@@ -10,9 +10,69 @@
   import Posts from './screens/Posts.svelte';
   import Unlock from './screens/Unlock.svelte';
 
+  // Where the reader was when the app locked: the focused element and, in a text field, the caret or selection.
+  type Spot = { el: HTMLElement; start: number | null; end: number | null; dir: 'forward' | 'backward' | 'none' | null };
+  let spot: Spot | null = null;
+
+  function remember(): void {
+    const el = document.activeElement;
+    if (!(el instanceof HTMLElement) || el === document.body || el.closest('.lock')) {
+      spot = null;
+      return;
+    }
+    const text = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? el : null;
+    let start: number | null = null;
+    let end: number | null = null;
+    let dir: Spot['dir'] = null;
+    try {
+      start = text?.selectionStart ?? null;
+      end = text?.selectionEnd ?? null;
+      dir = text?.selectionDirection ?? null;
+    } catch {
+      /* an input type without a selection (email, number) */
+    }
+    spot = { el, start, end, dir };
+  }
+
+  /** After unlocking: focus goes back where it was (without scrolling), else to the screen's heading. */
+  async function restore(): Promise<void> {
+    await tick();
+    const s = spot;
+    spot = null;
+    if (s && s.el.isConnected && !s.el.closest('[inert]')) {
+      s.el.focus({ preventScroll: true });
+      if (s.start != null && s.end != null && (s.el instanceof HTMLInputElement || s.el instanceof HTMLTextAreaElement)) {
+        try {
+          s.el.setSelectionRange(s.start, s.end, s.dir ?? undefined);
+        } catch {
+          /* no selection on this input type */
+        }
+      }
+      if (document.activeElement === s.el) return;
+    }
+    const h1 = document.querySelector<HTMLElement>('.under h1');
+    if (h1) {
+      if (!h1.hasAttribute('tabindex')) h1.setAttribute('tabindex', '-1');
+      h1.focus({ preventScroll: true });
+    }
+  }
+
+  let wasLocked = false;
+  $effect(() => {
+    const now = $locked;
+    if (wasLocked && !now) void restore();
+    wasLocked = now;
+  });
+
   onMount(() => {
-    const offOut = cms.on('app:signed-out', () => signedOut(MESSAGES.signedOut));
-    const offLock = cms.on('app:locked', () => locked.set(true));
+    const offOut = cms.on('app:signed-out', () => {
+      spot = null;
+      signedOut(MESSAGES.signedOut);
+    });
+    const offLock = cms.on('app:locked', () => {
+      if (!$locked) remember();
+      locked.set(true);
+    });
     void (async () => {
       const st = await cms.state();
       if (!st.signedIn) route(null);

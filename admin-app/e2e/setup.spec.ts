@@ -1,6 +1,7 @@
 // First login end to end against cms-worker/dev.mjs: accept the owner's invite, phone code, recovery codes, author
 // profile, then Posts. Then: the lock keeps an open draft, a wrong password, and signing in with a recovery code.
-// The specs run in order and share the dev server's owner.
+// The specs run in order (serial, one worker) and depend on each other: the first one accepts the dev server's single
+// owner invite and turns on TOTP, and the later ones sign in as that owner with its password and recovery codes.
 import { test, expect, type Page, type ElectronApplication } from '@playwright/test';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -29,9 +30,10 @@ async function lockFromMain(app: ElectronApplication) {
 }
 
 test('first login: invite, phone code, recovery codes, profile, then Posts', async () => {
-  const app = await launch();
+  const dir = userDir();
+  let app = await launch(dir);
   try {
-    const win = await app.firstWindow();
+    let win = await app.firstWindow();
     await expect(win.getByRole('heading', { name: 'Sign in' })).toBeVisible();
     await noMenu(win);
 
@@ -60,6 +62,10 @@ test('first login: invite, phone code, recovery codes, profile, then Posts', asy
     await again.fill(PASSWORD + 'x');
     await win.getByRole('button', { name: 'Accept invite' }).click();
     await expect(win.getByText('Passwords do not match.')).toBeVisible();
+    // a refused password is never left in the fields
+    await expect(pw).toHaveValue('');
+    await expect(again).toHaveValue('');
+    await pw.fill(PASSWORD);
     await again.fill(PASSWORD);
     await win.getByRole('button', { name: 'Accept invite' }).click();
 
@@ -81,8 +87,33 @@ test('first login: invite, phone code, recovery codes, profile, then Posts', asy
     // recovery codes
     await expect(win.getByRole('heading', { name: 'Save your recovery codes' })).toBeVisible();
     await noMenu(win);
+    const first = (await win.getByTestId('recovery-codes').locator('li').allInnerTexts()).map((s) => s.trim());
+    expect(first).toHaveLength(10);
+
+    // the app closes before "I saved them": the next start (same profile folder) shows NEW codes, still no menu
+    await app.close();
+    app = await launch(dir);
+    win = await app.firstWindow();
+    const st = await win.evaluate(() => (window as any).cms.state());
+    if (st.signedIn) {
+      // a remembered session starts locked
+      await expect(win.getByRole('heading', { name: 'Locked' })).toBeVisible();
+      await win.getByLabel('Password').fill(PASSWORD);
+      await win.getByRole('button', { name: 'Unlock' }).click();
+    } else {
+      // this computer cannot keep the session: sign in again with one of the first codes
+      await win.getByLabel('Email').fill(EMAIL);
+      await win.getByLabel('Password').fill(PASSWORD);
+      await win.getByRole('button', { name: 'Sign in' }).click();
+      await win.getByRole('button', { name: 'Use a recovery code' }).click();
+      await win.getByLabel('Recovery code').fill(first[0]);
+      await win.getByRole('button', { name: 'Sign in' }).click();
+    }
+    await expect(win.getByRole('heading', { name: 'Save your recovery codes' })).toBeVisible({ timeout: 20_000 });
+    await noMenu(win);
+    await expect(win.getByTestId('recovery-codes').locator('li')).toHaveCount(10);
     recoveryCodes = (await win.getByTestId('recovery-codes').locator('li').allInnerTexts()).map((s) => s.trim());
-    expect(recoveryCodes).toHaveLength(10);
+    expect(recoveryCodes.some((c) => first.includes(c))).toBe(false);
     const cont = win.getByRole('button', { name: 'Continue' });
     await expect(cont).toBeDisabled();
     const file = join(userDir(), 'codes.txt');
@@ -106,7 +137,7 @@ test('first login: invite, phone code, recovery codes, profile, then Posts', asy
     await win.getByLabel('Role line').fill('Editor, Mayobe Bros');
     await win.getByLabel('Bio').fill('Too short.');
     await win.getByRole('button', { name: 'Save profile' }).click();
-    await expect(win.getByText('Bio needs 150 to 600 characters.')).toBeVisible();
+    await expect(win.getByText('Bio needs 150 to 700 characters.')).toBeVisible();
     await expect(win.getByLabel('Bio')).toBeFocused();
     await win.getByLabel('Bio').fill(BIO);
     await expect(win.locator('.author-box .author-name')).toContainText('Editor, Mayobe Bros');
@@ -144,6 +175,9 @@ test('first login: invite, phone code, recovery codes, profile, then Posts', asy
     await win.getByRole('button', { name: 'Unlock' }).click();
     await expect(win.getByRole('heading', { name: 'Locked' })).toHaveCount(0);
     await expect(draft).toHaveValue('Half a sentence about exam dates');
+    // focus and the caret come back to where they were
+    await expect(draft).toBeFocused();
+    expect(await draft.evaluate((t: HTMLTextAreaElement) => t.selectionStart)).toBe('Half a sentence about exam dates'.length);
   } finally {
     await app.close();
   }

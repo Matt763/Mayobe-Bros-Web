@@ -25,10 +25,11 @@ export async function startSession(env, userId, device = '', { pwHash = null } =
   return r.meta?.changes ? token : null;
 }
 
-// True when the user has done everything first login asks for: password, profile and, for owner and admin, TOTP.
+// True when the user has done everything first login asks for: password, profile and, for owner and admin, TOTP with
+// its recovery codes confirmed as saved.
 export function setupDone(u) {
   const s = meOf(u).setup;
-  return s.password && s.profile && (s.totp || !s.totpRequired);
+  return s.password && s.profile && (!s.totpRequired || (s.totp && s.recoveryAcked));
 }
 
 // Checks the Bearer token and returns { user, session }, or THROWS a ready Response:

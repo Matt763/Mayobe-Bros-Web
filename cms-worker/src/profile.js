@@ -17,6 +17,9 @@ const PHOTO_MAX = 120 * 1024;
 const PHOTO_MIN_PX = 256;
 const PHOTO_MAX_PX = 1024;
 const PENDING_MS = 15 * 60 * 1000; // a pending TOTP secret can be confirmed for this long
+// Profile limits (the plan's Global Constraints): role line 3-80 characters, bio 150-700.
+const ROLE_LINE = [3, 80];
+const BIO_CHARS = [150, 700];
 
 // ---------- phone code ----------
 
@@ -104,12 +107,42 @@ export async function totpConfirmRoute(request, _m, env) {
       .bind(user.id, await sha256Hex(c.replace('-', '')), user.id, user.totp_pending)))),
     ...(wasOn ? [env.DB.prepare(`DELETE FROM sessions WHERE user_id = ? AND id != ? AND ${still}`).bind(user.id, session.id, user.id, user.totp_pending)] : []),
     env.DB.prepare(
-      'UPDATE users SET totp_enc = totp_pending, totp_pending = NULL, totp_pending_at = NULL, totp_on = 1, totp_last_step = MAX(totp_last_step, ?) WHERE id = ? AND totp_pending = ? RETURNING id',
-    ).bind(step, user.id, user.totp_pending),
+      'UPDATE users SET totp_enc = totp_pending, totp_pending = NULL, totp_pending_at = NULL, totp_on = 1, totp_last_step = MAX(totp_last_step, ?), recovery_acked = ? WHERE id = ? AND totp_pending = ? RETURNING id',
+    ).bind(step, wasOn ? 1 : 0, user.id, user.totp_pending),
   ]);
   if (!results.at(-1)?.results?.length) return error(400, 'code_invalid');
   await audit(env, user.id, 'totp.on', `user:${user.id}`, { replaced: wasOn });
   await audit(env, user.id, 'recovery.made', `user:${user.id}`, { count: RECOVERY_COUNT });
+  return json({ recoveryCodes: codes });
+}
+
+// POST /v1/setup/recovery-ack -> me. The user confirmed in the app that the recovery codes are saved; for roles that
+// need TOTP this is the last part of the phone step. Idempotent (a second call changes and audits nothing).
+// 409 totp_off when TOTP is not on (there are no codes to have saved).
+export async function recoveryAckRoute(request, _m, env) {
+  const { user } = await requireSession(env, request, { allowSetup: true });
+  if (user.totp_on !== 1) return error(409, 'totp_off');
+  const r = await env.DB.prepare('UPDATE users SET recovery_acked = 1 WHERE id = ? AND totp_on = 1 AND recovery_acked = 0').bind(user.id).run();
+  if (r.meta?.changes) await audit(env, user.id, 'recovery.acked', `user:${user.id}`, {});
+  return json(meOf(await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first()));
+}
+
+// POST /v1/setup/recovery-regenerate -> {recoveryCodes}. Only while TOTP is on and the codes are NOT yet acknowledged
+// (the app was closed after turning TOTP on and before "I saved them"): the earlier codes, never seen to be saved, are
+// replaced by 10 new ones, shown this once. Any other time 409 not_allowed (new codes after setup come with a new phone,
+// which needs the password and a current code). One batch that applies only while still unacknowledged.
+export async function recoveryRegenerateRoute(request, _m, env) {
+  const { user } = await requireSession(env, request, { allowSetup: true });
+  if (user.totp_on !== 1 || user.recovery_acked !== 0) return error(409, 'not_allowed');
+  const codes = recoveryCodes();
+  const still = 'EXISTS (SELECT 1 FROM users WHERE id = ? AND totp_on = 1 AND recovery_acked = 0)';
+  const results = await env.DB.batch([
+    env.DB.prepare(`DELETE FROM recovery_codes WHERE user_id = ? AND ${still}`).bind(user.id, user.id),
+    ...(await Promise.all(codes.map(async (c) => env.DB.prepare(`INSERT INTO recovery_codes (user_id, code_hash) SELECT ?, ? WHERE ${still} RETURNING user_id`)
+      .bind(user.id, await sha256Hex(c.replace('-', '')), user.id)))),
+  ]);
+  if (!results.at(-1)?.results?.length) return error(409, 'not_allowed');
+  await audit(env, user.id, 'recovery.made', `user:${user.id}`, { count: RECOVERY_COUNT, regenerated: true });
   return json({ recoveryCodes: codes });
 }
 
@@ -182,11 +215,11 @@ function checkProfile(b, hasPhoto) {
   if (!p.slug) fields.slug = 'Slug is required.';
   else if (!SLUG_RE.test(p.slug)) fields.slug = 'Slug can use only a to z, 0 to 9 and hyphens.';
   else if (p.slug.length < 2 || p.slug.length > 60) fields.slug = 'Slug needs 2 to 60 characters.';
-  range('roleLine', 'Role line', 2, 80);
+  range('roleLine', 'Role line', ROLE_LINE[0], ROLE_LINE[1]);
   if (HIDDEN_BIO.test(p.bio)) fields.bio = 'Bio has hidden characters.';
   else if (!p.bio) fields.bio = 'Bio is required.';
-  else if (chars(p.bio) < 120) fields.bio = 'Bio needs at least 120 characters.';
-  else if (chars(p.bio) > 600) fields.bio = 'Bio can have at most 600 characters.';
+  else if (chars(p.bio) < BIO_CHARS[0]) fields.bio = `Bio needs at least ${BIO_CHARS[0]} characters.`;
+  else if (chars(p.bio) > BIO_CHARS[1]) fields.bio = `Bio can have at most ${BIO_CHARS[1]} characters.`;
   const alt = raw('photoAlt').trim();
   if (chars(alt) > 140) fields.photoAlt = 'Alt text can have at most 140 characters.';
   else if (hasPhoto && !alt) fields.photoAlt = 'Alt text is required.';

@@ -80,6 +80,8 @@ export function meOf(u) {
       password: u.pw_hash != null,
       totp: u.totp_on === 1,
       totpRequired: u.role === 'owner' || u.role === 'admin',
+      // the recovery codes made with TOTP were confirmed as saved (0 only while fresh codes wait, migration 0008)
+      recoveryAcked: u.recovery_acked !== 0,
       profile: profileDone(profile),
     },
     profile,

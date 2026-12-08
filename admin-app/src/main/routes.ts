@@ -71,6 +71,8 @@ export const ROUTES = Object.freeze({
   'setup.accept': r('POST', '/v1/setup/accept', P.none, {
     auth: false, internal: true, body: z.strictObject({ email, code: str(64), key, device: str(80).optional() }),
   }),
+  'setup.recoveryAck': r('POST', '/v1/setup/recovery-ack', P.none),
+  'setup.recoveryRegenerate': r('POST', '/v1/setup/recovery-regenerate', P.none),
   // me
   'me.get': r('GET', '/v1/me', P.none),
   'me.sessions': r('GET', '/v1/me/sessions', P.none),

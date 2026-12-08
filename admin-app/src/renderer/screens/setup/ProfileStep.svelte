@@ -69,7 +69,7 @@
     }
     if (!pick) return;
     if ('error' in pick) {
-      errors = { ...errors, photo: pick.error === 'too_big' ? MESSAGES.photoBig : MESSAGES.photoType };
+      errors = { ...errors, photo: pick.error === 'too_big' ? MESSAGES.photoBig : pick.error === 'too_large_px' ? MESSAGES.photoPx : MESSAGES.photoType };
       return;
     }
     photoBusy = true;
@@ -231,7 +231,7 @@
   .group { margin: 0.5rem 0 1.25rem; padding: 0; border: 0; display: grid; gap: 0.5rem; }
   .group legend { margin-bottom: 0.5rem; }
   .photo-row { display: flex; gap: 1rem; align-items: center; }
-  .preview { position: sticky; top: 1.5rem; }
+  .preview { position: sticky; top: 1rem; align-self: start; }
   .preview h3 { margin: 0; font-size: 1rem; }
   .preview .hint { margin-bottom: 0.75rem; }
   .pv-hero { padding: 1.5rem 1.25rem 1.25rem; border-radius: var(--radius) var(--radius) 0 0; background: #0a1a55; color: #ffffff; }

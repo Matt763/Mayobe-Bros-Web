@@ -2,14 +2,14 @@
 // The server checks everything again; these checks only spare a round trip and say what is wrong at once.
 import type { CallResult } from '../../shared/ipc';
 
-export type Setup = { password: boolean; totp: boolean; totpRequired: boolean; profile: boolean };
+export type Setup = { password: boolean; totp: boolean; totpRequired: boolean; recoveryAcked?: boolean; profile: boolean };
 export type Social = Partial<Record<'facebook' | 'twitter' | 'instagram' | 'linkedin', string>>;
 export type Profile = { name: string; slug: string; roleLine: string; bio: string; photoAlt?: string; social?: Social };
 export type Me = { id: number; email: string; name: string; role: 'owner' | 'admin' | 'publisher' | string; setup: Setup; profile: Profile | null };
 
 export const MIN_PASSWORD = 12;
-/** Character limits (the plan's, narrowed to what the server accepts: profile.js allows a bio of at most 600). */
-export const LIMITS = { name: [2, 60], slug: [2, 60], roleLine: [3, 80], bio: [150, 600], photoAlt: 140, link: 200 } as const;
+/** Character limits (the plan's Global Constraints; cms-worker/src/profile.js checks the same). */
+export const LIMITS = { name: [2, 60], slug: [2, 60], roleLine: [3, 80], bio: [150, 700], photoAlt: 140, link: 200 } as const;
 export const PHOTO_PX = 400;
 export const PHOTO_MAX_BYTES = 120 * 1024;
 export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -41,6 +41,7 @@ export const MESSAGES = {
   notSaved: 'The file was not saved.',
   copied: 'Copied.',
   photoBig: 'Photo must be 10 MB or smaller.',
+  photoPx: 'Photo is too large. Use one of at most 8000 pixels a side and 40 megapixels.',
   photoType: 'Photo must be a JPEG, PNG or WebP picture.',
   photoRead: 'That picture cannot be read.',
   photoSmall: 'Photo must be at least 256 pixels on its short side.',
@@ -182,12 +183,16 @@ export function groupSecret(secret: string): string {
 
 export type Step = 'password' | 'phone' | 'codes' | 'profile' | 'done';
 
-/** The one setup step to show: only what is missing, in order. Fresh recovery codes are shown before anything else. */
+const acked = (s: Setup) => s.recoveryAcked !== false;
+
+/** The one setup step to show: only what is missing, in order. Recovery codes come before anything else while fresh
+ * ones are shown or TOTP is on without them confirmed as saved (then new ones are made: the app closed in between). */
 export function setupStep(me: Me, freshCodes: string[] | null): Step {
   const s = me.setup;
   if (!s.password) return 'password';
   if (freshCodes && freshCodes.length) return 'codes';
   if (s.totpRequired && !s.totp) return 'phone';
+  if (s.totpRequired && s.totp && !acked(s)) return 'codes';
   if (!s.profile) return 'profile';
   return 'done';
 }
@@ -195,7 +200,7 @@ export function setupStep(me: Me, freshCodes: string[] | null): Step {
 /** The server's own rule (session.js setupDone). */
 export function isSetUp(me: Me): boolean {
   const s = me.setup;
-  return s.password && s.profile && (s.totp || !s.totpRequired);
+  return s.password && s.profile && (!s.totpRequired || (s.totp && acked(s)));
 }
 
 export const QUALITIES = [0.9, 0.82, 0.74, 0.66, 0.58, 0.5, 0.42, 0.34] as const;

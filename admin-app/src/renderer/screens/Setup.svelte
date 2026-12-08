@@ -3,14 +3,17 @@
   // one, no menu until it is all done. The user is read again from the server after every step.
   import { tick } from 'svelte';
   import { cms, safe } from '../lib/cms';
-  import { setupStep, type Me } from '../lib/forms';
-  import { me, reloadMe, signedOut } from '../lib/stores';
+  import { generalMessage, setupStep, type Me } from '../lib/forms';
+  import { me, reloadMe, signedOut, syncState } from '../lib/stores';
   import PhoneStep from './setup/PhoneStep.svelte';
   import RecoveryStep from './setup/RecoveryStep.svelte';
   import ProfileStep from './setup/ProfileStep.svelte';
 
   // Fresh recovery codes, held only until "Continue" (they are never stored anywhere).
   let freshCodes = $state<string[] | null>(null);
+  // TOTP is on but its codes were never confirmed as saved (the app closed in between): new ones are asked for once.
+  let regenError = $state('');
+  let regenerating = $state(false);
 
   const user = $derived($me as Me);
   const step = $derived(setupStep(user, freshCodes));
@@ -33,9 +36,37 @@
     await next();
   }
 
-  async function codesDone() {
+  const isCodes = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string');
+
+  async function regenerate() {
+    regenError = '';
+    regenerating = true;
+    const r = await safe(() => cms.call('setup.recoveryRegenerate'));
+    regenerating = false;
+    const codes = r.ok ? (r.data as { recoveryCodes?: unknown })?.recoveryCodes : null;
+    if (r.ok && isCodes(codes)) {
+      freshCodes = codes;
+      return;
+    }
+    if (!r.ok && r.status === 409) await reloadMe(); // already saved on another computer: the next step shows
+    regenError = r.ok ? generalMessage({ ok: false, status: 0, error: 'bad_answer' }) : generalMessage(r);
+    await syncState();
+  }
+
+  $effect(() => {
+    if (step === 'codes' && !freshCodes && !regenerating && !regenError) void regenerate();
+  });
+
+  /** "I saved them" + Continue: the server records it (the setup gate waits for it); an error stays on the step. */
+  async function codesDone(): Promise<string | null> {
+    const r = await safe(() => cms.call('setup.recoveryAck'));
+    if (!r.ok) {
+      await syncState();
+      return generalMessage(r);
+    }
     freshCodes = null;
     await next();
+    return null;
   }
 
   async function signOut() {
@@ -68,6 +99,14 @@
         <PhoneStep onDone={phoneDone} />
       {:else if step === 'codes' && freshCodes}
         <RecoveryStep codes={freshCodes} onDone={codesDone} />
+      {:else if step === 'codes'}
+        <h2 id="step-title" tabindex="-1">Save your recovery codes</h2>
+        {#if regenError}
+          <p class="form-error" role="alert">{regenError}</p>
+          <div class="actions"><button type="button" class="btn btn-secondary" onclick={() => regenerate()}>Try again</button></div>
+        {:else}
+          <p class="lead" role="status">Making new recovery codes…</p>
+        {/if}
       {:else if step === 'profile'}
         <ProfileStep me={user} onDone={next} />
       {:else if step === 'password'}

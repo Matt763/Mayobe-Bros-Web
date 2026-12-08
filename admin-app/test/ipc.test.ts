@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, readFileSync, statSync, chmodSync } from 'n
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { registerIpc, senderCheck, pickWebp, MAX_PICK, pickPhotoFile, MAX_PHOTO_PICK, saveTextFile } from '../src/main/ipc';
+import { registerIpc, senderCheck, pickWebp, MAX_PICK, pickPhotoFile, MAX_PHOTO_PICK, saveTextFile, imageSize, textFileName } from '../src/main/ipc';
 import { CHANNELS } from '../src/shared/ipc';
 
 const RENDERER = join(tmpdir(), 'out', 'renderer', 'index.html');
@@ -145,9 +145,9 @@ describe('pickWebp', () => {
 
 describe('pickPhotoFile', () => {
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'photo-'));
-  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40)]);
-  const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40)]);
-  const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 '), Buffer.alloc(20)]);
+  const png = pngHead(640, 480);
+  const jpg = jpegHead(640, 480);
+  const webp = webpVp8x(640, 480);
   const dialog = (paths: string[], canceled = false) => ({ showOpenDialog: vi.fn(async () => ({ canceled, filePaths: paths })) });
 
   it('reads JPEG, PNG and WebP with their type, and offers only those', async () => {
@@ -199,7 +199,101 @@ describe('saveTextFile', () => {
     const opts = (d.showSaveDialog.mock.calls[0] as unknown[]).at(-1) as { defaultPath: string };
     expect(opts.defaultPath).toBe('passwd.txt');
   });
+  it('adds .txt to a name without one', () => {
+    expect(textFileName('codes')).toBe('codes.txt');
+    expect(textFileName('')).toBe('mayobe-recovery-codes.txt');
+  });
   it('cancel saves nothing', async () => {
     expect(await saveTextFile(dialog(undefined, true), undefined, '', 'x')).toEqual({ saved: false });
+  });
+});
+
+// Picture headers for the size check.
+function pngHead(w: number, h: number): Buffer {
+  const head = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const dims = Buffer.alloc(13);
+  dims.writeUInt32BE(w, 0);
+  dims.writeUInt32BE(h, 4);
+  dims[8] = 8;
+  dims[9] = 2;
+  return Buffer.concat([head, dims, Buffer.alloc(4), Buffer.alloc(20)]);
+}
+function jpegHead(w: number, h: number, sof = 0xc0): Buffer {
+  const app0 = Buffer.from([0xff, 0xe0, 0x00, 0x10, ...Buffer.from('JFIF\0'), 1, 1, 0, 0, 1, 0, 1, 0, 0]);
+  const sofSeg = Buffer.from([0xff, sof, 0x00, 0x11, 8, h >> 8, h & 255, w >> 8, w & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), app0, Buffer.from([0xff, 0xfe, 0x00, 0x04, 0x41, 0x42]), sofSeg, Buffer.from([0xff, 0xda]), Buffer.alloc(16)]);
+}
+function webpVp8x(w: number, h: number): Buffer {
+  const chunk = Buffer.alloc(18);
+  chunk.write('VP8X', 0);
+  chunk.writeUInt32LE(10, 4);
+  chunk.writeUIntLE(w - 1, 12, 3);
+  chunk.writeUIntLE(h - 1, 15, 3);
+  const body = Buffer.concat([Buffer.from('WEBP'), chunk]);
+  const head = Buffer.alloc(8);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(body.length, 4);
+  return Buffer.concat([head, body]);
+}
+function webpVp8l(w: number, h: number): Buffer {
+  const chunk = Buffer.alloc(13);
+  chunk.write('VP8L', 0);
+  chunk.writeUInt32LE(5, 4);
+  chunk[8] = 0x2f;
+  const bits = (w - 1) | ((h - 1) << 14);
+  chunk.writeUInt32LE(bits >>> 0, 9);
+  const body = Buffer.concat([Buffer.from('WEBP'), chunk]);
+  const head = Buffer.alloc(8);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(body.length, 4);
+  return Buffer.concat([head, body]);
+}
+function webpVp8(w: number, h: number): Buffer {
+  const chunk = Buffer.alloc(18);
+  chunk.write('VP8 ', 0);
+  chunk.writeUInt32LE(10, 4);
+  chunk[8] = 0x10; chunk[9] = 0x02; chunk[10] = 0x00; // a key frame
+  chunk[11] = 0x9d; chunk[12] = 0x01; chunk[13] = 0x2a;
+  chunk.writeUInt16LE(w, 14);
+  chunk.writeUInt16LE(h, 16);
+  const body = Buffer.concat([Buffer.from('WEBP'), chunk]);
+  const head = Buffer.alloc(8);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(body.length, 4);
+  return Buffer.concat([head, body]);
+}
+
+describe('imageSize (picture bombs are refused before decoding)', () => {
+  it('reads the size from PNG, JPEG (baseline, extended, progressive) and WebP (VP8, VP8L, VP8X) headers', () => {
+    expect(imageSize(new Uint8Array(pngHead(640, 480)), 'image/png')).toEqual({ width: 640, height: 480 });
+    for (const sof of [0xc0, 0xc1, 0xc2]) expect(imageSize(new Uint8Array(jpegHead(1200, 800, sof)), 'image/jpeg')).toEqual({ width: 1200, height: 800 });
+    expect(imageSize(new Uint8Array(webpVp8x(3000, 2000)), 'image/webp')).toEqual({ width: 3000, height: 2000 });
+    expect(imageSize(new Uint8Array(webpVp8l(500, 400)), 'image/webp')).toEqual({ width: 500, height: 400 });
+    expect(imageSize(new Uint8Array(webpVp8(320, 240)), 'image/webp')).toEqual({ width: 320, height: 240 });
+  });
+  it('gives null for a header it cannot read', () => {
+    expect(imageSize(new Uint8Array(pngHead(1, 1).subarray(0, 20)), 'image/png')).toBeNull();
+    expect(imageSize(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00]), 'image/jpeg')).toBeNull();
+    expect(imageSize(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01, 0xff]), 'image/jpeg')).toBeNull(); // a segment length below 2
+    expect(imageSize(new Uint8Array(Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPJUNK'), Buffer.alloc(10)])), 'image/webp')).toBeNull();
+  });
+  it('pickPhotoFile refuses a picture claiming 30000 x 30000, over 40 megapixels, or with an unreadable header', async () => {
+    const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'bomb-'));
+    const dlg = (p: string) => ({ showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: [p] })) });
+    const cases: [string, Buffer, unknown][] = [
+      ['bomb.png', pngHead(30000, 30000), { error: 'too_large_px' }],
+      ['wide.png', pngHead(8001, 100), { error: 'too_large_px' }],
+      ['many.jpg', jpegHead(7000, 7000), { error: 'too_large_px' }], // 49 MP, each side under 8000
+      ['big.webp', webpVp8x(16000, 1000), { error: 'too_large_px' }],
+      ['broken.png', pngHead(1, 1).subarray(0, 20), { error: 'not_image' }],
+    ];
+    for (const [name, bytes, want] of cases) {
+      const f = join(dir, name);
+      writeFileSync(f, bytes);
+      expect(await pickPhotoFile(dlg(f), undefined), name).toEqual(want);
+    }
+    const ok = join(dir, 'ok.png');
+    writeFileSync(ok, pngHead(6000, 6000)); // 36 MP: allowed
+    expect(await pickPhotoFile(dlg(ok), undefined)).toMatchObject({ type: 'image/png' });
   });
 });

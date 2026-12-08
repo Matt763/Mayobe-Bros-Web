@@ -40,7 +40,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   });
   let out = '';
   const invite = await new Promise<{ code: string; name: string }>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`dev server did not start:\n${out}`)), 30_000);
+    const timer = setTimeout(() => {
+      child.kill('SIGTERM'); // never leave a half-started server behind
+      reject(new Error(`dev server did not start:\n${out}`));
+    }, 30_000);
     const read = (b: Buffer) => {
       out += b.toString();
       const m = out.match(/invite code \(email owner@dev\.local, name ([^)]+)\): (\S+)/);

@@ -76,7 +76,7 @@ test('cms auth: accept with the right code returns a token and me; sets pw_hash,
   const u = await user(env, 'ana@example.com');
   assert.deepEqual(r.json.me, {
     id: u.id, email: 'ana@example.com', name: 'Ana', role: 'admin',
-    setup: { password: true, totp: false, totpRequired: true, profile: false },
+    setup: { password: true, totp: false, totpRequired: true, recoveryAcked: true, profile: false },
     profile: null,
   });
   const text = JSON.stringify(r.json);
@@ -154,7 +154,7 @@ test('cms auth: owner-invite SQL run on the database creates exactly one owner, 
   const r = await call(env, 'POST', '/v1/setup/accept', { body: { email: "o'brien@example.com", code: out.code, key: KEY } });
   assert.equal(r.status, 200);
   assert.equal(r.json.me.role, 'owner');
-  assert.deepEqual(r.json.me.setup, { password: true, totp: false, totpRequired: true, profile: false });
+  assert.deepEqual(r.json.me.setup, { password: true, totp: false, totpRequired: true, recoveryAcked: true, profile: false });
 });
 
 test('cms auth: owner-invite validates input and refuses another role', () => {

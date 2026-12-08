@@ -4,9 +4,9 @@ import {
   signInMessage, unlockMessage, MESSAGES, LIMITS,
 } from '../src/renderer/lib/forms';
 
-const me = (setup: Partial<{ password: boolean; totp: boolean; totpRequired: boolean; profile: boolean }>) => ({
+const me = (setup: Partial<{ password: boolean; totp: boolean; totpRequired: boolean; recoveryAcked: boolean; profile: boolean }>) => ({
   id: 1, email: 'owner@dev.local', name: 'Owner', role: 'owner',
-  setup: { password: true, totp: false, totpRequired: true, profile: false, ...setup }, profile: null,
+  setup: { password: true, totp: false, totpRequired: true, recoveryAcked: true, profile: false, ...setup }, profile: null,
 });
 
 describe('passwordProblem', () => {
@@ -47,15 +47,15 @@ describe('profileProblems', () => {
     expect(profileProblems(ok, false)).toEqual({});
   });
   it('checks each field against the limits', () => {
-    expect(LIMITS).toMatchObject({ name: [2, 60], roleLine: [3, 80], bio: [150, 600], photoAlt: 140 });
+    expect(LIMITS).toMatchObject({ name: [2, 60], roleLine: [3, 80], bio: [150, 700], photoAlt: 140 });
     const p = profileProblems({ ...ok, name: 'A', slug: 'Bad Slug', roleLine: 'Ed', bio: 'b'.repeat(149) }, false);
     expect(p).toEqual({
       name: 'Name needs 2 to 60 characters.',
       slug: 'Slug can use only a to z, 0 to 9 and hyphens.',
       roleLine: 'Role line needs 3 to 80 characters.',
-      bio: 'Bio needs 150 to 600 characters.',
+      bio: 'Bio needs 150 to 700 characters.',
     });
-    expect(profileProblems({ ...ok, name: '', bio: 'b'.repeat(601) }, false)).toEqual({ name: 'Name is required.', bio: 'Bio needs 150 to 600 characters.' });
+    expect(profileProblems({ ...ok, name: '', bio: 'b'.repeat(701) }, false)).toEqual({ name: 'Name is required.', bio: 'Bio needs 150 to 700 characters.' });
   });
   it('needs alt text with a photo', () => {
     expect(profileProblems(ok, true)).toEqual({ photoAlt: 'Alt text is required.' });
@@ -82,6 +82,12 @@ describe('setup steps', () => {
     expect(setupStep(me({ totpRequired: false }), null)).toBe('profile');
     expect(setupStep(me({ totp: true, profile: true }), null)).toBe('done');
     expect(setupStep(me({ password: false }), null)).toBe('password');
+    // TOTP on but the codes never confirmed as saved (the app closed): the codes step again, before the profile
+    expect(setupStep(me({ totp: true, recoveryAcked: false }), null)).toBe('codes');
+    expect(setupStep(me({ totp: true, recoveryAcked: false, profile: true }), null)).toBe('codes');
+    expect(isSetUp(me({ totp: true, recoveryAcked: false, profile: true }))).toBe(false);
+    // a publisher (TOTP optional) is never held by it
+    expect(isSetUp(me({ totpRequired: false, recoveryAcked: false, profile: true }))).toBe(true);
     expect(isSetUp(me({ totp: true, profile: true }))).toBe(true);
     expect(isSetUp(me({ profile: true }))).toBe(false);
   });
