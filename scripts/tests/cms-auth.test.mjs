@@ -380,7 +380,8 @@ test('cms login: TOTP on: code_needed counts nothing; a code works once; a recov
   const secret = await withTotp(env, id);
   let r = await login(env, { email: 'ana@example.com', key: KEY });
   assert.deepEqual([r.status, r.json], [401, { error: 'code_needed' }]);
-  assert.equal(await fails(env, 'acct:ana@example.com'), null);
+  assert.equal((await fails(env, 'acct:ana@example.com'))?.n ?? 0, 0); // the reserved try is given back
+  assert.equal((await fails(env, 'net:203.0.113.7'))?.n ?? 0, 0);
   r = await login(env, { email: 'ana@example.com', key: KEY2, totp: '000000' });
   assert.deepEqual(r.json, { error: 'sign_in_failed' });
   const code = await totpCode(secret, Date.now() / 1000);
@@ -535,4 +536,87 @@ test('cms password: wrong current key 401 and counts; right one changes it and e
   assert.equal((await env.DB.prepare(`SELECT COUNT(*) AS n FROM audit WHERE action = 'auth.password_changed'`).first()).n, 1);
   assert.equal((await login(env, { email: 'ana@example.com', key: KEY })).status, 401);
   assert.equal((await login(env, { email: 'ana@example.com', key: KEY2 })).status, 200);
+});
+
+// ---------- Task 4 fix round 1: parallel tries, email length, unlock ends the session ----------
+
+const tally = (rs) => rs.reduce((t, r) => { t[`${r.status}:${r.json?.error}`] = (t[`${r.status}:${r.json?.error}`] || 0) + 1; return t; }, {});
+
+test('cms lockout: 20 parallel wrong keys for one account from 20 networks: at most 5 are checked, the rest 429', async () => {
+  const env = makeEnv();
+  await member(env);
+  const rs = await Promise.all(Array.from({ length: 20 }, (_, i) => login(env, { email: 'ana@example.com', key: KEY2 }, `192.0.2.${i + 1}`)));
+  const t = tally(rs);
+  assert.equal(t['401:sign_in_failed'], 5, JSON.stringify(t));
+  assert.equal(t['429:locked'], 15, JSON.stringify(t));
+  for (const r of rs) if (r.status === 429) assert.ok(r.json.retryAfter >= 1 && r.json.retryAfter <= 900);
+  assert.equal((await env.DB.prepare(`SELECT COUNT(*) AS n FROM audit WHERE action = 'auth.locked'`).first()).n, 1);
+  assert.equal((await login(env, { email: 'ana@example.com', key: KEY }, '192.0.2.200')).status, 429);
+});
+
+test('cms lockout: 20 parallel right keys with wrong TOTP codes: at most 5 codes are checked', async () => {
+  const env = makeEnv();
+  const { id } = await member(env, 'ana@example.com', 'admin');
+  const secret = await withTotp(env, id);
+  const now = Date.now() / 1000;
+  const good = new Set([await totpCode(secret, now - 30), await totpCode(secret, now), await totpCode(secret, now + 30)]);
+  let wrong = 100000;
+  while (good.has(String(wrong))) wrong++;
+  const rs = await Promise.all(Array.from({ length: 20 }, (_, i) => login(env, { email: 'ana@example.com', key: KEY, totp: String(wrong) }, `192.0.2.${i + 1}`)));
+  const t = tally(rs);
+  assert.equal(t['401:sign_in_failed'], 5, JSON.stringify(t));
+  assert.equal(t['429:locked'], 15, JSON.stringify(t));
+});
+
+test('cms lockout: 20 parallel wrong keys from one network across 20 emails: at most 5 are checked', async () => {
+  const env = makeEnv();
+  await member(env);
+  const rs = await Promise.all(Array.from({ length: 20 }, (_, i) => login(env, { email: `u${i}@example.com`, key: KEY2 }, '198.51.100.77')));
+  const t = tally(rs);
+  assert.equal(t['401:sign_in_failed'], 5, JSON.stringify(t));
+  assert.equal(t['429:locked'], 15, JSON.stringify(t));
+  // refused tries are given back to the accounts: none of the 15 refused emails is counted
+  const counted = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM login_fails WHERE key LIKE 'acct:%' AND n > 0`).first()).n;
+  assert.equal(counted, 5);
+  assert.equal((await login(env, { email: 'ana@example.com', key: KEY }, '198.51.100.77')).status, 429);
+  assert.equal((await login(env, { email: 'ana@example.com', key: KEY }, '198.51.100.78')).status, 200);
+});
+
+test('cms lockout: a success and code_needed give the network its try back', async () => {
+  const env = makeEnv();
+  const { id } = await member(env, 'adm@example.com', 'admin');
+  await withTotp(env, id);
+  await member(env, 'pub@example.com');
+  for (let i = 0; i < 8; i++) {
+    assert.equal((await login(env, { email: 'pub@example.com', key: KEY }, '198.51.100.9')).status, 200);
+    assert.equal((await login(env, { email: 'adm@example.com', key: KEY }, '198.51.100.9')).json.error, 'code_needed');
+  }
+  assert.equal((await fails(env, 'net:198.51.100.9')).n, 0);
+});
+
+test('cms login: an email over 254 characters is 400 before any write', async () => {
+  const env = makeEnv();
+  const long = `${'a'.repeat(250)}@x.co`;
+  const r = await login(env, { email: long, key: KEY2 });
+  assert.deepEqual([r.status, r.json], [400, { error: 'bad_request' }]);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM login_fails').first()).n, 0);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM audit').first()).n, 0);
+});
+
+test('cms unlock: a refused unlock while locked, or one that starts a lock, ends the calling session', async () => {
+  const env = makeEnv();
+  const { token } = await member(env);
+  const t2 = (await login(env, { email: 'ana@example.com', key: KEY }, '192.0.2.40')).json.token;
+  for (let i = 0; i < 4; i++) {
+    const r = await call(env, 'POST', '/v1/auth/unlock', { token, body: { key: KEY2 }, ip: `192.0.2.${i + 1}` });
+    assert.equal(r.status, 401);
+    assert.equal((await call(env, 'GET', '/v1/me', { token })).status, 200); // still signed in
+  }
+  const r5 = await call(env, 'POST', '/v1/auth/unlock', { token, body: { key: KEY2 }, ip: '192.0.2.5' });
+  assert.deepEqual([r5.status, r5.json], [401, { error: 'sign_in_failed' }]);
+  assert.deepEqual((await call(env, 'GET', '/v1/me', { token })).json, { error: 'signed_out' }); // the 5th started the lock
+  // the account is locked now: an unlock (even right) from another session is 429 and ends that session too
+  const r6 = await call(env, 'POST', '/v1/auth/unlock', { token: t2, body: { key: KEY }, ip: '192.0.2.6' });
+  assert.equal(r6.status, 429);
+  assert.deepEqual((await call(env, 'GET', '/v1/me', { token: t2 })).json, { error: 'signed_out' });
 });
