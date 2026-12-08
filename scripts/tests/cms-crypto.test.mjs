@@ -1,6 +1,7 @@
 // CMS Worker (cms-worker/src/crypto.js): tokens, hashes, HMAC, TOTP (RFC 6238) and sealed secrets.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import {
   randomToken, sha256Hex, hmacHex, safeEqual, totpCode, verifyTotp, newTotpSecret, seal, unseal,
   base32Encode, base32Decode,
@@ -65,7 +66,7 @@ test('cms crypto: safeEqual', () => {
 });
 
 test('cms crypto: base32 round-trip, lowercase, spaces and padding accepted, bad characters throw', () => {
-  for (let n = 0; n < 25; n++) {
+  for (let n = 1; n < 25; n++) { // empty input is refused (see "never fail open")
     const bytes = Uint8Array.from({ length: n }, (_, i) => (i * 37 + n) & 255);
     const enc = base32Encode(bytes);
     assert.doesNotMatch(enc, /=/);
@@ -90,6 +91,56 @@ test('cms crypto: randomToken, sha256Hex, hmacHex', async () => {
   assert.notEqual(randomToken(), t);
   assert.match(randomToken(16), /^[A-Za-z0-9_-]{22}$/);
   assert.equal(await sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
-  // RFC 4231 test case 2.
-  assert.equal(await hmacHex('Jefe', 'what do ya want for nothing?'), '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843');
+  // Checked against Node's own HMAC (WebCrypto keys under 16 characters are refused, so no RFC 4231 'Jefe' vector).
+  const k = 'test-pepper-0123456789abcdef';
+  assert.equal(await hmacHex(k, 'what do ya want for nothing?'), createHmac('sha256', k).update('what do ya want for nothing?').digest('hex'));
+});
+
+test('cms crypto: missing or bad secrets never fail open', async () => {
+  // String(null) is "NULL" in base32: a missing secret must not verify the code for that text.
+  // HOTP by hand (Node crypto) over the bytes of base32 "NULL" (0x6d 0x16), the value the old code accepted.
+  const hotp = (keyBytes, t) => {
+    const msg = Buffer.alloc(8);
+    msg.writeBigUInt64BE(BigInt(Math.floor(t / 30)));
+    const h = createHmac('sha1', Buffer.from(keyBytes)).update(msg).digest();
+    const o = h[19] & 15;
+    return String((h.readUInt32BE(o) & 0x7fffffff) % 1e6).padStart(6, '0');
+  };
+  assert.equal(hotp(Buffer.from('12345678901234567890'), 59), '287082'); // the helper itself is right
+  const nullCode = hotp([0x6d, 0x16], 1111111109);
+  for (const bad of [null, undefined, '', '   ', 'NULL', 42]) {
+    assert.equal(await verifyTotp(bad, nullCode, 1111111109), false, String(bad));
+  }
+  await assert.rejects(totpCode(null, 59));
+  await assert.rejects(totpCode('', 59));
+  await assert.rejects(totpCode('AAAA', 59)); // under 10 bytes
+  assert.throws(() => base32Decode(null));
+  assert.throws(() => base32Decode(undefined));
+  assert.throws(() => base32Decode(''));
+});
+
+test('cms crypto: time must be a finite number', async () => {
+  await assert.rejects(totpCode(RFC_SECRET, NaN));
+  await assert.rejects(totpCode(RFC_SECRET, Infinity));
+  await assert.rejects(totpCode(RFC_SECRET, '59'));
+  assert.equal(await verifyTotp(RFC_SECRET, '287082', NaN), false);
+  assert.equal(await verifyTotp(RFC_SECRET, '287082', undefined), false);
+  assert.equal(await verifyTotp(RFC_SECRET, '287082', 59), true);
+});
+
+test('cms crypto: safeEqual refuses non-strings', () => {
+  assert.equal(safeEqual(null, 'null'), false);
+  assert.equal(safeEqual(undefined, 'undefined'), false);
+  assert.equal(safeEqual(1, '1'), false);
+  assert.equal(safeEqual(null, null), false);
+});
+
+test('cms crypto: a missing or short key is refused by seal, unseal and hmacHex', async () => {
+  const sealed = await seal('x', KEY);
+  for (const bad of ['', undefined, null, 'short-key-15chr', 1234567890123456789]) {
+    await assert.rejects(seal('x', bad), String(bad));
+    await assert.rejects(unseal(sealed, bad), String(bad));
+    await assert.rejects(hmacHex(bad, 'm'), String(bad));
+  }
+  assert.equal(await hmacHex('sixteen-chars-ok', 'm'), createHmac('sha256', 'sixteen-chars-ok').update('m').digest('hex'));
 });

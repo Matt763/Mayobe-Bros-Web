@@ -6,6 +6,14 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; // RFC 4648
 
+const MIN_KEY = 16; // shortest key string accepted: a missing env secret must never become a key
+const MIN_TOTP_BYTES = 10; // RFC 4226 minimum secret length
+
+function needKey(keyString) {
+  if (typeof keyString !== 'string' || keyString.length < MIN_KEY) throw new Error('missing or short key');
+  return keyString;
+}
+
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 function b64url(bytes) {
@@ -37,9 +45,11 @@ export function base32Encode(bytes) {
   return out;
 }
 
-// Accepts lowercase, spaces and '=' padding; throws on any other character.
+// Accepts lowercase, spaces and '=' padding; throws on any other character, a non-string or empty input.
 export function base32Decode(s) {
-  const clean = String(s).toUpperCase().replace(/[\s=]/g, '');
+  if (typeof s !== 'string') throw new Error('bad base32');
+  const clean = s.toUpperCase().replace(/[\s=]/g, '');
+  if (!clean) throw new Error('bad base32');
   const out = [];
   let bits = 0;
   let value = 0;
@@ -67,14 +77,16 @@ export async function sha256Hex(s) {
 
 // HMAC-SHA-256 of msg under keyString (e.g. the server PEPPER), as hex.
 export async function hmacHex(keyString, msg) {
-  const key = await crypto.subtle.importKey('raw', enc.encode(keyString), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const key = await crypto.subtle.importKey('raw', enc.encode(needKey(keyString)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return hex(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
 }
 
 // Constant-time string compare: always walks the longer length, folds the length difference into the result.
+// Anything that is not a string is never equal (no coercion: null must not equal "null").
 export function safeEqual(a, b) {
-  const x = String(a);
-  const y = String(b);
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const x = a;
+  const y = b;
   const n = Math.max(x.length, y.length);
   let diff = x.length ^ y.length;
   for (let i = 0; i < n; i++) diff |= (x.charCodeAt(i) | 0) ^ (y.charCodeAt(i) | 0);
@@ -86,9 +98,14 @@ export function newTotpSecret() {
   return base32Encode(crypto.getRandomValues(new Uint8Array(20)));
 }
 
-// RFC 6238 TOTP: HMAC-SHA-1, 30 s step, 6 digits with leading zeros.
-export async function totpCode(secretBase32, unixSeconds) {
-  const key = await crypto.subtle.importKey('raw', base32Decode(secretBase32), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+// HMAC-SHA-1 key for TOTP. Throws on a non-string, empty, invalid or short (< 10 bytes) secret.
+async function totpKey(secretBase32) {
+  const raw = base32Decode(secretBase32);
+  if (raw.length < MIN_TOTP_BYTES) throw new Error('short totp secret');
+  return crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+}
+
+async function codeAt(key, unixSeconds) {
   const counter = Math.floor(unixSeconds / 30);
   const msg = new Uint8Array(8);
   const view = new DataView(msg.buffer);
@@ -100,21 +117,36 @@ export async function totpCode(secretBase32, unixSeconds) {
   return String(bin % 1e6).padStart(6, '0');
 }
 
+const finite = (t) => typeof t === 'number' && Number.isFinite(t);
+
+// RFC 6238 TOTP: HMAC-SHA-1, 30 s step, 6 digits with leading zeros. Throws on a bad secret or a non-finite time.
+export async function totpCode(secretBase32, unixSeconds) {
+  if (!finite(unixSeconds)) throw new Error('bad time');
+  return codeAt(await totpKey(secretBase32), unixSeconds);
+}
+
 // True when code (exactly 6 ASCII digits after trimming) matches the step of unixSeconds or one step either side.
+// Never throws: a bad secret, code or time is simply false.
 export async function verifyTotp(secretBase32, code, unixSeconds) {
   if (typeof code !== 'string') return false;
   const c = code.trim();
-  if (!/^[0-9]{6}$/.test(c)) return false;
+  if (!/^[0-9]{6}$/.test(c) || !finite(unixSeconds)) return false;
+  let key;
+  try {
+    key = await totpKey(secretBase32);
+  } catch {
+    return false;
+  }
   let ok = false;
   for (const d of [-1, 0, 1]) {
-    if (safeEqual(await totpCode(secretBase32, unixSeconds + d * 30), c)) ok = true;
+    if (safeEqual(await codeAt(key, unixSeconds + d * 30), c)) ok = true;
   }
   return ok;
 }
 
 // AES-GCM key from a high-entropy secret (e.g. TOTP_KEY): SHA-256 of the string, 256 bits.
 async function aesKey(keyString) {
-  const raw = await crypto.subtle.digest('SHA-256', enc.encode(keyString));
+  const raw = await crypto.subtle.digest('SHA-256', enc.encode(needKey(keyString)));
   return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 }
 
