@@ -128,8 +128,12 @@ const chars = (s) => [...s].length;
 const tidy = (s) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
 // The form names are compared in: tidy and lower case ('' for a non-string).
 const nameKey = (s) => (typeof s === 'string' ? tidy(s).toLowerCase() : '');
-// Control and format characters (zero-width, bidi overrides, BOM...): never allowed in name, role line or bio.
+// Control and format characters (zero-width, bidi overrides, BOM...). Name and role line may hold none of them once
+// trimmed; a bio may hold line breaks and tabs, nothing else of the kind.
 const HIDDEN = /[\p{Cc}\p{Cf}]/u;
+const HIDDEN_BIO = /(?![\n\t])[\p{Cc}\p{Cf}]/u;
+// A bio's text: \r\n and \r become \n, trimmed, 3 or more line breaks in a row become 2 (one blank line).
+const tidyBio = (s) => s.replace(/\r\n?/g, '\n').trim().replace(/\n{3,}/g, '\n\n');
 const isPlain = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
 // The body's shape: only known keys (so never __proto__, constructor or prototype), strings where strings go.
@@ -167,10 +171,10 @@ function linkError(value, hosts) {
 // or format characters (zero-width, bidi), which would let two names look alike.
 function checkProfile(b, hasPhoto) {
   const raw = (k) => (typeof b[k] === 'string' ? b[k] : '');
-  const p = { name: tidy(raw('name')), slug: raw('slug').trim(), roleLine: tidy(raw('roleLine')), bio: raw('bio').trim() };
+  const p = { name: tidy(raw('name')), slug: raw('slug').trim(), roleLine: tidy(raw('roleLine')), bio: tidyBio(raw('bio')) };
   const fields = {};
   const range = (k, label, min, max) => {
-    if (HIDDEN.test(raw(k))) fields[k] = `${label} has hidden characters.`;
+    if (HIDDEN.test(raw(k).trim())) fields[k] = `${label} has hidden characters.`;
     else if (!p[k]) fields[k] = `${label} is required.`;
     else if (chars(p[k]) < min || chars(p[k]) > max) fields[k] = `${label} needs ${min} to ${max} characters.`;
   };
@@ -179,7 +183,7 @@ function checkProfile(b, hasPhoto) {
   else if (!SLUG_RE.test(p.slug)) fields.slug = 'Slug can use only a to z, 0 to 9 and hyphens.';
   else if (p.slug.length < 2 || p.slug.length > 60) fields.slug = 'Slug needs 2 to 60 characters.';
   range('roleLine', 'Role line', 2, 80);
-  if (HIDDEN.test(raw('bio'))) fields.bio = 'Bio has hidden characters.';
+  if (HIDDEN_BIO.test(p.bio)) fields.bio = 'Bio has hidden characters.';
   else if (!p.bio) fields.bio = 'Bio is required.';
   else if (chars(p.bio) < 120) fields.bio = 'Bio needs at least 120 characters.';
   else if (chars(p.bio) > 600) fields.bio = 'Bio can have at most 600 characters.';

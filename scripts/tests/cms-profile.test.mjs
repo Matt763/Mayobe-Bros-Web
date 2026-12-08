@@ -282,6 +282,49 @@ test('cms profile: look-alike names (spaces, hidden characters, NFKC variants) a
   assert.deepEqual((x.status === 422 ? x : y).json.fields, { name: 'That name is taken.' });
 });
 
+test('cms profile: a bio may have line breaks and tabs (tidied); name and role line may not hold them inside', async () => {
+  const { env } = setup();
+  const ana = await member(env, 'ana@example.com', 'Ana Juma', 'publisher');
+  const put = (body) => call(env, 'PUT', '/v1/me/profile', { token: ana.token, body });
+  const half = BIO.slice(0, 70);
+  let r = await put(profile({ name: '\tAna Juma\n', roleLine: 'Writer, Mayobe Bros\r\n', bio: `\r\n${half}\r\n\r\n\r\n\r\n\t${BIO}\n\n` }));
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.profile.name, 'Ana Juma');
+  assert.equal(r.json.profile.roleLine, 'Writer, Mayobe Bros');
+  assert.equal(r.json.profile.bio, `${half}\n\n\t${BIO}`); // \r\n -> \n, 3+ newlines -> 2, trimmed
+  r = await put(profile({ name: 'Ana\tJuma', roleLine: 'Writer\nMayobe' }));
+  assert.deepEqual(r.json.fields, { name: 'Name has hidden characters.', roleLine: 'Role line has hidden characters.' });
+  for (const bad of ['\u0007', '​', '‮', '\u0000', '\u000b']) {
+    r = await put(profile({ bio: `${BIO}${bad} more` }));
+    assert.deepEqual(r.json.fields, { bio: 'Bio has hidden characters.' }, JSON.stringify(bad));
+  }
+});
+
+test('cms profile: an author page linked by a save at the same moment is "That author page is already linked."', async () => {
+  const { env } = setup();
+  const one = await member(env, 'one@example.com', 'Old Writer', 'publisher');
+  const two = await member(env, 'two@example.com', 'Old Writer', 'publisher');
+  let r = await call(env, 'PUT', '/v1/me/profile', { token: one.token, body: profile({ name: 'First Writer', slug: 'old-writer' }) });
+  assert.equal(r.status, 200);
+  assert.equal((await row(env, one.id)).author_slug, 'old-writer');
+  // the second save's "is it held by someone else?" read happens before the first save lands (simulated): the UNIQUE
+  // index refuses the link and the form says so
+  const prepare = env.DB.prepare;
+  env.DB.prepare = (sql) => {
+    const st = prepare(sql);
+    if (!/SELECT 1 FROM users WHERE author_slug = \?/.test(sql)) return st;
+    return { bind: () => ({ first: async () => null }) };
+  };
+  r = await call(env, 'PUT', '/v1/me/profile', { token: two.token, body: profile({ name: 'Second Writer', slug: 'second' }) });
+  assert.deepEqual([r.status, r.json], [422, { error: 'invalid', fields: { slug: 'That author page is already linked.' } }]);
+  assert.equal((await row(env, two.id)).profile_json, '{}');
+  // without the race the second user simply is not linked
+  env.DB.prepare = prepare;
+  r = await call(env, 'PUT', '/v1/me/profile', { token: two.token, body: profile({ name: 'Second Writer', slug: 'second' }) });
+  assert.equal(r.status, 200);
+  assert.equal((await row(env, two.id)).author_slug, null);
+});
+
 test('cms profile: an author with an email links only by that email, never by name', async () => {
   const { env } = setup();
   const fake = await member(env, 'other@example.com', 'Mclean Mbaga', 'publisher');
