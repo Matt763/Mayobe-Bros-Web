@@ -1,6 +1,8 @@
 // The checks every post must pass, shared by the build (scripts/build.mjs) and the admin CMS.
-// Messages are the build's own; the build adds the "content/posts/<file>: " prefix. No dependencies, no file access:
+// Messages are the build's own; the build adds the "content/posts/<file>: " prefix. No dependencies (only the pure markdown.mjs), no file access:
 // the caller passes `exists(relPath)` and the site's data in `ctx`.
+
+import { markdown, addHeadingIds, plainText } from './markdown.mjs';
 
 export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -115,4 +117,45 @@ export function checkPost(data, body, ctx) {
 export function checkAuthor(author, config) {
   if (author !== config.author && !(config.authors || []).some((a) => a.name === author)) return `author "${author}" has no entry in site.config.json "authors" (no author page or bio)`;
   return null;
+}
+
+/**
+ * What the build works out from a post's body: the HTML (h1 turned into h2, ids on h2/h3), the table of contents, the plain text and the word count.
+ * `localize(html)` is the build's localizeHtml (picture sizes, base path); it needs file access, so the build passes it in and the CMS leaves the default.
+ */
+export function bodyFacts(body, isHtml, localize = (h) => h) {
+  let html = isHtml ? String(body) : markdown(body);
+  html = html.replace(/<(\/?)h1\b/gi, '<$1h2'); // the page title is the only <h1>
+  const withIds = addHeadingIds(html);
+  withIds.html = localize(withIds.html);
+  const text = plainText(withIds.html);
+  const words = text ? text.split(/\s+/).length : 0;
+  return { html: withIds.html, toc: withIds.toc, text, words };
+}
+
+/** The excerpt the build uses: the front-matter one, or the start of the text. */
+export function excerptOf(data, text) {
+  if (data.excerpt) return String(data.excerpt);
+  return text.length > 155 ? `${text.slice(0, 155).replace(/\s+\S*$/, '')}…` : text;
+}
+
+/** A tags value (a list, or words separated by commas) as a list, as the build reads it. */
+export function tagsOf(value) {
+  return Array.isArray(value) ? value : value ? String(value).split(',').map((t) => t.trim()).filter(Boolean) : [];
+}
+
+/**
+ * A post-like object that lintPost (scripts/lib/lint.mjs) accepts, built the way the build builds its posts, so the CMS shows the same warnings.
+ * opts.isHtml: the body is HTML (a .html post), opts.localize: see bodyFacts.
+ */
+export function lintable(data, body, { isHtml = false, localize } = {}) {
+  const f = bodyFacts(body, isHtml, localize);
+  return {
+    title: String(data.title || ''),
+    excerpt: excerptOf(data, f.text),
+    image: data.image ? String(data.image) : '',
+    imageAlt: data.imageAlt ? String(data.imageAlt) : '',
+    tags: tagsOf(data.tags),
+    html: f.html, toc: f.toc, text: f.text, words: f.words,
+  };
 }

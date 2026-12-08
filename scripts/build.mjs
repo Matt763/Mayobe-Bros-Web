@@ -18,10 +18,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { parseFrontMatter } from './lib/frontmatter.mjs';
-import { markdown, addHeadingIds, plainText, slugify } from './lib/markdown.mjs';
+import { markdown, slugify } from './lib/markdown.mjs';
 import { createRenderer, newsletterOn, newsletterSetting } from './lib/render.mjs';
 import { lintPost } from './lib/lint.mjs';
-import { checkPost, checkAuthor, SLUG_RE } from './lib/validate.mjs';
+import { checkPost, checkAuthor, SLUG_RE, bodyFacts, excerptOf, tagsOf } from './lib/validate.mjs';
 import { decodeList } from '../js/results-codec.js';
 import { letterOf } from '../js/results-app.js';
 import { buildIndex as buildPapersIndex } from '../js/papers-core.js';
@@ -279,16 +279,11 @@ for (const file of postFiles) {
   for (const m of checked.warnings) warn(where, m);
   const { slug, cat, label, sectionSlugs, date, updated, imageFocus, app } = checked;
 
-  let html = /\.html$/i.test(file) ? body : markdown(body);
-  html = html.replace(/<(\/?)h1\b/gi, '<$1h2'); // the page title is the only <h1>
-  const withIds = addHeadingIds(html);
-  withIds.html = localizeHtml(withIds.html);
-  const text = plainText(withIds.html);
-  const words = text ? text.split(/\s+/).length : 0;
-  let excerpt = data.excerpt ? String(data.excerpt) : '';
-  if (!excerpt) excerpt = text.length > 155 ? `${text.slice(0, 155).replace(/\s+\S*$/, '')}…` : text;
+  const withIds = bodyFacts(body, /\.html$/i.test(file), localizeHtml);
+  const { text, words } = withIds;
+  let excerpt = excerptOf(data, text);
   if (!cat || !date) continue;
-  const tags = Array.isArray(data.tags) ? data.tags : data.tags ? String(data.tags).split(',').map((t) => t.trim()).filter(Boolean) : [];
+  const tags = tagsOf(data.tags);
   const size = imageSize(data.image ? String(data.image) : '');
   // the title, description and excerpt of a past papers post come from its papers (never stale, nothing about solutions): see yearPostMeta()
   let paperMeta = null;

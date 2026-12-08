@@ -1,8 +1,14 @@
 // The post checks shared by the build and the CMS (scripts/lib/validate.mjs).
 //   node --no-warnings --test scripts/tests/validate.test.mjs
-import test from 'node:test';
+import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkPost, checkAuthor, SLUG_RE } from '../lib/validate.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { checkPost, checkAuthor, SLUG_RE, bodyFacts, lintable } from '../lib/validate.mjs';
+import { parseFrontMatter } from '../lib/frontmatter.mjs';
+import { lintPost } from '../lib/lint.mjs';
 
 const categories = [
   {
@@ -116,4 +122,59 @@ test('checkAuthor: an author with no entry gets a warning', () => {
   assert.equal(checkAuthor('Mayobe Bros', config), null);
   assert.equal(checkAuthor('Mclean Mbaga', config), null);
   assert.equal(checkAuthor('Someone', config), 'author "Someone" has no entry in site.config.json "authors" (no author page or bio)');
+});
+
+// The quality warnings (lintPost) the CMS shows for a draft must be the ones the build prints for the same file.
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+// warnings the build prints for a post that do not come from lintPost (front matter and author checks)
+const NOT_LINT = /^(no "excerpt"|excerpt is \d|no "image"|heroImage has no|emailImage has no|date .* is in the future|"imageFocus: |author ")/;
+let printed = null;
+before(() => {
+  // the build prints its warnings on stderr
+  const run = spawnSync(process.execPath, [path.join(ROOT, 'scripts/build.mjs'), '--check'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 });
+  assert.equal(run.status, 0, run.stderr);
+  const out = `${run.stdout}\n${run.stderr}`;
+  printed = new Map();
+  for (const line of out.split('\n')) {
+    const m = /^ {2}! content\/posts\/([^:]+): (.*)$/.exec(line);
+    if (!m || NOT_LINT.test(m[2])) continue;
+    if (!printed.has(m[1])) printed.set(m[1], []);
+    printed.get(m[1]).push(m[2]);
+  }
+});
+
+test('bodyFacts: matches the build for every post', () => {
+  const dir = path.join(ROOT, 'content/posts');
+  let n = 0;
+  for (const file of fs.readdirSync(dir).filter((f) => /\.(md|markdown|html)$/i.test(f)).sort()) {
+    const { data, body } = parseFrontMatter(fs.readFileSync(path.join(dir, file), 'utf8'));
+    if (data.app !== undefined || data.draft === true) continue;
+    const got = lintPost(lintable(data, body, { isHtml: /\.html$/i.test(file) }));
+    assert.deepEqual(got, printed.get(file) || [], file);
+    n++;
+  }
+  assert.ok(n > 100, `checked ${n} posts`);
+});
+
+test('bodyFacts: html, toc, text and words', () => {
+  const f = bodyFacts('# Top\n\nOne two three.\n\n## Part\n\nFour.', false);
+  assert.match(f.html, /<h2[^>]*>Top<\/h2>/);
+  assert.equal(f.toc.length, 2);
+  assert.equal(f.text, 'Top One two three. Part Four.');
+  assert.equal(f.words, 6);
+  assert.equal(bodyFacts('', false).words, 0);
+  assert.equal(bodyFacts('<p>a b</p>', true).words, 2);
+  assert.equal(bodyFacts('x', false, (h) => `${h}<p>y</p>`).text, 'x y');
+});
+
+test('lintable: carries every field lintPost reads', () => {
+  const p = lintable({ title: 'T', image: 'assets/posts/a.webp', imageAlt: 'A cover', tags: 'a, b' }, 'Hello world.');
+  assert.equal(p.title, 'T');
+  assert.equal(p.image, 'assets/posts/a.webp');
+  assert.equal(p.imageAlt, 'A cover');
+  assert.deepEqual(p.tags, ['a', 'b']);
+  assert.equal(p.excerpt, 'Hello world.');
+  assert.equal(p.words, 2);
+  assert.equal(typeof p.html, 'string');
+  assert.equal(lintable({}, 'x').image, '');
 });
