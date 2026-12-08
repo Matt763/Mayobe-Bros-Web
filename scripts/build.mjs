@@ -21,6 +21,7 @@ import { parseFrontMatter } from './lib/frontmatter.mjs';
 import { markdown, addHeadingIds, plainText, slugify } from './lib/markdown.mjs';
 import { createRenderer, newsletterOn, newsletterSetting } from './lib/render.mjs';
 import { lintPost } from './lib/lint.mjs';
+import { checkPost, checkAuthor, SLUG_RE } from './lib/validate.mjs';
 import { decodeList } from '../js/results-codec.js';
 import { letterOf } from '../js/results-app.js';
 import { buildIndex as buildPapersIndex } from '../js/papers-core.js';
@@ -39,7 +40,6 @@ const API_OVERRIDE = argv.includes('--api') ? argv[argv.indexOf('--api') + 1] : 
 const NEWSLETTER_FLAG = args.has('--newsletter');
 
 const RESERVED_TOP = new Set(['past-papers', 'pdf', 'view', 'post', 'category', 'label', 'popular', 'search', 'data', 'assets', 'css', 'js', 'content', 'scripts', 'worker', 'vendor', 'tag', 'results-data', 'results', 'author', '404', 'index', 'feed', 'sitemap']);
-const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const errors = [];
 const warnings = [];
@@ -274,29 +274,10 @@ for (const file of postFiles) {
     const k = /^necta-([a-z]+)-past-papers-(\d{4})/.exec(file);
     if (k && !papersYears[`${k[1]}-${k[2]}`]) { noPapers++; continue; }
   }
-  const slug = String(data.slug || file.replace(/\.[^.]+$/, ''));
-  if (!SLUG_RE.test(slug)) fail(where, `slug "${slug}" must be lowercase letters, numbers and hyphens`);
-  if (seen.has(slug)) fail(where, `slug "${slug}" is already used by ${seen.get(slug)}`);
-  seen.set(slug, file);
-  if (!data.title) fail(where, 'missing "title"');
-  if (!data.date) fail(where, 'missing "date" (YYYY-MM-DD)');
-  if (!data.category) fail(where, 'missing "category"');
-  const cat = allCategories.find((c) => c.slug === data.category);
-  if (data.category && !cat) fail(where, `unknown category "${data.category}". Known: ${[...catSlugs].join(', ')}`);
-  let label = null;
-  if (data.label) {
-    label = cat?.labels.find((l) => l.slug === data.label) || null;
-    if (cat && !label) fail(where, `unknown label "${data.label}" in category "${cat.slug}". Known: ${cat.labels.map((l) => l.slug).join(', ') || '(none)'}`);
-  }
-  // section: one or more sub-sections of the label (a list, or words separated by commas); see "sections" in content/categories.json
-  const sectionSlugs = Array.isArray(data.section) ? data.section.map(String) : data.section ? String(data.section).split(',').map((t) => t.trim()).filter(Boolean) : [];
-  if (sectionSlugs.length) {
-    if (!label) fail(where, '"section" needs a "label" (sections sit under a label)');
-    else for (const s of sectionSlugs) if (!(label.sections || []).some((x) => x.slug === s)) fail(where, `unknown section "${s}" in label "${label.slug}". Known: ${(label.sections || []).map((x) => x.slug).join(', ') || '(none)'}`);
-  }
-  const date = parseDate(data.date, where);
-  const updated = parseDate(data.updated, where, 'updated');
-  if (date && date.getTime() > now + 86400000) warn(where, `date ${data.date} is in the future; it is still published by this build`);
+  const checked = checkPost(data, body, { file, categories: allCategories, seen, exists: (rel) => fs.existsSync(path.join(ROOT, rel)), now, papersYears, resultsDataset, config });
+  for (const m of checked.errors) fail(where, m);
+  for (const m of checked.warnings) warn(where, m);
+  const { slug, cat, label, sectionSlugs, date, updated, imageFocus, app } = checked;
 
   let html = /\.html$/i.test(file) ? body : markdown(body);
   html = html.replace(/<(\/?)h1\b/gi, '<$1h2'); // the page title is the only <h1>
@@ -305,61 +286,10 @@ for (const file of postFiles) {
   const text = plainText(withIds.html);
   const words = text ? text.split(/\s+/).length : 0;
   let excerpt = data.excerpt ? String(data.excerpt) : '';
-  if (!excerpt) {
-    excerpt = text.length > 155 ? `${text.slice(0, 155).replace(/\s+\S*$/, '')}…` : text;
-    warn(where, 'no "excerpt"; using the first sentence of the post');
-  } else if (excerpt.length > 190) warn(where, `excerpt is ${excerpt.length} characters; search engines cut it near 160`);
-  if (!data.image) warn(where, 'no "image"; the category picture is shown instead');
-  else if (/^\/?assets\//.test(String(data.image)) && !fs.existsSync(path.join(ROOT, String(data.image).replace(/^\//, '')))) fail(where, `image file not found: ${data.image}`);
-  // heroImage: a different picture for the article's own hero (the cover in `image` stays what cards, search, link previews and emails use);
-  // used by the combination guides, whose cover carries a badge that would sit under the title in the hero. A local file like image:
-  if (data.heroImage) {
-    if (!/^\/?assets\//.test(String(data.heroImage))) fail(where, `heroImage must be a picture in assets/ (got ${data.heroImage})`);
-    else if (!fs.existsSync(path.join(ROOT, String(data.heroImage).replace(/^\//, '')))) fail(where, `heroImage file not found: ${data.heroImage}`);
-    if (!data.heroImageAlt) warn(where, 'heroImage has no "heroImageAlt"; the hero picture is shown without a description');
-  }
-  // emailImage: only when the cover cannot be used in email (for example it shows real company logos); a local file like image:
-  if (data.emailImage) {
-    if (!/^\/?assets\//.test(String(data.emailImage))) fail(where, `emailImage must be a picture in assets/ (got ${data.emailImage})`);
-    else if (!fs.existsSync(path.join(ROOT, String(data.emailImage).replace(/^\//, '')))) fail(where, `emailImage file not found: ${data.emailImage}`);
-    if (!data.emailImageAlt) warn(where, 'emailImage has no "emailImageAlt"; emails show the picture without a description');
-  }
+  if (!excerpt) excerpt = text.length > 155 ? `${text.slice(0, 155).replace(/\s+\S*$/, '')}…` : text;
   if (!cat || !date) continue;
   const tags = Array.isArray(data.tags) ? data.tags : data.tags ? String(data.tags).split(',').map((t) => t.trim()).filter(Boolean) : [];
   const size = imageSize(data.image ? String(data.image) : '');
-  // imageFocus: 0 to 100, how far down the cover the link-preview picture looks (0 = top edge, 100 = bottom edge; default 40)
-  let imageFocus;
-  if (data.imageFocus !== undefined && data.imageFocus !== '') {
-    imageFocus = Number(data.imageFocus);
-    if (!Number.isFinite(imageFocus) || imageFocus < 0 || imageFocus > 100) {
-      warn(where, `"imageFocus: ${data.imageFocus}" must be a number from 0 to 100; using the default`);
-      imageFocus = undefined;
-    }
-  }
-  // app: results turns the post into the results search page (see resultsDataset above); it must be one of the nine NECTA results posts
-  let app = null;
-  if (String(data.app) === 'papers') {
-    const pm = /^necta-(csee|acsee|psle|ftna|qt|gatce|dsee|dtee)-past-papers-(\d{4})$/.exec(slug);
-    if (!pm || data.label !== 'examination-past-papers') fail(where, '"app: papers" is only for necta-<csee|acsee|psle|ftna|qt|gatce|dsee|dtee>-past-papers-<year> posts with label: examination-past-papers');
-    else {
-      const entry = papersYears[`${pm[1]}-${pm[2]}`];
-      if (!entry) fail(where, `no papers for ${pm[1]}-${pm[2]} in content/papers-manifest.json (run scripts/papers-manifest.mjs)`);
-      else {
-        const flat = entry.subjects.flatMap((s) => s.papers);
-        app = { type: 'papers', cat: pm[1], year: Number(pm[2]), exam: `${pm[1]}-${pm[2]}`, dataset: { subjects: entry.subjects, nSubjects: entry.subjects.length, papers: flat.length, pages: flat.reduce((n, x) => n + (x.pages || 0), 0) } };
-      }
-      if (body.trim()) fail(where, 'a past papers post has no body text: the page is made from the papers list');
-    }
-  } else if (data.app !== undefined) {
-    const m = /^necta-(csee|acsee|psle|ftna|sfna|dsee|dpee|dppee|dspee|dte|qt)-results-(\d{4})$/.exec(slug);
-    if (String(data.app) !== 'results') fail(where, `unknown "app: ${data.app}" (only "results" and "papers" exist)`);
-    else if (!m || data.label !== 'results' || !sectionSlugs.includes(m[1])) fail(where, '"app: results" is only for necta-<exam>-results-<year> posts with label: results and the matching section');
-    else {
-      const ds = resultsDataset(`${m[1]}-${m[2]}`);
-      app = { type: 'results', cat: m[1], year: Number(m[2]), exam: `${m[1]}-${m[2]}`, kind: m[1] === 'psle' || m[1] === 'sfna' ? 'primary' : 'secondary', dataset: ds ? { total: ds.total, online: ds.online, verified: ds.verified, key: ds.key || '', mirror: !!ds.mirror, archive: !!ds.archive, letters: ds.letters || null } : null, pending: !ds && !(config.resultsData.unavailable || []).includes(`${m[1]}-${m[2]}`), official: ds?.official || config.resultsData.datasets?.[`${m[1]}-${m[2]}`]?.official || '' };
-      if (body.trim()) fail(where, 'a results search post has no body text: the page is made by the app');
-    }
-  }
   // the title, description and excerpt of a past papers post come from its papers (never stale, nothing about solutions): see yearPostMeta()
   let paperMeta = null;
   if (app && app.type === 'papers') { paperMeta = yearPostMeta(app.cat, app.year, { subjects: app.dataset.subjects, papers: app.dataset.papers, nSubjects: app.dataset.nSubjects }); excerpt = paperMeta.excerpt; }
@@ -448,7 +378,7 @@ for (const file of pageFiles) {
 }
 pages.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
 for (const a of authors) if (!a.name || !a.bio) fail('site.config.json', `each author needs "name" and "bio" (${a.name || '?'})`);
-for (const p of posts) if (p.author !== config.author && !authors.some((a) => a.name === p.author)) warn(`content/posts/${p.file}`, `author "${p.author}" has no entry in site.config.json "authors" (no author page or bio)`);
+for (const p of posts) { const m = checkAuthor(p.author, config); if (m) warn(`content/posts/${p.file}`, m); }
 
 if (errors.length) {
   console.error(`\n✖ ${errors.length} problem${errors.length > 1 ? 's' : ''} found. Nothing was built.\n`);
