@@ -8,6 +8,9 @@
 // Cost per call: one GraphQL query (it carries the head oid, so a hit costs only that), plus search.json when the
 // titles are older than 5 minutes, plus at most one token call: never more than 3 subrequests.
 import { graphql, ghFetch, nowMs } from './github.js';
+import { error } from './http.js';
+import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
+import { postRefs } from '../../scripts/lib/post-index.mjs';
 
 const TITLES_TTL_MS = 5 * 60 * 1000;
 
@@ -23,9 +26,11 @@ const Q_CATALOG = `query Catalog($owner: String!, $name: String!, $ref: String!,
 
 let repoCache = null; // { key, categories, config, configText, postFiles, assetOids }
 let titlesCache = null; // { origin, at (ms), titles }
+let indexCache = null; // { origin, at (ms), index }
 export function resetCatalogCache() {
   repoCache = null;
   titlesCache = null;
+  indexCache = null;
 }
 
 function parseJson(text, what) {
@@ -36,7 +41,7 @@ function parseJson(text, what) {
   }
 }
 
-// Map slug -> {t, u, e} plus c (category name), l (label name), d (date) and i (card picture) when search.json has them,
+// Map slug -> {t, u, e} plus c (category name), l (label name) and d (date) when search.json has them,
 // or null when search.json could not be read.
 async function fetchTitles(env) {
   try {
@@ -48,7 +53,7 @@ async function fetchTitles(env) {
     for (const p of list) {
       if (!p || typeof p.s !== 'string') continue;
       const v = { t: p.t, u: p.u, e: p.e };
-      for (const k of ['c', 'l', 'd', 'i']) if (typeof p[k] === 'string') v[k] = p[k];
+      for (const k of ['c', 'l', 'd']) if (typeof p[k] === 'string') v[k] = p[k];
       titles.set(p.s, v);
     }
     return titles;
@@ -113,4 +118,61 @@ export async function catalog(env) {
     assetOids: new Map(repoCache.assetOids),
     titles: new Map([...titles].map(([slug, v]) => [slug, { ...v }])),
   };
+}
+
+// ---------- data/post-index.json ----------
+
+export const INDEX_STALE_MAX = 40; // post files a request may read itself when the deployed index trails the head
+
+async function fetchIndex(env) {
+  try {
+    const res = await ghFetch(env, `${env.SITE_ORIGIN}/data/post-index.json`, { headers: { 'User-Agent': 'mayobe-cms' } });
+    if (!res.ok) return null;
+    const v = await res.json();
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+const blobsQuery = (n) => {
+  const vars = Array.from({ length: n }, (_, i) => `, $e${i}: String!`).join('');
+  const fields = Array.from({ length: n }, (_, i) => `f${i}: object(expression: $e${i}) { ... on Blob { oid text } }`).join(' ');
+  return `query Blobs($owner: String!, $name: String!${vars}) { repository(owner: $owner, name: $name) { ${fields} } }`;
+};
+
+const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+
+// Map slug -> { a: aliases, p: picture paths } for every post file at c.headOid. Comes from the deployed
+// data/post-index.json (cached 5 minutes; a failed read is not cached); a file whose blob id differs from the index's
+// (new or edited since the last deploy) is read from GitHub in ONE query. More than INDEX_STALE_MAX such files, or an
+// index that cannot be read on a site with more files than that: THROWS 503 index_stale (try again after the deploy).
+// Cost: at most 2 subrequests (index, one query) plus the installation token.
+export async function postIndex(env, c) {
+  const now = nowMs();
+  let index = indexCache && indexCache.origin === env.SITE_ORIGIN && now - indexCache.at < TITLES_TTL_MS ? indexCache.index : null;
+  if (!index) {
+    index = await fetchIndex(env);
+    if (index) indexCache = { origin: env.SITE_ORIGIN, at: now, index };
+  }
+  const out = new Map();
+  const stale = [];
+  for (const [slug, oid] of c.postFiles) {
+    const e = index && Object.hasOwn(index, slug) ? index[slug] : null;
+    if (e && e.b === oid) out.set(slug, { a: strings(e.a), p: strings(e.p) });
+    else stale.push(slug);
+  }
+  if (stale.length > INDEX_STALE_MAX) throw error(503, 'index_stale');
+  if (stale.length) {
+    const vars = { owner: env.GH_OWNER, name: env.GH_REPO };
+    stale.forEach((slug, i) => { vars[`e${i}`] = `${c.headOid}:content/posts/${slug}.md`; });
+    const d = await graphql(env, blobsQuery(stale.length), vars);
+    stale.forEach((slug, i) => {
+      const o = d?.repository?.[`f${i}`];
+      if (!o || o.oid !== c.postFiles.get(slug)) throw error(503, 'index_stale');
+      const { data, body } = typeof o.text === 'string' ? parseFrontMatter(o.text) : { data: {}, body: '' };
+      out.set(slug, postRefs(data, body));
+    });
+  }
+  return out;
 }

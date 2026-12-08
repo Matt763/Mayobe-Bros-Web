@@ -10,7 +10,8 @@ import { createInvite } from '../../cms-worker/src/auth.js';
 import { seal, newTotpSecret } from '../../cms-worker/src/crypto.js';
 import { resetCatalogCache } from '../../cms-worker/src/catalog.js';
 import { resetTokenCache, setClock } from '../../cms-worker/src/github.js';
-import { guardChange, authorsSpan, mergeAuthor } from '../../cms-worker/src/guards.js';
+import { guardChange, authorsSpan, mergeAuthor, resolveAuthor } from '../../cms-worker/src/guards.js';
+import { postRefs, postIndexJson } from '../../scripts/lib/post-index.mjs';
 import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
 import worker from '../../cms-worker/src/index.js';
 
@@ -54,7 +55,7 @@ image: assets/posts/shared-cover.webp
 imageAlt: A shop front
 ---
 
-Second body.
+Second body. ![Chart used again](assets/posts/first-post-chart.webp)
 `;
 const RESULTS_MD = `---
 title: NECTA CSEE RESULTS 2025 | MAYOBE BROS
@@ -86,7 +87,19 @@ function cleanBody() {
   return parts.join('\n');
 }
 
-function setup({ extraFiles = [] } = {}) {
+// data/post-index.json as the build writes it, for every content/posts/*.md in files.
+function indexFor(files) {
+  const entries = [];
+  for (const [path, text] of files) {
+    const m = /^content\/posts\/(.+)\.md$/.exec(path);
+    if (!m) continue;
+    const { data, body } = parseFrontMatter(text);
+    entries.push([m[1], { b: blobOid(Buffer.from(text)), ...postRefs(data, body) }]);
+  }
+  return postIndexJson(entries);
+}
+
+function setup({ extraFiles = [], index = true } = {}) {
   setClock(() => Date.now());
   resetTokenCache();
   resetCatalogCache();
@@ -105,6 +118,7 @@ function setup({ extraFiles = [] } = {}) {
     ['content/papers-manifest.json', '{}'],
     ...extraFiles,
   ]);
+  if (index) files.set('data/post-index.json', indexFor(files));
   const fake = new FakeGitHub({ files });
   const env = makeEnv({ GITHUB: fake, GH_APP_ID: '123456', GH_INSTALLATION_ID: '987', GH_APP_KEY: PEM });
   return { env, fake };
@@ -514,7 +528,7 @@ test('cms publish: a draft while publishing cannot be saved', async () => {
   assert.equal((await publish(env, owner, d.id)).status, 409);
 });
 
-test('cms publish: a site with 520 posts stays within 45 subrequests on the first publish (aliases read in batches, then cached)', async () => {
+test('cms publish: a site with 520 posts stays within 45 subrequests (aliases come from data/post-index.json)', async () => {
   const extra = [];
   for (let i = 0; i < 520; i++) extra.push([`content/posts/bulk-${i}.md`, `---\ntitle: Bulk ${i}\naliases: [bulk-old-${i}]\n---\nx\n`]);
   const { env, fake } = setup({ extraFiles: extra });
@@ -532,7 +546,7 @@ test('cms publish: a site with 520 posts stays within 45 subrequests on the firs
   const second = fake.requests.length - before;
   assert.equal(r2.status, 200, JSON.stringify(r2.json));
   assert.ok(second <= 8, `second publish (aliases cached): ${second} subrequests`);
-  console.log(`subrequests: first publish (520 posts, cold) ${first}, second ${second}`);
+  console.log(`subrequests: 520 posts, alias refused ${first}, publish ${second}`);
 });
 
 // ---------- unpublish and delete ----------
@@ -584,12 +598,119 @@ test('cms delete: removes the post and only its own pictures that no other post 
   assert.equal((await call(env, 'DELETE', '/v1/posts/second-post', { token: owner.token })).status, 404);
 });
 
-test('cms delete: when search.json cannot be read, every picture is kept', async () => {
-  const { env, fake } = setup();
+test('cms delete/publish: a post index far behind the head keeps every picture on delete and refuses publish with 503 index_stale', async () => {
+  const extra = [];
+  for (let i = 0; i < 45; i++) extra.push([`content/posts/bulk-${i}.md`, `---\ntitle: Bulk ${i}\n---\nx\n`]);
+  const { env, fake } = setup({ extraFiles: extra, index: false });
   const { owner } = await team(env);
-  fake.files.delete('data/search.json');
-  resetCatalogCache();
+  const d = await newDraft(env, owner);
+  const p = await publish(env, owner, d.id, { reason: 'Index is missing.' });
+  assert.deepEqual([p.status, p.json], [503, { error: 'index_stale' }]);
   const r = await call(env, 'DELETE', '/v1/posts/first-post', { token: owner.token });
   assert.equal(r.status, 200);
   assert.deepEqual(commitPaths(fake.commits[0]), ['-content/posts/first-post.md']);
+});
+
+// ---------- round 1 review fixes ----------
+
+test('cms publish: posts changed since the last deploy are read in ONE query (index stale by up to 40 files)', async () => {
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  for (let i = 0; i < 30; i++) fake.files.set(`content/posts/new-${i}.md`, `---\ntitle: New ${i}\naliases: [gone-${i}]\n---\nx\n`);
+  fake.moveHead();
+  const d = await newDraft(env, owner, { slug: 'gone-7' });
+  const before = fake.requests.length;
+  const r = await publish(env, owner, d.id);
+  assert.equal(r.status, 422, 'gone-7 is an alias of a post that is not in the deployed index yet');
+  assert.equal(r.json.fields.slug, 'That slug is already used.');
+  assert.equal(fake.requests.slice(before).filter((q) => q.op === 'Blobs').length, 1);
+  console.log(`subrequests: publish with 30 posts newer than the index ${fake.requests.length - before}`);
+});
+
+test('cms publish: an alias may not take another post\'s address, another post\'s alias, an app slug or another draft\'s slug', async () => {
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  await newDraft(env, owner, { slug: 'other-draft', picture: null, data: { ...DATA, image: 'assets/posts/existing.webp' } });
+  let n = 0;
+  for (const alias of ['second-post', 'old-first-name', 'necta-csee-results-2030', 'necta-ftna-past-papers-1999', 'other-draft', 'Bad Alias']) {
+    n += 1;
+    const d = await newDraft(env, owner, { slug: `try-alias-${n}`, data: { ...DATA, image: 'assets/posts/existing.webp', aliases: [alias] }, picture: null });
+    const r = await publish(env, owner, d.id, { reason: 'Testing the alias.' });
+    assert.equal(r.status, 422, alias);
+    assert.equal(r.json.fields.aliases, 'That address is already used.', alias);
+  }
+  assert.equal(fake.commits.length, 0);
+  // a free alias is fine
+  const ok = await newDraft(env, owner, { slug: 'try-alias-ok', data: { ...DATA, image: 'assets/posts/existing.webp', aliases: ['a-free-old-name'] }, picture: null });
+  assert.equal((await publish(env, owner, ok.id, { reason: 'Testing the alias.' })).status, 200);
+});
+
+test('cms publish: a picture of another post is refused (picture field, or an upload with the same bytes)', async () => {
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  const d = await newDraft(env, owner, { picture: null, data: { ...DATA, image: 'assets/posts/first-post.webp' } });
+  let r = await publish(env, owner, d.id, { reason: 'Reusing a cover.' });
+  assert.equal(r.status, 422);
+  assert.equal(r.json.fields.image, 'That picture belongs to another post.');
+  const d2 = await newDraft(env, owner, { slug: 'copy-cover', data: { ...DATA, image: 'assets/posts/copy-cover.webp' }, picture: null });
+  await raw(env, 'PUT', `/v1/drafts/${d2.id}/media/copy-cover.webp`, { token: owner.token, bytes: pic(2) }); // first-post-chart's bytes
+  r = await publish(env, owner, d2.id, { reason: 'Reusing a chart.' });
+  assert.equal(r.status, 422);
+  assert.equal(r.json.fields.image, 'That picture belongs to another post.');
+  assert.equal(fake.commits.length, 0);
+  // an edit of first-post keeps its own pictures
+  const live = (await call(env, 'POST', '/v1/drafts', { token: owner.token, body: { fromLive: 'first-post' } })).json;
+  const { custom: _c, ...data } = live.data;
+  await call(env, 'PUT', `/v1/drafts/${live.id}`, { token: owner.token, body: { data, body: live.body, rev: live.rev } });
+  assert.equal((await publish(env, owner, live.id, { reason: 'Own pictures stay.' })).status, 200);
+});
+
+test('cms publish: a linked author whose profile slug differs keeps one entry and its slug over two publishes', async () => {
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  await env.DB.prepare('UPDATE users SET profile_json = ?, slug = ?, author_slug = ?, photo_key = ? WHERE id = ?')
+    .bind(JSON.stringify({ name: 'Mclean Mbaga', slug: 'mclean', roleLine: 'Editor in chief', bio: realMclean.bio, photoAlt: 'Mclean smiling' }), 'mclean', 'mclean-mbaga', 'photos/owner.webp', owner.id).run();
+  await env.MEDIA.put('photos/owner.webp', vp8l(400, 400));
+  const d = await newDraft(env, owner);
+  assert.equal((await publish(env, owner, d.id)).status, 200);
+  const cfg = JSON.parse(added(fake.commits[0], 'site.config.json').toString());
+  const mine = cfg.authors.filter((a) => a.name === 'Mclean Mbaga');
+  assert.equal(mine.length, 1);
+  assert.deepEqual(mine[0], { ...realMclean, role: 'Editor in chief', photo: 'assets/img/authors/mclean-mbaga.webp', photoAlt: 'Mclean smiling' });
+  assert.ok(commitPaths(fake.commits[0]).includes('+assets/img/authors/mclean-mbaga.webp'));
+  const d2 = await newDraft(env, owner, { slug: 'second-plan', data: { ...DATA, title: 'Second plan', image: 'assets/posts/second-plan.webp' }, picture: null });
+  await raw(env, 'PUT', `/v1/drafts/${d2.id}/media/second-plan.webp`, { token: owner.token, bytes: pic(11) });
+  assert.equal((await publish(env, owner, d2.id)).status, 200);
+  assert.deepEqual(commitPaths(fake.commits[1]), ['+assets/posts/second-plan.webp', '+content/posts/second-plan.md']);
+  assert.equal(JSON.parse(fake.files.get('site.config.json')).authors.filter((a) => a.slug === 'mclean-mbaga').length, 1);
+});
+
+test('cms guard: mergeAuthor drops photo, photoAlt and social the profile no longer has, keeps other keys', () => {
+  const text = '{\n  "authors": [\n    {\n      "name": "A",\n      "slug": "a",\n      "email": "a@x.tz",\n      "photo": "assets/img/authors/a.webp",\n      "photoAlt": "A",\n      "social": {\n        "facebook": "https://facebook.com/a"\n      }\n    }\n  ]\n}\n';
+  const out = resolveAuthor(text, { name: 'A', slug: 'other', role: 'R', bio: 'B' }, 'a');
+  assert.deepEqual(JSON.parse(out.text).authors, [{ name: 'A', slug: 'a', email: 'a@x.tz', role: 'R', bio: 'B' }]);
+  assert.equal(out.photo, null);
+  assert.throws(() => guardChange([{ path: 'site.config.json', contents: b64(text.replace('"slug": "a"', '"slug": "b"')) }], [], { siteConfig: text }), { message: 'blocked: site.config.json' });
+});
+
+test('cms guard: deleting a post file needs its current text, and never one with app:', () => {
+  const before = (t) => ({ siteConfig: REAL_CONFIG, files: { 'content/posts/a.md': t } });
+  assert.throws(() => guardChange([], ['content/posts/a.md'], { siteConfig: REAL_CONFIG }), { message: 'blocked: content/posts/a.md' });
+  assert.throws(() => guardChange([], ['content/posts/a.md'], before('---\napp: results\n---\n')), { message: 'blocked: content/posts/a.md' });
+  assert.throws(() => guardChange([{ path: 'content/posts/a.md', contents: b64('---\ntitle: A\n---\n') }], [], before('---\napp: papers\n---\n')), { message: 'blocked: content/posts/a.md' });
+  assert.doesNotThrow(() => guardChange([], ['content/posts/a.md', 'assets/posts/a.webp'], before('---\ntitle: A\n---\n')));
+});
+
+test('cms publish: a stale claim whose commit already landed is only marked published (no second commit)', async () => {
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  const d = await newDraft(env, owner);
+  assert.equal((await publish(env, owner, d.id)).status, 200);
+  // as if the Worker stopped right after GitHub took the commit
+  await env.DB.prepare("UPDATE drafts SET status = 'publishing', updated_at = 0, commit_oid = NULL WHERE id = ?").bind(d.id).run();
+  const r = await publish(env, owner, d.id);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(fake.commits.length, 1);
+  assert.equal(r.json.url, 'https://mayobebros.com/post/educational/study-tips/habari-za-leo/');
+  assert.equal((await env.DB.prepare('SELECT status FROM drafts WHERE id = ?').bind(d.id).first()).status, 'published');
 });

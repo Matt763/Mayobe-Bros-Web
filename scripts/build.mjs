@@ -9,7 +9,7 @@
 //
 // Sources:  site.config.json · content/categories.json · content/posts/*.md · content/pages/*.html
 // Output:   index.html, post/, category/, label/, popular/, search/, author/, <page>/, 404.html,
-//           sitemap.xml, feed.xml, robots.txt, manifest.json, data/search.json, assets/share/*.jpg (link-preview pictures,
+//           sitemap.xml, feed.xml, robots.txt, manifest.json, data/search.json, data/post-index.json, assets/share/*.jpg (link-preview pictures,
 //           see scripts/lib/share.mjs) and assets/email/* (email pictures, see scripts/lib/email-images.mjs); both need Chromium
 //           and ffmpeg, otherwise the build only warns
 // Every generated file is recorded in .build-manifest.json so removed posts are cleaned up.
@@ -18,6 +18,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { parseFrontMatter } from './lib/frontmatter.mjs';
+import { postRefs, postIndexJson } from './lib/post-index.mjs';
 import { markdown, slugify } from './lib/markdown.mjs';
 import { createRenderer, newsletterOn, newsletterSetting } from './lib/render.mjs';
 import { lintPost } from './lib/lint.mjs';
@@ -515,6 +516,13 @@ emit('robots.txt', R.robots());
 if (config.blockAiCrawlers) emit('license.xml', licenseXml({ abs: R.helpers.abs, answers: config.aiAnswers }));
 emit('manifest.json', R.manifest());
 emit('data/search.json', R.searchIndex());
+// every post file (drafts and app posts too): git blob id, aliases and pictures, for the admin CMS (scripts/lib/post-index.mjs)
+emit('data/post-index.json', postIndexJson(postFiles.map((file) => {
+  const bytes = fs.readFileSync(path.join(postsDir, file));
+  const b = crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  const { data, body } = parseFrontMatter(bytes.toString('utf8'));
+  return [file.replace(/\.[^.]+$/, ''), { b, ...postRefs(data, body) }];
+})));
 emit('data/tags.json', JSON.stringify(R.tagsJson()));
 if (Object.keys(papersYears).length) emit('data/papers-index.json', JSON.stringify(buildPapersIndex(papersManifest, PAPER_ORDER, Object.fromEntries(Object.entries(PAPER_EXAMS).map(([id, x]) => [id, x.who])), Object.fromEntries(Object.entries(PAPER_EXAMS).filter(([, x]) => x.group).map(([id, x]) => [id, x.group])), PAPER_GROUPS)));
 

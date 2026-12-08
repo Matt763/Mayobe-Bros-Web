@@ -1,6 +1,4 @@
--- Publish: the aliases of every post file, cached by the file's git blob id (a blob never changes, so a row is never
--- stale). Publish reads only the post files whose blob id is not here yet, many per GitHub query.
-CREATE TABLE post_aliases (
-  oid          TEXT PRIMARY KEY,   -- git blob sha of content/posts/<slug>.md
-  aliases_json TEXT NOT NULL       -- JSON list of the slugs in its "aliases:" (often [])
-);
+-- Publish: the git blob id of the post file a publish is about to commit, written just before the commit. When the
+-- commit went through but the Worker stopped before marking the draft published, the next try sees that blob at the
+-- head and only marks the draft published (no second commit).
+ALTER TABLE drafts ADD COLUMN pending_blob TEXT;

@@ -9,12 +9,12 @@
 import { json, error, readBytes } from './http.js';
 import { requireSession } from './session.js';
 import { audit } from './audit.js';
-import { catalog } from './catalog.js';
-import { gh, graphql, HeadMoved } from './github.js';
+import { catalog, postIndex } from './catalog.js';
+import { gh, HeadMoved } from './github.js';
 import { authorEntry, nameKey } from './profile.js';
 import { parseProfile } from './auth.js';
 import { checkData, APP_SLUG_RE, blobOid } from './drafts.js';
-import { guardChange, mergeAuthor } from './guards.js';
+import { guardChange, resolveAuthor } from './guards.js';
 import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
 import { writeFrontMatter } from '../../scripts/lib/frontmatter-write.mjs';
 import { checkPost, checkAuthor, lintable, SLUG_RE } from '../../scripts/lib/validate.mjs';
@@ -24,8 +24,6 @@ const JSON_LIMIT = 64 * 1024;
 const REASON_MIN = 10; // characters a reason needs when the build would warn
 const REASON_MAX = 500;
 const STALE_CLAIM_MS = 2 * 60 * 1000; // a 'publishing' claim older than this (a Worker that died mid-way) can be taken again
-const ALIAS_BATCH = 40; // post files read per GitHub query when their aliases are not cached yet
-const ALIAS_MAX_BATCHES = 15; // 600 files: keeps a cold publish well under 45 subrequests
 const PRIVILEGED = ['owner', 'admin'];
 const PICTURE_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/;
 const BODY_PICTURE_RE = /assets\/posts\/([a-z0-9]+(?:-[a-z0-9]+)*\.webp)/g;
@@ -34,6 +32,8 @@ const PICTURE_FIELDS = ['image', 'heroImage', 'emailImage'];
 const enc = new TextEncoder();
 const invalid = (errors, fields) => json(fields ? { error: 'invalid', errors, fields } : { error: 'invalid', errors }, 422);
 const slugUsed = () => invalid(['That slug is already used.'], { slug: 'That slug is already used.' });
+const aliasUsed = () => invalid(['That address is already used.'], { aliases: 'That address is already used.' });
+const pictureTaken = (field) => invalid(['That picture belongs to another post.'], { [field]: 'That picture belongs to another post.' });
 const local = (p) => String(p).replace(/^\//, '');
 const listOf = (v) => (Array.isArray(v) ? v.map(String) : v ? [String(v)] : []);
 
@@ -102,58 +102,14 @@ function message(verb, title, user, reason) {
 }
 
 // Every guarded commit goes through here: guardChange, then one createCommitOnBranch on the head the checks used.
-async function guardedCommit(env, c, msg, additions, deletions) {
+// files: path -> current text of each post file the commit replaces or deletes (the guard's pre-image).
+async function guardedCommit(env, c, msg, additions, deletions, files = {}) {
   try {
-    guardChange(additions, deletions, { siteConfig: c.configText });
+    guardChange(additions, deletions, { siteConfig: c.configText, files });
   } catch {
     throw error(422, 'blocked');
   }
   return site(() => gh(env).commit({ ...msg, additions, deletions, expectedHeadOid: c.headOid }));
-}
-
-// ---------- aliases of every post ----------
-
-const blobsQuery = (n) => {
-  const vars = Array.from({ length: n }, (_, i) => `, $e${i}: String!`).join('');
-  const fields = Array.from({ length: n }, (_, i) => `f${i}: object(expression: $e${i}) { ... on Blob { oid text } }`).join(' ');
-  return `query Blobs($owner: String!, $name: String!${vars}) { repository(owner: $owner, name: $name) { ${fields} } }`;
-};
-
-// Map alias -> slug of the post that lists it, for every post file at c.headOid. The aliases of a file are cached in
-// D1 by its blob id; only files not seen before are read, ALIAS_BATCH per GitHub query. A site with more unseen files
-// than ALIAS_MAX_BATCHES can read in one request answers 503 alias_warmup after caching what it read (the next try
-// goes on from there).
-async function allAliases(env, c) {
-  const { results } = await env.DB.prepare('SELECT oid, aliases_json FROM post_aliases').all();
-  const known = new Map(results.map((r) => [r.oid, r.aliases_json]));
-  const missing = [...c.postFiles].filter(([, oid]) => !known.has(oid));
-  const batches = [];
-  for (let i = 0; i < missing.length; i += ALIAS_BATCH) batches.push(missing.slice(i, i + ALIAS_BATCH));
-  for (const batch of batches.slice(0, ALIAS_MAX_BATCHES)) {
-    const vars = { owner: env.GH_OWNER, name: env.GH_REPO };
-    batch.forEach(([slug], i) => { vars[`e${i}`] = `${c.headOid}:content/posts/${slug}.md`; });
-    const d = await site(() => graphql(env, blobsQuery(batch.length), vars));
-    const rows = [];
-    batch.forEach(([, oid], i) => {
-      const o = d?.repository?.[`f${i}`];
-      if (!o || o.oid !== oid) return;
-      const aliases = typeof o.text === 'string' ? listOf(parseFrontMatter(o.text).data.aliases) : [];
-      const v = JSON.stringify(aliases);
-      known.set(oid, v);
-      rows.push(env.DB.prepare('INSERT OR IGNORE INTO post_aliases (oid, aliases_json) VALUES (?, ?)').bind(oid, v));
-    });
-    if (rows.length) await env.DB.batch(rows);
-  }
-  if (batches.length > ALIAS_MAX_BATCHES) throw error(503, 'alias_warmup');
-  const out = new Map();
-  for (const [slug, oid] of c.postFiles) {
-    let list = [];
-    try {
-      list = JSON.parse(known.get(oid) ?? '[]');
-    } catch { /* an unreadable row counts as no aliases */ }
-    for (const a of list) if (!out.has(a)) out.set(a, slug);
-  }
-  return out;
 }
 
 // ---------- publish ----------
@@ -217,8 +173,15 @@ async function publishOnce(env, user, row, reason) {
   const otherDraft = await env.DB.prepare("SELECT 1 FROM drafts WHERE slug = ? AND id != ? AND status IN ('draft', 'publishing') LIMIT 1")
     .bind(slug, row.id).first();
   if (otherDraft) throw slugUsed();
-  const aliasOwner = (await allAliases(env, c)).get(slug);
-  if (aliasOwner !== undefined && aliasOwner !== row.live_slug) throw slugUsed();
+  const index = await site(() => postIndex(env, c));
+  const aliasOwner = new Map(); // alias -> slug of the post that lists it
+  const pictureOwner = new Map(); // picture path -> slug of a post that uses it
+  for (const [s, e] of index) {
+    for (const a of e.a) if (!aliasOwner.has(a)) aliasOwner.set(a, s);
+    if (s !== row.live_slug) for (const pp of e.p) if (!pictureOwner.has(pp)) pictureOwner.set(pp, s);
+  }
+  const owner = aliasOwner.get(slug);
+  if (owner !== undefined && owner !== row.live_slug) throw slugUsed();
 
   // 3. the file as it will be written
   const data = { ...draftData };
@@ -226,6 +189,14 @@ async function publishOnce(env, user, row, reason) {
   const aliases = [...new Set([...listOf(data.aliases), ...(renamed ? [row.live_slug] : [])])].filter((a) => a !== slug);
   if (aliases.length) data.aliases = aliases;
   else delete data.aliases;
+  // every alias (also the old slug of a rename) is an address only this post may hold
+  const draftSlugs = new Set((await env.DB.prepare("SELECT slug FROM drafts WHERE id != ? AND slug != '' AND status IN ('draft', 'publishing')")
+    .bind(row.id).all()).results.map((r) => r.slug));
+  for (const a of aliases) {
+    const holder = aliasOwner.get(a);
+    if (!SLUG_RE.test(a) || APP_SLUG_RE.test(a) || draftSlugs.has(a)
+      || (c.postFiles.has(a) && a !== row.live_slug) || (holder !== undefined && holder !== row.live_slug)) throw aliasUsed();
+  }
   let authorUser = null;
   if (typeof data.author !== 'string' || !data.author.trim()) {
     authorUser = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(row.author_id).first();
@@ -258,21 +229,37 @@ async function publishOnce(env, user, row, reason) {
   }
   if (errors.length) throw invalid(errors);
 
+  // one picture never goes on two posts: the picture fields, and every draft picture (by name or by identical bytes)
+  for (const k of PICTURE_FIELDS) {
+    if (data[k] && pictureOwner.has(local(data[k]))) throw pictureTaken(k);
+  }
+  const uploads = new Map(); // name -> bytes of the draft pictures the post refers to
+  for (const name of [...refs].sort()) {
+    if (!media.has(name)) continue;
+    const obj = await env.MEDIA.get(`drafts/${row.id}/${name}`);
+    if (!obj) throw invalid([`picture not found: assets/posts/${name}`]);
+    const bytes = new Uint8Array(await obj.arrayBuffer());
+    const oid = await blobOid(bytes);
+    const twins = [...c.assetOids].filter(([n, o]) => o === oid || n === name).map(([n]) => `assets/posts/${n}`);
+    if (pictureOwner.has(`assets/posts/${name}`) || twins.some((t) => pictureOwner.has(t))) throw pictureTaken('image');
+    uploads.set(name, { bytes, oid });
+  }
+
   // 5. site.config.json (the author's entry) and the author's photo
   const additions = [];
   let config = c.config;
   let photo = null;
   if (authorUser && parseProfile(authorUser.profile_json)?.slug) {
     const entry = authorEntry(authorUser);
-    let merged = c.configText;
+    let merged = { text: c.configText, photo: null };
     try {
-      merged = mergeAuthor(c.configText, entry, authorUser.author_slug);
+      merged = resolveAuthor(c.configText, entry, authorUser.author_slug);
     } catch { /* a config without an authors list is left alone; checkAuthor warns below */ }
-    if (merged !== c.configText) {
-      additions.push(textAddition('site.config.json', merged));
-      config = JSON.parse(merged);
+    if (merged.text !== c.configText) {
+      additions.push(textAddition('site.config.json', merged.text));
+      config = JSON.parse(merged.text);
     }
-    if (entry.photo && authorUser.photo_key) photo = { path: entry.photo, key: authorUser.photo_key };
+    if (merged.photo && authorUser.photo_key) photo = { path: merged.photo, key: authorUser.photo_key };
   }
 
   // 6. warnings need a reason
@@ -283,13 +270,8 @@ async function publishOnce(env, user, row, reason) {
   if (warnings.length && [...reason].length < REASON_MIN) throw json({ error: 'reason_needed', warnings }, 422);
 
   // 7. pictures: the draft's, never over a different file of the same name
-  for (const name of [...refs].sort()) {
-    if (!media.has(name)) continue;
-    const obj = await env.MEDIA.get(`drafts/${row.id}/${name}`);
-    if (!obj) throw invalid([`picture not found: assets/posts/${name}`]);
-    const bytes = new Uint8Array(await obj.arrayBuffer());
+  for (const [name, { bytes, oid }] of uploads) {
     const live = c.assetOids.get(name);
-    const oid = await blobOid(bytes);
     if (live !== undefined && live !== oid) throw json({ error: 'picture_exists', name }, 409);
     if (live === undefined) additions.push({ path: `assets/posts/${name}`, contents: b64(bytes) });
   }
@@ -310,10 +292,31 @@ async function publishOnce(env, user, row, reason) {
     throw invalid(['The front matter could not be written.']);
   }
   additions.push(textAddition(`content/posts/${slug}.md`, text));
-  const deletions = renamed ? [`content/posts/${row.live_slug}.md`] : [];
-  const commit = await guardedCommit(env, c, message('Publish', data.title, user, reason), additions, deletions);
+  const deletions = [];
+  const files = {};
+  if (renamed) {
+    const old = await liveAt(env, c, row.live_slug);
+    if (!old) throw error(409, 'try_again');
+    deletions.push(`content/posts/${row.live_slug}.md`);
+    files[`content/posts/${row.live_slug}.md`] = old.text;
+  }
+  // remembered before the commit: if the Worker stops after GitHub took it, the next try only marks the draft published
+  await env.DB.prepare('UPDATE drafts SET pending_blob = ? WHERE id = ?').bind(await blobOid(enc.encode(text)), row.id).run();
+  const commit = await guardedCommit(env, c, message('Publish', data.title, user, reason), additions, deletions, files);
   const url = `${env.SITE_ORIGIN}/post/${checked.cat.slug}/${checked.label ? `${checked.label.slug}/` : ''}${slug}/`;
   return { commit, url, slug };
+}
+
+// { commit, url, slug } when content/posts/<slug>.md at the head is the pending_blob written just before an earlier
+// commit of this draft, else null. commit is then the current head (it contains that commit).
+async function alreadyCommitted(env, row) {
+  if (!row.pending_blob || !row.slug) return null;
+  const c = await site(() => catalog(env));
+  if (c.postFiles.get(row.slug) !== row.pending_blob) return null;
+  const data = JSON.parse(row.data_json);
+  const cat = typeof data.category === 'string' ? data.category : '';
+  const label = typeof data.label === 'string' && data.label ? `${data.label}/` : '';
+  return { commit: c.headOid, url: `${env.SITE_ORIGIN}/post/${cat}/${label}${row.slug}/`, slug: row.slug, recovered: true };
 }
 
 // POST /v1/drafts/:id/publish {reason?} -> {commit, url}. Owner and admin only.
@@ -337,7 +340,10 @@ export async function publishRoute(request, m, env) {
   const row = await env.DB.prepare('SELECT * FROM drafts WHERE id = ?').bind(id).first();
   let done = null;
   try {
-    done = await withRetry(() => publishOnce(env, user, row, reason));
+    // a stale claim taken over: if the head already holds exactly the file that publish was about to write, the commit
+    // went through and only the bookkeeping was lost; mark the draft published, make no second commit
+    if (before.status === 'publishing') done = await alreadyCommitted(env, row);
+    if (!done) done = await withRetry(() => publishOnce(env, user, row, reason));
   } finally {
     if (!done) {
       await env.DB.prepare("UPDATE drafts SET status = 'draft', updated_at = ? WHERE id = ? AND status = 'publishing'")
@@ -346,7 +352,10 @@ export async function publishRoute(request, m, env) {
   }
   await env.DB.prepare("UPDATE drafts SET status = 'published', commit_oid = ?, updated_at = ? WHERE id = ?")
     .bind(done.commit, Date.now(), id).run();
-  await audit(env, user.id, 'post.published', `post:${done.slug}`, reason ? { commit: done.commit, slug: done.slug, reason } : { commit: done.commit, slug: done.slug });
+  const detail = { commit: done.commit, slug: done.slug };
+  if (reason) detail.reason = reason;
+  if (done.recovered) detail.recovered = true;
+  await audit(env, user.id, 'post.published', `post:${done.slug}`, detail);
   return json({ commit: done.commit, url: done.url });
 }
 
@@ -385,7 +394,8 @@ export async function unpublishRoute(request, m, env) {
     const text = withDraftTrue(live.text);
     if (text === null || parseFrontMatter(text).data.draft !== true || parseFrontMatter(text).body !== live.body) throw error(422, 'blocked');
     const title = typeof live.data.title === 'string' && live.data.title ? live.data.title : slug;
-    return guardedCommit(env, c, message('Unpublish', title, user, reason), [textAddition(`content/posts/${slug}.md`, text)], []);
+    const path = `content/posts/${slug}.md`;
+    return guardedCommit(env, c, message('Unpublish', title, user, reason), [textAddition(path, text)], [], { [path]: live.text });
   });
   await audit(env, user.id, 'post.unpublished', `post:${slug}`, reason ? { commit, reason } : { commit });
   return json({ commit });
@@ -393,8 +403,8 @@ export async function unpublishRoute(request, m, env) {
 
 // DELETE /v1/posts/:slug {reason?} -> {commit}. Removes the post file and the pictures that are only its own:
 // a picture the post shows (picture fields or body) is deleted only when its name starts with the post's slug, it is
-// on the site, no other post shows it as its card picture in search.json, and no open draft mentions it. When
-// search.json cannot be read every picture is kept. 404 not_found; 403 read_only; 409 try_again.
+// on the site, no other post uses it (data/post-index.json "p"), and no open draft mentions it. When the index cannot
+// be used (unreadable, or too far behind the head) every picture is kept. 404 not_found; 403 read_only; 409 try_again.
 export async function deleteRoute(request, m, env) {
   const { user } = await requireSession(env, request, { roles: PRIVILEGED });
   const reason = reasonOf(await optionalJson(request));
@@ -404,12 +414,18 @@ export async function deleteRoute(request, m, env) {
     const c = await site(() => catalog(env));
     const live = await changeable(env, c, slug);
     pictures = [];
-    if (c.titles.size) {
+    let index = null;
+    try {
+      index = await postIndex(env, c);
+    } catch (e) {
+      if (e instanceof HeadMoved) throw e; // anything else: keep every picture
+    }
+    if (index) {
+      const used = new Set();
+      for (const [s, e] of index) if (s !== slug) for (const pp of e.p) used.add(pp);
       for (const name of [...pictureRefs(live.data, live.body)].sort()) {
         if (!(name === `${slug}.webp` || name.startsWith(`${slug}-`)) || !c.assetNames.has(name)) continue;
-        const path = `assets/posts/${name}`;
-        const shownElsewhere = [...c.titles].some(([s, t]) => s !== slug && typeof t.i === 'string' && local(t.i) === path);
-        if (shownElsewhere) continue;
+        if (used.has(`assets/posts/${name}`)) continue;
         const inDraft = await env.DB.prepare(`SELECT 1 FROM drafts WHERE status IN ('draft', 'publishing')
           AND (live_slug IS NULL OR live_slug != ?) AND (instr(data_json, ?) > 0 OR instr(body, ?) > 0) LIMIT 1`).bind(slug, name, name).first();
         if (inDraft) continue;
@@ -418,7 +434,7 @@ export async function deleteRoute(request, m, env) {
     }
     const title = typeof live.data.title === 'string' && live.data.title ? live.data.title : slug;
     const deletions = [`content/posts/${slug}.md`, ...pictures.map((n) => `assets/posts/${n}`)];
-    return guardedCommit(env, c, message('Delete', title, user, reason), [], deletions);
+    return guardedCommit(env, c, message('Delete', title, user, reason), [], deletions, { [`content/posts/${slug}.md`]: live.text });
   });
   const detail = { commit, pictures };
   if (reason) detail.reason = reason;

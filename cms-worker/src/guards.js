@@ -88,11 +88,17 @@ function formatAuthors(list, indent) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-// site.config.json text with `entry` merged into "authors": the existing entry for that slug (matchSlug, else
-// entry.slug) keeps every key and its order, and only the keys entry carries are overwritten; with no such entry,
-// entry is added at the end. Nothing else in the text changes; when the merge changes nothing the SAME text is
-// returned (zero diff). THROWS when the file has no authors array.
-export function mergeAuthor(text, entry, matchSlug = null) {
+// Keys authorEntry() manages that may be absent from it: absent means the profile no longer has them, so they go.
+const REMOVABLE = ['photo', 'photoAlt', 'social'];
+
+// Merges `entry` (authorEntry) into the "authors" list of a site.config.json text. The entry it updates is the one
+// whose slug is matchSlug (the user's linked author), else entry.slug; that entry keeps every key it has and their
+// order, its slug NEVER changes (the author page address), only the keys entry carries are overwritten, photo,
+// photoAlt and social are dropped when entry has none, and the photo path is built from the entry's own slug. With no
+// such entry, entry is added at the end. Nothing else in the text changes; when the merge changes nothing the SAME
+// text is returned (zero diff). Returns { text, photo } (photo: the path the author's picture lives at, or null).
+// THROWS when the file has no authors list.
+export function resolveAuthor(text, entry, matchSlug = null) {
   const span = authorsSpan(text);
   if (!span) throw new Error('site.config.json has no "authors" list.');
   const list = JSON.parse(text.slice(span.start, span.end));
@@ -101,11 +107,22 @@ export function mergeAuthor(text, entry, matchSlug = null) {
   const key = matchSlug || clean.slug;
   const at = list.findIndex((a) => a && typeof a === 'object' && a.slug === key);
   const next = list.slice();
-  if (at >= 0) next[at] = { ...list[at], ...clean };
-  else next.push(clean);
-  if (same(next, list)) return text;
-  return text.slice(0, span.start) + formatAuthors(next, span.indent) + text.slice(span.end);
+  let merged;
+  if (at >= 0) {
+    merged = { ...list[at], ...clean, slug: list[at].slug };
+    for (const k of REMOVABLE) if (!Object.hasOwn(clean, k)) delete merged[k];
+    next[at] = merged;
+  } else {
+    merged = clean;
+    next.push(merged);
+  }
+  if (merged.photo) merged.photo = `assets/img/authors/${merged.slug}.webp`;
+  const photo = merged.photo ?? null;
+  if (same(next, list)) return { text, photo };
+  return { text: text.slice(0, span.start) + formatAuthors(next, span.indent) + text.slice(span.end), photo };
 }
+
+export const mergeAuthor = (text, entry, matchSlug = null) => resolveAuthor(text, entry, matchSlug).text;
 
 function configOk(before, after) {
   if (typeof before !== 'string' || typeof after !== 'string') return false;
@@ -116,15 +133,25 @@ function configOk(before, after) {
   try {
     const parsed = JSON.parse(after);
     const list = JSON.parse(after.slice(b.start, b.end));
-    return Array.isArray(list) && list.every((x) => x && typeof x === 'object' && !Array.isArray(x)) && Array.isArray(parsed.authors);
+    if (!Array.isArray(list) || !list.every((x) => x && typeof x === 'object' && !Array.isArray(x)) || !Array.isArray(parsed.authors)) return false;
+    // no author page disappears or is renamed, and no slug appears twice
+    const slugs = list.map((x) => x.slug);
+    if (new Set(slugs).size !== slugs.length) return false;
+    const was = JSON.parse(before.slice(a.start, a.end));
+    return Array.isArray(was) && was.every((x) => !x || typeof x !== 'object' || slugs.includes(x.slug));
   } catch {
     return false;
   }
 }
 
+const hasApp = (text) => typeof text === 'string' && parseFrontMatter(text).data.app !== undefined;
+
 // THROWS Error('blocked: <path>') for any addition or deletion outside the allowed paths, a post file whose front
-// matter has app:, or a site.config.json that differs from before.siteConfig outside "authors".
+// matter has app: (as written, or as it is now: before.files maps a path to its current text), a post file deleted
+// without its current text in before.files, or a site.config.json that differs from before.siteConfig outside
+// "authors" (or renames, drops or repeats an author slug).
 export function guardChange(additions, deletions, before = {}) {
+  const pre = (p) => (before.files instanceof Map ? before.files.get(p) : before.files?.[p]);
   for (const a of additions) {
     const path = a?.path;
     if (typeof path !== 'string' || !ADD_OK.some((re) => re.test(path))) throw blocked(path);
@@ -132,10 +159,11 @@ export function guardChange(additions, deletions, before = {}) {
       if (!configOk(before.siteConfig, decode(a.contents))) throw blocked(path);
     } else if (path.endsWith('.md')) {
       const text = decode(a.contents);
-      if (text === null || parseFrontMatter(text).data.app !== undefined) throw blocked(path);
+      if (text === null || hasApp(text) || hasApp(pre(path))) throw blocked(path);
     }
   }
   for (const path of deletions) {
     if (typeof path !== 'string' || !DELETE_OK.some((re) => re.test(path))) throw blocked(path);
+    if (path.endsWith('.md') && (typeof pre(path) !== 'string' || hasApp(pre(path)))) throw blocked(path);
   }
 }
