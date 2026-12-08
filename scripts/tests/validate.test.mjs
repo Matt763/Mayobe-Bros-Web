@@ -63,6 +63,12 @@ test('checkPost: unknown label lists the known ones', () => {
   assert.ok(r2.errors.includes('unknown label "x" in category "educational". Known: study-tips'), r2.errors.join('\n'));
 });
 
+test('checkPost: a category without labels does not crash', () => {
+  const raw = [{ name: 'Education', slug: 'educational' }];
+  const r = checkPost({ ...good, label: 'x' }, '', ctx({ categories: raw }));
+  assert.ok(r.errors.includes('unknown label "x" in category "educational". Known: (none)'), r.errors.join('\n'));
+});
+
 test('checkPost: duplicate slug', () => {
   const seen = new Map();
   assert.deepEqual(checkPost(good, '', ctx({ seen, file: 'a.md' })).errors, []);

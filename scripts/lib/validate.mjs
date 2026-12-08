@@ -46,8 +46,8 @@ export function checkPost(data, body, ctx) {
   if (data.category && !cat) fail(`unknown category "${data.category}". Known: ${[...new Set(categories.map((c) => c.slug))].join(', ')}`);
   let label = null;
   if (data.label) {
-    label = cat?.labels.find((l) => l.slug === data.label) || null;
-    if (cat && !label) fail(`unknown label "${data.label}" in category "${cat.slug}". Known: ${cat.labels.map((l) => l.slug).join(', ') || '(none)'}`);
+    label = (cat?.labels || []).find((l) => l.slug === data.label) || null;
+    if (cat && !label) fail(`unknown label "${data.label}" in category "${cat.slug}". Known: ${(cat.labels || []).map((l) => l.slug).join(', ') || '(none)'}`);
   }
   // section: one or more sub-sections of the label (a list, or words separated by commas); see "sections" in content/categories.json
   const sectionSlugs = Array.isArray(data.section) ? data.section.map(String) : data.section ? String(data.section).split(',').map((t) => t.trim()).filter(Boolean) : [];
