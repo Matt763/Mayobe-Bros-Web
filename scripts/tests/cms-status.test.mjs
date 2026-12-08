@@ -7,7 +7,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { makeEnv, call } from '../../cms-worker/test/helpers.mjs';
+import { makeEnv, call, acceptInvite, signIn } from '../../cms-worker/test/helpers.mjs';
 import { FakeGitHub } from '../../cms-worker/test/fake-github.mjs';
 import { createInvite } from '../../cms-worker/src/auth.js';
 import { seal, newTotpSecret } from '../../cms-worker/src/crypto.js';
@@ -47,7 +47,7 @@ function setup({ now = T0 } = {}) {
 
 async function ready(env, email, name, role) {
   const code = await createInvite(env, { email, name, role });
-  const r = await call(env, 'POST', '/v1/setup/accept', { body: { email, code, key: KEY } });
+  const r = await acceptInvite(env, { email, code, key: KEY });
   assert.equal(r.status, 200);
   const id = r.json.me.id;
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
@@ -264,7 +264,7 @@ test('cms status: needs a session, a 40-hex oid, and stays within 4 subrequests'
   }
   // a setup-incomplete user is held at the gate
   const code = await createInvite(env, { email: 'new@example.com', name: 'New Person', role: 'publisher' });
-  const fresh = await call(env, 'POST', '/v1/setup/accept', { body: { email: 'new@example.com', code, key: KEY } });
+  const fresh = await acceptInvite(env, { email: 'new@example.com', code, key: KEY });
   assert.equal((await status(env, { token: fresh.json.token })).json.error, 'setup_required');
 
   // the costliest paths: first call (no token, no durations) with no run; then an in-progress run (jobs)

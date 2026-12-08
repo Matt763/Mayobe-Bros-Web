@@ -1,7 +1,7 @@
 // CMS Worker: team management (invite, role, deactivate, reset, sessions) and the activity log. Owner only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeEnv, call } from '../../cms-worker/test/helpers.mjs';
+import { makeEnv, call, acceptInvite, signIn } from '../../cms-worker/test/helpers.mjs';
 import { FakeGitHub } from '../../cms-worker/test/fake-github.mjs';
 import { createInvite } from '../../cms-worker/src/auth.js';
 import { audit } from '../../cms-worker/src/audit.js';
@@ -44,7 +44,7 @@ const audits = (env, action) => env.DB.prepare('SELECT * FROM audit WHERE action
 // A user with setup finished (password from the invite, profile and TOTP set in the database). Returns { id, token }.
 async function ready(env, email, name, role) {
   const code = await createInvite(env, { email, name, role });
-  const r = await call(env, 'POST', '/v1/setup/accept', { body: { email, code, key: KEY } });
+  const r = await acceptInvite(env, { email, code, key: KEY });
   assert.equal(r.status, 200);
   const id = r.json.me.id;
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
@@ -115,7 +115,7 @@ test('cms team: invite gives a code, stores name_key, audits without the code', 
   assert.equal(a.target, `user:${u.id}`);
   assert.ok(!a.detail_json.includes(r.json.code));
   // the code works
-  const acc = await call(env, 'POST', '/v1/setup/accept', { body: { email: 'new@example.com', code: r.json.code, key: KEY } });
+  const acc = await acceptInvite(env, { email: 'new@example.com', code: r.json.code, key: KEY });
   assert.equal(acc.status, 200);
 });
 
@@ -170,7 +170,7 @@ test('cms team: deactivating a user ends their sessions and their next request i
   assert.equal(await sessionCount(env, pub.id), 0);
   r = await call(env, 'GET', '/v1/posts', { token: pub.token });
   assert.deepEqual([r.status, r.json], [401, { error: 'signed_out' }]);
-  r = await call(env, 'POST', '/v1/auth/login', { body: { email: 'pub@example.com', key: KEY } });
+  r = await signIn(env, { email: 'pub@example.com', key: KEY });
   assert.notEqual(r.status, 200);
   const [a] = await audits(env, 'team.active');
   assert.deepEqual([a.actor_id, a.target, JSON.parse(a.detail_json)], [owner.id, `user:${pub.id}`, { active: false }]);
@@ -227,7 +227,7 @@ test('cms team: reset clears password, TOTP and recovery codes, keeps the profil
   assert.ok(!a.detail_json.includes(r.json.code));
 
   // setup again: the code gives a session that stops at the gate until TOTP is back on
-  const acc = await call(env, 'POST', '/v1/setup/accept', { body: { email: 'admin@example.com', code: r.json.code, key: KEY } });
+  const acc = await acceptInvite(env, { email: 'admin@example.com', code: r.json.code, key: KEY });
   assert.equal(acc.status, 200);
   assert.deepEqual(acc.json.me.setup, { password: true, totp: false, totpRequired: true, recoveryAcked: true, profile: true });
   const g = await call(env, 'GET', '/v1/posts', { token: acc.json.token });
@@ -318,7 +318,7 @@ test('cms team: invite may use the name of an author without email, or of the au
   // an author without email: allowed by name, linked
   r = await inv({ email: 'old@example.com', name: 'OLD writer', role: 'publisher' });
   assert.deepEqual([r.status, r.json.linksTo], [200, 'old-writer']);
-  const acc = await call(env, 'POST', '/v1/setup/accept', { body: { email: 'old@example.com', code: r.json.code, key: KEY } });
+  const acc = await acceptInvite(env, { email: 'old@example.com', code: r.json.code, key: KEY });
   assert.equal(acc.status, 200);
   // now a user holds that name
   r = await inv({ email: 'old2@example.com', name: 'Old Writer', role: 'publisher' });
@@ -339,8 +339,8 @@ test('cms team: an author without email already linked to a user is not offered 
 test('cms team: reset clears the account lockout; a deactivated user cannot be reset', async () => {
   const { env } = setup();
   const { owner, admin, pub } = await team(env);
-  await env.DB.prepare('INSERT INTO login_fails (key, n, first_at, until, locks) VALUES (?, 5, ?, ?, 2)').bind('acct:admin@example.com', Date.now(), Date.now() + 3600000).run();
-  await env.DB.prepare('INSERT INTO login_fails (key, n, first_at) VALUES (?, 1, ?)').bind('acct:pub@example.com', Date.now()).run();
+  await env.DB.prepare('INSERT OR REPLACE INTO login_fails (key, n, first_at, until, locks) VALUES (?, 5, ?, ?, 2)').bind('acct:admin@example.com', Date.now(), Date.now() + 3600000).run();
+  await env.DB.prepare('INSERT OR REPLACE INTO login_fails (key, n, first_at) VALUES (?, 1, ?)').bind('acct:pub@example.com', Date.now()).run();
   let r = await call(env, 'POST', `/v1/team/${admin.id}/reset`, { token: owner.token });
   assert.equal(r.status, 200);
   assert.equal(await env.DB.prepare('SELECT 1 FROM login_fails WHERE key = ?').bind('acct:admin@example.com').first(), null);

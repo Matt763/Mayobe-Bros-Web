@@ -42,6 +42,61 @@ export function makeR2() {
   };
 }
 
+// Stand-in for the Cloudflare Email Service binding (send_email): records every message in .sent. Set .failWith to an
+// error code (e.g. 'E_RECIPIENT_NOT_ALLOWED') to make every send throw like the real binding does.
+export function makeMail() {
+  return {
+    sent: [],
+    failWith: null,
+    async send(msg) {
+      if (this.failWith) {
+        const e = new Error('send failed');
+        e.code = this.failWith;
+        throw e;
+      }
+      this.sent.push(msg);
+      return { messageId: `m${this.sent.length}` };
+    },
+  };
+}
+
+// The sign-in code in an email (5 characters on a line of their own, written "K7P 3M"), normalised; null when there is none.
+export function codeOf(msg) {
+  const m = /^ *([23456789A-HJKMNP-Z]{3}) ([23456789A-HJKMNP-Z]{2}) *$/m.exec(msg?.text || '');
+  return m ? m[1] + m[2] : null;
+}
+
+// The newest code email sent to `to` (any address when omitted).
+export function lastCodeMail(env, to) {
+  return [...env.EMAIL.sent].reverse().find((m) => codeOf(m) && (to === undefined || m.to === to)) || null;
+}
+
+export const DEVICE_ID = Buffer.alloc(32, 3).toString('base64url'); // what the app keeps in userData/device.json
+
+// Ages every code email by an hour, so the per-person limits (1 a minute, 5 an hour) do not get in the way of tests
+// that sign in many times. Tests of those limits never call this.
+export const ageMail = (env) => env.DB.prepare("UPDATE mail_log SET at = at - 3601000 WHERE kind = 'code'").run();
+
+// Sign-in or invite acceptance with the emailed code step done the way the app does it: the first request without the
+// codes (deviceId added unless given), then, when the answer is 401 code_needed, the same request again with the
+// challenge, the code from the newest email to that address and the other fields as given (totp, recovery).
+// Any other first answer is returned as it is. emailCode in the body replaces the code read from the email.
+export async function twoStep(env, path, body, { ip } = {}) {
+  const b = { deviceId: DEVICE_ID, ...body };
+  const { totp, recovery, emailCode, challenge, ...first } = b;
+  let r = await call(env, 'POST', path, { body: first, ip });
+  if (r.status === 429 && r.json?.error === 'code_wait') {
+    await ageMail(env);
+    r = await call(env, 'POST', path, { body: first, ip });
+  }
+  if (r.status !== 401 || r.json?.error !== 'code_needed' || !r.json.challenge) return r;
+  const to = typeof b.email === 'string' ? b.email.trim().toLowerCase() : undefined;
+  const code = emailCode !== undefined ? emailCode : codeOf(lastCodeMail(env, to));
+  return call(env, 'POST', path, { body: { ...b, challenge: r.json.challenge, emailCode: code }, ip });
+}
+export const signIn = (env, body, opts) => twoStep(env, '/v1/auth/login', body, opts);
+export const acceptInvite = (env, body, opts) => twoStep(env, '/v1/setup/accept', body, opts);
+
 // overrides: anything to add or replace, e.g. { GITHUB: new FakeGitHub() }. GITHUB stays undefined unless given.
 export function makeEnv(overrides = {}) {
   return {
@@ -54,6 +109,8 @@ export function makeEnv(overrides = {}) {
     PEPPER: 'test-pepper-0123456789abcdef0123456789abcdef',
     TOTP_KEY: 'dGVzdC10b3RwLWtleS0zMi1ieXRlcy0wMTIzNDU2Nzg=', // 32 bytes, base64 (test value only)
     GITHUB: undefined,
+    EMAIL: makeMail(),
+    MAIL_FROM: 'Mayobe Bros Admin <admin@example.com>',
     ...overrides,
   };
 }

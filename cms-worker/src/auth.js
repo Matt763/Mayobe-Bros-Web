@@ -5,6 +5,9 @@ import { json, error, readJson } from './http.js';
 import { sha256Hex, hmacHex, safeEqual } from './crypto.js';
 import { startSession } from './session.js';
 import { audit } from './audit.js';
+import { reserve, fail, succeeded, lockKeys, lockedAnswer } from './lockout.js';
+import { issueCode, takeTry, codeMatches, claim, needOf, isDeviceId, isChallengeId } from './challenge.js';
+import { rememberDevice, forgetNewDevice, newDeviceAlerts } from './devices.js';
 
 const JSON_LIMIT = 64 * 1024; // same as JSON_LIMIT in index.js (not imported: index.js imports this file)
 export const KDF = { alg: 'argon2id', m: 65536, t: 3, p: 4, len: 32 };
@@ -79,7 +82,7 @@ export function meOf(u) {
     setup: {
       password: u.pw_hash != null,
       totp: u.totp_on === 1,
-      totpRequired: u.role === 'owner' || u.role === 'admin',
+      totpRequired: true, // every role (owner's decision 2026-12-09)
       // the recovery codes made with TOTP were confirmed as saved (0 only while fresh codes wait, migration 0008)
       recoveryAcked: u.recovery_acked !== 0,
       profile: profileDone(profile),
@@ -131,11 +134,20 @@ export async function saltRoute(request, _m, env) {
   return json({ salt: u?.salt || fake, kdf: KDF });
 }
 
-// POST /v1/setup/accept {email, code, key[, device]} -> {token, me}
-export async function acceptRoute(request, _m, env) {
-  const { email, code, key, device } = await readJson(request, JSON_LIMIT);
+// POST /v1/setup/accept, two steps (owner's decision 2026-12-09):
+//   1. {email, code, key, deviceId, device?} -> the invite code is checked as before (400 invite_invalid), then a code
+//      is emailed to the invited address: 401 {error: "code_needed", challenge, need: {totp: false, email: true},
+//      resendIn} (or 429 code_wait, 503 mail_unavailable; there is no other way in without mail). Nothing is set yet.
+//   2. the same body plus {challenge, emailCode} -> {token, me}. The emailed code is checked through the sign-in
+//      lockout (401 code_wrong, code_expired; 429 locked); only then is the password set and the session started.
+// deviceId: the app's device id (43 characters base64url), required. totp and recovery have no place here (400).
+export async function acceptRoute(request, _m, env, ctx) {
+  const body = await readJson(request, JSON_LIMIT);
+  const { email, code, key, device, deviceId, challenge, emailCode } = body;
   if (typeof email !== 'string' || typeof code !== 'string' || typeof key !== 'string') return error(400, 'bad_request');
   if (device !== undefined && typeof device !== 'string') return error(400, 'bad_request');
+  if (!isDeviceId(deviceId) || (challenge !== undefined && !isChallengeId(challenge))) return error(400, 'bad_request');
+  if ((emailCode !== undefined && typeof emailCode !== 'string') || body.totp !== undefined || body.recovery !== undefined) return error(400, 'bad_request');
   if (!isKey(key)) return error(400, 'bad_key');
 
   const now = Date.now();
@@ -148,6 +160,20 @@ export async function acceptRoute(request, _m, env) {
   const match = safeEqual(given, row?.invite_hash ?? NO_HASH);
   if (!(match && row?.invite_hash && row.active === 1 && row.invite_expires > now)) return error(400, 'invite_invalid');
 
+  // The emailed code: asked for first, then checked (each check a counted try of the lockout) and used up.
+  const e = normEmail(email);
+  const deviceHash = await sha256Hex(deviceId);
+  const name = (device || '').trim().slice(0, 80);
+  if (challenge === undefined) return issueCode(env, { id: row.id, email: e, totp_on: 0 }, 'accept', deviceHash, name, now);
+  if (emailCode === undefined) return json({ error: 'code_needed', challenge, need: needOf({ totp_on: 0 }, 'accept') }, 401);
+  const { wait, slots } = await reserve(env, lockKeys(request, e), now);
+  if (wait) return lockedAnswer(wait);
+  const ch = await takeTry(env, challenge, row.id, 'accept', deviceHash, now);
+  if (!ch) return (await fail(env, slots, now, row.id, 'accept_code', 'code_expired')).res;
+  if (!(await codeMatches(env, ch, emailCode))) return (await fail(env, slots, now, row.id, 'accept_code', 'code_wrong')).res;
+  if (!(await claim(env, ch, now))) return (await fail(env, slots, now, row.id, 'accept_code', 'code_expired')).res;
+  await succeeded(env, slots);
+
   // The claim is atomic: the UPDATE succeeds only for an active user with no password whose invite is still there and
   // unexpired, in the same batch that deletes the invite. Of two accepts racing with one code, only one gets a row back.
   const pwHash = await hmacHex(env.PEPPER, key);
@@ -158,9 +184,14 @@ export async function acceptRoute(request, _m, env) {
     env.DB.prepare('DELETE FROM invites WHERE user_id = ? AND code_hash = ?').bind(row.id, given),
   ]);
   if (!claimed?.results?.length) return error(400, 'invite_invalid');
-  const token = await startSession(env, row.id, device, { pwHash });
-  if (!token) return error(400, 'invite_invalid'); // reset or deactivated between the claim and now
+  const dev = await rememberDevice(env, row.id, deviceHash, name, now);
+  const token = await startSession(env, row.id, name, { pwHash, deviceId: dev.id });
+  if (!token) { // reset or deactivated between the claim and now
+    if (dev.isNew) await forgetNewDevice(env, dev.id, now);
+    return error(400, 'invite_invalid');
+  }
   await audit(env, row.id, 'invite.accepted', `user:${row.id}`);
   const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(row.id).first();
+  if (dev.isNew) await newDeviceAlerts(env, ctx, u, name, dev.id, now);
   return json({ token, me: meOf(u) });
 }

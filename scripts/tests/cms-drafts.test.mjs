@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { makeEnv, call } from '../../cms-worker/test/helpers.mjs';
+import { makeEnv, call, acceptInvite, signIn } from '../../cms-worker/test/helpers.mjs';
 import { FakeGitHub } from '../../cms-worker/test/fake-github.mjs';
 import { vp8, vp8l, vp8x, padded } from '../../cms-worker/test/webp-samples.mjs';
 import { createInvite } from '../../cms-worker/src/auth.js';
@@ -80,7 +80,7 @@ function setup() {
 
 async function ready(env, email, name, role) {
   const code = await createInvite(env, { email, name, role });
-  const r = await call(env, 'POST', '/v1/setup/accept', { body: { email, code, key: KEY } });
+  const r = await acceptInvite(env, { email, code, key: KEY });
   assert.equal(r.status, 200);
   const id = r.json.me.id;
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');

@@ -10,8 +10,14 @@
     "SITE_ORIGIN": "https://mayobebros.com",
     "GH_OWNER": "Matt763",
     "GH_REPO": "Mayobe-Bros-Web",
-    "GH_BRANCH": "main"
+    "GH_BRANCH": "main",
+    // The sender of the sign-in codes and new-device alerts. A placeholder: the owner sets it to an address on the
+    // domain onboarded in Cloudflare Email Service (README, "Email for sign-in codes") before the first deploy.
+    "MAIL_FROM": "Mayobe Bros Admin <admin@mayobebros.com>"
   },
+  // Cloudflare Email Service: env.EMAIL.send({to, from, subject, text, html}). On the Workers Free plan it delivers only
+  // to addresses verified in this Cloudflare account (Email Routing > Destination addresses).
+  "send_email": [{ "name": "EMAIL" }],
   "d1_databases": [
     {
       "binding": "DB",

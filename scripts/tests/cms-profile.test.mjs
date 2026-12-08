@@ -1,7 +1,7 @@
 // CMS Worker: phone code (TOTP) setup, recovery codes, password change with a code, the author profile and photo.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeEnv, call } from '../../cms-worker/test/helpers.mjs';
+import { makeEnv, call, acceptInvite, signIn } from '../../cms-worker/test/helpers.mjs';
 import { FakeGitHub } from '../../cms-worker/test/fake-github.mjs';
 import { vp8, vp8l, vp8x, padded } from '../../cms-worker/test/webp-samples.mjs';
 import { createInvite } from '../../cms-worker/src/auth.js';
@@ -46,15 +46,15 @@ function setup() {
   return { env, fake };
 }
 
-async function member(env, email, name, role) {
+async function member(env, email, name, role, ip) {
   const code = await createInvite(env, { email, name, role });
-  const r = await call(env, 'POST', '/v1/setup/accept', { body: { email, code, key: KEY } });
+  const r = await acceptInvite(env, { email, code, key: KEY }, { ip });
   assert.equal(r.status, 200);
   return { id: r.json.me.id, token: r.json.token, email };
 }
 const row = (env, id) => env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
 const audits = async (env, action) => (await env.DB.prepare('SELECT COUNT(*) AS n FROM audit WHERE action = ?').bind(action).first()).n;
-const login = (env, body) => call(env, 'POST', '/v1/auth/login', { body });
+const login = (env, body) => signIn(env, body);
 const now = () => Date.now() / 1000;
 const profile = (over = {}) => ({ name: 'Ana Juma', slug: 'ana-juma', roleLine: 'Writer, Mayobe Bros', bio: BIO, ...over });
 
@@ -140,8 +140,8 @@ test('cms totp: confirm turns it on and gives 10 recovery codes once, stored has
   // the confirm cannot be sent twice
   assert.equal((await call(env, 'POST', '/v1/me/totp/confirm', { token: ana.token, body: { code } })).status, 400);
 
-  let r = await login(env, { email: 'ana@example.com', key: KEY });
-  assert.deepEqual([r.status, r.json], [401, { error: 'code_needed' }]);
+  let r = await login(env, { email: 'ana@example.com', key: KEY }); // the emailed code alone is not enough now
+  assert.deepEqual([r.status, r.json.error, r.json.need], [401, 'code_needed', { totp: true, email: true }]);
   r = await login(env, { email: 'ana@example.com', key: KEY, totp: code }); // the code used to confirm is spent
   assert.equal(r.status, 401);
   r = await login(env, { email: 'ana@example.com', key: KEY, recovery: codes[3].toLowerCase() });
@@ -206,17 +206,14 @@ test('cms totp: starting again while TOTP is on needs the password AND a current
   assert.equal((await call(env, 'GET', '/v1/me', { token: ana.token })).status, 200);
 });
 
-test('cms totp: any confirm ends the other sessions; a later optional enrolment sends the user back through the codes step', async () => {
+test('cms totp: any confirm ends the other sessions; a publisher goes through the phone and codes step too', async () => {
   const { env } = setup();
   const pub = await member(env, 'pub@example.com', 'Pub Lisher', 'publisher');
   const other = (await login(env, { email: 'pub@example.com', key: KEY })).json.token;
   assert.equal((await call(env, 'PUT', '/v1/me/profile', { token: pub.token, body: profile({ name: 'Pub Lisher', slug: 'pub' }) })).status, 200);
-  // the gate is open (a publisher needs no TOTP): a start needs the current key
+  // every role needs TOTP (2026-12-09): with the profile saved the gate is still shut, and the first start needs no key
+  assert.deepEqual((await call(env, 'GET', '/v1/posts', { token: pub.token })).json, { error: 'setup_required' });
   let r = await call(env, 'POST', '/v1/me/totp/start', { token: pub.token, body: {} });
-  assert.deepEqual([r.status, r.json], [400, { error: 'bad_key' }]);
-  r = await call(env, 'POST', '/v1/me/totp/start', { token: pub.token, body: { key: KEY2 } });
-  assert.deepEqual([r.status, r.json], [401, { error: 'sign_in_failed' }]);
-  r = await call(env, 'POST', '/v1/me/totp/start', { token: pub.token, body: { key: KEY } });
   assert.equal(r.status, 200);
   r = await call(env, 'POST', '/v1/me/totp/confirm', { token: pub.token, body: { code: await totpCode(r.json.secret, now()) } });
   assert.equal(r.status, 200);
@@ -226,9 +223,9 @@ test('cms totp: any confirm ends the other sessions; a later optional enrolment 
   assert.equal((await call(env, 'GET', '/v1/me', { token: other })).status, 401);
   assert.equal((await call(env, 'POST', '/v1/setup/recovery-regenerate', { token: other })).status, 401);
   assert.equal((await call(env, 'POST', '/v1/setup/recovery-ack', { token: other })).status, 401);
-  // TOTP on with the codes not confirmed as saved: the gate is shut again, even for a role that needs no TOTP
+  // TOTP on with the codes not confirmed as saved: the gate stays shut
   const me = (await call(env, 'GET', '/v1/me', { token: pub.token })).json;
-  assert.deepEqual([me.setup.totp, me.setup.recoveryAcked, me.setup.totpRequired], [true, false, false]);
+  assert.deepEqual([me.setup.totp, me.setup.recoveryAcked, me.setup.totpRequired], [true, false, true]);
   assert.deepEqual((await call(env, 'GET', '/v1/posts', { token: pub.token })).json, { error: 'setup_required' });
   // the confirming session may make the codes again (the app closed), then "I saved them" opens the gate
   r = await call(env, 'POST', '/v1/setup/recovery-regenerate', { token: pub.token });
@@ -258,7 +255,7 @@ test('cms totp: confirm is counted by the lockout (6th wrong is 429) and a pendi
   assert.equal(await audits(env, 'auth.login_failed'), 5);
 
   // expiry: a fresh user, the pending secret dated 16 minutes back
-  const bob = await member(env, 'bob@example.com', 'Bob', 'admin');
+  const bob = await member(env, 'bob@example.com', 'Bob', 'admin', '198.51.100.9'); // ana's network is locked now
   const s2 = await call(env, 'POST', '/v1/me/totp/start', { token: bob.token, body: {} });
   assert.ok((await row(env, bob.id)).totp_pending_at > 0);
   await env.DB.prepare('UPDATE users SET totp_pending_at = ? WHERE id = ?').bind(Date.now() - 16 * 60 * 1000, bob.id).run();
@@ -615,10 +612,12 @@ test('cms recovery: setup waits for "I saved them"; until then the codes can be 
   assert.equal((await login(env, { email: 'adm@example.com', key: KEY, recovery: fresh[1] })).status, 200);
 });
 
-test('cms recovery: a publisher without TOTP is not held by the ack; an admin is open once acked', async () => {
+test('cms recovery: a publisher without TOTP is held (every role needs it); publisher and admin are open once acked', async () => {
   const { env } = setup();
   const pub = await member(env, 'pub@example.com', 'Pub', 'publisher');
   assert.equal((await call(env, 'PUT', '/v1/me/profile', { token: pub.token, body: profile({ name: 'Pub', slug: 'pub' }) })).status, 200);
+  assert.deepEqual((await call(env, 'GET', '/v1/posts', { token: pub.token })).json, { error: 'setup_required' });
+  await enrol(env, pub.token);
   assert.equal((await call(env, 'GET', '/v1/posts', { token: pub.token })).status, 200);
 
   const adm = await member(env, 'adm@example.com', 'Adm', 'admin');

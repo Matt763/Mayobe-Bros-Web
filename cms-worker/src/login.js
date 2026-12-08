@@ -1,121 +1,23 @@
-// Signing in: login with password key (+ TOTP or a recovery code), lockouts, unlock, logout and password change.
+// Signing in: login with password key, the emailed code and the phone code (or a recovery code), unlock, logout and
+// password change.
 // Kept apart from auth.js (salts and invites) so neither file grows too long.
 //
-// Lockout: every try is counted against two keys, the account (`acct:<email>`, also for emails nobody has) and
-// the network (`net:<IPv4>` or `net:<IPv6 /64>`), BEFORE any password or code work, in one atomic statement per
-// key (reserveOne). So at most 5 tries per key per window are ever checked, even when they arrive in parallel; the
-// rest answer 429. A window starts at the first try; 15 minutes without a lock restart it. A failed 5th try locks the
-// key for 900 s x 2^locks (capped at 24 hours). A locked key answers 429, even for the right key. A right key clears
-// the account's count and lock (its `locks` kept, so a repeat offender keeps doubling; forgotten a day after the
-// key's last window start or lock end) and gives the network its try back; `code_needed` gives both tries back.
+// The lockout itself (reserve, fail, succeeded) is in lockout.js.
 import { json, error, readJson, noContent } from './http.js';
 import { hmacHex, safeEqual, sha256Hex, totpCode, unseal } from './crypto.js';
 import { normEmail, isKey, meOf } from './auth.js';
 import { startSession, requireSession } from './session.js';
 import { audit } from './audit.js';
+import { reserve, fail, succeeded, refund, lockKeys, lockedAnswer, netKey } from './lockout.js';
+import { issueCode, takeTry, codeMatches, claim, needOf, isDeviceId, isChallengeId, mailFailedRecently } from './challenge.js';
+import { rememberDevice, forgetNewDevice, newDeviceAlerts } from './devices.js';
+
+export { netKey };
 
 const JSON_LIMIT = 64 * 1024;
-const WINDOW_MS = 15 * 60 * 1000;
-const MAX_FAILS = 5;
-const LOCK_BASE_MS = 900 * 1000;
-const LOCK_MAX_MS = 24 * 3600 * 1000;
-const LOCKS_FORGET_MS = 24 * 3600 * 1000;
 const NO_HASH = '0'.repeat(64); // compared against when there is no password, so every refusal does the same work
 const DEVICE_MAX = 80;
 const EMAIL_MAX = 254;
-
-// The network a request comes from: the IPv4 address, or the /64 prefix of an IPv6 address.
-export function netKey(ip) {
-  if (typeof ip !== 'string' || !ip.trim()) return 'net:unknown';
-  const a = ip.trim().toLowerCase().replace(/%.*$/, '');
-  if (!a.includes(':')) return `net:${a.slice(0, 64)}`;
-  const mapped = a.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
-  if (mapped) return `net:${mapped[1]}`;
-  const raw = `net:${a.slice(0, 64)}`;
-  const halves = a.split('::');
-  if (halves.length > 2) return raw;
-  const part = (s) => (s ? s.split(':') : []).flatMap((g) => (g.includes('.') ? ['0', '0'] : [g]));
-  const head = part(halves[0]);
-  let groups = head;
-  if (halves.length === 2) {
-    const tail = part(halves[1]);
-    const fill = 8 - head.length - tail.length;
-    if (fill < 1) return raw;
-    groups = [...head, ...Array(fill).fill('0'), ...tail];
-  }
-  if (groups.length !== 8 || !groups.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return raw;
-  return `net:${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`;
-}
-
-const lockKeys = (request, email) => [`acct:${normEmail(email)}`, netKey(request.headers.get('cf-connecting-ip'))];
-const lockedAnswer = (seconds) => json({ error: 'locked', retryAfter: seconds }, 429);
-
-const lockMs = (locks) => Math.min(LOCK_BASE_MS * 2 ** Math.min(locks, 7), LOCK_MAX_MS);
-
-// Takes one try on one key in ONE atomic statement, before any password or code work (so parallel requests cannot
-// all pass a check made earlier). A locked key is left as it is. Otherwise the window is restarted when it is
-// 15 minutes old or its lock has run out (`locks` is forgotten a day after the last window start or lock end),
-// and n goes up by one. Returns { ok, counted, n, wait }: ok when the key is not locked and n <= 5.
-async function reserveOne(env, key, now) {
-  const row = await env.DB.prepare(
-    `INSERT INTO login_fails (key, n, first_at, until, locks) VALUES (?1, 1, ?2, NULL, 0)
-     ON CONFLICT(key) DO UPDATE SET
-       locks = CASE WHEN until > ?2 THEN locks WHEN ?2 - MAX(first_at, COALESCE(until, 0)) > ?4 THEN 0 ELSE locks END,
-       n = CASE WHEN until > ?2 THEN n WHEN first_at <= ?2 - ?3 OR until IS NOT NULL THEN 1 ELSE n + 1 END,
-       first_at = CASE WHEN until > ?2 THEN first_at WHEN first_at <= ?2 - ?3 OR until IS NOT NULL THEN ?2 ELSE first_at END,
-       until = CASE WHEN until > ?2 THEN until ELSE NULL END
-     RETURNING n, until, locks`,
-  ).bind(key, now, WINDOW_MS, LOCKS_FORGET_MS).first();
-  if (row.until != null) return { ok: false, counted: false, n: row.n, wait: Math.ceil((row.until - now) / 1000) };
-  // n > 5 without a lock: the 5th try of this window is still being checked; refuse with the lock it would start.
-  if (row.n > MAX_FAILS) return { ok: false, counted: true, n: row.n, wait: lockMs(row.locks) / 1000 };
-  return { ok: true, counted: true, n: row.n, wait: 0 };
-}
-
-const refund = (env, key) => env.DB.prepare('UPDATE login_fails SET n = MAX(n - 1, 0) WHERE key = ?').bind(key).run();
-const clearAccount = (env, key) => env.DB.prepare('UPDATE login_fails SET n = 0, until = NULL WHERE key = ?').bind(key).run();
-
-// Reserves a try on the account key, then the network key. If either refuses, every try taken here is given back
-// and { wait } says how long; otherwise { slots: [{key, n}] } for fail() and the refunds.
-async function reserve(env, keys, now) {
-  const slots = [];
-  for (const key of keys) {
-    const r = await reserveOne(env, key, now);
-    if (!r.ok) {
-      if (r.counted) await refund(env, key);
-      for (const s of slots) await refund(env, s.key);
-      return { wait: Math.max(1, r.wait), account: key === keys[0] }; // account: the ACCOUNT key refused
-    }
-    slots.push({ key, n: r.n });
-  }
-  return { wait: 0, slots };
-}
-
-// The try failed and stays counted. The try that was the 5th of its window starts the lock (only once:
-// `until IS NULL`). Audits; returns { res: 401 sign_in_failed, locked: whether this try locked the ACCOUNT key }.
-async function fail(env, slots, now, userId, reason) {
-  let locked = false;
-  const account = slots[0].key;
-  for (const s of slots) {
-    if (s.n < MAX_FAILS) continue;
-    const row = await env.DB.prepare(
-      `UPDATE login_fails SET until = ?1 + MIN(?2 * (1 << MIN(locks, 7)), ?3), locks = locks + 1
-       WHERE key = ?4 AND until IS NULL RETURNING locks`,
-    ).bind(now, LOCK_BASE_MS, LOCK_MAX_MS, s.key).first();
-    if (row) {
-      if (s.key === account) locked = true;
-      await audit(env, null, 'auth.locked', s.key, { locks: row.locks });
-    }
-  }
-  await audit(env, null, 'auth.login_failed', userId ? `user:${userId}` : null, { reason });
-  return { res: error(401, 'sign_in_failed'), locked };
-}
-
-// The key was right: the account's count and lock are cleared (its `locks` kept), the network gets its try back.
-async function succeeded(env, slots) {
-  await clearAccount(env, slots[0].key);
-  await refund(env, slots[1].key);
-}
 
 // The stored TOTP secret, or null when it is missing or cannot be opened (sign-in then fails closed).
 async function openSecret(env, u) {
@@ -161,13 +63,27 @@ function deviceOf(d) {
   return t.length <= DEVICE_MAX ? t : null;
 }
 
-// POST /v1/auth/login {email, key, totp?, recovery?, device?} -> {token, me}
-export async function loginRoute(request, _m, env) {
+// POST /v1/auth/login, two steps (owner's decision 2026-12-09). Body {email, key, deviceId, device?, totp?, recovery?,
+// emailCode?, challenge?}; deviceId (43 characters base64url) is required.
+//   1. The right key and no challenge -> 401 {error: "code_needed", challenge, need: {totp, email: true}, resendIn}
+//      and one email with a code (the open challenge of the last minute is answered again with no new email);
+//      429 code_wait {retryAfter} when no new code may go out yet; 503 mail_unavailable when it cannot be sent.
+//      The try is given back (code_needed counts nothing).
+//   2. challenge + the codes -> {token, me}. Checked in this order, each failure a counted try of the lockout
+//      (401 code_expired or code_wrong; never given back): the key, the challenge (open, this person's, this device's,
+//      purpose login: else code_expired), the emailed code, then the phone code or a recovery code. With TOTP on, two
+//      of the three are needed: emailCode + totp, emailCode + recovery (no phone), or totp + recovery (no email);
+//      without TOTP (first login, setup follows) the emailCode alone. Too few -> 401 code_needed (not counted); all
+//      three, or a phone/recovery code with TOTP off -> 400 bad_request.
+// totp + recovery WITHOUT a challenge is taken only within 10 minutes of a failed send to this person (the email
+// could not go out); otherwise such a request is a first step.
+export async function loginRoute(request, _m, env, ctx) {
   const body = await readJson(request, JSON_LIMIT);
-  const { email, key, totp, recovery } = body;
+  const { email, key, totp, recovery, emailCode, challenge, deviceId } = body;
   const device = deviceOf(body.device);
   if (typeof email !== 'string' || typeof key !== 'string' || device === null) return error(400, 'bad_request');
-  if ((totp !== undefined && typeof totp !== 'string') || (recovery !== undefined && typeof recovery !== 'string')) return error(400, 'bad_request');
+  for (const v of [totp, recovery, emailCode]) if (v !== undefined && typeof v !== 'string') return error(400, 'bad_request');
+  if (!isDeviceId(deviceId) || (challenge !== undefined && !isChallengeId(challenge))) return error(400, 'bad_request');
   if (!isKey(key)) return error(400, 'bad_key');
   if (normEmail(email).length > EMAIL_MAX) return error(400, 'bad_request');
 
@@ -181,24 +97,56 @@ export async function loginRoute(request, _m, env) {
   const match = safeEqual(await hmacHex(env.PEPPER, key), u?.pw_hash ?? NO_HASH);
   if (!(match && u && u.pw_hash != null && u.active === 1)) return (await fail(env, slots, now, u?.id, 'password')).res;
 
-  let method = 'password';
-  if (u.totp_on === 1) {
-    const secret = await openSecret(env, u);
-    if (!secret) return (await fail(env, slots, now, u.id, 'totp_unreadable')).res;
-    if (totp === undefined && recovery === undefined) {
-      for (const s of slots) await refund(env, s.key); // code_needed counts nothing
-      return error(401, 'code_needed');
+  const totpOn = u.totp_on === 1;
+  const secret = totpOn ? await openSecret(env, u) : null;
+  if (totpOn && !secret) return (await fail(env, slots, now, u.id, 'totp_unreadable')).res;
+  const deviceHash = await sha256Hex(deviceId);
+  const giveBack = async () => { for (const s of slots) await refund(env, s.key); };
+  const has = { e: emailCode !== undefined, t: totp !== undefined, r: recovery !== undefined };
+  const wrong = async (reason, code = 'code_wrong') => (await fail(env, slots, now, u.id, reason, code)).res;
+
+  if (challenge === undefined) {
+    // The email could not be sent a moment ago: the phone code and a recovery code together stand in for it.
+    if (totpOn && has.t && has.r && !has.e && (await mailFailedRecently(env, u.id, now))) {
+      if (!(await useTotp(env, u, secret, totp, now))) return wrong('totp');
+      if (!(await useRecovery(env, u, recovery, now))) return wrong('recovery');
+      return finish(env, ctx, u, slots, now, { deviceHash, device, method: 'totp+recovery' });
     }
-    method = totp !== undefined ? 'totp' : 'recovery';
-    const ok = totp !== undefined ? await useTotp(env, u, secret, totp, now) : await useRecovery(env, u, recovery, now);
-    if (!ok) return (await fail(env, slots, now, u.id, method)).res;
+    await giveBack(); // code_needed counts nothing
+    return issueCode(env, u, 'login', deviceHash, device, now);
   }
 
+  const count = Number(has.e) + Number(has.t) + Number(has.r);
+  if ((totpOn && count > 2) || (!totpOn && (has.t || has.r))) {
+    await giveBack();
+    return error(400, 'bad_request');
+  }
+  if ((totpOn && count < 2) || (!totpOn && !has.e)) {
+    await giveBack();
+    return json({ error: 'code_needed', challenge, need: needOf(u, 'login') }, 401);
+  }
+  const ch = await takeTry(env, challenge, u.id, 'login', deviceHash, now);
+  if (!ch) return wrong('email_code', 'code_expired');
+  if (has.e && !(await codeMatches(env, ch, emailCode))) return wrong('email_code');
+  if (has.t && !(await useTotp(env, u, secret, totp, now))) return wrong('totp');
+  if (has.r && !(await useRecovery(env, u, recovery, now))) return wrong('recovery');
+  if (!(await claim(env, ch, now))) return wrong('email_code', 'code_expired');
+  const method = !totpOn ? 'email' : !has.e ? 'totp+recovery' : has.t ? 'totp+email' : 'recovery+email';
+  return finish(env, ctx, u, slots, now, { deviceHash, device, method });
+}
+
+// Everything right: the device remembered (a new one alerts after the answer), the session started on it.
+async function finish(env, ctx, u, slots, now, { deviceHash, device, method }) {
+  const dev = await rememberDevice(env, u.id, deviceHash, device, now);
   // Only while the password checked is still the user's (a reset or deactivation may have landed since): else the
   // same answer as a wrong password.
-  const token = await startSession(env, u.id, device, { pwHash: u.pw_hash });
-  if (!token) return (await fail(env, slots, now, u.id, 'password')).res;
+  const token = await startSession(env, u.id, device, { pwHash: u.pw_hash, deviceId: dev.id });
+  if (!token) {
+    if (dev.isNew) await forgetNewDevice(env, dev.id, now);
+    return (await fail(env, slots, now, u.id, 'password')).res;
+  }
   await succeeded(env, slots);
+  if (dev.isNew) await newDeviceAlerts(env, ctx, u, device, dev.id, now);
   await audit(env, u.id, 'auth.login', `user:${u.id}`, { method });
   return json({ token, me: meOf(u) });
 }

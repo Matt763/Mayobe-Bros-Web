@@ -14,6 +14,7 @@ import {
 } from './drafts.js';
 import { publishRoute, unpublishRoute, deleteRoute } from './publish.js';
 import { statusRoute } from './status.js';
+import { myDevicesRoute, removeMyDeviceRoute, teamDevicesRoute, removeTeamDeviceRoute } from './devices.js';
 
 export const JSON_LIMIT = 64 * 1024; // the most a JSON request body may hold
 
@@ -30,6 +31,8 @@ const ROUTES = [
   ['GET', /^\/v1\/me$/, meRoute],
   ['GET', /^\/v1\/me\/sessions$/, sessionsRoute],
   ['DELETE', /^\/v1\/me\/sessions\/([A-Za-z0-9_-]{1,64})$/, endSessionRoute],
+  ['GET', /^\/v1\/me\/devices$/, myDevicesRoute],
+  ['DELETE', /^\/v1\/me\/devices\/([0-9]{1,12})$/, removeMyDeviceRoute],
   ['POST', /^\/v1\/me\/password$/, passwordRoute],
   ['POST', /^\/v1\/me\/totp\/start$/, totpStartRoute],
   ['POST', /^\/v1\/me\/totp\/confirm$/, totpConfirmRoute],
@@ -42,6 +45,8 @@ const ROUTES = [
   ['POST', /^\/v1\/team\/([0-9]{1,12})\/reset$/, resetRoute],
   ['GET', /^\/v1\/team\/([0-9]{1,12})\/sessions$/, teamSessionsRoute],
   ['DELETE', /^\/v1\/team\/([0-9]{1,12})\/sessions$/, teamEndSessionsRoute],
+  ['GET', /^\/v1\/team\/([0-9]{1,12})\/devices$/, teamDevicesRoute],
+  ['DELETE', /^\/v1\/team\/([0-9]{1,12})\/devices\/([0-9]{1,12})$/, removeTeamDeviceRoute],
   ['GET', /^\/v1\/audit$/, auditRoute],
   ['GET', /^\/v1\/site$/, siteRoute],
   ['GET', /^\/v1\/posts$/, postsRoute],

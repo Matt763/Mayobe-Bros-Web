@@ -4,6 +4,9 @@
 //   - R2: in memory (draft pictures are gone when the server stops);
 //   - GitHub: FakeGitHub, loaded from the local repository's files. Commits made in dev change only that fake,
 //     never the real repository; nothing is sent to GitHub or to the live site.
+//   - Email: a fake Email Service binding. Every message is appended to ~/.cache/mayobe-cms-dev/outbox.jsonl (mode 600,
+//     one JSON line {to, subject, text, at}) and a sign-in code is printed: "[mail] to=<address> code=<code>".
+//     MAYOBE_CMS_DEV_MAIL_FAIL=1 makes every send throw E_RECIPIENT_NOT_ALLOWED (to try mail_unavailable).
 // Secrets (PEPPER, TOTP_KEY) are made once and kept in ~/.cache/mayobe-cms-dev/secrets.json (mode 600), never printed.
 //   node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset]
 // --reset deletes the dev files first (users, drafts, sessions, secrets); it refuses a folder holding anything else.
@@ -26,7 +29,8 @@ const HOST = '127.0.0.1'; // this machine only
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS = path.join(HERE, 'migrations');
 const DEV_EMAIL = 'owner@dev.local';
-const DEV_FILES = new Set(['cms.sqlite', 'cms.sqlite-wal', 'cms.sqlite-shm', 'cms.sqlite-journal', 'secrets.json']);
+const DEV_FILES = new Set(['cms.sqlite', 'cms.sqlite-wal', 'cms.sqlite-shm', 'cms.sqlite-journal', 'secrets.json', 'outbox.jsonl']);
+const CODE_LINE = /^ *([23456789A-HJKMNP-Z]{3}) ([23456789A-HJKMNP-Z]{2}) *$/m; // the code line of a sign-in email
 const BODY_MAX =32 * 1024 * 1024; // the Worker applies its own, smaller limits
 
 const USAGE = `Usage: node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset]
@@ -129,6 +133,29 @@ function ownerInvite(db, name) {
   return code;
 }
 
+// The dev stand-in for Cloudflare Email Service (`send_email` binding): nothing leaves this computer. Each message is
+// appended to <dir>/outbox.jsonl (mode 600) as {to, subject, text, at} (at: ms since 1970); a sign-in code is printed
+// on the console. With MAYOBE_CMS_DEV_MAIL_FAIL=1 every send throws like the real binding does for an address that is
+// not verified (code E_RECIPIENT_NOT_ALLOWED).
+export function devMail(dir, { log = console.log, env = process.env } = {}) {
+  const file = path.join(dir, 'outbox.jsonl');
+  return {
+    async send(msg) {
+      if (env.MAYOBE_CMS_DEV_MAIL_FAIL === '1') {
+        const e = new Error('destination address is not verified (dev)');
+        e.code = 'E_RECIPIENT_NOT_ALLOWED';
+        throw e;
+      }
+      if (!msg || typeof msg.to !== 'string' || typeof msg.subject !== 'string' || typeof msg.text !== 'string') throw new TypeError('bad message');
+      fs.appendFileSync(file, `${JSON.stringify({ to: msg.to, subject: msg.subject, text: msg.text, at: Date.now() })}\n`, { mode: 0o600 });
+      fs.chmodSync(file, 0o600);
+      const code = CODE_LINE.exec(msg.text);
+      log(code ? `[mail] to=${msg.to} code=${code[1]}${code[2]}` : `[mail] to=${msg.to} subject=${msg.subject}`);
+      return { messageId: `dev-${Date.now()}` };
+    },
+  };
+}
+
 async function readBody(req) {
   const chunks = [];
   let size = 0;
@@ -182,6 +209,8 @@ async function main() {
     GH_INSTALLATION_ID: '1',
     GH_APP_KEY: await devAppKey(),
     GITHUB: fake,
+    EMAIL: devMail(dir),
+    MAIL_FROM: 'Mayobe Bros Admin <admin@dev.local>',
     ...secrets(dir),
   };
 
@@ -220,6 +249,7 @@ async function main() {
     console.log(`Repository read from ${repo}: ${posts} posts. Data in ${dir}`);
     if (code) console.log(`Dev owner invite code (email ${DEV_EMAIL}, name ${ownerName}): ${code}`);
     else console.log(`The dev owner (${DEV_EMAIL}) has already signed up. Run with --reset to start over.`);
+    console.log(`Emails go to ${path.join(dir, 'outbox.jsonl')}; sign-in codes are printed here as [mail] lines.`);
     console.log(`Listening on http://${HOST}:${port}`);
   });
   const stop = () => {

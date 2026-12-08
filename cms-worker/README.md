@@ -11,6 +11,21 @@ A Cloudflare Worker that the desktop admin app talks to. It signs the team in, k
 - **What a publish may change:** `content/posts/<slug>.md`, `assets/posts/<name>.webp`, `assets/img/authors/<slug>.webp`
   and the `authors` list of `site.config.json`. Nothing else (see `src/guards.js`).
 
+### Signing in (owner's decisions 2026-12-09)
+
+Every sign-in and every invite acceptance needs a code emailed to the person's own address, on top of the password
+and (for sign-in) the phone code; every role must turn the phone code on during first-login setup. The email code is an
+extra check (NIST SP 800-63B-4 does not count email as an authenticator). Codes: 5 characters from
+`23456789ABCDEFGHJKMNPQRSTUVWXYZ`, valid 10 minutes, used once, 5 tries, at most one email a minute and 5 an hour per
+person and 200 a day for the whole CMS; every try counts toward the normal lockout. A recovery code may stand in for the
+phone code or the email code, never both. If an email cannot be sent the answer is `503 mail_unavailable`, and for the
+next 10 minutes the phone code plus a recovery code sign in without it (an invite cannot be accepted without mail).
+
+The app sends a device id with every sign-in; the server keeps its SHA-256 per person. A sign-in from a device not seen
+before (or removed) emails an alert to the person and, when the person is not the owner, to the owner.
+`GET /v1/me/devices`, `DELETE /v1/me/devices/:id`; the owner also `GET /v1/team/:id/devices`,
+`DELETE /v1/team/:id/devices/:deviceId`. Removing a device signs that computer out.
+
 ### Publish status
 
 `GET /v1/status/<40-hex commit>[?slug=<post slug>]` (any signed-in user) answers
@@ -44,6 +59,9 @@ node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset]
 - Publishing in dev commits only into that fake. The real repository and the live site are never touched. The fake
   has no Actions runs, so the status of a dev publish stays `queued`.
 - Its own PEPPER and TOTP_KEY are made once and kept in `~/.cache/mayobe-cms-dev/secrets.json` (readable by you only).
+- Email is fake too: every message is appended to `~/.cache/mayobe-cms-dev/outbox.jsonl` (readable by you only) and
+  each sign-in code is printed as `[mail] to=<address> code=<code>`. Nothing is sent. `MAYOBE_CMS_DEV_MAIL_FAIL=1`
+  makes every send fail (the app then shows "mail unavailable").
 - It prints an invite code for the dev owner (`owner@dev.local`, the first author's name in `site.config.json`).
   Accept it in the app built with `CMS_URL=http://127.0.0.1:8790`.
 - `--reset` deletes the dev files in `~/.cache/mayobe-cms-dev/` (all dev users, drafts and secrets) before starting.
@@ -87,6 +105,21 @@ export NODE_OPTIONS=--dns-result-order=ipv4first
 3. `npx wrangler d1 create mayobe-cms`, then put the printed `database_id` into `wrangler.jsonc`.
 4. `npx wrangler r2 bucket create cms-media`
 5. `npx wrangler d1 migrations apply mayobe-cms --remote`
+5a. **Email for sign-in codes** (Cloudflare Email Service, the `send_email` binding `EMAIL` in `wrangler.jsonc`):
+   1. **First look at the domain's DMARC record** (Cloudflare dashboard > mayobebros.com > DNS > Records, a `TXT` record
+      named `_dmarc`). Write down what it says. Onboarding a sending domain adds a DMARC record with `p=reject` **only
+      when none exists**. The newsletter is sent by Resend from the same domain and must keep passing DMARC: if there
+      is no record yet, check Resend's DKIM and SPF records for mayobebros.com are in place and verified in Resend
+      before onboarding, and after onboarding send a test newsletter email (`node scripts/mail-test.mjs ...`) to confirm
+      it still arrives.
+   2. Onboard the sending domain: Compute & AI > Email Service (or Email > Email Sending) > Onboard domain >
+      mayobebros.com, and let it add the records it lists.
+   3. Set `MAIL_FROM` in `wrangler.jsonc` (`vars`) to the sender on that domain, for example
+      `Mayobe Bros Admin <admin@mayobebros.com>` (the value there now is a placeholder).
+   4. **Verify each team address before inviting the person:** Email > Email Routing > Destination addresses > Add
+      address; the person clicks the link Cloudflare sends. On the Workers Free plan the Worker can send only to
+      verified addresses; an unverified one makes the invite answer `mail_unavailable`. Verify your own address first.
+   No real address belongs in this repository: they live only in Cloudflare and in the CMS database.
 6. Set the secrets (each command asks for the value; never put one in a file in the repository):
    ```
    npx wrangler secret put PEPPER

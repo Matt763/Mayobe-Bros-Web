@@ -14,18 +14,19 @@ const SETUP_PATHS = /^\/v1\/(me(\/.*)?|auth\/.*|setup\/.*)$/;
 
 // Starts a session for userId and returns the plain token (given to the app once), or null when the user is not
 // active or has no password at that moment (a reset or deactivation that landed after the caller's check), or, when
-// pwHash is given, no longer has that password. The check and the insert are one statement.
-export async function startSession(env, userId, device = '', { pwHash = null } = {}) {
+// pwHash is given, no longer has that password. The check and the insert are one statement. deviceId: the devices row
+// the session runs on (removing that device ends the session).
+export async function startSession(env, userId, device = '', { pwHash = null, deviceId = null } = {}) {
   const token = randomToken(32);
   const now = Date.now();
   const r = await env.DB.prepare(
-    'INSERT INTO sessions (id, user_id, token_hash, device, created_at, seen_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND active = 1 AND pw_hash IS NOT NULL AND (? IS NULL OR pw_hash = ?))',
-  ).bind(randomToken(16), userId, await sha256Hex(token), String(device || '').slice(0, 80), now, now, now + SESSION_DAYS * DAY, userId, pwHash, pwHash)
+    'INSERT INTO sessions (id, user_id, token_hash, device, created_at, seen_at, expires_at, device_id) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND active = 1 AND pw_hash IS NOT NULL AND (? IS NULL OR pw_hash = ?))',
+  ).bind(randomToken(16), userId, await sha256Hex(token), String(device || '').slice(0, 80), now, now, now + SESSION_DAYS * DAY, deviceId, userId, pwHash, pwHash)
     .run();
   return r.meta?.changes ? token : null;
 }
 
-// True when the user has done everything first login asks for: password, profile, TOTP for owner and admin, and, for
+// True when the user has done everything first login asks for: password, profile, TOTP (every role), and, for
 // anyone whose TOTP is on (also an optional or a new phone later), its recovery codes confirmed as saved.
 export function setupDone(u) {
   const s = meOf(u).setup;
@@ -53,7 +54,11 @@ export async function requireSession(env, request, { roles, allowSetup = false }
     throw error(401, 'signed_out');
   }
   if (now - session.seen_at >= SEEN_EVERY_MS) {
-    await env.DB.prepare('UPDATE sessions SET seen_at = ? WHERE id = ?').bind(now, session.id).run();
+    // the device's last use follows the session's, at most every 5 minutes too
+    await env.DB.batch([
+      env.DB.prepare('UPDATE sessions SET seen_at = ? WHERE id = ?').bind(now, session.id),
+      env.DB.prepare('UPDATE devices SET last_at = ? WHERE id = ? AND last_at < ?').bind(now, session.device_id, now),
+    ]);
     session.seen_at = now;
   }
   const exempt = allowSetup && SETUP_PATHS.test(new URL(request.url).pathname);
