@@ -193,7 +193,7 @@ test('cms catalog: one query + search.json + token (<= 3 subrequests), then cach
   assert.deepEqual([...c.postFiles.keys()].sort(), ['first-post', 'second-post']);
   assert.match(c.postFiles.get('first-post'), /^[0-9a-f]{40}$/);
   assert.deepEqual([...c.assetNames], ['first-post.webp']);
-  assert.deepEqual(c.titles.get('first-post'), { t: 'First post', u: '/post/x/first-post/', e: 'An excerpt.' });
+  assert.deepEqual(c.titles.get('first-post'), { t: 'First post', u: '/post/x/first-post/', e: 'An excerpt.', c: 'Education' });
 
   const before = fake.requests.length;
   const again = await catalog(env);

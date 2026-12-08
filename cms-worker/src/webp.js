@@ -42,3 +42,9 @@ export function webpSize(b) {
   if (!width || !height) return null;
   return { width, height, animated };
 }
+
+// { width, height } of a WebP file (VP8, VP8L or VP8X header), or null when it is not one.
+export function webpInfo(b) {
+  const s = webpSize(b);
+  return s ? { width: s.width, height: s.height } : null;
+}

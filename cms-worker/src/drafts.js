@@ -1,0 +1,443 @@
+// Posts list, drafts with optimistic saves and versions, and draft pictures.
+//
+// Who sees what: owner and admin see and edit every draft; a publisher sees the live posts and only their own drafts.
+// Another publisher's draft answers 404, exactly like a draft that does not exist (no existence leak).
+// An open draft has status 'draft'. A live post has at most one open draft (also a unique index, migration 0006).
+// Saves are optimistic: PUT carries the rev it started from; a newer save in between answers 409 newer_version.
+// Every save writes a version (n = the new rev); the last 50 are kept.
+// Draft pictures live in R2 at drafts/<draftId>/<name> until publish copies them to assets/posts/<name> (Task 10).
+import { json, error, readJson, readBytes, noContent } from './http.js';
+import { requireSession } from './session.js';
+import { randomToken } from './crypto.js';
+import { audit } from './audit.js';
+import { catalog } from './catalog.js';
+import { gh, ghFetch } from './github.js';
+import { webpInfo } from './webp.js';
+import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
+import { POST_KEY_ORDER } from '../../scripts/lib/frontmatter-write.mjs';
+import { SLUG_RE } from '../../scripts/lib/validate.mjs';
+
+const DRAFT_JSON_LIMIT = 1024 * 1024; // the request; body and data have their own, smaller caps below
+const BODY_MAX = 200 * 1024; // UTF-8 bytes of the Markdown body
+const DATA_MAX = 16 * 1024; // UTF-8 bytes of the front matter as JSON
+const SLUG_MAX = 100;
+export const KEEP_VERSIONS = 50;
+const PICTURE_MAX = 250 * 1024;
+const PICTURE_MAX_PX = 1400; // longest side
+const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/;
+const NAME_MAX = 80;
+const KEYS = new Set(POST_KEY_ORDER);
+const LIST_KEYS = new Set(['tags', 'aliases', 'section']);
+const BOOL_KEYS = new Set(['featured', 'draft', 'sample']); // the build's parser reads these as true/false
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+// Results and past-papers posts (front matter app:). Used for the list only, where post files are not read;
+// GET /v1/posts/:slug and draft creation read the real front matter.
+const APP_SLUG_RE = /^necta-[a-z]+-(?:results|past-papers)-\d{4}$/;
+
+const enc = new TextEncoder();
+const utf8Bytes = (s) => enc.encode(s).byteLength;
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const wellFormed = (s) => (typeof s.isWellFormed === 'function' ? s.isWellFormed() : !/\p{Surrogate}/u.test(s));
+const invalid = (fields) => json({ error: 'invalid', fields }, 422);
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+// ---------- shared ----------
+
+const isPrivileged = (user) => user.role === 'owner' || user.role === 'admin';
+const canSee = (user, row) => isPrivileged(user) || row.author_id === user.id;
+
+// The draft row, or THROWS 404 not_found when it does not exist or the caller may not see it.
+async function visibleDraft(env, user, id) {
+  const row = await env.DB.prepare('SELECT * FROM drafts WHERE id = ?').bind(id).first();
+  if (!row || !canSee(user, row)) throw error(404, 'not_found');
+  return row;
+}
+
+async function draftOut(env, row) {
+  const { results } = await env.DB.prepare('SELECT name, bytes FROM draft_media WHERE draft_id = ? ORDER BY name').bind(row.id).all();
+  return {
+    id: row.id,
+    slug: row.slug,
+    data: JSON.parse(row.data_json),
+    body: row.body,
+    rev: row.rev,
+    baseBlob: row.base_blob ?? null,
+    liveSlug: row.live_slug ?? null,
+    authorId: row.author_id,
+    updatedAt: row.updated_at,
+    media: results.map((m) => ({ name: m.name, bytes: m.bytes })),
+  };
+}
+
+// GitHub or the site could not be reached: 503 catalog_unavailable (as profile.js), never a stack or a token.
+async function fromSite(fn) {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof Response) throw e;
+    throw error(503, 'catalog_unavailable');
+  }
+}
+
+async function liveFile(env, slug) {
+  const f = await fromSite(() => gh(env).file(`content/posts/${slug}.md`));
+  if (!f || typeof f.text !== 'string') return null;
+  const { data, body } = parseFrontMatter(f.text);
+  return { data, body, oid: f.oid };
+}
+
+// Front matter from the app: a plain object whose keys are known post keys and whose values are strings (one line),
+// lists of strings for tags/aliases/section, or true/false for featured/draft/sample. THROWS a ready Response.
+function checkData(data) {
+  if (!isPlainObject(data)) throw error(400, 'bad_data');
+  const fields = {};
+  for (const key of Object.keys(data)) {
+    if (FORBIDDEN_KEYS.has(key) || !KEYS.has(key)) throw error(400, 'bad_data');
+    const v = data[key];
+    const strings = LIST_KEYS.has(key) ? v : [v];
+    if (BOOL_KEYS.has(key) && typeof v === 'boolean') continue;
+    if (!Array.isArray(strings)) throw error(400, 'bad_data');
+    for (const s of strings) {
+      if (typeof s !== 'string' || !wellFormed(s)) throw error(400, 'bad_data');
+      if (/[\r\n]/.test(s)) fields[key] = 'One line only.';
+    }
+  }
+  if (utf8Bytes(JSON.stringify(data)) > DATA_MAX) throw error(413, 'too_large');
+  if (Object.keys(fields).length) throw invalid(fields);
+}
+
+function checkBody(body) {
+  if (typeof body !== 'string' || !wellFormed(body)) throw error(400, 'bad_data');
+  if (utf8Bytes(body) > BODY_MAX) throw error(413, 'too_large');
+}
+
+function checkSlug(slug) {
+  if (typeof slug !== 'string') throw error(400, 'bad_data');
+  if (slug !== '' && (slug.length > SLUG_MAX || !SLUG_RE.test(slug))) {
+    throw invalid({ slug: 'Slug must be lowercase letters, numbers and hyphens.' });
+  }
+}
+
+const OPEN_FOR_LIVE = 'SELECT * FROM drafts WHERE live_slug = ? AND status = ?';
+
+function draftExists(user, row) {
+  return json(canSee(user, row) ? { error: 'draft_exists', draftId: row.id } : { error: 'draft_exists' }, 409);
+}
+
+// One save, atomic: the draft moves from expectedRev to expectedRev + 1 only if nobody saved in between, the new
+// version is written and versions older than the last 50 are dropped. Returns the new rev, or null when the rev moved.
+async function commitSave(env, id, expectedRev, dataJson, body, slug, userId) {
+  const now = Date.now();
+  const newRev = expectedRev + 1;
+  const out = await env.DB.batch([
+    env.DB.prepare('UPDATE drafts SET data_json = ?, body = ?, slug = COALESCE(?, slug), rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ? AND status = ? RETURNING rev')
+      .bind(dataJson, body, slug ?? null, now, id, expectedRev, 'draft'),
+    // n = rev. When the UPDATE lost to another save that reached the same rev, that save's version is already there.
+    env.DB.prepare('INSERT OR IGNORE INTO draft_versions (draft_id, n, data_json, body, saved_at, saved_by) SELECT id, rev, data_json, body, updated_at, ? FROM drafts WHERE id = ? AND rev = ?')
+      .bind(userId, id, newRev),
+    env.DB.prepare('DELETE FROM draft_versions WHERE draft_id = ? AND n <= (SELECT rev FROM drafts WHERE id = ?) - ?')
+      .bind(id, id, KEEP_VERSIONS),
+  ]);
+  return out[0]?.results?.length === 1 ? out[0].results[0].rev : null;
+}
+
+async function saveRefused(env, id) {
+  const now = await env.DB.prepare('SELECT rev, status FROM drafts WHERE id = ?').bind(id).first();
+  if (!now) return error(404, 'not_found');
+  if (now.status !== 'draft') return error(409, 'not_open');
+  return json({ error: 'newer_version', rev: now.rev }, 409);
+}
+
+// ---------- site and posts ----------
+
+// GET /v1/site -> {headOid, categories, authors, tags}. tags: every tag name used on the live site (data/tags.json).
+export async function siteRoute(request, _m, env) {
+  await requireSession(env, request);
+  const c = await fromSite(() => catalog(env));
+  let tags = [];
+  try {
+    const res = await ghFetch(env, `${env.SITE_ORIGIN}/data/tags.json`, { headers: { 'User-Agent': 'mayobe-cms' } });
+    if (res.ok) {
+      const list = await res.json();
+      if (Array.isArray(list)) tags = list.map((t) => (Array.isArray(t) ? t[0] : t)).filter((t) => typeof t === 'string');
+    }
+  } catch {
+    tags = [];
+  }
+  return json({ headOid: c.headOid, categories: c.categories, authors: c.authors, tags });
+}
+
+function slugsOf(categories, catName, labelName) {
+  const list = Array.isArray(categories) ? categories : [];
+  const cat = list.find((x) => x && x.name === catName);
+  const label = cat && Array.isArray(cat.labels) ? cat.labels.find((x) => x && x.name === labelName) : null;
+  return { category: cat?.slug ?? null, label: label?.slug ?? null };
+}
+
+const nameOf = (row) => {
+  try {
+    const p = JSON.parse(row.profile_json || '{}');
+    if (typeof p.name === 'string' && p.name) return p.name;
+  } catch { /* fall back to the invite name */ }
+  return row.user_name ?? null;
+};
+
+// GET /v1/posts -> [{slug, title, url, status, category, label, date, author, draftId?, readOnly}].
+// Live posts come from the catalog (the post file list and search.json): no post file is fetched, so this costs at
+// most 3 subrequests. For a live post, category and label are mapped from search.json's names to slugs and author is
+// null (search.json does not carry it). readOnly is guessed from the slug (results and past-papers posts).
+export async function postsRoute(request, _m, env) {
+  const { user } = await requireSession(env, request);
+  const c = await fromSite(() => catalog(env));
+  const own = isPrivileged(user) ? '' : ' AND d.author_id = ?';
+  let stmt = env.DB.prepare(`SELECT d.id, d.slug, d.live_slug, d.data_json, d.author_id, u.name AS user_name, u.profile_json
+    FROM drafts d LEFT JOIN users u ON u.id = d.author_id WHERE d.status = 'draft'${own} ORDER BY d.updated_at DESC`);
+  if (own) stmt = stmt.bind(user.id);
+  const { results: drafts } = await stmt.all();
+
+  const out = [];
+  const draftOfLive = new Map();
+  for (const d of drafts) {
+    if (d.live_slug && c.postFiles.has(d.live_slug)) {
+      draftOfLive.set(d.live_slug, d.id);
+      continue;
+    }
+    const data = JSON.parse(d.data_json);
+    const str = (k) => (typeof data[k] === 'string' && data[k] ? data[k] : null);
+    out.push({
+      slug: d.slug,
+      title: str('title') ?? '',
+      url: null,
+      status: 'draft',
+      category: str('category'),
+      label: str('label'),
+      date: str('date'),
+      author: str('author') ?? nameOf(d),
+      draftId: d.id,
+      readOnly: false,
+    });
+  }
+  for (const slug of c.postFiles.keys()) {
+    const t = c.titles.get(slug);
+    const draftId = draftOfLive.get(slug);
+    const entry = {
+      slug,
+      title: typeof t?.t === 'string' ? t.t : slug,
+      url: typeof t?.u === 'string' ? `${env.SITE_ORIGIN}${t.u}` : null,
+      status: draftId ? 'live+draft' : 'live',
+      ...slugsOf(c.categories, t?.c, t?.l),
+      date: t?.d ?? null,
+      author: null,
+      readOnly: APP_SLUG_RE.test(slug),
+    };
+    if (draftId) entry.draftId = draftId;
+    out.push(entry);
+  }
+  return json(out);
+}
+
+// GET /v1/posts/:slug -> {live: {data, body, oid}|null, draft: Draft|null, readOnly}. 404 when neither exists
+// (for the caller: a draft they may not see does not count).
+export async function postRoute(request, m, env) {
+  const { user } = await requireSession(env, request);
+  const slug = m[1];
+  if (!SLUG_RE.test(slug)) return error(404, 'not_found');
+  const live = await liveFile(env, slug);
+  const own = isPrivileged(user) ? '' : ' AND author_id = ?';
+  let stmt = env.DB.prepare(`SELECT * FROM drafts WHERE status = 'draft' AND (live_slug = ? OR (live_slug IS NULL AND slug = ?))${own}
+    ORDER BY live_slug IS NULL, updated_at DESC LIMIT 1`);
+  stmt = own ? stmt.bind(slug, slug, user.id) : stmt.bind(slug, slug);
+  const row = await stmt.first();
+  if (!live && !row) return error(404, 'not_found');
+  return json({
+    live,
+    draft: row ? await draftOut(env, row) : null,
+    readOnly: Boolean(live && live.data.app !== undefined),
+  });
+}
+
+// ---------- drafts ----------
+
+// POST /v1/drafts {fromLive?: slug} or {slug?, data?, body?} -> 201 Draft.
+// fromLive copies the live post's front matter and body, its blob oid (baseBlob, for conflict checks at publish)
+// and its slug (liveSlug). 403 read_only for results and past-papers posts; 409 draft_exists when the live post
+// already has an open draft (with its id only when the caller may see that draft).
+export async function createDraftRoute(request, _m, env) {
+  const { user } = await requireSession(env, request);
+  const input = await readJson(request, DRAFT_JSON_LIMIT);
+  const id = randomToken(16);
+  const now = Date.now();
+  let slug;
+  let dataJson;
+  let body;
+  let baseBlob = null;
+  let liveSlug = null;
+
+  if (input.fromLive !== undefined) {
+    slug = input.fromLive;
+    if (typeof slug !== 'string' || !SLUG_RE.test(slug)) return error(404, 'not_found');
+    const existing = await env.DB.prepare(OPEN_FOR_LIVE).bind(slug, 'draft').first();
+    if (existing) return draftExists(user, existing);
+    const live = await liveFile(env, slug);
+    if (!live) return error(404, 'not_found');
+    if (live.data.app !== undefined) return error(403, 'read_only');
+    dataJson = JSON.stringify(live.data);
+    body = live.body;
+    baseBlob = live.oid;
+    liveSlug = slug;
+  } else {
+    slug = input.slug ?? '';
+    const data = input.data ?? {};
+    body = input.body ?? '';
+    checkSlug(slug);
+    checkData(data);
+    checkBody(body);
+    dataJson = JSON.stringify(data);
+  }
+
+  try {
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO drafts (id, slug, author_id, data_json, body, base_blob, live_slug, status, rev, updated_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, 'draft', 1, ? WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM drafts WHERE live_slug = ? AND status = 'draft')`)
+        .bind(id, slug, user.id, dataJson, body, baseBlob, liveSlug, now, liveSlug, liveSlug),
+      env.DB.prepare('INSERT INTO draft_versions (draft_id, n, data_json, body, saved_at, saved_by) SELECT id, 1, data_json, body, updated_at, ? FROM drafts WHERE id = ?')
+        .bind(user.id, id),
+    ]);
+  } catch (e) {
+    if (!liveSlug) throw e; // only the one-open-draft index can refuse this insert
+  }
+  const row = await env.DB.prepare('SELECT * FROM drafts WHERE id = ?').bind(id).first();
+  if (!row) {
+    const existing = await env.DB.prepare(OPEN_FOR_LIVE).bind(liveSlug, 'draft').first();
+    return existing ? draftExists(user, existing) : error(409, 'draft_exists');
+  }
+  await audit(env, user.id, 'draft.create', `draft:${id}`, { slug, fromLive: liveSlug });
+  return json(await draftOut(env, row), 201);
+}
+
+// GET /v1/drafts/:id -> Draft
+export async function getDraftRoute(request, m, env) {
+  const { user } = await requireSession(env, request);
+  return json(await draftOut(env, await visibleDraft(env, user, m[1])));
+}
+
+// PUT /v1/drafts/:id {data, body, rev, slug?} -> {rev}; 409 {"error":"newer_version","rev"} when another save came
+// first; 409 not_open when the draft is no longer open (published or discarded). Saves are not audited one by one.
+export async function saveDraftRoute(request, m, env) {
+  const { user } = await requireSession(env, request);
+  const row = await visibleDraft(env, user, m[1]);
+  const input = await readJson(request, DRAFT_JSON_LIMIT);
+  if (!Number.isSafeInteger(input.rev) || input.rev < 1) return error(400, 'bad_data');
+  if (input.slug !== undefined) checkSlug(input.slug);
+  checkData(input.data);
+  checkBody(input.body);
+  const rev = await commitSave(env, row.id, input.rev, JSON.stringify(input.data), input.body, input.slug, user.id);
+  if (rev === null) return saveRefused(env, row.id);
+  return json({ rev });
+}
+
+// GET /v1/drafts/:id/versions -> [{n, savedAt, savedBy, title}], newest first.
+export async function versionsRoute(request, m, env) {
+  const { user } = await requireSession(env, request);
+  const row = await visibleDraft(env, user, m[1]);
+  const { results } = await env.DB.prepare('SELECT n, data_json, saved_at, saved_by FROM draft_versions WHERE draft_id = ? ORDER BY n DESC')
+    .bind(row.id).all();
+  return json(results.map((v) => {
+    const data = JSON.parse(v.data_json);
+    return { n: v.n, savedAt: v.saved_at, savedBy: v.saved_by, title: typeof data.title === 'string' ? data.title : '' };
+  }));
+}
+
+// POST /v1/drafts/:id/restore/:n -> {rev}. Version n becomes the draft again as a new save (rev + 1, a new version).
+export async function restoreRoute(request, m, env) {
+  const { user } = await requireSession(env, request);
+  const row = await visibleDraft(env, user, m[1]);
+  const n = Number(m[2]);
+  const v = await env.DB.prepare('SELECT data_json, body FROM draft_versions WHERE draft_id = ? AND n = ?').bind(row.id, n).first();
+  if (!v) return error(404, 'not_found');
+  const rev = await commitSave(env, row.id, row.rev, v.data_json, v.body, null, user.id);
+  if (rev === null) return saveRefused(env, row.id);
+  await audit(env, user.id, 'draft.restore', `draft:${row.id}`, { n, rev });
+  return json({ rev });
+}
+
+// ---------- draft pictures ----------
+
+function pictureName(raw) {
+  let name;
+  try {
+    name = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  return name.length <= NAME_MAX && NAME_RE.test(name) ? name : null;
+}
+
+// The git blob id GitHub gives these bytes: SHA-1 of "blob <length>\0" + bytes.
+async function blobOid(bytes) {
+  const head = enc.encode(`blob ${bytes.byteLength}\0`);
+  const all = new Uint8Array(head.byteLength + bytes.byteLength);
+  all.set(head, 0);
+  all.set(bytes, head.byteLength);
+  return hex(await crypto.subtle.digest('SHA-1', all));
+}
+
+// PUT /v1/drafts/:id/media/:name (body image/webp) -> {path: "assets/posts/<name>"}.
+// 422 bad_name; 415 unsupported_type (not image/webp, or not a WebP file); 413 too_large (over 250 KB, refused
+// while reading); 422 too_wide (longest side over 1400 px); 409 picture_exists (a different picture already has
+// this name on the site, or another open draft uses it).
+export async function mediaPutRoute(request, m, env) {
+  const { user } = await requireSession(env, request);
+  const row = await visibleDraft(env, user, m[1]);
+  const name = pictureName(m[2]);
+  if (!name) return error(422, 'bad_name');
+  if (row.status !== 'draft') return error(409, 'not_open');
+  const type = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (type !== 'image/webp') return error(415, 'unsupported_type');
+  const bytes = await readBytes(request, PICTURE_MAX);
+  const info = webpInfo(bytes);
+  if (!info) return error(415, 'unsupported_type');
+  if (Math.max(info.width, info.height) > PICTURE_MAX_PX) return error(422, 'too_wide');
+  const taken = await env.DB.prepare(`SELECT 1 FROM draft_media m JOIN drafts d ON d.id = m.draft_id
+    WHERE m.name = ? AND m.draft_id != ? AND d.status = 'draft' LIMIT 1`).bind(name, row.id).first();
+  if (taken) return error(409, 'picture_exists');
+  const c = await fromSite(() => catalog(env));
+  const liveOid = c.assetOids ? c.assetOids.get(name) : (c.assetNames.has(name) ? '' : undefined);
+  if (liveOid !== undefined && liveOid !== (await blobOid(bytes))) return error(409, 'picture_exists');
+
+  await env.MEDIA.put(`drafts/${row.id}/${name}`, bytes, { httpMetadata: { contentType: 'image/webp' } });
+  const sha = hex(await crypto.subtle.digest('SHA-256', bytes));
+  await env.DB.prepare('INSERT OR REPLACE INTO draft_media (draft_id, name, bytes, sha256) VALUES (?, ?, ?, ?)')
+    .bind(row.id, name, bytes.byteLength, sha).run();
+  await audit(env, user.id, 'media.add', `draft:${row.id}`, { name, bytes: bytes.byteLength, width: info.width, height: info.height });
+  return json({ path: `assets/posts/${name}` });
+}
+
+// GET /v1/drafts/:id/media/:name -> the WebP, or 404.
+export async function mediaGetRoute(request, m, env) {
+  const { user } = await requireSession(env, request);
+  const row = await visibleDraft(env, user, m[1]);
+  const name = pictureName(m[2]);
+  if (!name) return error(404, 'not_found');
+  const known = await env.DB.prepare('SELECT 1 FROM draft_media WHERE draft_id = ? AND name = ?').bind(row.id, name).first();
+  const obj = known ? await env.MEDIA.get(`drafts/${row.id}/${name}`) : null;
+  if (!obj) return error(404, 'not_found');
+  return new Response(await obj.arrayBuffer(), {
+    status: 200,
+    headers: { 'content-type': 'image/webp', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
+  });
+}
+
+// DELETE /v1/drafts/:id/media/:name -> 204, or 404.
+export async function mediaDeleteRoute(request, m, env) {
+  const { user } = await requireSession(env, request);
+  const row = await visibleDraft(env, user, m[1]);
+  const name = pictureName(m[2]);
+  if (!name) return error(404, 'not_found');
+  if (row.status !== 'draft') return error(409, 'not_open');
+  const r = await env.DB.prepare('DELETE FROM draft_media WHERE draft_id = ? AND name = ?').bind(row.id, name).run();
+  if (!r.meta?.changes) return error(404, 'not_found');
+  await env.MEDIA.delete(`drafts/${row.id}/${name}`);
+  await audit(env, user.id, 'media.delete', `draft:${row.id}`, { name });
+  return noContent();
+}

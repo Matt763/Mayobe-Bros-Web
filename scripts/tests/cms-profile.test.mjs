@@ -465,7 +465,8 @@ test('cms gate: an admin gets through only after profile AND TOTP', async () => 
   assert.equal((await call(env, 'PUT', '/v1/me/profile', { token: adm.token, body: profile({ name: 'Adm', slug: 'adm' }) })).status, 200);
   assert.deepEqual((await posts()).json, { error: 'setup_required' });
   await enrol(env, adm.token);
-  assert.deepEqual([(await posts()).status, (await posts()).json], [200, { posts: [] }]);
+  assert.equal((await posts()).status, 200);
+  assert.ok(Array.isArray((await posts()).json));
   // an incomplete profile (only some fields) does not open the gate
   const pub = await member(env, 'pub@example.com', 'Pub', 'publisher');
   await env.DB.prepare(`UPDATE users SET profile_json = '{"bio":"Writer"}' WHERE id = ?`).bind(pub.id).run();

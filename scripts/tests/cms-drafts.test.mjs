@@ -1,0 +1,411 @@
+// CMS Worker: the posts list, drafts with optimistic saves and versions, and draft pictures.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { makeEnv, call } from '../../cms-worker/test/helpers.mjs';
+import { FakeGitHub } from '../../cms-worker/test/fake-github.mjs';
+import { vp8, vp8l, vp8x, padded } from '../../cms-worker/test/webp-samples.mjs';
+import { createInvite } from '../../cms-worker/src/auth.js';
+import { seal, newTotpSecret } from '../../cms-worker/src/crypto.js';
+import { resetCatalogCache } from '../../cms-worker/src/catalog.js';
+import { resetTokenCache, setClock } from '../../cms-worker/src/github.js';
+import { webpInfo } from '../../cms-worker/src/webp.js';
+import worker from '../../cms-worker/src/index.js';
+
+const KEY = Buffer.alloc(32, 7).toString('base64url');
+
+const pair = await crypto.subtle.generateKey(
+  { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+  true, ['sign', 'verify'],
+);
+const pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', pair.privateKey)).toString('base64');
+const PEM = `-----BEGIN PRIVATE KEY-----\n${pkcs8.match(/.{1,64}/g).join('\n')}\n-----END PRIVATE KEY-----\n`;
+
+const CATEGORIES = [
+  { name: 'Education', slug: 'educational', labels: [{ name: 'Study Tips', slug: 'study-tips' }, { name: 'Results', slug: 'results' }] },
+  { name: 'Business Ideas', slug: 'business-ideas', labels: [] },
+];
+const FIRST_MD = `---
+title: First post about Kiswahili
+date: 2026-04-13
+author: Mclean Mbaga
+category: educational
+label: study-tips
+excerpt: An excerpt.
+image: assets/posts/first-post.webp
+imageAlt: A desk
+tags: [study tips, revision]
+featured: true
+---
+
+Body of the first post.
+`;
+const RESULTS_MD = `---
+title: NECTA CSEE RESULTS 2025 | MAYOBE BROS
+date: 2026-11-09
+author: Mclean Mbaga
+category: educational
+label: results
+app: results
+section: [csee]
+excerpt: Form Four results.
+image: assets/posts/necta-csee-results-2025.webp
+imageAlt: Flag
+tags: [necta, csee]
+---
+`;
+const EXISTING = vp8l(800, 600);
+const SEARCH = [
+  { s: 'first-post', t: 'First post about Kiswahili', u: '/post/educational/study-tips/first-post/', e: 'An excerpt.', c: 'Education', l: 'Study Tips', d: '2026-04-13' },
+  { s: 'necta-csee-results-2025', t: 'NECTA CSEE RESULTS 2025 | MAYOBE BROS', u: '/post/educational/results/necta-csee-results-2025/', e: 'Form Four results.', c: 'Education', l: 'Results', d: '2026-11-09' },
+];
+
+function setup() {
+  setClock(() => Date.now());
+  resetTokenCache();
+  resetCatalogCache();
+  const files = new Map([
+    ['content/categories.json', JSON.stringify(CATEGORIES)],
+    ['site.config.json', JSON.stringify({ name: 'Mayobe Bros', authors: [{ name: 'Mclean Mbaga', slug: 'mclean-mbaga' }] })],
+    ['data/search.json', JSON.stringify(SEARCH)],
+    ['data/tags.json', JSON.stringify([['study tips', 'study-tips', 4], ['necta', 'necta', 2]])],
+    ['content/posts/first-post.md', FIRST_MD],
+    ['content/posts/necta-csee-results-2025.md', RESULTS_MD],
+    ['assets/posts/existing.webp', EXISTING],
+  ]);
+  const fake = new FakeGitHub({ files });
+  const env = makeEnv({ GITHUB: fake, GH_APP_ID: '123456', GH_INSTALLATION_ID: '987', GH_APP_KEY: PEM });
+  return { env, fake };
+}
+
+async function ready(env, email, name, role) {
+  const code = await createInvite(env, { email, name, role });
+  const r = await call(env, 'POST', '/v1/setup/accept', { body: { email, code, key: KEY } });
+  assert.equal(r.status, 200);
+  const id = r.json.me.id;
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  await env.DB.prepare('UPDATE users SET profile_json = ?, totp_enc = ?, totp_on = 1, slug = ?, name_key = ? WHERE id = ?')
+    .bind(JSON.stringify({ name, slug, roleLine: 'Writer', bio: 'Writer' }), await seal(newTotpSecret(), env.TOTP_KEY), slug, name.toLowerCase(), id).run();
+  return { id, token: r.json.token };
+}
+
+async function team(env) {
+  return {
+    owner: await ready(env, 'owner@example.com', 'Mclean Mbaga', 'owner'),
+    admin: await ready(env, 'admin@example.com', 'Ana Admin', 'admin'),
+    pub: await ready(env, 'pub@example.com', 'Peter Pub', 'publisher'),
+    pub2: await ready(env, 'pub2@example.com', 'Paula Pub', 'publisher'),
+  };
+}
+
+const NEW_DATA = { title: 'Habari za leo', category: 'educational', tags: ['students'] };
+
+async function newDraft(env, who, extra = {}) {
+  const r = await call(env, 'POST', '/v1/drafts', { token: who.token, body: { slug: 'habari-za-leo', data: NEW_DATA, body: 'Hello.\n', ...extra } });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  return r.json;
+}
+
+// A raw (bytes) request to the Worker, for pictures.
+async function raw(env, method, path, { token, bytes, type = 'image/webp', headers = {} } = {}) {
+  const h = { 'CF-Connecting-IP': '203.0.113.7', ...headers };
+  if (token) h.Authorization = `Bearer ${token}`;
+  if (bytes) h['Content-Type'] = type;
+  const res = await worker.fetch(new Request(`https://cms.test${path}`, { method, headers: h, body: bytes }), env, { waitUntil() {} });
+  const buf = new Uint8Array(await res.arrayBuffer());
+  let json = null;
+  if ((res.headers.get('content-type') || '').startsWith('application/json') && buf.length) json = JSON.parse(new TextDecoder().decode(buf));
+  return { status: res.status, json, bytes: buf, headers: res.headers };
+}
+
+const audits = (env, action) => env.DB.prepare('SELECT * FROM audit WHERE action = ? ORDER BY id').bind(action).all().then((r) => r.results);
+
+test('cms webp: webpInfo reads VP8, VP8L and VP8X sizes, null for anything else', () => {
+  assert.deepEqual(webpInfo(vp8(1400, 788)), { width: 1400, height: 788 });
+  assert.deepEqual(webpInfo(vp8l(800, 600)), { width: 800, height: 600 });
+  assert.deepEqual(webpInfo(vp8x(1500, 900)), { width: 1500, height: 900 });
+  assert.equal(webpInfo(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, ...new Array(30).fill(0)])), null);
+});
+
+test('cms site: GET /v1/site gives the head, categories, authors and tags', async () => {
+  const { env, fake } = setup();
+  const { pub } = await team(env);
+  const r = await call(env, 'GET', '/v1/site', { token: pub.token });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.headOid, fake.head);
+  assert.deepEqual(r.json.categories, CATEGORIES);
+  assert.deepEqual(r.json.authors.map((a) => a.slug), ['mclean-mbaga']);
+  assert.deepEqual(r.json.tags, ['study tips', 'necta']);
+});
+
+test('cms posts: list shows live posts with readOnly for app posts, without fetching every post file', async () => {
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  const before = fake.requests.length;
+  const r = await call(env, 'GET', '/v1/posts', { token: owner.token });
+  assert.equal(r.status, 200);
+  assert.ok(fake.requests.length - before <= 3, 'at most 3 subrequests');
+  assert.ok(!fake.requests.slice(before).some((q) => q.op === 'File'), 'no post file is fetched');
+  const bySlug = Object.fromEntries(r.json.map((p) => [p.slug, p]));
+  assert.deepEqual(bySlug['first-post'], {
+    slug: 'first-post', title: 'First post about Kiswahili', url: 'https://mayobebros.com/post/educational/study-tips/first-post/',
+    status: 'live', category: 'educational', label: 'study-tips', date: '2026-04-13', author: null, readOnly: false,
+  });
+  assert.equal(bySlug['necta-csee-results-2025'].readOnly, true);
+});
+
+test('cms posts: a publisher sees live posts and only their own drafts; owner and admin see every draft', async () => {
+  const { env } = setup();
+  const { owner, admin, pub, pub2 } = await team(env);
+  const own = await newDraft(env, pub);
+  const live = (await call(env, 'POST', '/v1/drafts', { token: pub2.token, body: { fromLive: 'first-post' } })).json;
+  const list = async (who) => (await call(env, 'GET', '/v1/posts', { token: who.token })).json;
+
+  const forPub = await list(pub);
+  assert.deepEqual(forPub.filter((p) => p.status !== 'live').map((p) => [p.slug, p.status, p.draftId]), [['habari-za-leo', 'draft', own.id]]);
+  assert.equal(forPub.find((p) => p.slug === 'first-post').status, 'live');
+  assert.equal(forPub.find((p) => p.slug === 'first-post').draftId, undefined);
+
+  const forPub2 = await list(pub2);
+  assert.deepEqual(forPub2.find((p) => p.slug === 'first-post').draftId, live.id);
+  assert.equal(forPub2.find((p) => p.slug === 'first-post').status, 'live+draft');
+  assert.equal(forPub2.some((p) => p.slug === 'habari-za-leo'), false);
+
+  for (const who of [owner, admin]) {
+    const all = await list(who);
+    assert.equal(all.find((p) => p.slug === 'first-post').status, 'live+draft');
+    const d = all.find((p) => p.slug === 'habari-za-leo');
+    assert.deepEqual(d, { slug: 'habari-za-leo', title: 'Habari za leo', url: null, status: 'draft', category: 'educational', label: null, date: null, author: 'Peter Pub', draftId: own.id, readOnly: false });
+  }
+});
+
+test('cms posts: GET /v1/posts/:slug gives the live data, body and blob oid; app posts are read-only', async () => {
+  const { env } = setup();
+  const { pub } = await team(env);
+  const r = await call(env, 'GET', '/v1/posts/first-post', { token: pub.token });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.live.data.title, 'First post about Kiswahili');
+  assert.deepEqual(r.json.live.data.tags, ['study tips', 'revision']);
+  assert.equal(r.json.live.data.featured, true);
+  assert.equal(r.json.live.body, '\nBody of the first post.\n');
+  assert.equal(r.json.live.oid, createHash('sha1').update(`blob ${Buffer.byteLength(FIRST_MD)}\0`).update(FIRST_MD).digest('hex'));
+  assert.equal(r.json.draft, null);
+  assert.equal(r.json.readOnly, false);
+
+  const app = await call(env, 'GET', '/v1/posts/necta-csee-results-2025', { token: pub.token });
+  assert.equal(app.json.readOnly, true);
+  const refused = await call(env, 'POST', '/v1/drafts', { token: pub.token, body: { fromLive: 'necta-csee-results-2025' } });
+  assert.deepEqual([refused.status, refused.json], [403, { error: 'read_only' }]);
+
+  assert.equal((await call(env, 'GET', '/v1/posts/no-such-post', { token: pub.token })).status, 404);
+  assert.equal((await call(env, 'GET', '/v1/posts/Bad_Slug', { token: pub.token })).status, 404);
+  assert.equal((await call(env, 'POST', '/v1/drafts', { token: pub.token, body: { fromLive: 'no-such-post' } })).status, 404);
+});
+
+test('cms drafts: fromLive copies the live post; one open draft per live post (id only for those who may see it)', async () => {
+  const { env } = setup();
+  const { owner, pub, pub2 } = await team(env);
+  const live = (await call(env, 'GET', '/v1/posts/first-post', { token: pub.token })).json.live;
+  const r = await call(env, 'POST', '/v1/drafts', { token: pub.token, body: { fromLive: 'first-post' } });
+  assert.equal(r.status, 201);
+  const d = r.json;
+  assert.match(d.id, /^[A-Za-z0-9_-]{16,64}$/);
+  assert.deepEqual([d.slug, d.liveSlug, d.baseBlob, d.rev, d.authorId, d.body], ['first-post', 'first-post', live.oid, 1, pub.id, live.body]);
+  assert.deepEqual(d.data, live.data);
+  assert.deepEqual(d.media, []);
+  assert.equal(typeof d.updatedAt, 'number');
+
+  const again = await call(env, 'POST', '/v1/drafts', { token: owner.token, body: { fromLive: 'first-post' } });
+  assert.deepEqual([again.status, again.json], [409, { error: 'draft_exists', draftId: d.id }]);
+  const hidden = await call(env, 'POST', '/v1/drafts', { token: pub2.token, body: { fromLive: 'first-post' } });
+  assert.deepEqual([hidden.status, hidden.json], [409, { error: 'draft_exists' }]);
+  const mine = await call(env, 'POST', '/v1/drafts', { token: pub.token, body: { fromLive: 'first-post' } });
+  assert.deepEqual(mine.json, { error: 'draft_exists', draftId: d.id });
+
+  const view = await call(env, 'GET', '/v1/posts/first-post', { token: pub.token });
+  assert.equal(view.json.draft.id, d.id);
+  assert.equal((await call(env, 'GET', '/v1/posts/first-post', { token: pub2.token })).json.draft, null);
+
+  assert.equal((await audits(env, 'draft.create')).length, 1);
+});
+
+test('cms drafts: two saves with the same rev, the second is 409 newer_version (Review Focus 1)', async () => {
+  const { env } = setup();
+  const { pub } = await team(env);
+  const d = await newDraft(env, pub);
+  const a = await call(env, 'PUT', `/v1/drafts/${d.id}`, { token: pub.token, body: { data: { ...NEW_DATA, title: 'Computer A' }, body: 'A', rev: 1 } });
+  assert.deepEqual([a.status, a.json], [200, { rev: 2 }]);
+  const b = await call(env, 'PUT', `/v1/drafts/${d.id}`, { token: pub.token, body: { data: { ...NEW_DATA, title: 'Computer B' }, body: 'B', rev: 1 } });
+  assert.deepEqual([b.status, b.json], [409, { error: 'newer_version', rev: 2 }]);
+  const now = (await call(env, 'GET', `/v1/drafts/${d.id}`, { token: pub.token })).json;
+  assert.deepEqual([now.rev, now.data.title, now.body], [2, 'Computer A', 'A']);
+  const versions = (await call(env, 'GET', `/v1/drafts/${d.id}/versions`, { token: pub.token })).json;
+  assert.deepEqual(versions.map((v) => v.n), [2, 1]);
+  assert.equal((await call(env, 'PUT', `/v1/drafts/${d.id}`, { token: pub.token, body: { data: NEW_DATA, body: '', rev: '2' } })).status, 400);
+});
+
+test('cms drafts: the last 50 versions are kept, version 51 drops version 1; restore makes a new save', async () => {
+  const { env } = setup();
+  const { pub } = await team(env);
+  const d = await newDraft(env, pub, { body: 'first body' });
+  for (let rev = 1; rev <= 50; rev++) {
+    const r = await call(env, 'PUT', `/v1/drafts/${d.id}`, { token: pub.token, body: { data: NEW_DATA, body: `save ${rev}`, rev } });
+    assert.equal(r.status, 200);
+  }
+  let versions = (await call(env, 'GET', `/v1/drafts/${d.id}/versions`, { token: pub.token })).json;
+  assert.equal(versions.length, 50);
+  assert.equal(versions[0].n, 51);
+  assert.equal(versions.at(-1).n, 2);
+  assert.ok(versions.every((v) => typeof v.savedAt === 'number' && v.savedBy === pub.id && v.title === 'Habari za leo'));
+  assert.equal((await call(env, 'POST', `/v1/drafts/${d.id}/restore/1`, { token: pub.token })).status, 404);
+
+  const r = await call(env, 'POST', `/v1/drafts/${d.id}/restore/5`, { token: pub.token });
+  assert.deepEqual([r.status, r.json], [200, { rev: 52 }]);
+  const now = (await call(env, 'GET', `/v1/drafts/${d.id}`, { token: pub.token })).json;
+  assert.deepEqual([now.rev, now.body], [52, 'save 4']);
+  versions = (await call(env, 'GET', `/v1/drafts/${d.id}/versions`, { token: pub.token })).json;
+  assert.deepEqual([versions.length, versions[0].n, versions.at(-1).n], [50, 52, 3]);
+  assert.equal((await audits(env, 'draft.restore')).length, 1);
+  assert.equal((await audits(env, 'draft.save')).length, 0); // saves are not audited one by one
+});
+
+test('cms drafts: a publisher cannot see or touch another publisher\'s draft (404); owner and admin can', async () => {
+  const { env } = setup();
+  const { owner, admin, pub, pub2 } = await team(env);
+  const d = await newDraft(env, pub);
+  await raw(env, 'PUT', `/v1/drafts/${d.id}/media/cover.webp`, { token: pub.token, bytes: vp8(1400, 788) });
+  const attempts = [
+    ['GET', `/v1/drafts/${d.id}`],
+    ['PUT', `/v1/drafts/${d.id}`, { data: NEW_DATA, body: 'x', rev: 1 }],
+    ['GET', `/v1/drafts/${d.id}/versions`],
+    ['POST', `/v1/drafts/${d.id}/restore/1`],
+    ['GET', `/v1/drafts/${d.id}/media/cover.webp`],
+    ['DELETE', `/v1/drafts/${d.id}/media/cover.webp`],
+  ];
+  for (const [method, path, body] of attempts) {
+    const r = await call(env, method, path, { token: pub2.token, body });
+    assert.deepEqual([r.status, r.json], [404, { error: 'not_found' }], `${method} ${path}`);
+  }
+  const put = await raw(env, 'PUT', `/v1/drafts/${d.id}/media/other.webp`, { token: pub2.token, bytes: vp8(100, 100) });
+  assert.equal(put.status, 404);
+  assert.equal((await call(env, 'GET', '/v1/drafts/nonexistent0000000000', { token: pub2.token })).status, 404);
+  for (const who of [owner, admin]) {
+    const r = await call(env, 'GET', `/v1/drafts/${d.id}`, { token: who.token });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json.media, [{ name: 'cover.webp', bytes: vp8(1400, 788).length }]);
+  }
+  const saved = await call(env, 'PUT', `/v1/drafts/${d.id}`, { token: admin.token, body: { data: NEW_DATA, body: 'by admin', rev: 1 } });
+  assert.deepEqual(saved.json, { rev: 2 });
+});
+
+test('cms drafts: Swahili, emoji and 200-character titles save and read back unchanged (Review Focus 4)', async () => {
+  const { env } = setup();
+  const { pub } = await team(env);
+  const title = `Mwongozo wa wanafunzi 📚🇹🇿 — “ŋ” ${'ü'.repeat(200 - 37)}`;
+  assert.equal([...title].length >= 190, true);
+  const long = 'A'.repeat(200);
+  const body = 'Habari! Karibu 👋🏾 kwenye mwongozo.\n\n## Maswali\n\nNi nini? “Ndiyo”.\n';
+  const d = await newDraft(env, pub, { data: { title, excerpt: long, tags: ['elimu', 'mtihani 📚'] }, body });
+  const r = await call(env, 'PUT', `/v1/drafts/${d.id}`, { token: pub.token, body: { data: { title: long, metaTitle: title, tags: ['elimu'] }, body, rev: 1 } });
+  assert.equal(r.status, 200);
+  const back = (await call(env, 'GET', `/v1/drafts/${d.id}`, { token: pub.token })).json;
+  assert.equal(back.data.title, long);
+  assert.equal(back.data.metaTitle, title);
+  assert.equal(back.body, body);
+  const v1 = (await call(env, 'GET', `/v1/drafts/${d.id}/versions`, { token: pub.token })).json.find((v) => v.n === 1);
+  assert.equal(v1.title, title);
+});
+
+test('cms drafts: bad keys and value types are 400, oversize body or data is 413, a bad slug is a field error', async () => {
+  const { env } = setup();
+  const { pub } = await team(env);
+  const d = await newDraft(env, pub);
+  const put = (body) => call(env, 'PUT', `/v1/drafts/${d.id}`, { token: pub.token, body });
+  for (const key of ['__proto__', 'constructor', 'prototype', 'heading', 'unknown']) {
+    const r = await put(`{"data":{"${key}":"x"},"body":"","rev":1}`);
+    assert.deepEqual([r.status, r.json], [400, { error: 'bad_data' }], key);
+  }
+  for (const data of [{ title: 5 }, { title: ['a'] }, { tags: 'a' }, { tags: [1] }, { title: { a: 1 } }, ['x'], 'x']) {
+    assert.equal((await put({ data, body: '', rev: 1 })).status, 400, JSON.stringify(data));
+  }
+  assert.equal((await put({ data: { title: 'line one\nline two' }, body: '', rev: 1 })).status, 422);
+  assert.equal((await put({ data: { title: 'ok' }, body: 'x'.repeat(200 * 1024 + 1), rev: 1 })).status, 413);
+  assert.equal((await put({ data: { excerpt: 'x'.repeat(16 * 1024) }, body: '', rev: 1 })).status, 413);
+  assert.equal((await put({ data: { title: 'ok' }, body: 'x'.repeat(200 * 1024), rev: 1 })).status, 200);
+  const bad = await call(env, 'POST', '/v1/drafts', { token: pub.token, body: { slug: 'Bad Slug!' } });
+  assert.equal(bad.status, 422);
+  assert.ok(bad.json.fields.slug);
+  const lone = await put('{"data":{"title":"\\ud800"},"body":"","rev":2}');
+  assert.equal(lone.status, 400);
+});
+
+test('cms media: checks the name, type, size and width, and refuses a different picture with an existing name', async () => {
+  const { env } = setup();
+  const { pub } = await team(env);
+  const d = await newDraft(env, pub);
+  const put = (name, bytes, type) => raw(env, 'PUT', `/v1/drafts/${d.id}/media/${encodeURIComponent(name)}`, { token: pub.token, bytes, type });
+
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, ...new Array(100).fill(1)]);
+  assert.deepEqual([(await put('photo.webp', png)).status, (await put('photo.webp', png)).json], [415, { error: 'unsupported_type' }]);
+  assert.equal((await put('photo.webp', vp8(800, 600), 'image/png')).status, 415);
+  const wide = await put('wide.webp', vp8(1500, 900));
+  assert.deepEqual([wide.status, wide.json], [422, { error: 'too_wide' }]);
+  assert.equal((await put('tall.webp', vp8x(900, 1500))).json.error, 'too_wide');
+  const big = await put('big.webp', padded(1000, 260 * 1024));
+  assert.deepEqual([big.status, big.json], [413, { error: 'too_large' }]);
+  for (const name of ['Bad Name.webp', 'photo.png', 'a--b.webp', `${'a'.repeat(76)}.webp`, '.webp']) {
+    const r = await put(name, vp8(800, 600));
+    assert.deepEqual([r.status, r.json], [422, { error: 'bad_name' }], name);
+  }
+  const clash = await put('existing.webp', vp8l(801, 600));
+  assert.deepEqual([clash.status, clash.json], [409, { error: 'picture_exists' }]);
+  const same = await put('existing.webp', EXISTING);
+  assert.deepEqual([same.status, same.json], [200, { path: 'assets/posts/existing.webp' }]);
+
+  const ok = await put('habari-cover.webp', vp8(1400, 788));
+  assert.deepEqual([ok.status, ok.json], [200, { path: 'assets/posts/habari-cover.webp' }]);
+  const got = await raw(env, 'GET', `/v1/drafts/${d.id}/media/habari-cover.webp`, { token: pub.token });
+  assert.equal(got.status, 200);
+  assert.equal(got.headers.get('content-type'), 'image/webp');
+  assert.deepEqual(got.bytes, vp8(1400, 788));
+  const draft = (await call(env, 'GET', `/v1/drafts/${d.id}`, { token: pub.token })).json;
+  assert.deepEqual(draft.media, [{ name: 'existing.webp', bytes: EXISTING.length }, { name: 'habari-cover.webp', bytes: vp8(1400, 788).length }]);
+
+  // another open draft may not take a name this draft already uses
+  const other = await call(env, 'POST', '/v1/drafts', { token: pub.token, body: { slug: 'other-post' } });
+  const taken = await raw(env, 'PUT', `/v1/drafts/${other.json.id}/media/habari-cover.webp`, { token: pub.token, bytes: vp8(1400, 700) });
+  assert.deepEqual([taken.status, taken.json], [409, { error: 'picture_exists' }]);
+
+  const del = await raw(env, 'DELETE', `/v1/drafts/${d.id}/media/habari-cover.webp`, { token: pub.token });
+  assert.equal(del.status, 204);
+  assert.equal((await raw(env, 'GET', `/v1/drafts/${d.id}/media/habari-cover.webp`, { token: pub.token })).status, 404);
+  assert.equal((await raw(env, 'DELETE', `/v1/drafts/${d.id}/media/habari-cover.webp`, { token: pub.token })).status, 404);
+  assert.equal(await env.MEDIA.get(`drafts/${d.id}/habari-cover.webp`), null);
+
+  const adds = await audits(env, 'media.add');
+  assert.equal(adds.length, 2);
+  assert.equal(adds[1].target, `draft:${d.id}`);
+  assert.deepEqual(JSON.parse(adds[1].detail_json), { name: 'habari-cover.webp', bytes: vp8(1400, 788).length, width: 1400, height: 788 });
+  assert.equal((await audits(env, 'media.delete')).length, 1);
+});
+
+test('cms drafts: audit rows carry no body text', async () => {
+  const { env } = setup();
+  const { pub } = await team(env);
+  const d = await newDraft(env, pub, { body: 'SECRET-BODY-TEXT' });
+  await call(env, 'POST', `/v1/drafts/${d.id}/restore/1`, { token: pub.token });
+  const { results } = await env.DB.prepare('SELECT * FROM audit').all();
+  assert.ok(results.length >= 2);
+  assert.ok(results.every((a) => !a.detail_json.includes('SECRET-BODY-TEXT')));
+});
+
+test('cms posts: when the site cannot be read the answer is 503 catalog_unavailable', async () => {
+  const { env, fake } = setup();
+  const { pub } = await team(env);
+  fake.failNext = 'Something went wrong.';
+  const r = await call(env, 'GET', '/v1/posts', { token: pub.token });
+  assert.deepEqual([r.status, r.json], [503, { error: 'catalog_unavailable' }]);
+  fake.failNext = 'Something went wrong.';
+  const f = await call(env, 'POST', '/v1/drafts', { token: pub.token, body: { fromLive: 'first-post' } });
+  assert.deepEqual([f.status, f.json], [503, { error: 'catalog_unavailable' }]);
+});

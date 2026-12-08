@@ -445,14 +445,14 @@ test('cms gate: until setup is done every other route is 403 setup_required; /v1
   assert.equal((await call(env, 'GET', '/v1/me', { token: pub.token })).status, 200);
   assert.equal((await call(env, 'GET', '/v1/me/sessions', { token: pub.token })).status, 200);
   await setProfile(env, pub.id);
-  r = await call(env, 'GET', '/v1/posts', { token: pub.token });
-  assert.deepEqual([r.status, r.json], [200, { posts: [] }]); // a publisher needs no TOTP
+  r = await call(env, 'GET', '/v1/drafts/no-such-draft', { token: pub.token });
+  assert.deepEqual([r.status, r.json], [404, { error: 'not_found' }]); // past the gate: a publisher needs no TOTP
 
   const adm = await member(env, 'adm@example.com', 'admin');
   await setProfile(env, adm.id);
   assert.deepEqual((await call(env, 'GET', '/v1/posts', { token: adm.token })).json, { error: 'setup_required' }); // admin needs TOTP
   await withTotp(env, adm.id);
-  assert.equal((await call(env, 'GET', '/v1/posts', { token: adm.token })).status, 200);
+  assert.equal((await call(env, 'GET', '/v1/drafts/no-such-draft', { token: adm.token })).status, 404);
 });
 
 test('cms sessions: seen_at is written at most every 5 minutes', async () => {

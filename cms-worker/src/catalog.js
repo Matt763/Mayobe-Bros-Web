@@ -21,7 +21,7 @@ const Q_CATALOG = `query Catalog($owner: String!, $name: String!, $ref: String!,
   }
 }`;
 
-let repoCache = null; // { key, categories, config, postFiles, assetNames }
+let repoCache = null; // { key, categories, config, postFiles, assetOids }
 let titlesCache = null; // { origin, at (ms), titles }
 export function resetCatalogCache() {
   repoCache = null;
@@ -36,7 +36,8 @@ function parseJson(text, what) {
   }
 }
 
-// Map slug -> {t, u, e}, or null when search.json could not be read.
+// Map slug -> {t, u, e} plus c (category name), l (label name) and d (date) when search.json has them,
+// or null when search.json could not be read.
 async function fetchTitles(env) {
   try {
     const res = await ghFetch(env, `${env.SITE_ORIGIN}/data/search.json`, { headers: { 'User-Agent': 'mayobe-cms' } });
@@ -45,7 +46,10 @@ async function fetchTitles(env) {
     if (!Array.isArray(list)) return null;
     const titles = new Map();
     for (const p of list) {
-      if (p && typeof p.s === 'string') titles.set(p.s, { t: p.t, u: p.u, e: p.e });
+      if (!p || typeof p.s !== 'string') continue;
+      const v = { t: p.t, u: p.u, e: p.e };
+      for (const k of ['c', 'l', 'd']) if (typeof p[k] === 'string') v[k] = p[k];
+      titles.set(p.s, v);
     }
     return titles;
   } catch {
@@ -71,11 +75,11 @@ function readRepo(repo, key) {
   for (const e of repo.posts?.entries ?? []) {
     if (e.type === 'blob' && e.name.endsWith('.md')) postFiles.set(e.name.slice(0, -3), e.oid);
   }
-  const assetNames = new Set();
+  const assetOids = new Map(); // name -> git blob oid
   for (const e of repo.assets?.entries ?? []) {
-    if (e.type === 'blob') assetNames.add(e.name);
+    if (e.type === 'blob') assetOids.set(e.name, e.oid);
   }
-  return { key, categories, config, postFiles, assetNames };
+  return { key, categories, config, postFiles, assetOids };
 }
 
 export async function catalog(env) {
@@ -104,7 +108,8 @@ export async function catalog(env) {
     config,
     authors: Array.isArray(config.authors) ? config.authors : [],
     postFiles: new Map(repoCache.postFiles),
-    assetNames: new Set(repoCache.assetNames),
+    assetNames: new Set(repoCache.assetOids.keys()),
+    assetOids: new Map(repoCache.assetOids),
     titles: new Map([...titles].map(([slug, v]) => [slug, { ...v }])),
   };
 }

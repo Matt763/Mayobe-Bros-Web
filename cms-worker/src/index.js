@@ -5,9 +5,13 @@
 import { route, error } from './http.js';
 import { saltRoute, acceptRoute } from './auth.js';
 import { loginRoute, unlockRoute, logoutRoute, passwordRoute } from './login.js';
-import { meRoute, sessionsRoute, endSessionRoute, postsPlaceholderRoute } from './session.js';
+import { meRoute, sessionsRoute, endSessionRoute } from './session.js';
 import { teamListRoute, inviteRoute, patchRoute, resetRoute, teamSessionsRoute, teamEndSessionsRoute, auditRoute } from './team.js';
 import { totpStartRoute, totpConfirmRoute, profileRoute, photoPutRoute, photoGetRoute } from './profile.js';
+import {
+  siteRoute, postsRoute, postRoute, createDraftRoute, getDraftRoute, saveDraftRoute, versionsRoute, restoreRoute,
+  mediaPutRoute, mediaGetRoute, mediaDeleteRoute,
+} from './drafts.js';
 
 export const JSON_LIMIT = 64 * 1024; // the most a JSON request body may hold
 
@@ -35,7 +39,17 @@ const ROUTES = [
   ['GET', /^\/v1\/team\/([0-9]{1,12})\/sessions$/, teamSessionsRoute],
   ['DELETE', /^\/v1\/team\/([0-9]{1,12})\/sessions$/, teamEndSessionsRoute],
   ['GET', /^\/v1\/audit$/, auditRoute],
-  ['GET', /^\/v1\/posts$/, postsPlaceholderRoute], // placeholder; Task 9 replaces it
+  ['GET', /^\/v1\/site$/, siteRoute],
+  ['GET', /^\/v1\/posts$/, postsRoute],
+  ['GET', /^\/v1\/posts\/([^/]{1,200})$/, postRoute],
+  ['POST', /^\/v1\/drafts$/, createDraftRoute],
+  ['GET', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})$/, getDraftRoute],
+  ['PUT', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})$/, saveDraftRoute],
+  ['GET', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/versions$/, versionsRoute],
+  ['POST', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/restore\/([0-9]{1,9})$/, restoreRoute],
+  ['PUT', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/media\/([^/]{1,240})$/, mediaPutRoute],
+  ['GET', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/media\/([^/]{1,240})$/, mediaGetRoute],
+  ['DELETE', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/media\/([^/]{1,240})$/, mediaDeleteRoute],
 ];
 
 export default {
