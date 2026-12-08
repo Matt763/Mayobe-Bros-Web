@@ -1,0 +1,47 @@
+import { describe, it, expect } from 'vitest';
+import { asRows, filterPosts, cleanData, slugFromTitle, today, asDraft, asSite } from '../src/renderer/lib/posts';
+
+const rows = asRows([
+  { slug: 'a', title: 'Alpha guide', status: 'live', category: 'educational', label: 'study-tips', date: '2026-01-01', author: null, readOnly: false },
+  { slug: 'b', title: 'Beta', status: 'draft', category: 'educational', label: null, date: null, author: 'Ana', draftId: 'd1', readOnly: false },
+  { slug: 'c', title: 'Gamma', status: 'live+draft', category: 'business-ideas', label: null, date: null, author: null, draftId: 'd2', readOnly: false },
+  { slug: 'necta-csee-results-2025', title: 'NECTA', status: 'live', category: 'educational', label: 'results', readOnly: true },
+  { nope: 1 },
+]);
+const f = { show: 'all' as const, q: '', category: '', label: '' };
+
+describe('posts list', () => {
+  it('reads rows and drops bad ones', () => {
+    expect(rows.map((r) => r.slug)).toEqual(['a', 'b', 'c', 'necta-csee-results-2025']);
+    expect(rows[3].readOnly).toBe(true);
+    expect(rows[1].draftId).toBe('d1');
+  });
+  it('filters by status, mine, category, label and search', () => {
+    expect(filterPosts(rows, { ...f, show: 'published' }, 'Ana').map((r) => r.slug)).toEqual(['a', 'c', 'necta-csee-results-2025']);
+    expect(filterPosts(rows, { ...f, show: 'drafts' }, 'Ana').map((r) => r.slug)).toEqual(['b', 'c']);
+    expect(filterPosts(rows, { ...f, show: 'mine' }, 'Ana').map((r) => r.slug)).toEqual(['b']);
+    expect(filterPosts(rows, { ...f, category: 'educational', label: 'study-tips' }, '').map((r) => r.slug)).toEqual(['a']);
+    expect(filterPosts(rows, { ...f, q: 'ALPHA' }, '').map((r) => r.slug)).toEqual(['a']);
+    expect(filterPosts(rows, { ...f, q: 'csee-results' }, '').map((r) => r.slug)).toEqual(['necta-csee-results-2025']);
+  });
+});
+
+describe('editor data', () => {
+  it('cleanData drops empty values, makes lists and strings the server takes', () => {
+    expect(cleanData({ title: 'T', excerpt: '', tags: ['a', ' ', 'b '], aliases: [], featured: false, draft: false, imageFocus: 40, x: undefined }))
+      .toEqual({ title: 'T', tags: ['a', 'b'], draft: false, imageFocus: '40' });
+    expect(cleanData({ title: 'Two\nlines' })).toEqual({ title: 'Two lines' });
+  });
+  it('slugFromTitle uses the site rule and stays short', () => {
+    expect(slugFromTitle('Habari za leo: Kiswahili 🎉')).toBe('habari-za-leo-kiswahili');
+    expect(slugFromTitle('word '.repeat(60)).length).toBeLessThanOrEqual(80);
+  });
+  it('today is YYYY-MM-DD', () => {
+    expect(today(new Date(2026, 11, 9))).toBe('2026-12-09');
+  });
+  it('reads a draft and the site', () => {
+    expect(asDraft({ id: 'x', rev: 1, data: {}, body: '', liveSlug: null, media: [{ name: 'a.webp', bytes: 3 }] })?.media).toHaveLength(1);
+    expect(asDraft({ id: 'x' })).toBeNull();
+    expect(asSite({ categories: [], assetNames: ['a.webp', 3] })?.assetNames).toEqual(['a.webp']);
+  });
+});

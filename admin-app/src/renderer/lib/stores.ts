@@ -19,6 +19,8 @@ export const locked = writable(false);
 export const screen = writable<Screen>('loading');
 /** A one-line notice for the sign-in screen (for example after being signed out). */
 export const notice = writable<string>('');
+/** The open editor's "save now" (Sign out tries it first); null when no editor is open. */
+export const editorFlush = writable<(() => Promise<boolean>) | null>(null);
 
 /** Shows the screen this user belongs on: sign-in without a user, setup until it is done, then the menu's page that
  * was open (Posts at first, or when the page is not this user's). */

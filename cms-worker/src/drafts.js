@@ -175,7 +175,8 @@ async function saveRefused(env, id) {
 
 // ---------- site and posts ----------
 
-// GET /v1/site -> {headOid, categories, authors, tags}. tags: every tag name used on the live site (data/tags.json).
+// GET /v1/site -> {headOid, categories, authors, tags, assetNames}. tags: every tag name used on the live site
+// (data/tags.json). assetNames: the file names in assets/posts at the head, sorted (the editor's picture checks).
 export async function siteRoute(request, _m, env) {
   await requireSession(env, request);
   const c = await fromSite(() => catalog(env));
@@ -189,7 +190,7 @@ export async function siteRoute(request, _m, env) {
   } catch {
     tags = [];
   }
-  return json({ headOid: c.headOid, categories: c.categories, authors: c.authors, tags });
+  return json({ headOid: c.headOid, categories: c.categories, authors: c.authors, tags, assetNames: [...c.assetNames].sort() });
 }
 
 function slugsOf(categories, catName, labelName) {

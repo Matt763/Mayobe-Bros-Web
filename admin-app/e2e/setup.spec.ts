@@ -250,8 +250,9 @@ test('first login: invite, emailed code, phone code, recovery codes, profile, th
     await expect(win.getByRole('heading', { name: 'Posts' })).toBeVisible({ timeout: 20_000 });
     await expect(win.getByRole('navigation', { name: 'Main' })).toBeVisible();
 
-    // the lock is an overlay: the draft is still there after unlocking
-    const draft = win.getByLabel('Draft');
+    // the lock is an overlay: what was typed is still there after unlocking (the Posts search field; the editor's
+    // own text is covered by editor.spec)
+    const draft = win.getByLabel('Search posts');
     await draft.fill('Half a sentence about exam dates');
     await lockFromMain(app);
     await expect(win.getByRole('heading', { name: 'Locked' })).toBeVisible();
@@ -265,7 +266,7 @@ test('first login: invite, emailed code, phone code, recovery codes, profile, th
     await expect(draft).toHaveValue('Half a sentence about exam dates');
     // focus and the caret come back to where they were
     await expect(draft).toBeFocused();
-    expect(await draft.evaluate((t: HTMLTextAreaElement) => t.selectionStart)).toBe('Half a sentence about exam dates'.length);
+    expect(await draft.evaluate((t: HTMLInputElement) => t.selectionStart)).toBe('Half a sentence about exam dates'.length);
   } finally {
     await app.close();
   }

@@ -1,7 +1,13 @@
 import { defineConfig } from 'vitest/config';
+import { fileURLToPath } from 'node:url';
+
+const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
 export default defineConfig({
   // the preload reads the version that electron-vite sets at build time
   define: { __APP_VERSION__: JSON.stringify('0.0.0-test') },
-  test: { include: ['test/**/*.test.ts'], environment: 'node' },
+  // the same aliases as the renderer (electron.vite.config.ts): the site's own rules and its stylesheet
+  resolve: { alias: { '@site': here('../scripts/lib'), '@sitecss': here('../css') } },
+  // css: the preview inlines css/style.css?raw, which Vitest would otherwise answer with an empty string
+  test: { include: ['test/**/*.test.ts'], environment: 'node', css: true },
 });

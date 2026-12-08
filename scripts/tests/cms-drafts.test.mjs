@@ -127,7 +127,7 @@ test('cms webp: webpInfo reads VP8, VP8L and VP8X sizes, null for anything else'
   assert.equal(webpInfo(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, ...new Array(30).fill(0)])), null);
 });
 
-test('cms site: GET /v1/site gives the head, categories, authors and tags', async () => {
+test('cms site: GET /v1/site gives the head, categories, authors, tags and the cover names in assets/posts', async () => {
   const { env, fake } = setup();
   const { pub } = await team(env);
   const r = await call(env, 'GET', '/v1/site', { token: pub.token });
@@ -136,6 +136,8 @@ test('cms site: GET /v1/site gives the head, categories, authors and tags', asyn
   assert.deepEqual(r.json.categories, CATEGORIES);
   assert.deepEqual(r.json.authors.map((a) => a.slug), ['mclean-mbaga']);
   assert.deepEqual(r.json.tags, ['study tips', 'necta']);
+  // the editor's checks need to know which pictures exist (checkPost's exists), sorted, names only
+  assert.deepEqual(r.json.assetNames, ['existing.webp']);
 });
 
 test('cms posts: list shows live posts with readOnly for app posts, without fetching every post file', async () => {

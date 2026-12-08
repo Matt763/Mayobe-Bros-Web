@@ -1,0 +1,310 @@
+// Autosave of one draft. Every change is kept at once on this computer (localStorage, key mb-admin-draft-<id>) and
+// sent to the server 3 s after the last change; the stored copy goes only when the server has confirmed the text it
+// holds. When the server cannot be reached the copy stays and the save is tried again when the network is back (and
+// every 15 s); a session that ends while typing leaves the copy for after the next sign-in (Review Focus 3). A save
+// that meets a newer version (409 newer_version) stops automatic saves until the person picks Reload or Keep mine.
+import { writable, type Readable } from 'svelte/store';
+import type { CallResult } from '../../shared/ipc';
+
+export type SaveStatus = 'saved' | 'saving' | 'offline' | 'conflict' | 'error';
+
+export const AUTOSAVE_TEXT = Object.freeze({
+  saved: 'Saved',
+  saving: 'Saving',
+  offline: 'Not saved yet. Kept on this computer.',
+  conflict: 'A newer version was saved on another computer.',
+  error: 'Not saved.',
+  restored: 'Restored text that was not saved yet.',
+  notOpen: 'This draft is no longer open. It was published or closed.',
+  signOut: 'Unsaved changes on this computer will be lost. Sign out?',
+});
+
+export const KEY_PREFIX = 'mb-admin-draft-';
+export const storageKey = (draftId: string) => `${KEY_PREFIX}${draftId}`;
+
+/** The part of window.localStorage this module uses (a test passes its own). */
+export interface KeyValueStore {
+  readonly length: number;
+  key(i: number): string | null;
+  getItem(k: string): string | null;
+  setItem(k: string, v: string): void;
+  removeItem(k: string): void;
+}
+
+export interface Snapshot {
+  data: Record<string, unknown>;
+  body: string;
+  slug?: string;
+}
+
+/** What is kept on this computer: the text and the server rev it was made on, and whose it is. */
+export interface Stored extends Snapshot {
+  v: 1;
+  userId: number;
+  rev: number;
+  at: number;
+}
+
+const defaultStore = (): KeyValueStore | null => {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+};
+
+export function readStored(storage: KeyValueStore | null, draftId: string): Stored | null {
+  try {
+    const raw = storage?.getItem(storageKey(draftId));
+    if (!raw) return null;
+    const s = JSON.parse(raw) as Stored;
+    if (s?.v !== 1 || typeof s.body !== 'string' || typeof s.rev !== 'number' || typeof s.userId !== 'number' || typeof s.data !== 'object' || !s.data) return null;
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+function draftKeys(storage: KeyValueStore): string[] {
+  const keys: string[] = [];
+  for (let i = 0; i < storage.length; i++) {
+    const k = storage.key(i);
+    if (k && k.startsWith(KEY_PREFIX)) keys.push(k);
+  }
+  return keys;
+}
+
+/** Whether any draft text is kept on this computer that the server has not confirmed. */
+export function hasUnsaved(storage: KeyValueStore | null = defaultStore()): boolean {
+  return !!storage && draftKeys(storage).length > 0;
+}
+
+/** Removes every mb-admin-draft-* key (explicit sign-out after the warning). */
+export function clearAllDrafts(storage: KeyValueStore | null = defaultStore()): void {
+  if (!storage) return;
+  for (const k of draftKeys(storage)) storage.removeItem(k);
+}
+
+const sameText = (a: Snapshot, b: Snapshot) => a.body === b.body && JSON.stringify(a.data) === JSON.stringify(b.data) && (a.slug ?? '') === (b.slug ?? '');
+
+/**
+ * When a draft opens: 'server' (nothing of this person's is stored), 'same' (stored text equals the server's: drop
+ * it), 'restore' (made on the server's rev: show it and save it) or 'conflict' (made on an older rev: someone saved
+ * since; ask Reload or Keep mine).
+ */
+export function restorePlan(stored: Stored | null, server: Snapshot & { rev: number }, userId: number): 'server' | 'same' | 'restore' | 'conflict' {
+  if (!stored || stored.userId !== userId) return 'server';
+  if (sameText(stored, server)) return 'same';
+  return stored.rev < server.rev ? 'conflict' : 'restore';
+}
+
+export interface AutosaveOptions {
+  /** The server rev the editor's text starts from. */
+  rev: number;
+  userId: number;
+  /** Sends one save (PUT /v1/drafts/:id); answers the call's result. */
+  save: (s: Snapshot & { rev: number }) => Promise<CallResult>;
+  storage?: KeyValueStore | null;
+  /** Calls back when the network is back (window 'online'). */
+  online?: { on(cb: () => void): () => void };
+  delay?: number;
+  retryMs?: number;
+}
+
+export interface Autosave {
+  change(s: Snapshot): void;
+  /** Saves now; answers whether the server holds the latest text afterwards. */
+  flush(): Promise<boolean>;
+  status: Readable<SaveStatus>;
+  /** The server's rev after a 409 newer_version, until Reload or Keep mine. */
+  conflict: Readable<{ rev: number } | null>;
+  /** The message (and field messages) of a save the server refused. */
+  problem: Readable<{ message: string; fields?: Record<string, string> } | null>;
+  /** Keep mine: save this text over the newer version. */
+  keepMine(): Promise<boolean>;
+  /** Reload: forget this computer's copy (the editor then reads the server's version). */
+  discard(): void;
+  /** Opened with a conflict found at start (restorePlan 'conflict'). */
+  startConflict(serverRev: number, s: Snapshot): void;
+  rev(): number;
+  /** Whether a change is waiting to be confirmed by the server. */
+  pending(): boolean;
+  /** Stops timers and listeners; the stored copy stays. */
+  dispose(): void;
+}
+
+const browserOnline = {
+  on(cb: () => void) {
+    if (typeof window === 'undefined') return () => {};
+    window.addEventListener('online', cb);
+    return () => window.removeEventListener('online', cb);
+  },
+};
+
+const OFFLINE_ERRORS = new Set(['network', 'timeout']);
+
+export function autosave(draftId: string, opts: AutosaveOptions): Autosave {
+  const storage = opts.storage === undefined ? defaultStore() : opts.storage;
+  const delay = opts.delay ?? 3000;
+  const retryMs = opts.retryMs ?? 15_000;
+  const status = writable<SaveStatus>('saved');
+  const conflict = writable<{ rev: number } | null>(null);
+  const problem = writable<{ message: string; fields?: Record<string, string> } | null>(null);
+  let rev = opts.rev;
+  let latest: Snapshot | null = null; // the newest text not yet confirmed
+  let version = 0; // bumps on every change
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  let inFlight: Promise<boolean> | null = null;
+  let blocked = false; // a conflict is open
+  let disposed = false;
+
+  const store = () => {
+    if (!latest || !storage) return;
+    const s: Stored = { v: 1, userId: opts.userId, rev, data: latest.data, body: latest.body, at: Date.now() };
+    if (latest.slug !== undefined) s.slug = latest.slug;
+    try {
+      storage.setItem(storageKey(draftId), JSON.stringify(s));
+    } catch {
+      /* storage full or refused: the server save still runs */
+    }
+  };
+  const unstore = () => {
+    try {
+      storage?.removeItem(storageKey(draftId));
+    } catch {
+      /* nothing kept */
+    }
+  };
+  const clearTimer = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+  };
+  const clearRetry = () => {
+    if (retry) clearTimeout(retry);
+    retry = null;
+  };
+  const offOnline = (opts.online ?? browserOnline).on(() => {
+    if (!disposed && latest && !blocked) void run();
+  });
+
+  async function sendOnce(): Promise<boolean> {
+    if (!latest) return true;
+    const sent = version;
+    const snap = latest;
+    const payload: Snapshot & { rev: number } = { data: snap.data, body: snap.body, rev };
+    if (snap.slug !== undefined) payload.slug = snap.slug;
+    status.set('saving');
+    let r: CallResult;
+    try {
+      r = await opts.save(payload);
+    } catch {
+      r = { ok: false, status: 0, error: 'bad_arguments' };
+    }
+    if (r.ok) {
+      const next = (r.data as { rev?: unknown } | null)?.rev;
+      if (typeof next === 'number') rev = next;
+      problem.set(null);
+      if (version === sent) {
+        latest = null;
+        unstore();
+        status.set('saved');
+        return true;
+      }
+      store(); // the newer text stays, now on the new rev
+      return false;
+    }
+    if (r.status === 409 && r.error === 'newer_version') {
+      blocked = true;
+      conflict.set({ rev: typeof r.rev === 'number' ? r.rev : rev });
+      status.set('conflict');
+      return false;
+    }
+    if (r.status === 409 && r.error === 'not_open') {
+      problem.set({ message: AUTOSAVE_TEXT.notOpen });
+      status.set('error');
+      return false;
+    }
+    if (r.status === 422 && r.fields) {
+      const fields = r.fields;
+      problem.set({ message: Object.values(fields)[0] ?? AUTOSAVE_TEXT.error, fields });
+      status.set('error');
+      return false;
+    }
+    // network, timeout, a server that is down, a session that ended (401: the app signs out): keep and try again
+    status.set('offline');
+    if (!disposed && (r.status === 0 || r.status >= 500 || OFFLINE_ERRORS.has(r.error))) {
+      clearRetry();
+      retry = setTimeout(() => {
+        retry = null;
+        if (!disposed && latest && !blocked) void run();
+      }, retryMs);
+    }
+    return false;
+  }
+
+  /** One save at a time; a change during a save is sent right after it. */
+  function run(): Promise<boolean> {
+    clearTimer();
+    if (blocked) return Promise.resolve(false);
+    if (inFlight) return inFlight.then(() => (latest && !blocked ? run() : !latest));
+    inFlight = sendOnce().finally(() => {
+      inFlight = null;
+    });
+    return inFlight;
+  }
+
+  return {
+    change(s) {
+      latest = { data: s.data, body: s.body, ...(s.slug !== undefined ? { slug: s.slug } : {}) };
+      version++;
+      store();
+      if (blocked) return;
+      status.set('saving');
+      clearTimer();
+      clearRetry();
+      if (!disposed) timer = setTimeout(() => void run(), delay);
+    },
+    async flush() {
+      if (!latest) return !inFlight || (await inFlight);
+      return run();
+    },
+    status,
+    conflict,
+    problem,
+    async keepMine() {
+      let c: { rev: number } | null = null;
+      conflict.subscribe((v) => (c = v))();
+      if (c) rev = (c as { rev: number }).rev;
+      blocked = false;
+      conflict.set(null);
+      store();
+      return run();
+    },
+    discard() {
+      clearTimer();
+      clearRetry();
+      latest = null;
+      blocked = false;
+      conflict.set(null);
+      problem.set(null);
+      unstore();
+      status.set('saved');
+    },
+    startConflict(serverRev, s) {
+      latest = { ...s };
+      version++;
+      blocked = true;
+      conflict.set({ rev: serverRev });
+      status.set('conflict');
+    },
+    rev: () => rev,
+    pending: () => latest !== null,
+    dispose() {
+      disposed = true;
+      clearTimer();
+      clearRetry();
+      offOnline();
+    },
+  };
+}

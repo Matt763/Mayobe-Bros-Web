@@ -2,8 +2,11 @@
   // The app once setup is done: a left menu (Posts, Team, Activity, Account, Sign out) and the open page beside it.
   // Team and Activity are in the menu only for the owner (the server refuses them to everyone else anyway).
   import { tick } from 'svelte';
+  import { get } from 'svelte/store';
   import { cms, safe } from '../lib/cms';
-  import { me, screen, signedOut, openPage, mayOpen, type Page } from '../lib/stores';
+  import { me, screen, signedOut, openPage, mayOpen, editorFlush, type Page } from '../lib/stores';
+  import { AUTOSAVE_TEXT, clearAllDrafts, hasUnsaved } from '../lib/autosave';
+  import ConfirmDialog from './ConfirmDialog.svelte';
   import Posts from './Posts.svelte';
   import Team from './Team.svelte';
   import Activity from './Activity.svelte';
@@ -24,9 +27,36 @@
     document.querySelector<HTMLElement>('.page h1')?.focus({ preventScroll: true });
   }
 
+  let asking = $state(false);
+  let leaving = $state(false);
+
+  // Sign out: the open editor saves first; text the server could not take is kept on this computer only after a
+  // warning, and on yes every stored draft text is cleared (the next person on this computer must not get it).
   async function signOut() {
+    if (leaving) return;
+    leaving = true;
+    try {
+      const flush = get(editorFlush);
+      if (flush) await flush().catch(() => false);
+      if (hasUnsaved()) {
+        asking = true;
+        return;
+      }
+      await finish();
+    } finally {
+      leaving = false;
+    }
+  }
+
+  async function finish() {
+    clearAllDrafts();
     await safe(() => cms.call('auth.logout'));
     signedOut();
+  }
+
+  function answer(yes: boolean) {
+    asking = false;
+    if (yes) void finish();
   }
 </script>
 
@@ -45,7 +75,7 @@
     <div class="who">
       <p class="who-name">{$me?.profile?.name ?? $me?.name ?? ''}</p>
       <p class="who-role">{$me?.role ?? ''}</p>
-      <button type="button" class="btn btn-secondary btn-block" onclick={signOut}>Sign out</button>
+      <button type="button" class="btn btn-secondary btn-block" onclick={signOut} disabled={leaving}>Sign out</button>
     </div>
   </aside>
   <main class="page">
@@ -60,6 +90,9 @@
     {/if}
   </main>
 </div>
+{#if asking}
+  <ConfirmDialog title="Sign out?" text={AUTOSAVE_TEXT.signOut} confirmLabel="Sign out" onConfirm={() => answer(true)} onCancel={() => answer(false)} />
+{/if}
 
 <style>
   .app { display: grid; grid-template-columns: 14rem minmax(0, 1fr); min-height: 100vh; }

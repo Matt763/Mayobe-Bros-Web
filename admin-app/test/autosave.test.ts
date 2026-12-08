@@ -1,0 +1,159 @@
+// Autosave: 3 s after the last change, the text kept on this computer until the server confirms (Review Focus 3).
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { get } from 'svelte/store';
+import { autosave, storageKey, readStored, clearAllDrafts, hasUnsaved, restorePlan, AUTOSAVE_TEXT, type KeyValueStore, type Stored } from '../src/renderer/lib/autosave';
+import type { CallResult } from '../src/shared/ipc';
+
+class MemStore implements KeyValueStore {
+  m = new Map<string, string>();
+  get length() { return this.m.size; }
+  key(i: number) { return [...this.m.keys()][i] ?? null; }
+  getItem(k: string) { return this.m.has(k) ? this.m.get(k)! : null; }
+  setItem(k: string, v: string) { this.m.set(k, String(v)); }
+  removeItem(k: string) { this.m.delete(k); }
+}
+
+const snap = (body: string) => ({ data: { title: 'Habari' }, body, slug: 'habari' });
+let storage: MemStore;
+let onlineCb: (() => void) | null;
+const online = { on: (cb: () => void) => { onlineCb = cb; return () => { onlineCb = null; }; } };
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  storage = new MemStore();
+  onlineCb = null;
+});
+afterEach(() => vi.useRealTimers());
+
+function make(save: (p: unknown) => Promise<CallResult>, rev = 3) {
+  return autosave('d1', { rev, userId: 7, save, storage, online });
+}
+
+describe('autosave', () => {
+  it('uses the key mb-admin-draft-<id>', () => {
+    expect(storageKey('abc')).toBe('mb-admin-draft-abc');
+  });
+
+  it('keeps the text on this computer at once and saves 3 s after the LAST change', async () => {
+    const save = vi.fn(async () => ({ ok: true, data: { rev: 4 } }) as CallResult);
+    const a = make(save);
+    a.change(snap('one'));
+    expect(readStored(storage, 'd1')?.body).toBe('one');
+    expect(get(a.status)).toBe('saving');
+    await vi.advanceTimersByTimeAsync(2000);
+    a.change(snap('two'));
+    await vi.advanceTimersByTimeAsync(2900);
+    expect(save).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith({ data: { title: 'Habari' }, body: 'two', slug: 'habari', rev: 3 });
+    expect(get(a.status)).toBe('saved');
+    expect(storage.getItem('mb-admin-draft-d1')).toBeNull(); // cleared once the server confirmed
+    expect(a.rev()).toBe(4);
+  });
+
+  it('keeps the text when the call rejects (offline), retries when back online, then clears it', async () => {
+    let fail = true;
+    const save = vi.fn(async () => (fail ? ({ ok: false, status: 0, error: 'network' } as CallResult) : ({ ok: true, data: { rev: 4 } } as CallResult)));
+    const a = make(save);
+    a.change(snap('kept'));
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(get(a.status)).toBe('offline');
+    expect(readStored(storage, 'd1')).toMatchObject({ body: 'kept', rev: 3, userId: 7 });
+    expect(hasUnsaved(storage)).toBe(true);
+    fail = false;
+    onlineCb?.();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(get(a.status)).toBe('saved');
+    expect(readStored(storage, 'd1')).toBeNull();
+  });
+
+  it('a thrown call (the bridge refused) is kept too', async () => {
+    const save = vi.fn(async () => { throw new Error('boom'); });
+    const a = make(save);
+    a.change(snap('kept'));
+    expect(await a.flush()).toBe(false);
+    expect(readStored(storage, 'd1')?.body).toBe('kept');
+  });
+
+  it('a 401 (session gone while typing) keeps the text for after the next sign-in', async () => {
+    const a = make(async () => ({ ok: false, status: 401, error: 'signed_out' }));
+    a.change(snap('typed before expiry'));
+    expect(await a.flush()).toBe(false);
+    expect(readStored(storage, 'd1')?.body).toBe('typed before expiry');
+  });
+
+  it('409 newer_version: conflict with the message; Keep mine saves with the new rev', async () => {
+    const save = vi
+      .fn<(p: unknown) => Promise<CallResult>>()
+      .mockResolvedValueOnce({ ok: false, status: 409, error: 'newer_version', rev: 9 })
+      .mockResolvedValueOnce({ ok: true, data: { rev: 10 } });
+    const a = make(save);
+    a.change(snap('mine'));
+    await a.flush();
+    expect(get(a.status)).toBe('conflict');
+    expect(get(a.conflict)).toEqual({ rev: 9 });
+    expect(AUTOSAVE_TEXT.conflict).toBe('A newer version was saved on another computer.');
+    expect(readStored(storage, 'd1')?.body).toBe('mine');
+    // no automatic save while the conflict is open
+    a.change(snap('mine 2'));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(save).toHaveBeenCalledTimes(1);
+    await a.keepMine();
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ body: 'mine 2', rev: 9 }));
+    expect(get(a.status)).toBe('saved');
+    expect(get(a.conflict)).toBeNull();
+    expect(a.rev()).toBe(10);
+  });
+
+  it('a change made while a save is on its way is saved next and stays stored until then', async () => {
+    let release: (r: CallResult) => void = () => {};
+    const save = vi
+      .fn<(p: unknown) => Promise<CallResult>>()
+      .mockImplementationOnce(() => new Promise((r) => { release = r; }))
+      .mockResolvedValueOnce({ ok: true, data: { rev: 5 } });
+    const a = make(save);
+    a.change(snap('first'));
+    const f = a.flush();
+    a.change(snap('second'));
+    release({ ok: true, data: { rev: 4 } });
+    await f;
+    expect(readStored(storage, 'd1')).toMatchObject({ body: 'second', rev: 4 });
+    await a.flush();
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ body: 'second', rev: 4 }));
+    expect(readStored(storage, 'd1')).toBeNull();
+  });
+
+  it('422 field errors are shown and the text kept', async () => {
+    const a = make(async () => ({ ok: false, status: 422, error: 'invalid', fields: { slug: 'That slug is already used.' } }));
+    a.change(snap('x'));
+    await a.flush();
+    expect(get(a.status)).toBe('error');
+    expect(get(a.problem)).toEqual({ message: 'That slug is already used.', fields: { slug: 'That slug is already used.' } });
+    expect(readStored(storage, 'd1')).not.toBeNull();
+  });
+
+  it('clearAllDrafts removes every mb-admin-draft-* key and nothing else', () => {
+    storage.setItem('mb-admin-draft-a', '{}');
+    storage.setItem('mb-admin-draft-b', '{}');
+    storage.setItem('theme', 'dark');
+    clearAllDrafts(storage);
+    expect([...storage.m.keys()]).toEqual(['theme']);
+    expect(hasUnsaved(storage)).toBe(false);
+  });
+});
+
+describe('restorePlan: what to do with stored text when a draft opens', () => {
+  const server = { rev: 3, data: { title: 'Habari' }, body: 'server text', slug: 'habari' };
+  const stored = (o: object): Stored => ({ v: 1 as const, userId: 7, rev: 3, data: { title: 'Habari' }, body: 'local text', slug: 'habari', at: 1, ...o });
+  it('nothing stored, another person\'s text, or the same text: use the server\'s', () => {
+    expect(restorePlan(null, server, 7)).toBe('server');
+    expect(restorePlan(stored({ userId: 8 }), server, 7)).toBe('server');
+    expect(restorePlan(stored({ body: 'server text' }), server, 7)).toBe('same');
+  });
+  it('text made on the server\'s rev is restored; text made on an older rev is a conflict', () => {
+    expect(restorePlan(stored({}), server, 7)).toBe('restore');
+    expect(restorePlan(stored({ rev: 2 }), server, 7)).toBe('conflict');
+    expect(AUTOSAVE_TEXT.restored).toBe('Restored text that was not saved yet.');
+  });
+});
