@@ -2,7 +2,8 @@
 // Answers through .fetch(url, init), chosen by URL, method and the GraphQL operation name (Head, Tree, File, Catalog, Commit):
 //   POST /app/installations/{id}/access_tokens (needs a JWT), POST /graphql (also Blobs: many files in one query,
 //   variables e0, e1, ... answered as f0, f1, ...), GET /repos/{o}/{r}/actions/...,
-//   and GET <any site origin>/data/<name>.json, e.g. search.json and tags.json (from the file map key data/<name>.json).
+//   and GET <any site origin>/data/<name>.json, e.g. search.json and tags.json (from the file map key data/<name>.json),
+//   and <any site origin>/build.json (file map key build.json; a query string is ignored).
 // Every request is recorded in .requests ({ method, url, headers (lower-case), op, body }).
 import { createHash } from 'node:crypto';
 
@@ -184,7 +185,7 @@ export class FakeGitHub {
 
     if (u.hostname !== 'api.github.com') {
       const file = u.pathname.slice(1);
-      if (method === 'GET' && /^data\/[a-z-]+\.json$/.test(file) && this.files.has(file)) {
+      if (method === 'GET' && /^(data\/[a-z-]+|build)\.json$/.test(file) && this.files.has(file)) {
         return new Response(this.files.get(file), { headers: { 'content-type': 'application/json' } });
       }
       return new Response('Not found', { status: 404 });

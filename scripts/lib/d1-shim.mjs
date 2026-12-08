@@ -5,6 +5,11 @@ import { DatabaseSync } from 'node:sqlite';
 export function makeD1(dir = new URL('../../worker/migrations/', import.meta.url)) {
   const db = new DatabaseSync(':memory:');
   for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.sql')).sort()) db.exec(fs.readFileSync(new URL(f, dir), 'utf8')); // every migration, in order
+  return wrapD1(db);
+}
+
+// The D1-shaped wrapper around an open DatabaseSync (cms-worker/dev.mjs uses it on a file-backed database).
+export function wrapD1(db) {
   const stmt = (sql, args = []) => ({
     bind: (...a) => stmt(sql, a),
     first: async () => db.prepare(sql).get(...args) ?? null,

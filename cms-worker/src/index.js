@@ -13,6 +13,7 @@ import {
   mediaPutRoute, mediaGetRoute, mediaDeleteRoute,
 } from './drafts.js';
 import { publishRoute, unpublishRoute, deleteRoute } from './publish.js';
+import { statusRoute } from './status.js';
 
 export const JSON_LIMIT = 64 * 1024; // the most a JSON request body may hold
 
@@ -54,6 +55,7 @@ const ROUTES = [
   ['GET', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/media\/([^/]{1,240})$/, mediaGetRoute],
   ['DELETE', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/media\/([^/]{1,240})$/, mediaDeleteRoute],
   ['POST', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/publish$/, publishRoute],
+  ['GET', /^\/v1\/status\/([^/]{1,100})$/, statusRoute],
 ];
 
 export default {

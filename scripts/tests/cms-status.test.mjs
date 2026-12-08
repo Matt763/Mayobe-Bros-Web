@@ -1,0 +1,264 @@
+// CMS Worker: publish status (GET /v1/status/:oid) and the local dev server (cms-worker/dev.mjs).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { makeEnv, call } from '../../cms-worker/test/helpers.mjs';
+import { FakeGitHub } from '../../cms-worker/test/fake-github.mjs';
+import { createInvite } from '../../cms-worker/src/auth.js';
+import { seal, newTotpSecret } from '../../cms-worker/src/crypto.js';
+import { resetCatalogCache } from '../../cms-worker/src/catalog.js';
+import { resetTokenCache, setClock } from '../../cms-worker/src/github.js';
+import { resetStatusCache, median, etaSeconds } from '../../cms-worker/src/status.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const KEY = Buffer.alloc(32, 7).toString('base64url');
+const pair = await crypto.subtle.generateKey(
+  { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+  true, ['sign', 'verify'],
+);
+const pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', pair.privateKey)).toString('base64');
+const PEM = `-----BEGIN PRIVATE KEY-----\n${pkcs8.match(/.{1,64}/g).join('\n')}\n-----END PRIVATE KEY-----\n`;
+
+const T0 = Date.parse('2026-12-08T10:00:00Z');
+const OID = 'a'.repeat(40);
+const OLD = 'b'.repeat(40);
+const SEARCH = [{ s: 'first-post', t: 'First post', u: '/post/educational/first-post/', e: 'An excerpt.' }];
+const BIO = 'Peter writes practical study guides for secondary school students in Tanzania and checks every fact against official sources before an article goes live.';
+
+function setup({ now = T0 } = {}) {
+  const clock = { now };
+  setClock(() => clock.now);
+  resetTokenCache();
+  resetCatalogCache();
+  resetStatusCache();
+  const files = new Map([
+    ['data/search.json', JSON.stringify(SEARCH)],
+    ['build.json', JSON.stringify({ commit: OLD, builtAt: '2026-12-08T09:00:00Z' })],
+  ]);
+  const fake = new FakeGitHub({ files, now: () => clock.now });
+  const env = makeEnv({ GITHUB: fake, GH_APP_ID: '123456', GH_INSTALLATION_ID: '987', GH_APP_KEY: PEM });
+  return { env, fake, clock };
+}
+
+async function ready(env, email, name, role) {
+  const code = await createInvite(env, { email, name, role });
+  const r = await call(env, 'POST', '/v1/setup/accept', { body: { email, code, key: KEY } });
+  assert.equal(r.status, 200);
+  const id = r.json.me.id;
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const p = { name, slug, roleLine: 'Writer', bio: BIO };
+  await env.DB.prepare('UPDATE users SET profile_json = ?, totp_enc = ?, totp_on = 1, slug = ?, name_key = ? WHERE id = ?')
+    .bind(JSON.stringify(p), await seal(newTotpSecret(), env.TOTP_KEY), slug, name.toLowerCase(), id).run();
+  return { id, token: r.json.token };
+}
+
+const iso = (ms) => new Date(ms).toISOString();
+const step = (name, status, conclusion = null) => ({ name, status, conclusion, number: 1 });
+
+// Three earlier successful deploys of 120, 150 and 180 seconds.
+function history(fake) {
+  [120, 150, 180].forEach((secs, i) => {
+    const start = T0 - (i + 2) * 3600 * 1000;
+    fake.addRun(String(i + 1).repeat(40), { status: 'completed', conclusion: 'success', created_at: iso(start), updated_at: iso(start + secs * 1000) });
+  });
+}
+
+const status = (env, who, oid = OID, q = '') => call(env, 'GET', `/v1/status/${oid}${q}`, { token: who.token });
+
+test('cms status: median and ETA', () => {
+  assert.equal(median([120, 150, 180]), 150);
+  assert.equal(median([100, 200]), 150);
+  assert.equal(median([]), null);
+  assert.equal(etaSeconds([120, 150, 180], 60), 90);
+  assert.equal(etaSeconds([120, 150, 180], 400), 0);
+  assert.equal(etaSeconds([], 10), null);
+});
+
+test('cms status: queued -> building -> deploying -> live', async () => {
+  const { env, fake, clock } = setup();
+  history(fake);
+  const pub = await ready(env, 'pub@example.com', 'Peter Pub', 'publisher');
+
+  // no run yet
+  let r = await status(env, pub);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.stage, 'queued');
+  assert.deepEqual(r.json.steps, []);
+  assert.equal(r.json.etaSeconds, 150);
+
+  // a queued run, 60 s old: ETA is the median 150 minus 60
+  const id = fake.addRun(OID, { status: 'queued', conclusion: null, created_at: iso(T0) });
+  clock.now = T0 + 60 * 1000;
+  r = await status(env, pub);
+  assert.equal(r.json.stage, 'queued');
+  assert.equal(r.json.etaSeconds, 90);
+
+  // the build job runs
+  const run = fake.runs.find((x) => x.id === id);
+  run.status = 'in_progress';
+  run.jobs = [
+    { name: 'build', status: 'in_progress', conclusion: null, steps: [step('Check out', 'completed', 'success'), step('Build', 'in_progress')] },
+  ];
+  r = await status(env, pub);
+  assert.equal(r.json.stage, 'building');
+  assert.deepEqual(r.json.steps, [{ name: 'Check out', status: 'done' }, { name: 'Build', status: 'running' }]);
+  assert.equal(r.json.etaSeconds, 90); // durations remembered from the earlier call
+
+  // build done, deploy job running
+  run.jobs = [
+    { name: 'build', status: 'completed', conclusion: 'success', steps: [step('Build', 'completed', 'success')] },
+    { name: 'deploy', status: 'in_progress', conclusion: null, steps: [step('Deploy to GitHub Pages', 'in_progress')] },
+  ];
+  r = await status(env, pub);
+  assert.equal(r.json.stage, 'deploying');
+
+  // run finished but the site still serves the old build: still deploying
+  run.status = 'completed';
+  run.conclusion = 'success';
+  r = await status(env, pub);
+  assert.equal(r.json.stage, 'deploying');
+
+  // build.json now reports the commit: live, with the post's address when asked for
+  fake.files.set('build.json', JSON.stringify({ commit: OID, builtAt: iso(T0) }));
+  r = await status(env, pub, OID, '?slug=first-post');
+  assert.equal(r.json.stage, 'live');
+  assert.equal(r.json.etaSeconds, 0);
+  assert.equal(r.json.url, 'https://mayobebros.com/post/educational/first-post/');
+  r = await status(env, pub, OID, '?slug=not-there');
+  assert.equal(r.json.stage, 'live');
+  assert.equal('url' in r.json, false);
+});
+
+test('cms status: live wins even when GitHub knows no run', async () => {
+  const { env, fake } = setup();
+  const pub = await ready(env, 'pub@example.com', 'Peter Pub', 'publisher');
+  fake.files.set('build.json', JSON.stringify({ commit: OID, builtAt: iso(T0) }));
+  const before = fake.requests.length;
+  const r = await status(env, pub);
+  assert.equal(r.json.stage, 'live');
+  const sent = fake.requests.slice(before);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].url, /^https:\/\/mayobebros\.com\/build\.json\?t=\d+$/);
+  assert.equal(sent.filter((q) => q.url.startsWith('https://api.github.com')).length, 0);
+});
+
+test('cms status: a failed run is failed with the failing step name', async () => {
+  const { env, fake } = setup();
+  const pub = await ready(env, 'pub@example.com', 'Peter Pub', 'publisher');
+  fake.addRun(OID, {
+    status: 'completed', conclusion: 'failure', created_at: iso(T0),
+    jobs: [{ name: 'build', status: 'completed', conclusion: 'failure', steps: [
+      step('Check out', 'completed', 'success'),
+      step('Parity with the committed files', 'completed', 'failure'),
+      step('Stage the public files', 'completed', 'skipped'),
+    ] }],
+  });
+  const r = await status(env, pub);
+  assert.equal(r.json.stage, 'failed');
+  assert.equal(r.json.failedStep, 'Parity with the committed files');
+  assert.equal(r.json.etaSeconds, null);
+  assert.deepEqual(r.json.steps.map((s) => s.status), ['done', 'failed', 'skipped']);
+
+  // a job failing while the run is still going is failed too; a cancelled run is failed
+  resetStatusCache();
+  const { env: env2, fake: fake2 } = setup();
+  const pub2 = await ready(env2, 'pub@example.com', 'Peter Pub', 'publisher');
+  fake2.addRun(OID, { status: 'completed', conclusion: 'cancelled', created_at: iso(T0), jobs: [
+    { name: 'build', status: 'completed', conclusion: 'cancelled', steps: [step('Build', 'completed', 'cancelled')] },
+  ] });
+  const r2 = await status(env2, pub2);
+  assert.equal(r2.json.stage, 'failed');
+  assert.equal(r2.json.failedStep, 'Build');
+});
+
+test('cms status: needs a session, a 40-hex oid, and stays within 4 subrequests', async () => {
+  const { env, fake } = setup();
+  history(fake);
+  const pub = await ready(env, 'pub@example.com', 'Peter Pub', 'publisher');
+  assert.equal((await call(env, 'GET', `/v1/status/${OID}`)).status, 401);
+  for (const bad of ['abc', 'A'.repeat(40), 'g'.repeat(40), 'a'.repeat(41)]) {
+    const r = await status(env, pub, bad);
+    assert.equal(r.status, 400, bad);
+    assert.deepEqual(r.json, { error: 'bad_request' });
+  }
+  // a setup-incomplete user is held at the gate
+  const code = await createInvite(env, { email: 'new@example.com', name: 'New Person', role: 'publisher' });
+  const fresh = await call(env, 'POST', '/v1/setup/accept', { body: { email: 'new@example.com', code, key: KEY } });
+  assert.equal((await status(env, { token: fresh.json.token })).json.error, 'setup_required');
+
+  // the costliest paths: first call (no token, no durations) with no run; then an in-progress run (jobs)
+  const id = fake.addRun(OID, { status: 'in_progress', conclusion: null, created_at: iso(T0), jobs: [
+    { name: 'build', status: 'in_progress', conclusion: null, steps: [step('Build', 'in_progress')] },
+  ] });
+  for (const prep of [() => { fake.runs = fake.runs.filter((x) => x.id !== id); }, () => {}]) {
+    resetTokenCache();
+    resetStatusCache();
+    const saved = [...fake.runs];
+    prep();
+    const before = fake.requests.length;
+    const r = await status(env, pub);
+    assert.equal(r.status, 200);
+    assert.ok(fake.requests.length - before <= 4, `subrequests: ${fake.requests.length - before}`);
+    fake.runs = saved;
+  }
+  // a broken build.json is "not live yet", never an error
+  fake.files.set('build.json', 'not json');
+  assert.equal((await status(env, pub)).json.stage, 'building');
+});
+
+// ---------- the dev server ----------
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+    s.on('error', reject);
+  });
+}
+
+test('cms dev server: answers on 127.0.0.1 and prints an invite code', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mayobe-cms-dev-test-'));
+  const port = await freePort();
+  const child = spawn(process.execPath, ['--no-warnings', path.join(ROOT, 'cms-worker/dev.mjs'), '--port', String(port)], {
+    env: { ...process.env, MAYOBE_CMS_DEV_DIR: dir },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  let err = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.stderr.on('data', (d) => { err += d; });
+  try {
+    const deadline = Date.now() + 60000;
+    while (!out.includes(`http://127.0.0.1:${port}`)) {
+      if (child.exitCode !== null) throw new Error(`dev.mjs stopped: ${err}`);
+      if (Date.now() > deadline) throw new Error(`dev.mjs did not start: ${out} ${err}`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.match(out, /dev server/i);
+    assert.match(out, /invite code[^\n]*\b[2-9A-HJKMNP-Z]{10}\b/i);
+    const res = await fetch(`http://127.0.0.1:${port}/v1/nothing`);
+    assert.equal(res.status, 404);
+    assert.deepEqual(await res.json(), { error: 'not_found' });
+    // secrets kept private, never printed
+    const secrets = JSON.parse(fs.readFileSync(path.join(dir, 'secrets.json'), 'utf8'));
+    assert.equal(fs.statSync(path.join(dir, 'secrets.json')).mode & 0o777, 0o600);
+    assert.ok(!out.includes(secrets.PEPPER) && !out.includes(secrets.TOTP_KEY));
+    assert.ok(fs.existsSync(path.join(dir, 'cms.sqlite')));
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((r) => (child.exitCode !== null ? r() : child.once('exit', r)));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cms dev server: listens on 127.0.0.1 only and never on all addresses', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'cms-worker/dev.mjs'), 'utf8');
+  assert.ok(src.includes("'127.0.0.1'"));
+  assert.ok(!src.includes('0.0.0.0'));
+  assert.ok(!src.includes('child_process'), 'dev.mjs never runs git or other commands');
+});
