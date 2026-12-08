@@ -1,6 +1,7 @@
 // FakeGitHub: an in-memory stand-in for the parts of GitHub the CMS Worker uses (tests and the local dev server).
 // Answers through .fetch(url, init), chosen by URL, method and the GraphQL operation name (Head, Tree, File, Catalog, Commit):
-//   POST /app/installations/{id}/access_tokens (needs a JWT), POST /graphql, GET /repos/{o}/{r}/actions/...,
+//   POST /app/installations/{id}/access_tokens (needs a JWT), POST /graphql (also Blobs: many files in one query,
+//   variables e0, e1, ... answered as f0, f1, ...), GET /repos/{o}/{r}/actions/...,
 //   and GET <any site origin>/data/<name>.json, e.g. search.json and tags.json (from the file map key data/<name>.json).
 // Every request is recorded in .requests ({ method, url, headers (lower-case), op, body }).
 import { createHash } from 'node:crypto';
@@ -38,6 +39,8 @@ export class FakeGitHub {
     this.tokens = [];
     this.runs = [];
     this.failNext = null; // a message: the next GraphQL call answers with that (non-stale) error
+    this.moveHeadOnCommit = 0; // the next N commits find the head moved (another push landed just before)
+    this.onMoveHead = null; // optional: called before such a move, to change files in that other push
     this.snapshots = new Map(); // commit oid -> Map of files
     this.seq = 0;
     this.salt = createHash('sha1').update(`${Math.random()} ${Date.now()}`).digest('hex'); // commit oids differ per instance
@@ -137,8 +140,21 @@ export class FakeGitHub {
         assets: tree(this.#resolve(vars.assets)),
       } } });
     }
+    if (op === 'Blobs') {
+      const repository = {};
+      for (const [k, v] of Object.entries(vars)) {
+        const m = /^e(\d+)$/.exec(k);
+        if (m) repository[`f${m[1]}`] = blob(this.#resolve(v));
+      }
+      return json({ data: { repository } });
+    }
     if (op === 'Commit') {
       const input = vars.input;
+      if (this.moveHeadOnCommit > 0) {
+        this.moveHeadOnCommit -= 1;
+        if (typeof this.onMoveHead === 'function') this.onMoveHead();
+        this.moveHead();
+      }
       if (input.expectedHeadOid !== this.head) {
         return json({ data: { createCommitOnBranch: null }, errors: [{
           type: 'STALE_DATA',

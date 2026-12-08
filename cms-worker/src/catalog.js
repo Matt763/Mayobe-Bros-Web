@@ -21,7 +21,7 @@ const Q_CATALOG = `query Catalog($owner: String!, $name: String!, $ref: String!,
   }
 }`;
 
-let repoCache = null; // { key, categories, config, postFiles, assetOids }
+let repoCache = null; // { key, categories, config, configText, postFiles, assetOids }
 let titlesCache = null; // { origin, at (ms), titles }
 export function resetCatalogCache() {
   repoCache = null;
@@ -36,7 +36,7 @@ function parseJson(text, what) {
   }
 }
 
-// Map slug -> {t, u, e} plus c (category name), l (label name) and d (date) when search.json has them,
+// Map slug -> {t, u, e} plus c (category name), l (label name), d (date) and i (card picture) when search.json has them,
 // or null when search.json could not be read.
 async function fetchTitles(env) {
   try {
@@ -48,7 +48,7 @@ async function fetchTitles(env) {
     for (const p of list) {
       if (!p || typeof p.s !== 'string') continue;
       const v = { t: p.t, u: p.u, e: p.e };
-      for (const k of ['c', 'l', 'd']) if (typeof p[k] === 'string') v[k] = p[k];
+      for (const k of ['c', 'l', 'd', 'i']) if (typeof p[k] === 'string') v[k] = p[k];
       titles.set(p.s, v);
     }
     return titles;
@@ -79,7 +79,7 @@ function readRepo(repo, key) {
   for (const e of repo.assets?.entries ?? []) {
     if (e.type === 'blob') assetOids.set(e.name, e.oid);
   }
-  return { key, categories, config, postFiles, assetOids };
+  return { key, categories, config, configText: repo.config.text, postFiles, assetOids };
 }
 
 export async function catalog(env) {
@@ -106,6 +106,7 @@ export async function catalog(env) {
     headOid,
     categories: structuredClone(repoCache.categories),
     config,
+    configText: repoCache.configText, // the file as written (publish merges authors into it, byte for byte)
     authors: Array.isArray(config.authors) ? config.authors : [],
     postFiles: new Map(repoCache.postFiles),
     assetNames: new Set(repoCache.assetOids.keys()),

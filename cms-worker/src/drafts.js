@@ -32,7 +32,7 @@ const BOOL_KEYS = new Set(['featured', 'draft', 'sample']); // the build's parse
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 // Results and past-papers posts (front matter app:). Used for the list only, where post files are not read;
 // GET /v1/posts/:slug and draft creation read the real front matter.
-const APP_SLUG_RE = /^necta-[a-z]+-(?:results|past-papers)-\d{4}$/;
+export const APP_SLUG_RE = /^necta-[a-z]+-(?:results|past-papers)-\d{4}$/;
 
 const enc = new TextEncoder();
 const utf8Bytes = (s) => enc.encode(s).byteLength;
@@ -89,7 +89,7 @@ async function liveFile(env, slug) {
 // Front matter from the app: a plain object whose keys are known post keys (never app:) and whose values are strings
 // (one line), lists of non-empty strings for tags/aliases/section, and true/false for featured/draft/sample.
 // THROWS a ready Response: 400 bad_data for a wrong shape or key, 413 too_large, 422 invalid with field messages.
-function checkData(data) {
+export function checkData(data) {
   if (!isPlainObject(data)) throw error(400, 'bad_data');
   const fields = {};
   for (const key of Object.keys(data)) {
@@ -122,10 +122,10 @@ function checkBody(body) {
 const isUnique = (e) => /UNIQUE constraint failed/i.test(String(e?.message ?? e));
 const slugUsed = () => invalid({ slug: 'That slug is already used.' });
 
-// THROWS 422 slug used when slug belongs to a live post other than ownLive, or to another open draft.
+// THROWS 422 slug used when slug belongs to a live post other than ownLive, or to another open (or publishing) draft.
 async function checkSlugFree(env, slug, { draftId = null, ownLive = null } = {}) {
   if (!slug) return;
-  const other = await env.DB.prepare("SELECT 1 FROM drafts WHERE status = 'draft' AND slug = ? AND (? IS NULL OR id != ?) LIMIT 1")
+  const other = await env.DB.prepare("SELECT 1 FROM drafts WHERE status IN ('draft', 'publishing') AND slug = ? AND (? IS NULL OR id != ?) LIMIT 1")
     .bind(slug, draftId, draftId).first();
   if (other) throw slugUsed();
   if (slug === ownLive) return;
@@ -409,7 +409,7 @@ function pictureName(raw) {
 }
 
 // The git blob id GitHub gives these bytes: SHA-1 of "blob <length>\0" + bytes.
-async function blobOid(bytes) {
+export async function blobOid(bytes) {
   const head = enc.encode(`blob ${bytes.byteLength}\0`);
   const all = new Uint8Array(head.byteLength + bytes.byteLength);
   all.set(head, 0);

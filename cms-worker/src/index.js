@@ -12,6 +12,7 @@ import {
   siteRoute, postsRoute, postRoute, createDraftRoute, getDraftRoute, saveDraftRoute, versionsRoute, restoreRoute,
   mediaPutRoute, mediaGetRoute, mediaDeleteRoute,
 } from './drafts.js';
+import { publishRoute, unpublishRoute, deleteRoute } from './publish.js';
 
 export const JSON_LIMIT = 64 * 1024; // the most a JSON request body may hold
 
@@ -42,6 +43,8 @@ const ROUTES = [
   ['GET', /^\/v1\/site$/, siteRoute],
   ['GET', /^\/v1\/posts$/, postsRoute],
   ['GET', /^\/v1\/posts\/([^/]{1,200})$/, postRoute],
+  ['DELETE', /^\/v1\/posts\/([^/]{1,200})$/, deleteRoute],
+  ['POST', /^\/v1\/posts\/([^/]{1,200})\/unpublish$/, unpublishRoute],
   ['POST', /^\/v1\/drafts$/, createDraftRoute],
   ['GET', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})$/, getDraftRoute],
   ['PUT', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})$/, saveDraftRoute],
@@ -50,6 +53,7 @@ const ROUTES = [
   ['PUT', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/media\/([^/]{1,240})$/, mediaPutRoute],
   ['GET', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/media\/([^/]{1,240})$/, mediaGetRoute],
   ['DELETE', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/media\/([^/]{1,240})$/, mediaDeleteRoute],
+  ['POST', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/publish$/, publishRoute],
 ];
 
 export default {
