@@ -31,5 +31,8 @@
   // Secrets (never put these in this file; set them with `wrangler secret put`):
   //   PEPPER          long random string mixed into every password hash
   //   TOTP_KEY        32 random bytes (base64) that encrypt the two-step sign-in secrets
-  //   GitHub App key  the GitHub App's id and private key, used to publish (added by a later task)
+  //   GH_APP_ID           the GitHub App's numeric id (used to publish)
+  //   GH_APP_KEY          the GitHub App's private key as PKCS#8 PEM ("BEGIN PRIVATE KEY"); GitHub downloads PKCS#1,
+  //                       convert it first: openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem
+  //   GH_INSTALLATION_ID  the id of the app's installation on the site repository
 }

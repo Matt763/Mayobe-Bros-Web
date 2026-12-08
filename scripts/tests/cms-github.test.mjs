@@ -172,7 +172,7 @@ test('cms github: runsFor, jobs and recentDurations use the Actions REST API', a
   const jobs = await g.jobs(id);
   assert.equal(jobs[0].name, 'deploy');
   assert.equal(jobs[0].steps[0].name, 'Build');
-  assert.ok(fake.requests.some((q) => q.url === `https://api.github.com/repos/Matt763/Mayobe-Bros-Web/actions/runs?head_sha=${sha}`));
+  assert.ok(fake.requests.some((q) => q.url === `https://api.github.com/repos/Matt763/Mayobe-Bros-Web/actions/workflows/deploy.yml/runs?head_sha=${sha}`));
 
   fake.addRun('a'.repeat(40), { status: 'completed', conclusion: 'success', created_at: '2026-12-08T09:00:00Z', run_started_at: '2026-12-08T09:00:10Z', updated_at: '2026-12-08T09:01:40Z' });
   fake.addRun('b'.repeat(40), { status: 'completed', conclusion: 'success', created_at: '2026-12-08T08:00:00Z', updated_at: '2026-12-08T08:02:00Z' });
@@ -198,7 +198,17 @@ test('cms catalog: one query + search.json + token (<= 3 subrequests), then cach
   const before = fake.requests.length;
   const again = await catalog(env);
   assert.equal(fake.requests.length - before, 1); // only the head check, token cached
-  assert.equal(again, c);
+  assert.deepEqual(again, c);
+  // A hit hands out its own copy: changing it does not change the cache.
+  assert.notEqual(again, c);
+  again.postFiles.delete('first-post');
+  again.assetNames.clear();
+  again.titles.clear();
+  again.config.name = 'Changed';
+  again.authors.push({ name: 'X' });
+  again.categories.push({ slug: 'y' });
+  const third = await catalog(env);
+  assert.deepEqual(third, c);
 
   fake.moveHead();
   const before2 = fake.requests.length;
@@ -214,4 +224,72 @@ test('cms catalog: missing search.json still gives a catalog with no titles', as
   const c = await catalog(env);
   assert.equal(c.titles.size, 0);
   assert.equal(c.postFiles.size, 2);
+});
+
+test('cms catalog: titles are cached 5 minutes on their own, so a deploy after a commit shows new titles', async () => {
+  const { fake, env } = setup();
+  const c1 = await catalog(env);
+  assert.equal(c1.titles.has('third-post'), false);
+  // A commit lands, but search.json is still the pre-deploy copy when the catalog is read.
+  await gh(env).commit({
+    headline: 'Publish: Third', body: '', expectedHeadOid: fake.head, deletions: [],
+    additions: [{ path: 'content/posts/third-post.md', contents: b64('---\ntitle: Third\n---\n') }],
+  });
+  const c2 = await catalog(env);
+  assert.ok(c2.postFiles.has('third-post'));
+  assert.equal(c2.titles.has('third-post'), false);
+  // The site deploys: search.json now lists the new post.
+  const list = JSON.parse(fake.files.get('data/search.json'));
+  list.push({ s: 'third-post', t: 'Third', u: '/post/x/third-post/', e: 'New.' });
+  fake.files.set('data/search.json', JSON.stringify(list));
+  nowMs += 4 * 60 * 1000;
+  let before = fake.requests.length;
+  assert.equal((await catalog(env)).titles.has('third-post'), false); // titles still fresh: not fetched again
+  assert.equal(fake.requests.length - before, 1);
+  nowMs += 2 * 60 * 1000; // past 5 minutes
+  before = fake.requests.length;
+  const c4 = await catalog(env);
+  assert.deepEqual(c4.titles.get('third-post'), { t: 'Third', u: '/post/x/third-post/', e: 'New.' });
+  assert.ok(fake.requests.length - before <= 3);
+});
+
+test('cms catalog: a failed search.json is not cached; the next call fetches it again', async () => {
+  const { fake, env } = setup();
+  const saved = fake.files.get('data/search.json');
+  fake.files.delete('data/search.json');
+  assert.equal((await catalog(env)).titles.size, 0);
+  fake.files.set('data/search.json', saved);
+  assert.equal((await catalog(env)).titles.size, 2);
+});
+
+test('cms catalog: two fakes with different files never share a cached catalog', async () => {
+  const { env } = setup();
+  const a = await catalog(env);
+  // A second repository stand-in, no catalog cache reset in between.
+  const other = files();
+  other.set('content/posts/only-here.md', '---\ntitle: Only here\n---\n');
+  other.delete('content/posts/first-post.md');
+  const fake2 = new FakeGitHub({ files: other, now: () => nowMs });
+  const env2 = makeEnv({ GITHUB: fake2, GH_APP_ID: '123456', GH_INSTALLATION_ID: '987', GH_APP_KEY: PEM });
+  resetTokenCache(); // the cached token belongs to the first fake
+  const b = await catalog(env2);
+  assert.notEqual(a.headOid, b.headOid);
+  assert.deepEqual([...b.postFiles.keys()].sort(), ['only-here', 'second-post']);
+  assert.deepEqual([...a.postFiles.keys()].sort(), ['first-post', 'second-post']);
+});
+
+test('cms github: an error that echoes the token is scrubbed; a 401 drops the cached token', async () => {
+  const { fake, env } = setup();
+  const g = gh(env);
+  await g.headOid();
+  const token = fake.tokens.at(-1);
+  fake.failNext = `Bad thing with ${token} inside`;
+  await assert.rejects(g.headOid(), (e) => {
+    assert.ok(!e.message.includes(token), e.message);
+    return true;
+  });
+  fake.revokeTokens(); // GitHub no longer accepts the cached token
+  await assert.rejects(g.headOid(), /401/);
+  assert.equal(await g.headOid(), fake.head); // a fresh token is fetched
+  assert.equal(fake.tokens.length, 2);
 });

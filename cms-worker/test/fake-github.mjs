@@ -40,6 +40,7 @@ export class FakeGitHub {
     this.failNext = null; // a message: the next GraphQL call answers with that (non-stale) error
     this.snapshots = new Map(); // commit oid -> Map of files
     this.seq = 0;
+    this.salt = createHash('sha1').update(`${Math.random()} ${Date.now()}`).digest('hex'); // commit oids differ per instance
     this.files = new Map(files);
     this.head = this.#newCommitOid();
     this.snapshots.set(this.head, this.files);
@@ -47,7 +48,7 @@ export class FakeGitHub {
 
   #newCommitOid() {
     this.seq += 1;
-    return createHash('sha1').update(`commit ${this.seq} ${this.head ?? ''}`).digest('hex');
+    return createHash('sha1').update(`commit ${this.salt} ${this.seq} ${this.head ?? ''}`).digest('hex');
   }
 
   #advance(nextFiles) {
@@ -55,6 +56,11 @@ export class FakeGitHub {
     this.head = this.#newCommitOid();
     this.snapshots.set(this.head, this.files);
     return this.head;
+  }
+
+  // Every token issued so far stops working (GitHub answers 401), like a revoked or reinstalled app.
+  revokeTokens() {
+    this.tokenExpiry.clear();
   }
 
   // Another push happened (same files, new head).
@@ -196,9 +202,11 @@ export class FakeGitHub {
     const wf = /^\/repos\/[^/]+\/[^/]+\/actions\/workflows\/deploy\.yml\/runs$/.exec(u.pathname);
     if (wf && method === 'GET') {
       const status = u.searchParams.get('status');
+      const sha = u.searchParams.get('head_sha');
       const per = Number(u.searchParams.get('per_page') ?? 30);
       let list = [...this.runs].sort((a, b) => b.created_at.localeCompare(a.created_at));
       if (status === 'success') list = list.filter((r) => r.conclusion === 'success');
+      if (sha) list = list.filter((r) => r.head_sha === sha);
       list = list.slice(0, per);
       return json({ total_count: list.length, workflow_runs: list.map(({ jobs: _j, ...r }) => r) });
     }

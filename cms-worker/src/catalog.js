@@ -1,8 +1,15 @@
 // The site catalog: what the CMS needs to know about the repository at its current head (categories, config, authors,
-// post files, cover names) plus the live titles from search.json. Cached in module memory per head commit.
-// Cost per call: one GraphQL query (it carries the head oid, so a cache hit costs only that), plus search.json and
-// at most one token call on a miss: never more than 3 subrequests.
-import { graphql, ghFetch } from './github.js';
+// post files, cover names) plus the live titles from search.json.
+// Two caches in module memory:
+//   - the repository part, keyed by "<owner>/<repo>@<head oid>" (it can only change with a new commit);
+//   - the titles, for 5 minutes, on their own: search.json is the DEPLOYED site, which trails a new commit by a minute
+//     or two, so tying it to the head would keep the pre-deploy titles for the whole life of that head.
+// A failed search.json is never cached. Every call hands out its own copy, so a caller cannot change the cache.
+// Cost per call: one GraphQL query (it carries the head oid, so a hit costs only that), plus search.json when the
+// titles are older than 5 minutes, plus at most one token call: never more than 3 subrequests.
+import { graphql, ghFetch, nowMs } from './github.js';
+
+const TITLES_TTL_MS = 5 * 60 * 1000;
 
 const Q_CATALOG = `query Catalog($owner: String!, $name: String!, $ref: String!, $cat: String!, $cfg: String!, $posts: String!, $assets: String!) {
   repository(owner: $owner, name: $name) {
@@ -14,9 +21,11 @@ const Q_CATALOG = `query Catalog($owner: String!, $name: String!, $ref: String!,
   }
 }`;
 
-let cache = null; // the last catalog built, for its headOid
+let repoCache = null; // { key, categories, config, postFiles, assetNames }
+let titlesCache = null; // { origin, at (ms), titles }
 export function resetCatalogCache() {
-  cache = null;
+  repoCache = null;
+  titlesCache = null;
 }
 
 function parseJson(text, what) {
@@ -27,20 +36,46 @@ function parseJson(text, what) {
   }
 }
 
-async function loadTitles(env) {
-  const titles = new Map();
+// Map slug -> {t, u, e}, or null when search.json could not be read.
+async function fetchTitles(env) {
   try {
     const res = await ghFetch(env, `${env.SITE_ORIGIN}/data/search.json`, { headers: { 'User-Agent': 'mayobe-cms' } });
-    if (!res.ok) return { titles, ok: false };
+    if (!res.ok) return null;
     const list = await res.json();
-    if (!Array.isArray(list)) return { titles, ok: false };
+    if (!Array.isArray(list)) return null;
+    const titles = new Map();
     for (const p of list) {
       if (p && typeof p.s === 'string') titles.set(p.s, { t: p.t, u: p.u, e: p.e });
     }
-    return { titles, ok: true };
+    return titles;
   } catch {
-    return { titles, ok: false };
+    return null;
   }
+}
+
+async function titlesFor(env) {
+  const now = nowMs();
+  if (titlesCache && titlesCache.origin === env.SITE_ORIGIN && now - titlesCache.at < TITLES_TTL_MS) return titlesCache.titles;
+  const titles = await fetchTitles(env);
+  if (!titles) return new Map();
+  titlesCache = { origin: env.SITE_ORIGIN, at: now, titles };
+  return titles;
+}
+
+function readRepo(repo, key) {
+  if (typeof repo.categories?.text !== 'string') throw new Error('content/categories.json is missing.');
+  if (typeof repo.config?.text !== 'string') throw new Error('site.config.json is missing.');
+  const categories = parseJson(repo.categories.text, 'content/categories.json');
+  const config = parseJson(repo.config.text, 'site.config.json');
+  const postFiles = new Map();
+  for (const e of repo.posts?.entries ?? []) {
+    if (e.type === 'blob' && e.name.endsWith('.md')) postFiles.set(e.name.slice(0, -3), e.oid);
+  }
+  const assetNames = new Set();
+  for (const e of repo.assets?.entries ?? []) {
+    if (e.type === 'blob') assetNames.add(e.name);
+  }
+  return { key, categories, config, postFiles, assetNames };
 }
 
 export async function catalog(env) {
@@ -57,24 +92,19 @@ export async function catalog(env) {
   const repo = d?.repository;
   const headOid = repo?.ref?.target?.oid;
   if (!headOid) throw new Error('The branch was not found.');
-  if (cache && cache.headOid === headOid) return cache;
+  const key = `${env.GH_OWNER}/${env.GH_REPO}@${headOid}`;
+  if (!repoCache || repoCache.key !== key) repoCache = readRepo(repo, key);
+  const titles = await titlesFor(env);
 
-  if (typeof repo.categories?.text !== 'string') throw new Error('content/categories.json is missing.');
-  if (typeof repo.config?.text !== 'string') throw new Error('site.config.json is missing.');
-  const categories = parseJson(repo.categories.text, 'content/categories.json');
-  const config = parseJson(repo.config.text, 'site.config.json');
-
-  const postFiles = new Map();
-  for (const e of repo.posts?.entries ?? []) {
-    if (e.type === 'blob' && e.name.endsWith('.md')) postFiles.set(e.name.slice(0, -3), e.oid);
-  }
-  const assetNames = new Set();
-  for (const e of repo.assets?.entries ?? []) {
-    if (e.type === 'blob') assetNames.add(e.name);
-  }
-
-  const { titles, ok } = await loadTitles(env);
-  const built = { headOid, categories, config, authors: Array.isArray(config.authors) ? config.authors : [], postFiles, assetNames, titles };
-  if (ok) cache = built; // a failed search.json is retried on the next call instead of being kept for this head
-  return built;
+  // A fresh copy for the caller.
+  const config = structuredClone(repoCache.config);
+  return {
+    headOid,
+    categories: structuredClone(repoCache.categories),
+    config,
+    authors: Array.isArray(config.authors) ? config.authors : [],
+    postFiles: new Map(repoCache.postFiles),
+    assetNames: new Set(repoCache.assetNames),
+    titles: new Map([...titles].map(([slug, v]) => [slug, { ...v }])),
+  };
 }

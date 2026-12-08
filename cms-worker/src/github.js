@@ -12,6 +12,8 @@ let clock = () => Date.now();
 export function setClock(fn) {
   clock = typeof fn === 'function' ? fn : () => Date.now();
 }
+// The current time in milliseconds, from the same (replaceable) clock. Used by catalog.js for its titles cache.
+export const nowMs = () => clock();
 
 const tokens = new Map(); // installation id -> { token, expiresAt (ms) }
 export function resetTokenCache() {
@@ -76,8 +78,15 @@ export async function appJwt(env, nowSeconds) {
 }
 
 // The installation access token, cached in module memory per installation until 5 minutes before it expires.
+const installationId = (env) => String(env.GH_INSTALLATION_ID ?? '');
+
+// GitHub refused the token (revoked, app reinstalled): forget it, so the next call asks for a new one.
+function dropTokenOn401(env, res) {
+  if (res.status === 401) tokens.delete(installationId(env));
+}
+
 export async function installationToken(env) {
-  const id = String(env.GH_INSTALLATION_ID ?? '');
+  const id = installationId(env);
   if (!/^[0-9]+$/.test(id)) throw new Error('GH_INSTALLATION_ID is not set.');
   const now = clock();
   const cached = tokens.get(id);
@@ -107,7 +116,10 @@ export async function graphql(env, query, variables) {
     headers: headers(token, { 'Content-Type': 'application/json' }),
     body: JSON.stringify({ query, variables }),
   });
-  if (!res.ok) throw new Error(`GitHub GraphQL answered ${res.status}.`);
+  if (!res.ok) {
+    dropTokenOn401(env, res);
+    throw new Error(`GitHub GraphQL answered ${res.status}.`);
+  }
   const body = await res.json();
   if (Array.isArray(body?.errors) && body.errors.length) {
     if (body.errors.some(isStale)) throw new HeadMoved();
@@ -119,7 +131,10 @@ export async function graphql(env, query, variables) {
 async function rest(env, path) {
   const token = await installationToken(env);
   const res = await ghFetch(env, `${API}${path}`, { method: 'GET', headers: headers(token) });
-  if (!res.ok) throw new Error(`GitHub answered ${res.status}.`);
+  if (!res.ok) {
+    dropTokenOn401(env, res);
+    throw new Error(`GitHub answered ${res.status}.`);
+  }
   return res.json();
 }
 
@@ -178,7 +193,7 @@ export function gh(env) {
       return oid;
     },
     async runsFor(sha) {
-      const d = await rest(env, `${repoPath}/actions/runs?head_sha=${encodeURIComponent(sha)}`);
+      const d = await rest(env, `${repoPath}/actions/workflows/deploy.yml/runs?head_sha=${encodeURIComponent(sha)}`);
       return { runs: (d?.workflow_runs ?? []).map(pickRun) };
     },
     async jobs(runId) {
