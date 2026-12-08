@@ -38,19 +38,29 @@ export function ownerInviteSql({ email, name, now = Date.now(), rand = randomByt
   const hash = createHash('sha256').update(code).digest('hex');
   const sql = [
     `INSERT INTO users (email, name, role, salt, created_at) VALUES (${sqlText(e)}, ${sqlText(n)}, 'owner', ${sqlText(salt)}, ${Math.trunc(now)});`,
-    `INSERT INTO invites (user_id, code_hash, expires_at) SELECT id, ${sqlText(hash)}, ${Math.trunc(now) + INVITE_MS} FROM users WHERE email = ${sqlText(e)} AND role = 'owner';`,
+    // Does nothing once the owner has a password: this script makes the first owner only, it never resets one.
+    `INSERT INTO invites (user_id, code_hash, expires_at) SELECT id, ${sqlText(hash)}, ${Math.trunc(now) + INVITE_MS} FROM users WHERE email = ${sqlText(e)} AND role = 'owner' AND pw_hash IS NULL;`,
   ];
   const commands = sql.map((s) => `npx wrangler d1 execute mayobe-cms --remote --command "${s}"`);
   return { code, salt, sql, commands };
 }
 
+const USAGE = `Usage: node cms-worker/scripts/owner-invite.mjs --email <email> --name "<name>"
+Creates the first owner only: prints an invite code and the SQL to run with wrangler.
+It never runs wrangler, and it cannot reset the password of an owner who already has one.
+Invite other people from the admin app.`;
+
 function main() {
   let values;
   try {
-    ({ values } = parseArgs({ options: { email: { type: 'string' }, name: { type: 'string' }, role: { type: 'string' } } }));
+    ({ values } = parseArgs({ options: { email: { type: 'string' }, name: { type: 'string' }, role: { type: 'string' }, help: { type: 'boolean', short: 'h' } } }));
   } catch {
-    console.error('Usage: node cms-worker/scripts/owner-invite.mjs --email <email> --name "<name>"');
+    console.error(USAGE);
     process.exit(1);
+  }
+  if (values.help) {
+    console.log(USAGE);
+    return;
   }
   if (values.role !== undefined && values.role !== 'owner') {
     console.error('This script only invites the owner. Invite other people from the app.');

@@ -79,17 +79,30 @@ export function meOf(u) {
   };
 }
 
-// Creates the user (if new, with a fresh salt) and a 7-day invite, replacing any earlier one.
-// Returns the plain code (shown once; only its SHA-256 is stored).
+function userExists() {
+  const err = new Error('user exists');
+  err.code = 'user_exists'; // mapped to 409 by the route that invites people
+  return err;
+}
+
+// Creates the user (if new, with a fresh salt) and a 7-day invite. Returns the plain code (shown once; only its SHA-256 is stored).
+// Never takes over an account: a user who has a password is refused, and a pending user (no password yet) is
+// re-invited (the earlier invite replaced) only with the same name and role. Password reset is a separate flow.
 export async function createInvite(env, { email, name, role }) {
   if (!ROLES.includes(role)) throw new Error('bad role');
   if (typeof email !== 'string' || typeof name !== 'string') throw new Error('bad invite');
   const e = normEmail(email);
+  const n = name.trim();
   const now = Date.now();
-  await env.DB.prepare('INSERT INTO users (email, name, role, salt, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(email) DO NOTHING')
-    .bind(e, name.trim(), role, newSalt(), now)
-    .run();
-  const u = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(e).first();
+  const old = await env.DB.prepare('SELECT id, name, role, pw_hash FROM users WHERE email = ?').bind(e).first();
+  if (old && (old.pw_hash != null || old.role !== role || old.name !== n)) throw userExists();
+  if (!old) {
+    await env.DB.prepare('INSERT INTO users (email, name, role, salt, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(e, n, role, newSalt(), now)
+      .run();
+  }
+  const u = await env.DB.prepare('SELECT id FROM users WHERE email = ? AND pw_hash IS NULL').bind(e).first();
+  if (!u) throw userExists();
   const code = newInviteCode();
   await env.DB.prepare(
     'INSERT INTO invites (user_id, code_hash, expires_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at',
@@ -102,8 +115,9 @@ export async function saltRoute(request, _m, env) {
   const body = await readJson(request, JSON_LIMIT);
   if (typeof body.email !== 'string') return error(400, 'bad_request');
   const email = normEmail(body.email);
+  const fake = await fakeSalt(env, email); // computed for every email, so both paths do the same work
   const u = await env.DB.prepare('SELECT salt FROM users WHERE email = ?').bind(email).first();
-  return json({ salt: u?.salt || (await fakeSalt(env, email)), kdf: KDF });
+  return json({ salt: u?.salt || fake, kdf: KDF });
 }
 
 // POST /v1/setup/accept {email, code, key[, device]} -> {token, me}
@@ -123,12 +137,16 @@ export async function acceptRoute(request, _m, env) {
   const match = safeEqual(given, row?.invite_hash ?? NO_HASH);
   if (!(match && row?.invite_hash && row.active === 1 && row.invite_expires > now)) return error(400, 'invite_invalid');
 
+  // The claim is atomic: the UPDATE succeeds only for an active user with no password whose invite is still there and
+  // unexpired, in the same batch that deletes the invite. Of two accepts racing with one code, only one gets a row back.
   const pwHash = await hmacHex(env.PEPPER, key);
-  await env.DB.batch([
-    env.DB.prepare('UPDATE users SET pw_hash = ? WHERE id = ? AND EXISTS (SELECT 1 FROM invites WHERE user_id = ? AND code_hash = ?)')
-      .bind(pwHash, row.id, row.id, given),
+  const [claimed] = await env.DB.batch([
+    env.DB.prepare(
+      'UPDATE users SET pw_hash = ? WHERE id = ? AND active = 1 AND pw_hash IS NULL AND EXISTS (SELECT 1 FROM invites WHERE user_id = ? AND code_hash = ? AND expires_at > ?) RETURNING id',
+    ).bind(pwHash, row.id, row.id, given, now),
     env.DB.prepare('DELETE FROM invites WHERE user_id = ? AND code_hash = ?').bind(row.id, given),
   ]);
+  if (!claimed?.results?.length) return error(400, 'invite_invalid');
   const token = await startSession(env, row.id, device);
   await audit(env, row.id, 'invite.accepted', `user:${row.id}`);
   const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(row.id).first();

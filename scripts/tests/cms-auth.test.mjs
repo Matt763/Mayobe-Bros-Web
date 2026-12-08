@@ -170,3 +170,77 @@ test('cms auth: owner-invite validates input and refuses another role', () => {
   assert.match(r.stdout, /[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{10}/);
   assert.match(r.stdout, /npx wrangler d1 execute mayobe-cms --remote --command "INSERT INTO users/);
 });
+
+test('cms auth: two accepts of the same code at once: exactly one wins', async () => {
+  const env = makeEnv();
+  const code = await createInvite(env, { email: 'ana@example.com', name: 'Ana', role: 'publisher' });
+  const body = { email: 'ana@example.com', code, key: KEY };
+  const rs = await Promise.all([call(env, 'POST', '/v1/setup/accept', { body }), call(env, 'POST', '/v1/setup/accept', { body })]);
+  assert.deepEqual(rs.map((r) => r.status).sort(), [200, 400]);
+  assert.deepEqual(rs.find((r) => r.status === 400).json, { error: 'invite_invalid' });
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM sessions').first()).n, 1);
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM audit WHERE action = 'invite.accepted'").first()).n, 1);
+});
+
+test('cms auth: createInvite never takes over an existing account', async () => {
+  const env = makeEnv();
+  const code = await createInvite(env, { email: 'ana@example.com', name: 'Ana', role: 'publisher' });
+  assert.equal((await call(env, 'POST', '/v1/setup/accept', { body: { email: 'ana@example.com', code, key: KEY } })).status, 200);
+  const before = await user(env, 'ana@example.com');
+  // a user with a password is refused
+  await assert.rejects(createInvite(env, { email: 'ANA@example.com', name: 'Ana', role: 'publisher' }), (e) => e.code === 'user_exists');
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM invites').first()).n, 0);
+  // a pending user may be re-invited with the same name and role only
+  await createInvite(env, { email: 'bo@example.com', name: 'Bo', role: 'publisher' });
+  await assert.rejects(createInvite(env, { email: 'bo@example.com', name: 'Bo', role: 'admin' }), (e) => e.code === 'user_exists');
+  await assert.rejects(createInvite(env, { email: 'bo@example.com', name: 'Someone Else', role: 'publisher' }), (e) => e.code === 'user_exists');
+  const again = await createInvite(env, { email: 'bo@example.com', name: ' Bo ', role: 'publisher' });
+  assert.match(again, /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{10}$/);
+  assert.equal((await user(env, 'bo@example.com')).role, 'publisher');
+  assert.deepEqual(await user(env, 'ana@example.com'), before);
+});
+
+test('cms auth: an invite for a user who already has a password is invite_invalid', async () => {
+  const env = makeEnv();
+  const code = await createInvite(env, { email: 'ana@example.com', name: 'Ana', role: 'publisher' });
+  assert.equal((await call(env, 'POST', '/v1/setup/accept', { body: { email: 'ana@example.com', code, key: KEY } })).status, 200);
+  const u = await user(env, 'ana@example.com');
+  const code2 = 'ABCDEFGHJK';
+  await env.DB.prepare('INSERT INTO invites (user_id, code_hash, expires_at) VALUES (?, ?, ?)').bind(u.id, await sha256Hex(code2), Date.now() + 3600000).run();
+  const other = Buffer.alloc(32, 9).toString('base64url');
+  const r = await call(env, 'POST', '/v1/setup/accept', { body: { email: 'ana@example.com', code: code2, key: other } });
+  assert.equal(r.status, 400);
+  assert.deepEqual(r.json, { error: 'invite_invalid' });
+  assert.equal((await user(env, 'ana@example.com')).pw_hash, u.pw_hash);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM sessions').first()).n, 1);
+});
+
+test('cms auth: owner-invite SQL run again after the owner set a password adds no invite', async () => {
+  const env = makeEnv();
+  const now = Date.now();
+  const out = ownerInviteSql({ email: 'own@example.com', name: 'Owner', now });
+  for (const s of out.sql) env.DB.raw.exec(s);
+  assert.equal((await call(env, 'POST', '/v1/setup/accept', { body: { email: 'own@example.com', code: out.code, key: KEY } })).status, 200);
+  const again = ownerInviteSql({ email: 'own@example.com', name: 'Owner', now });
+  assert.throws(() => env.DB.raw.exec(again.sql[0])); // the user exists
+  env.DB.raw.exec(again.sql[1]); // runs, but inserts nothing
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM invites').first()).n, 0);
+  const help = spawnSync(process.execPath, [SCRIPT, '--help'], { encoding: 'utf8' });
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /first owner only/);
+});
+
+test('cms auth: the salt route does the fake-salt work for known emails too', async () => {
+  const env = makeEnv();
+  await createInvite(env, { email: 'ana@example.com', name: 'Ana', role: 'publisher' });
+  let reads = 0;
+  const spy = makeEnv({ DB: env.DB });
+  const pepper = spy.PEPPER;
+  Object.defineProperty(spy, 'PEPPER', { get() { reads++; return pepper; } });
+  await call(spy, 'POST', '/v1/auth/salt', { body: { email: 'ana@example.com' } });
+  const known = reads;
+  reads = 0;
+  await call(spy, 'POST', '/v1/auth/salt', { body: { email: 'nobody@example.com' } });
+  assert.ok(known >= 1);
+  assert.equal(known, reads);
+});
