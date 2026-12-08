@@ -117,6 +117,16 @@ test('the owner invites a publisher: the code is shown once with Copy and the tw
   expect(await ownerApp.evaluate(({ clipboard }) => clipboard.readText())).toBe(code);
   await expect(win.getByRole('row', { name: /Pat Publisher/ })).toContainText('Not yet');
   await shoot(win, 'team-invite');
+  // the owner's own row: no Sign out everywhere or Remove here (that would sign this app out); Account does it
+  await win.getByRole('button', { name: /^Manage Team Spec Owner/ }).click();
+  const own = win.locator('#person');
+  await expect(own.getByText('This is your own account.', { exact: false })).toBeVisible();
+  await expect(own.getByRole('button', { name: 'Sign out everywhere' })).toHaveCount(0);
+  await expect(own.getByRole('button', { name: /^Remove/ })).toHaveCount(0);
+  await own.getByRole('button', { name: 'Open Account' }).click();
+  await expect(win.getByRole('heading', { name: 'Account', level: 1 })).toBeVisible();
+  await nav(win, 'Team').click();
+  await expect(win.getByRole('heading', { name: 'Team', level: 1 })).toBeVisible();
   // the same email again: the server's answer lands on the Email field
   await form.getByLabel('Email').fill(PUB_EMAIL);
   await form.getByLabel('Name', { exact: true }).fill('Pat Other');

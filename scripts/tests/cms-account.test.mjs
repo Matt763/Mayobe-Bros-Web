@@ -184,3 +184,50 @@ test('cms account: POST /v1/me/recovery refuses a wrong key, a wrong phone code 
   r = await post({ key: KEY, totp: await freshTotp(env, pub) });
   assert.equal(r.status, 429);
 });
+
+test('cms account: POST /v1/me/recovery ends every other session of the user (signed_out); the issuing one can still ack', async () => {
+  const env = makeEnv();
+  const { owner, pub } = await team(env);
+  const laptop = await signInOn(env, pub, LAPTOP);
+  const r = await call(env, 'POST', '/v1/me/recovery', { token: pub.token, body: { key: KEY, totp: await freshTotp(env, pub) } });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  // the other computer's session is gone: no reason recorded, so it is a plain signed_out everywhere
+  for (const [m, p] of [['POST', '/v1/setup/recovery-regenerate'], ['POST', '/v1/setup/recovery-ack'], ['GET', '/v1/me']]) {
+    const x = await call(env, m, p, { token: laptop });
+    assert.deepEqual([x.status, x.json], [401, { error: 'signed_out' }], `${m} ${p}`);
+  }
+  assert.equal(await env.DB.prepare('SELECT 1 FROM session_ends WHERE token_hash = ?').bind(await sha256Hex(laptop)).first(), null);
+  // other users' sessions are untouched
+  assert.equal((await call(env, 'GET', '/v1/me', { token: owner.token })).status, 200);
+  // the issuing session keeps working and can say the codes are saved
+  assert.equal((await call(env, 'POST', '/v1/setup/recovery-ack', { token: pub.token })).status, 200);
+  assert.equal((await call(env, 'GET', '/v1/me', { token: pub.token })).json.setup.recoveryAcked, true);
+});
+
+test('cms account: setup/recovery-regenerate and recovery-ack answer only the issuing session or a later sign-in', async () => {
+  const env = makeEnv();
+  const { pub } = await team(env);
+  const r = await call(env, 'POST', '/v1/me/recovery', { token: pub.token, body: { key: KEY, totp: await freshTotp(env, pub) } });
+  assert.equal(r.status, 200);
+  const u = await row(env, pub.id);
+  assert.ok(u.recovery_session && u.recovery_at > 0);
+  // a session older than the issue that is not the issuer (as a race could leave one) is refused
+  const old = 'B'.repeat(43);
+  const s = await env.DB.prepare('SELECT * FROM sessions WHERE user_id = ?').bind(pub.id).first();
+  const copy = { ...s, id: 'old-session', token_hash: await sha256Hex(old), created_at: u.recovery_at - 1000 };
+  const cols = Object.keys(copy);
+  await env.DB.prepare(`INSERT INTO sessions (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...cols.map((k) => copy[k])).run();
+  let x = await call(env, 'POST', '/v1/setup/recovery-regenerate', { token: old });
+  assert.deepEqual([x.status, x.json], [409, { error: 'not_allowed' }]);
+  x = await call(env, 'POST', '/v1/setup/recovery-ack', { token: old });
+  assert.deepEqual([x.status, x.json], [409, { error: 'not_allowed' }]);
+  assert.equal((await row(env, pub.id)).recovery_acked, 0);
+  // the issuing session may regenerate (the app was closed before "I saved them")
+  x = await call(env, 'POST', '/v1/setup/recovery-regenerate', { token: pub.token });
+  assert.equal(x.status, 200, JSON.stringify(x.json));
+  // a later sign-in (it gave the password and the phone code) may too
+  const later = await signInOn(env, pub, LAPTOP);
+  x = await call(env, 'POST', '/v1/setup/recovery-regenerate', { token: later });
+  assert.equal(x.status, 200, JSON.stringify(x.json));
+  assert.equal((await call(env, 'POST', '/v1/setup/recovery-ack', { token: later })).status, 200);
+});

@@ -7,3 +7,9 @@ CREATE TABLE session_ends (
   at         INTEGER NOT NULL
 );
 CREATE INDEX session_ends_at ON session_ends(at);
+
+-- Who may still make or acknowledge setup recovery codes while recovery_acked = 0: the session that was given the codes
+-- (recovery_session) or one created after they were issued (recovery_at, ms), which needed the password and the phone.
+-- NULL (codes made before this migration) keeps the earlier rule.
+ALTER TABLE users ADD COLUMN recovery_session TEXT;
+ALTER TABLE users ADD COLUMN recovery_at INTEGER;

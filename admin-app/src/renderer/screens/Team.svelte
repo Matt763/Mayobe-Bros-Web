@@ -6,7 +6,7 @@
   import { cms, safe, type Fail } from '../lib/cms';
   import { emailProblem } from '../lib/forms';
   import { describedBy, focusFirstError } from '../lib/focus';
-  import { me, syncState } from '../lib/stores';
+  import { me, syncState, openPage } from '../lib/stores';
   import {
     TEAM_TEXT, asTeam, asList, inviteMessage, teamMessage, when, type Member, type Session, type Device,
   } from '../lib/team';
@@ -29,6 +29,11 @@
 
   // the person opened below the list
   let openId = $state<number | null>(null);
+  // the owner's own row: ending sessions or removing computers from here would sign this app out; Account does it
+  // an address may wrap only at the @ (and only if it still does not fit, anywhere)
+  const at = (e: string) => { const i = e.lastIndexOf('@'); return i < 0 ? e.length : i; };
+  const emailHead = (e: string) => e.slice(0, at(e));
+  const emailTail = (e: string) => e.slice(at(e));
   let sessions = $state<Session[]>([]);
   let devices = $state<Device[]>([]);
   let newRole = $state<'publisher' | 'admin'>('publisher');
@@ -38,6 +43,7 @@
   let confirm = $state<{ title: string; text: string; label: string; run: () => Promise<void> } | null>(null);
 
   const open = $derived(team.find((m) => m.id === openId) ?? null);
+  const self = $derived(open != null && open.id === $me?.id);
   const ORDER = ['email', 'name', 'role'];
   const idOf = (k: string) => `ti-${k}`;
 
@@ -251,7 +257,7 @@
           <tbody>
             {#each team as m (m.id)}
               <tr class:sel={m.id === openId}>
-                <td><span class="name">{m.name}</span><br /><span class="muted email">{m.email}</span></td>
+                <td><span class="name">{m.name}</span><br /><span class="muted email">{emailHead(m.email)}<wbr />{emailTail(m.email)}</span></td>
                 <td class="cap nowrap">{m.role}</td>
                 <td class="nowrap">{m.setupDone ? 'Done' : 'Not yet'}</td>
                 <td>{when(m.lastSeen)}</td>
@@ -329,7 +335,8 @@
           </div>
         </div>
       {:else}
-        <p class="muted">This is your own account. Change your password and codes on the Account page.</p>
+        <p class="muted">This is your own account. Change your password and codes, end sessions and remove computers on the Account page.</p>
+        <div class="actions tight"><button type="button" class="btn btn-secondary" onclick={() => openPage('account')}>Open Account</button></div>
       {/if}
 
       <div class="lists">
@@ -341,7 +348,7 @@
                 <li><span class="dev">{s.device || 'Unnamed computer'}</span><span class="muted">Started {when(s.created_at)}. Last used {when(s.seen_at)}.</span></li>
               {/each}
             </ul>
-            <div class="actions tight"><button type="button" class="btn btn-secondary" disabled={acting} onclick={endAll}>Sign out everywhere</button></div>
+            {#if !self}<div class="actions tight"><button type="button" class="btn btn-secondary" disabled={acting} onclick={endAll}>Sign out everywhere</button></div>{/if}
           {:else}
             <p class="muted">Not signed in anywhere.</p>
           {/if}
@@ -354,7 +361,7 @@
                 <li>
                   <span class="dev">{d.name || 'Unnamed computer'}{#if d.current} <span class="tag">This computer</span>{/if}</span>
                   <span class="muted">First used {when(d.firstAt)}. Last used {when(d.lastAt)}.</span>
-                  <button type="button" class="btn btn-secondary btn-sm" disabled={acting} onclick={() => removeDevice(d)}>Remove<span class="visually-hidden"> {d.name}</span></button>
+                  {#if !self}<button type="button" class="btn btn-secondary btn-sm" disabled={acting} onclick={() => removeDevice(d)}>Remove<span class="visually-hidden"> {d.name}</span></button>{/if}
                 </li>
               {/each}
             </ul>

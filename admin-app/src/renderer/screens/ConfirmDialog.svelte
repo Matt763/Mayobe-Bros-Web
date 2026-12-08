@@ -57,7 +57,7 @@
 </script>
 
 <dialog bind:this={dialog} class="confirm" aria-labelledby="cd-title" aria-describedby="cd-text"
-  oncancel={(e) => { e.preventDefault(); finish(false); }} onkeydown={onKey}>
+  oncancel={(e) => { e.preventDefault(); finish(false); }} onclose={() => finish(false)} onkeydown={onKey}>
   <h2 id="cd-title">{title}</h2>
   <p id="cd-text">{text}</p>
   <div class="row">
