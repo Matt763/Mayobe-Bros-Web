@@ -3,7 +3,7 @@
 //   node --no-warnings --test scripts/tests/check-live.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkLive } from '../check-live.mjs';
+import { checkLive, parseArgs } from '../check-live.mjs';
 
 const BASE = 'https://example.test';
 const SITE = 'https://mayobebros.com';
@@ -13,7 +13,8 @@ function site(overrides = {}) {
     '/sitemap.xml': [200, `<?xml version="1.0"?><sitemapindex>
       <sitemap><loc>${SITE}/pages-sitemap1.xml</loc></sitemap>
       <sitemap><loc>${SITE}/posts-sitemap1.xml</loc></sitemap></sitemapindex>`],
-    '/pages-sitemap1.xml': [200, `<urlset><url><loc>${SITE}/</loc></url><url><loc>${SITE}/about/</loc></url></urlset>`],
+    '/pages-sitemap1.xml': [200, `<urlset><url><loc>${SITE}/</loc></url><url><loc>${SITE}/post/</loc></url><url><loc>${SITE}/about/</loc></url></urlset>`],
+    '/post/': [200, 'all articles'],
     '/posts-sitemap1.xml': [200, `<urlset>
       <url><loc>${SITE}/post/educational/study-tips/how-to-revise/</loc></url>
       <url><loc>${SITE}/post/business/ideas/small-shop/</loc></url></urlset>`],
@@ -30,8 +31,9 @@ function site(overrides = {}) {
     ...overrides,
   };
   const asked = [];
-  const fetchImpl = async (url) => {
+  const fetchImpl = async (url, init) => {
     asked.push(url);
+    assert.ok(init && init.signal, `no timeout signal for ${url}`);
     assert.ok(url.startsWith(BASE + '/'), `fetched outside base: ${url}`);
     const hit = map[url.slice(BASE.length)];
     const [status, body] = hit || [404, 'not found'];
@@ -55,10 +57,61 @@ test('all good: ok, no problems, commit reported', async () => {
   assert.ok(asked.some((u) => /\/content\/posts\/[a-z0-9-]+\.md$/.test(u)), 'no /content/posts/<slug>.md check');
 });
 
-test('the .md check uses a slug from a sitemap post', async () => {
+test('the .md check uses a slug from a real article, never the /post/ listing', async () => {
   const { fetchImpl, asked } = site();
   await checkLive(opts(fetchImpl));
+  assert.ok(!asked.includes(BASE + '/content/posts/post.md'), 'asked for /content/posts/post.md');
   assert.ok(asked.includes(BASE + '/content/posts/how-to-revise.md') || asked.includes(BASE + '/content/posts/small-shop.md'));
+});
+
+test('the .md check also accepts an article without a label (/post/<cat>/<slug>/)', async () => {
+  const { fetchImpl, asked } = site({
+    '/posts-sitemap1.xml': [200, `<urlset><url><loc>${SITE}/post/world-histories/mandela-quotes/</loc></url></urlset>`],
+    '/post/world-histories/mandela-quotes/': [200, 'ok'],
+  });
+  const r = await checkLive(opts(fetchImpl));
+  assert.deepEqual(r.problems, []);
+  assert.ok(asked.includes(BASE + '/content/posts/mandela-quotes.md'));
+});
+
+test('a sitemap body that cannot be read is a problem, not a crash', async () => {
+  const { fetchImpl: good } = site();
+  const fetchImpl = async (url, init) => (url.endsWith('/posts-sitemap1.xml')
+    ? { status: 200, text: () => Promise.reject(new Error('cut off')) }
+    : good(url, init));
+  const r = await checkLive(opts(fetchImpl));
+  assert.equal(r.ok, false);
+  assert.ok(r.problems.some((p) => p.startsWith('unreadable /posts-sitemap1.xml')), r.problems.join('\n'));
+});
+
+test('a request that hangs times out and is a problem', async () => {
+  const { fetchImpl: good } = site();
+  const fetchImpl = (url, init) => (url.endsWith('/feed.xml')
+    ? new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)))
+    : good(url, init));
+  const r = await checkLive({ ...opts(fetchImpl), timeoutMs: 20 });
+  assert.equal(r.ok, false);
+  assert.ok(r.problems.includes('timeout /feed.xml'), r.problems.join('\n'));
+});
+
+test('a sitemap that lists no pages is a problem', async () => {
+  const { fetchImpl } = site({ '/sitemap.xml': [200, '<sitemapindex></sitemapindex>'] });
+  const r = await checkLive(opts(fetchImpl));
+  assert.equal(r.ok, false);
+  assert.ok(r.problems.includes('sitemap lists no pages'), r.problems.join('\n'));
+});
+
+test('base is required', async () => {
+  await assert.rejects(() => checkLive({ sample: 1, fetchImpl: async () => ({ status: 200, text: async () => '' }) }), /base/);
+});
+
+test('command line: --base URL, --base=URL, http(s) only', () => {
+  assert.deepEqual(parseArgs([]), { base: 'https://mayobebros.com', sample: 40 });
+  assert.deepEqual(parseArgs(['--base', 'http://127.0.0.1:8000', '--sample', '5']), { base: 'http://127.0.0.1:8000', sample: 5 });
+  assert.deepEqual(parseArgs(['--base=https://example.test', '--sample=3']), { base: 'https://example.test', sample: 3 });
+  assert.throws(() => parseArgs(['--base', 'ftp://example.test']), /http/);
+  assert.throws(() => parseArgs(['--base=file:///etc']), /http/);
+  assert.throws(() => parseArgs(['--sample', '-1']), /sample/);
 });
 
 test('a sitemap page returning 404 is a problem', async () => {
@@ -78,7 +131,7 @@ test('a source file still served is a problem', async () => {
 test('sample limits the number of sitemap pages fetched', async () => {
   const { fetchImpl, asked } = site();
   await checkLive({ base: BASE, sample: 1, fetchImpl, random: () => 0 });
-  const pages = ['/about/', '/post/educational/study-tips/how-to-revise/', '/post/business/ideas/small-shop/']
+  const pages = ['/about/', '/post/', '/post/educational/study-tips/how-to-revise/', '/post/business/ideas/small-shop/']
     .filter((p) => asked.includes(BASE + p));
   assert.equal(pages.length, 1);
 });
@@ -93,7 +146,7 @@ test('a missing sitemap or build.json is reported', async () => {
 
 test('a network error is a problem, not a crash', async () => {
   const { fetchImpl: good } = site();
-  const fetchImpl = async (url) => (url.endsWith('/feed.xml') ? Promise.reject(new Error('reset')) : good(url));
+  const fetchImpl = async (url, init) => (url.endsWith('/feed.xml') ? Promise.reject(new Error('reset')) : good(url, init));
   const r = await checkLive(opts(fetchImpl));
   assert.equal(r.ok, false);
   assert.ok(r.problems.some((p) => p.startsWith('no answer /feed.xml')), r.problems.join('\n'));
