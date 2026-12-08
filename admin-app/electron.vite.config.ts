@@ -1,0 +1,29 @@
+import { defineConfig } from 'electron-vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
+const pkg = JSON.parse(readFileSync(here('./package.json'), 'utf8'));
+const siteLib = here('../scripts/lib');
+
+export default defineConfig({
+  main: {},
+  preload: {
+    define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+    build: {
+      // Sandboxed preloads cannot be ES modules.
+      rolldownOptions: {
+        input: { index: here('./src/preload/index.ts') },
+        output: { format: 'cjs', entryFileNames: '[name].cjs' },
+      },
+    },
+  },
+  renderer: {
+    root: here('./src/renderer'),
+    resolve: { alias: { '@site': siteLib } },
+    server: { fs: { allow: [here('./src/renderer'), siteLib] } },
+    build: { rolldownOptions: { input: here('./src/renderer/index.html') } },
+    plugins: [svelte()],
+  },
+});

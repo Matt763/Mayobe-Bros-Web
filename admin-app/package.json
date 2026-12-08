@@ -1,0 +1,24 @@
+{
+  "name": "mayobe-admin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mayobe Bros desktop admin app",
+  "type": "module",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "test": "vitest run",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "electron": "45.6.1",
+    "electron-vite": "6.0.0",
+    "svelte": "5.60.2",
+    "typescript": "7.0.2",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,32 @@
+/* Colour tokens copied from the site's css/style.css (:root and :root.dark). Change them together. */
+:root {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --text: #0b1220;
+  --link: #1e3a9e;
+  --btn-bg: #1e3a9e;
+  --soft: #dfe9ff;
+  --ok: #0b5d1e;
+  color-scheme: light;
+}
+:root.dark {
+  --bg: #070b14;
+  --surface: #101a2e;
+  --text: #f8fafc;
+  --link: #a8c8ff;
+  --btn-bg: #8ab6ff;
+  --soft: #15285a;
+  --ok: #7ee19a;
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+}
+a { color: var(--link); }
