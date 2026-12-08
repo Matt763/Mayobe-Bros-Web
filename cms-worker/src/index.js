@@ -6,6 +6,7 @@ import { route, error } from './http.js';
 import { saltRoute, acceptRoute } from './auth.js';
 import { loginRoute, unlockRoute, logoutRoute, passwordRoute } from './login.js';
 import { meRoute, sessionsRoute, endSessionRoute, postsPlaceholderRoute } from './session.js';
+import { teamListRoute, inviteRoute, patchRoute, resetRoute, teamSessionsRoute, teamEndSessionsRoute, auditRoute } from './team.js';
 import { totpStartRoute, totpConfirmRoute, profileRoute, photoPutRoute, photoGetRoute } from './profile.js';
 
 export const JSON_LIMIT = 64 * 1024; // the most a JSON request body may hold
@@ -27,6 +28,13 @@ const ROUTES = [
   ['PUT', /^\/v1\/me\/profile$/, profileRoute],
   ['PUT', /^\/v1\/me\/photo$/, photoPutRoute],
   ['GET', /^\/v1\/me\/photo$/, photoGetRoute],
+  ['GET', /^\/v1\/team$/, teamListRoute],
+  ['POST', /^\/v1\/team\/invite$/, inviteRoute],
+  ['PATCH', /^\/v1\/team\/([0-9]{1,12})$/, patchRoute],
+  ['POST', /^\/v1\/team\/([0-9]{1,12})\/reset$/, resetRoute],
+  ['GET', /^\/v1\/team\/([0-9]{1,12})\/sessions$/, teamSessionsRoute],
+  ['DELETE', /^\/v1\/team\/([0-9]{1,12})\/sessions$/, teamEndSessionsRoute],
+  ['GET', /^\/v1\/audit$/, auditRoute],
   ['GET', /^\/v1\/posts$/, postsPlaceholderRoute], // placeholder; Task 9 replaces it
 ];
 

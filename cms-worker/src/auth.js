@@ -95,17 +95,19 @@ function userExists() {
 // Creates the user (if new, with a fresh salt) and a 7-day invite. Returns the plain code (shown once; only its SHA-256 is stored).
 // Never takes over an account: a user who has a password is refused, and a pending user (no password yet) is
 // re-invited (the earlier invite replaced) only with the same name and role. Password reset is a separate flow.
-export async function createInvite(env, { email, name, role }) {
+// Options: nameKey is stored on a new user (UNIQUE: a taken key makes the INSERT throw); onlyNew refuses any existing
+// email, pending or not (the team route: re-inviting is done with a reset).
+export async function createInvite(env, { email, name, role }, { nameKey = null, onlyNew = false } = {}) {
   if (!ROLES.includes(role)) throw new Error('bad role');
   if (typeof email !== 'string' || typeof name !== 'string') throw new Error('bad invite');
   const e = normEmail(email);
   const n = name.trim();
   const now = Date.now();
   const old = await env.DB.prepare('SELECT id, name, role, pw_hash FROM users WHERE email = ?').bind(e).first();
-  if (old && (old.pw_hash != null || old.role !== role || old.name !== n)) throw userExists();
+  if (old && (onlyNew || old.pw_hash != null || old.role !== role || old.name !== n)) throw userExists();
   if (!old) {
-    await env.DB.prepare('INSERT INTO users (email, name, role, salt, created_at) VALUES (?, ?, ?, ?, ?)')
-      .bind(e, n, role, newSalt(), now)
+    await env.DB.prepare('INSERT INTO users (email, name, name_key, role, salt, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(e, n, nameKey, role, newSalt(), now)
       .run();
   }
   const u = await env.DB.prepare('SELECT id FROM users WHERE email = ? AND pw_hash IS NULL').bind(e).first();

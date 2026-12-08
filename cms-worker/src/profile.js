@@ -125,12 +125,12 @@ const SOCIAL = {
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const chars = (s) => [...s].length;
 // NFKC, whitespace runs (including no-break spaces) collapsed to one space, trimmed.
-const tidy = (s) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
+export const tidy = (s) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
 // The form names are compared in: tidy and lower case ('' for a non-string).
-const nameKey = (s) => (typeof s === 'string' ? tidy(s).toLowerCase() : '');
+export const nameKey = (s) => (typeof s === 'string' ? tidy(s).toLowerCase() : '');
 // Control and format characters (zero-width, bidi overrides, BOM...). Name and role line may hold none of them once
 // trimmed; a bio may hold line breaks and tabs, nothing else of the kind.
-const HIDDEN = /[\p{Cc}\p{Cf}]/u;
+export const HIDDEN = /[\p{Cc}\p{Cf}]/u;
 const HIDDEN_BIO = /(?![\n\t])[\p{Cc}\p{Cf}]/u;
 // A bio's text: \r\n and \r become \n, trimmed, 3 or more line breaks in a row become 2 (one blank line).
 const tidyBio = (s) => s.replace(/\r\n?/g, '\n').trim().replace(/\n{3,}/g, '\n\n');

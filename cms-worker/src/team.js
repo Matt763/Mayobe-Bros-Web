@@ -1,0 +1,201 @@
+// Team management and the activity log. Every route is the owner's only (admin and publisher get 403 forbidden).
+// Users are never deleted (audit rows and drafts point at them): they are deactivated. Every change is audited,
+// never with a code, key or token in the detail.
+import { json, error, readJson, noContent } from './http.js';
+import { sha256Hex } from './crypto.js';
+import { createInvite, newInviteCode, newSalt, normEmail, INVITE_DAYS } from './auth.js';
+import { requireSession, setupDone } from './session.js';
+import { tidy, nameKey, HIDDEN } from './profile.js';
+import { catalog } from './catalog.js';
+import { audit } from './audit.js';
+
+const JSON_LIMIT = 64 * 1024; // same as JSON_LIMIT in index.js (not imported: index.js imports this file)
+const DAY = 24 * 3600 * 1000;
+const TEAM_ROLES = ['admin', 'publisher']; // the roles the owner can give; never a second owner
+const AUDIT_DEFAULT = 50;
+const AUDIT_MAX = 100;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const owner = (env, request) => requireSession(env, request, { roles: ['owner'] });
+const invalid = (fields) => json({ error: 'invalid', fields }, 422);
+const target = (id) => `user:${id}`;
+
+const userById = (env, id) => env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(Number(id)).first();
+
+// One team entry. lastSeen: the newest seen_at of the user's sessions, or null.
+function entryOf(u, lastSeen) {
+  return { id: u.id, email: u.email, name: u.name, role: u.role, active: u.active === 1, setupDone: setupDone(u), lastSeen: lastSeen ?? null };
+}
+
+async function entry(env, id) {
+  const u = await userById(env, id);
+  const s = await env.DB.prepare('SELECT MAX(seen_at) AS t FROM sessions WHERE user_id = ?').bind(u.id).first();
+  return entryOf(u, s?.t);
+}
+
+// GET /v1/team -> [{id, email, name, role, active, setupDone, lastSeen}]
+export async function teamListRoute(request, _m, env) {
+  await owner(env, request);
+  const { results } = await env.DB.prepare(
+    'SELECT u.*, (SELECT MAX(seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen FROM users u ORDER BY u.id',
+  ).all();
+  return json(results.map((u) => entryOf(u, u.last_seen)));
+}
+
+// POST /v1/team/invite {email, name, role: admin|publisher} -> {code} (shown once; only its SHA-256 is stored).
+// 400 bad_request for unknown keys or wrong types; 422 fields for values (a name equal, as compared by nameKey, to a
+// user's or a site author's is taken); 409 user_exists for any existing email (a reset is the way back in);
+// 503 catalog_unavailable when the site's authors cannot be read.
+export async function inviteRoute(request, _m, env) {
+  const { user } = await owner(env, request);
+  const body = await readJson(request, JSON_LIMIT);
+  if (!Object.keys(body).every((k) => ['email', 'name', 'role'].includes(k))) return error(400, 'bad_request');
+  if (typeof body.email !== 'string' || typeof body.name !== 'string' || typeof body.role !== 'string') return error(400, 'bad_request');
+
+  const email = normEmail(body.email);
+  const name = tidy(body.name);
+  const fields = {};
+  if (email.length > 254 || !EMAIL_RE.test(email)) fields.email = 'Email looks incorrect.';
+  if (HIDDEN.test(body.name.trim())) fields.name = 'Name has hidden characters.';
+  else if ([...name].length < 2 || [...name].length > 60) fields.name = 'Name needs 2 to 60 characters.';
+  if (!TEAM_ROLES.includes(body.role)) fields.role = 'Role must be admin or publisher.';
+  if (Object.keys(fields).length) return invalid(fields);
+
+  if (await env.DB.prepare('SELECT 1 FROM users WHERE email = ?').bind(email).first()) return error(409, 'user_exists');
+
+  let authors;
+  try {
+    authors = (await catalog(env)).authors;
+  } catch {
+    return error(503, 'catalog_unavailable');
+  }
+  const key = nameKey(name);
+  const taken = new Set(authors.filter((a) => a && typeof a.name === 'string').map((a) => nameKey(a.name)));
+  const { results } = await env.DB.prepare('SELECT name, name_key FROM users').all();
+  for (const u of results) taken.add(u.name_key || nameKey(u.name));
+  if (taken.has(key)) return invalid({ name: 'That name is taken.' });
+
+  let code;
+  try {
+    code = await createInvite(env, { email, name, role: body.role }, { nameKey: key, onlyNew: true });
+  } catch (e) {
+    if (e?.code === 'user_exists') return error(409, 'user_exists');
+    const msg = String(e?.message);
+    if (/name_key/.test(msg)) return invalid({ name: 'That name is taken.' }); // an invite at the same moment
+    if (/UNIQUE/i.test(msg)) return error(409, 'user_exists');
+    throw e;
+  }
+  const u = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
+  await audit(env, user.id, 'team.invite', target(u.id), { email, role: body.role });
+  return json({ code });
+}
+
+// The team member :id, or a ready Response: 404 not_found, or 403 forbidden for the owner (never a target).
+async function member(env, id, { allowOwner = false } = {}) {
+  const u = await userById(env, id);
+  if (!u) throw error(404, 'not_found');
+  if (u.role === 'owner' && !allowOwner) throw error(403, 'forbidden');
+  return u;
+}
+
+// PATCH /v1/team/:id {role?: admin|publisher, active?: boolean} -> the team entry.
+// A role change ends all the user's sessions (what setup asks for depends on the role); deactivation ends them too;
+// reactivation makes none. The owner cannot be changed (so cannot deactivate themselves), and nobody becomes owner.
+export async function patchRoute(request, m, env) {
+  const { user } = await owner(env, request);
+  const body = await readJson(request, JSON_LIMIT);
+  const keys = Object.keys(body);
+  if (!keys.length || !keys.every((k) => k === 'role' || k === 'active')) return error(400, 'bad_request');
+  if (own(body, 'role') && typeof body.role !== 'string') return error(400, 'bad_request');
+  if (own(body, 'active') && typeof body.active !== 'boolean') return error(400, 'bad_request');
+  if (own(body, 'role') && !TEAM_ROLES.includes(body.role)) return invalid({ role: 'Role must be admin or publisher.' });
+  const u = await member(env, m[1]);
+
+  const steps = [];
+  const notes = [];
+  if (own(body, 'role') && body.role !== u.role) {
+    steps.push(env.DB.prepare("UPDATE users SET role = ? WHERE id = ? AND role != 'owner'").bind(body.role, u.id));
+    notes.push(['team.role', { from: u.role, to: body.role }]);
+  }
+  const active = own(body, 'active') ? (body.active ? 1 : 0) : u.active;
+  if (active !== u.active) {
+    steps.push(env.DB.prepare("UPDATE users SET active = ? WHERE id = ? AND role != 'owner'").bind(active, u.id));
+    notes.push(['team.active', { active: active === 1 }]);
+  }
+  if (notes.some(([a]) => a === 'team.role') || active === 0) steps.push(env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id));
+  if (steps.length) await env.DB.batch(steps);
+  for (const [action, detail] of notes) await audit(env, user.id, action, target(u.id), detail);
+  return json(await entry(env, u.id));
+}
+
+// POST /v1/team/:id/reset -> {code}. Clears the password (with a new salt), the phone code (secret, pending secret,
+// last step) and the recovery codes, ends every session and gives a new invite code (same format and 7 days as an
+// invite). Keeps the profile, author link, name and drafts. The user goes through first-login setup again.
+export async function resetRoute(request, m, env) {
+  const { user } = await owner(env, request);
+  const u = await member(env, m[1]);
+  const code = newInviteCode();
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE users SET pw_hash = NULL, salt = ?, totp_enc = NULL, totp_on = 0, totp_pending = NULL, totp_pending_at = NULL, totp_last_step = 0 WHERE id = ? AND role != 'owner'",
+    ).bind(newSalt(), u.id),
+    env.DB.prepare('DELETE FROM recovery_codes WHERE user_id = ?').bind(u.id),
+    env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id),
+    env.DB.prepare(
+      'INSERT INTO invites (user_id, code_hash, expires_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at',
+    ).bind(u.id, await sha256Hex(code), Date.now() + INVITE_DAYS * DAY),
+  ]);
+  await audit(env, user.id, 'team.reset', target(u.id));
+  return json({ code });
+}
+
+// GET /v1/team/:id/sessions -> {sessions: [{id, device, created_at, seen_at, expires_at}]}. Never a token hash.
+export async function teamSessionsRoute(request, m, env) {
+  await owner(env, request);
+  const u = await member(env, m[1], { allowOwner: true });
+  const { results } = await env.DB.prepare('SELECT id, device, created_at, seen_at, expires_at FROM sessions WHERE user_id = ? ORDER BY seen_at DESC')
+    .bind(u.id).all();
+  return json({ sessions: results });
+}
+
+// DELETE /v1/team/:id/sessions -> 204. Ends every session of the user.
+export async function teamEndSessionsRoute(request, m, env) {
+  const { user } = await owner(env, request);
+  const u = await member(env, m[1], { allowOwner: true });
+  const r = await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id).run();
+  await audit(env, user.id, 'team.sessions_end', target(u.id), { count: r.meta?.changes ?? 0 });
+  return noContent();
+}
+
+function parseDetail(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return {};
+  }
+}
+
+// GET /v1/audit?before=<id>&limit=<1..100> -> {items: [{id, at, actorId, actorName, action, target, detail}], next}.
+// Newest first by id; next is the last id when more exist, else null. 400 bad_request for any other value.
+export async function auditRoute(request, _m, env) {
+  await owner(env, request);
+  const q = new URL(request.url).searchParams;
+  const int = (k, fallback) => {
+    if (!q.has(k)) return fallback;
+    const v = q.get(k);
+    return /^[1-9][0-9]{0,15}$/.test(v) ? Number(v) : NaN;
+  };
+  const limit = int('limit', AUDIT_DEFAULT);
+  const before = int('before', null);
+  if (Number.isNaN(limit) || limit > AUDIT_MAX || Number.isNaN(before)) return error(400, 'bad_request');
+  const { results } = await env.DB.prepare(
+    `SELECT a.id, a.at, a.actor_id, a.action, a.target, a.detail_json, u.name AS actor_name
+     FROM audit a LEFT JOIN users u ON u.id = a.actor_id
+     ${before == null ? '' : 'WHERE a.id < ?'} ORDER BY a.id DESC LIMIT ?`,
+  ).bind(...(before == null ? [] : [before]), limit + 1).all();
+  const more = results.length > limit;
+  const items = results.slice(0, limit).map((a) => ({
+    id: a.id, at: a.at, actorId: a.actor_id, actorName: a.actor_name ?? null, action: a.action, target: a.target, detail: parseDetail(a.detail_json),
+  }));
+  return json({ items, next: more ? items[items.length - 1].id : null });
+}
