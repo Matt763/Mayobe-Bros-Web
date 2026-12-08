@@ -184,8 +184,9 @@ headings, links, pictures, tables, videos, PDFs and carousels as text, so writer
   minutes, single use, at most 5 wrong tries per code, a new code at most once a minute and 5 an hour per
   person, and every try counts toward the normal lockout (a new code never resets it). NIST SP 800-63B-4
   says "Email SHALL NOT be used for out-of-band authentication", so the email code is an EXTRA check on top
-  of the password and the phone code, never the only second factor. A recovery code may stand in for ONE of
-  the two codes (phone or email), never both. The email has the code, the device name and the time, and no
+  of the password and the phone code, never the only second factor. A recovery code may stand in for the phone
+  code at any time, and for the email code only after a real, temporary mail failure in the last 10 minutes
+  (never both; a setup fault or the CMS's own daily cap never opens that door). The email has the code, the device name and the time, and no
   link. Sent with Cloudflare Email Service from the Worker (`send_email` binding): on the Workers Free plan
   it reaches only addresses verified in the Cloudflare account, which do not count toward any quota, so the
   owner verifies each team address when inviting (the newsletter's Resend allowance of 100 a day stays
