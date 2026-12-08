@@ -175,8 +175,28 @@ headings, links, pictures, tables, videos, PDFs and carousels as text, so writer
   and sends only that; the server stores `HMAC-SHA-256(pepper, derivedKey)` (pepper is a Worker secret).
   A stolen database still needs one Argon2id run per guess; the Worker never does expensive hashing.
   Minimum 12 characters; checked against a small common-password list in the app.
-- **Second step:** TOTP (RFC 6238) required for owner and admin, optional for publishers. Ten one-time
-  recovery codes shown once at setup (stored hashed).
+- **Second step:** TOTP (RFC 6238) required for every role (owner, admin and publisher; owner's decision
+  2026-12-09, no SMS). Ten one-time recovery codes shown once at setup (stored hashed); setup is not done
+  until the person confirms they saved them.
+- **Emailed sign-in code (owner's decision 2026-12-09):** every sign-in, and every invite acceptance, also
+  needs a code sent by email to the person's own address: 5 characters from `23456789ABCDEFGHJKMNPQRSTUVWXYZ`
+  (31 symbols, about 28.6 million codes, more than NIST's "six decimal digits or equivalent"), valid 10
+  minutes, single use, at most 5 wrong tries per code, a new code at most once a minute and 5 an hour per
+  person, and every try counts toward the normal lockout (a new code never resets it). NIST SP 800-63B-4
+  says "Email SHALL NOT be used for out-of-band authentication", so the email code is an EXTRA check on top
+  of the password and the phone code, never the only second factor. A recovery code may stand in for ONE of
+  the two codes (phone or email), never both. The email has the code, the device name and the time, and no
+  link. Sent with Cloudflare Email Service from the Worker (`send_email` binding): on the Workers Free plan
+  it reaches only addresses verified in the Cloudflare account, which do not count toward any quota, so the
+  owner verifies each team address when inviting (the newsletter's Resend allowance of 100 a day stays
+  untouched). If the email cannot be sent the sign-in answers `mail_unavailable` and a recovery code can
+  stand in.
+- **Devices (owner's decision 2026-12-09):** the app makes a random device id on first run and sends it
+  with every sign-in. The server remembers each person's devices (name, first and last use). A sign-in from
+  a device not seen before (or removed) emails an alert to that person and, when it is not the owner, to the
+  owner, and is written to the activity log. "My account" lists my devices with Remove (signs that computer
+  out); the owner's Team screen lists everyone's. The device id is an identifier for alerts and the list,
+  not a secret: the codes are the protection.
 - **Lockout:** 5 failed tries per account per 15 minutes and per network (reuse `visitorNet()` logic),
   then a growing wait. Same error text for unknown email and wrong password.
 - **Sessions:** random 32-byte token, stored hashed in D1 with device name, created/last-seen time;

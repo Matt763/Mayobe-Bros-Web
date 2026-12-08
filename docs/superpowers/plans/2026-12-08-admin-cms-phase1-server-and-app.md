@@ -13,7 +13,9 @@
 ## Global Constraints
 
 - Roles: `owner` (exactly one), `admin`, `publisher`. Publish/unpublish/delete: owner and admin. Team and audit: owner. Publishers: own drafts only.
-- Owner and admin must have TOTP on; publishers may. TOTP RFC 6238, SHA-1, 6 digits, 30 s, window ±1 step.
+- Every role (owner, admin, publisher) must have TOTP on (owner's decision 2026-12-09). TOTP RFC 6238, SHA-1, 6 digits, 30 s, window ±1 step.
+- Emailed sign-in code on every sign-in and invite acceptance (owner's decision 2026-12-09): 5 characters from `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, input upper-cased with spaces and dashes removed; valid 10 minutes; single use; 5 wrong tries kill it; new code at most every 60 s and 5 per hour per person; every try goes through the lockout and a new code never resets it; a recovery code may replace ONE of the two codes (phone or email), never both. Sent by Cloudflare Email Service (`send_email` binding `EMAIL`, structured `send({to, from, subject, text, html})`), only to Cloudflare-verified addresses on the free plan; failure answers 503 `mail_unavailable`. The email holds the code, device name and time, no link.
+- Devices: the app sends a random 32-byte base64url `deviceId` (made on first run, kept in `userData/device.json` mode 0600); the server stores only its SHA-256 per user. A new or removed device at sign-in emails an alert to the person and (if not the owner) to the owner, and is audited. Removing a device ends its sessions.
 - Password: minimum 12 characters (checked in the app). KDF in the app: Argon2id, memory 65536 KiB, iterations 3, parallelism 4, output 32 bytes, per-user 16-byte salt from the server. Server stores `HMAC-SHA-256(PEPPER, derivedKey)` only.
 - Lockout: 5 failed tries per account and per network (IPv6 /64) per 15 minutes; then 429 with a wait that doubles from 15 minutes, capped at 24 hours. Unknown email and wrong password get the same answer and timing path.
 - Sessions: 32 random bytes, stored as SHA-256; idle 12 hours, absolute 30 days; `seen_at` written at most every 5 minutes. App locks after 15 minutes idle or when the computer locks.
@@ -227,11 +229,35 @@
 - [ ] **Step 2: Run** `npm run e2e -- setup.spec.ts`. Expected: FAIL. **Step 3: Implement.** **Step 4: Run.** Expected: PASS.
 - [ ] **Step 5: Commit** `git commit -m "Admin app: sign in, lock and the first-login setup with author profile"`
 
+### Task 14a: Server: emailed sign-in codes, phone codes for every role, devices (owner's decision 2026-12-09)
+
+**Files:** Create `cms-worker/src/mail.js`, `cms-worker/src/devices.js`, `cms-worker/migrations/0009_email_codes_devices.sql`; Modify `login.js`, `auth.js` (accept), `session.js` (totpRequired for every role, sessions.device_id), `team.js`, `index.js`, `dev.mjs` (fake mail outbox), `wrangler.jsonc` (`send_email` binding `EMAIL`, var `MAIL_FROM`), `README.md` (owner steps: onboard the sending domain, check the existing DMARC record first because onboarding adds `p=reject` when none exists, verify each team address before inviting); Test `scripts/tests/cms-mailcode.test.mjs`, `scripts/tests/cms-devices.test.mjs`
+
+**Interfaces:**
+- Tables: `login_challenges(id, user_id, purpose CHECK IN ('login','accept'), code_hash, device_hash, sent_at, expires_at, tries, used_at)`, `devices(id, user_id, id_hash, name, first_at, last_at, removed_at, UNIQUE(user_id, id_hash))`, `sessions.device_id`.
+- `sendMail(env, {to, subject, text, html}) -> {ok: true} | {ok: false, code}` (never throws; tests and dev use a fake binding that records messages; dev.mjs appends them to `<devdir>/outbox.jsonl`, mode 0600, and prints the code).
+- `POST /v1/auth/login {email, key, deviceId, device?, totp?, recovery?, emailCode?, challenge?}`: right key and no `challenge` -> 401 `{error: "code_needed", challenge, need: {totp: true, email: true}, resendIn}` and one email (or the existing challenge with no new email inside 60 s); with `challenge` + `emailCode` + `totp|recovery` -> `{token, me}`. Wrong codes -> 401 `code_wrong` through the lockout. `POST /v1/auth/accept` gets the same email step (invite code + password key first, then `challenge` + `emailCode`).
+- `GET /v1/me/devices` -> `{devices: [{id, name, firstAt, lastAt, current}]}`; `DELETE /v1/me/devices/:id` -> 204 (ends its sessions); owner only: `GET /v1/team/:id/devices`, `DELETE /v1/team/:id/devices/:deviceId`.
+
+- [ ] **Step 1: Failing tests:** login without codes sends exactly one email to that user's address and returns a challenge; a second try within 60 s sends none; the 6th email in an hour is refused; the code works once, not after 10 min, not after 5 wrong tries, not for another user's or another device's challenge; lowercase and `k7p-3m` forms are accepted; a recovery code replaces the phone code OR the email code but a request with only a recovery code is refused; a publisher without TOTP is in setup (`setup_required`); `mail_unavailable` when the fake binding throws `E_RECIPIENT_PLAN_RESTRICTED`; a first sign-in on a new device sends an alert to the person and the owner and writes `device.new`; the same device again sends none; a removed device's session gets 401 and its next sign-in alerts again; email text has the code and no `http`.
+- [ ] **Step 2: Run** `node --no-warnings --test scripts/tests/cms-*.test.mjs`. Expected: FAIL. **Step 3: Implement.** **Step 4: Run.** Expected: PASS.
+- [ ] **Step 5: Commit** `git commit -m "CMS server: emailed sign-in codes, phone codes for every role, remembered devices with alerts"`
+
+### Task 14b: App: email code step and device id
+
+**Files:** Modify `admin-app/src/main/{api,routes,ipc}.ts`, `src/preload/index.ts`, `src/renderer/screens/{SignIn,Setup}.svelte`; Create `admin-app/src/main/device.ts`; Tests `admin-app/test/device.test.ts`, `admin-app/e2e/setup.spec.ts`
+
+**Interfaces:** `device.ts`: `deviceId(): Promise<string>` (made once, `userData/device.json` mode 0600; a corrupt file is replaced); main adds `deviceId` and `device` (hostname) to login and accept, never exposed to the renderer. Sign-in and invite screens: after the password, one step with "Code from your phone app" (6 digits) and "Code sent to <email>" (5 characters, `autocomplete="one-time-code"`, upper-cased as typed), a "Send a new code" button with a countdown from `resendIn`, and "Use a recovery code instead" that replaces one of the two fields (a choice: phone or email). Messages: "Code is wrong.", "The code expired. Send a new one.", "The code email could not be sent. Use a recovery code, or ask the owner."
+
+- [ ] **Step 1: Failing e2e:** reads the code from the dev outbox: accept invite -> email code -> phone setup -> codes -> profile; a later sign-in needs both codes; a wrong email code shows "Code is wrong."; a recovery code in place of the email code works once. Unit: the device id is stable across restarts and 43 characters.
+- [ ] **Step 2: Run.** Expected: FAIL. **Step 3: Implement.** **Step 4: Run.** Expected: PASS.
+- [ ] **Step 5: Commit** `git commit -m "Admin app: emailed sign-in code step and a remembered device id"`
+
 ### Task 15: Team and activity log screens (owner)
 
 **Files:** Create `admin-app/src/renderer/screens/{Team,Activity,Account}.svelte`; Test `admin-app/e2e/team.spec.ts`
 
-**Interfaces:** Team: list (name, email, role, setup done, last seen), Invite (shows the code once with a Copy button and the line "Send this code privately. It works for 7 days."), change role, deactivate (confirm), reset (confirm, shows a new code), sessions per person with "Sign out everywhere". Activity: newest first, filter by person and action, "Load more". Account: password change, recovery codes regenerate (needs current password), my sessions. Menu items for Team and Activity exist only for the owner.
+**Interfaces:** Team: list (name, email, role, setup done, last seen), Invite (shows the code once with a Copy button and the line "Send this code privately. It works for 7 days."), change role, deactivate (confirm), reset (confirm, shows a new code), sessions per person with "Sign out everywhere", devices per person (name, first and last use) with Remove, and after Invite the line "Verify this address in Cloudflare (Email Routing > Destination addresses) before they sign in." Activity: newest first, filter by person and action, "Load more". Account: password change, recovery codes regenerate (needs current password), my sessions, my devices with Remove (this computer marked). Menu items for Team and Activity exist only for the owner.
 
 - [ ] **Step 1: Failing e2e:** owner invites a publisher, the second app instance (separate `userData`) accepts it, owner deactivates them, the publisher's next click shows the Sign in screen with "Your account is switched off. Ask the owner."
 - [ ] **Step 2: Run.** Expected: FAIL. **Step 3: Implement.** **Step 4: Run.** Expected: PASS.
