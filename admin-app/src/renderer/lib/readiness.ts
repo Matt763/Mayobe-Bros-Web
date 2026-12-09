@@ -138,7 +138,7 @@ export function readinessLines(facts: ReadinessFacts | null, quality: QualityRow
   else lines.push({ id: 'ads-txt', text: txt, state: 'fail', detail: 'No ads.txt at the root of the site files.', fix: 'site', href: `${SITE}/ads.txt` });
 
   // 9. needs Search Console
-  lines.push({ id: 'search-console', text: 'Indexed pages and thin pages', state: 'unknown', detail: 'Needs Search Console (Stats phase)' });
+  lines.push({ id: 'search-console', text: 'Indexed pages and thin pages', state: 'unknown', detail: 'Needs Search Console, which the app does not connect to yet.' });
   return lines;
 }
 

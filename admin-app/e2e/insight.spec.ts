@@ -152,7 +152,7 @@ test('owner: runs the report and sees rows; a post that fails says so with Retry
   await expect(win.getByTestId('ready-summary')).toHaveText(/^\d of 9 checks pass\. Not ready to apply\.$/, { timeout: 20_000 });
   await expect(win.getByTestId('ready-lines').locator('li')).toHaveCount(9);
   await expect(win.locator('li[data-id="search-console"]')).toContainText('Not known');
-  await expect(win.locator('li[data-id="search-console"]')).toContainText('Needs Search Console (Stats phase)');
+  await expect(win.locator('li[data-id="search-console"]')).toContainText('Needs Search Console, which the app does not connect to yet.');
   await expect(win.locator('li[data-id="empty-topics"]')).toContainText('Pass');
   await expect(win.getByTestId('ads-approved')).toHaveText('Not recorded');
   await shoot(app, win, 'owner-readiness');

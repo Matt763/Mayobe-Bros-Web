@@ -18,6 +18,7 @@
   import { quality, hydrateQuality } from '../lib/qualityRun';
   import { liveTotals } from '../lib/quality';
   import EXAMS from '../data/exam-dates.json';
+  import { createAnswerGuard } from '../lib/freshAnswer';
   import PageHeader from '../ui/PageHeader.svelte';
   import StatCard from '../ui/StatCard.svelte';
   import Button from '../ui/Button.svelte';
@@ -39,9 +40,11 @@
   let stage = $state<Stage | 'checking' | 'unknown' | null>(null);
   let lastLive = $state<{ title: string; at: number } | null>(null);
 
+  const statusGuard = createAnswerGuard(() => get(me)?.id);
   async function checkLastPublish() {
     const id = get(me)?.id;
     if (id == null) return;
+    const stillMine = statusGuard.begin();
     last = readLastPublish(id);
     lastLive = readLastLive(id);
     if (!last) return;
@@ -49,6 +52,7 @@
     const params: Record<string, string> = { oid: last.oid };
     if (last.slug) params.slug = last.slug;
     const r = await safe(() => cms.call('status', params));
+    if (!stillMine()) return;
     const s = r.ok ? asStatus(r.data) : null;
     if (!s) {
       stage = 'unknown';

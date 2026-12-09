@@ -35,7 +35,7 @@ describe('readinessLines', () => {
     for (const f of [facts(), null]) for (const qq of [null, [q({})]]) {
       const l = by(readinessLines(f, qq));
       expect(l['search-console'].state).toBe('unknown');
-      expect(l['search-console'].detail).toBe('Needs Search Console (Stats phase)');
+      expect(l['search-console'].detail).toBe('Needs Search Console, which the app does not connect to yet.');
     }
   });
 
