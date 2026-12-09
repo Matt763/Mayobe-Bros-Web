@@ -1,12 +1,20 @@
 // Emails from the CMS, sent with Cloudflare Email Service (the `send_email` binding EMAIL) from MAIL_FROM.
-// Two kinds: the sign-in code and the new-device alert. Plain text plus simple HTML: no links, no pictures, no tracking.
-// Every value put into a message is cleaned (control characters and line breaks become spaces, so a device name can
-// never start a new header or line) and, in the HTML, escaped.
+// Three kinds: the email one-time password (OTP), the new-device alert and the security notices (password changed,
+// authenticator changed, backup OTPs renewed, a backup OTP used, an account lock started). Plain text plus simple HTML:
+// no links, no pictures, no tracking. Every value put into a message is cleaned (control characters and line breaks
+// become spaces, so a device name can never start a new header or line) and, in the HTML, escaped. The word "code"
+// is never shown to a person (owner's decision 2026-12-09): "one-time password (OTP)" on first mention, then "OTP".
 
 const NAME_MAX = 80;
+const DEVICE_SHOWN = 40; // a device name in the OTP email: at most this many characters
 const EAT_MS = 3 * 3600 * 1000; // East Africa Time (Africa/Dar_es_Salaam) is UTC+3 all year, no daylight saving
-const CODE_SUBJECT = 'Your Mayobe Bros Admin sign-in code';
+const OTP_SUBJECT = 'Your Mayobe Bros Admin one-time password (OTP)';
 const ALERT_SUBJECT = 'New sign-in to Mayobe Bros Admin';
+
+// The Cloudflare send errors that are temporary (its rate limit and daily limit). Only these let a backup OTP stand in
+// for the email OTP for 10 minutes (challenge.js opensHatch). An error without a code (E_UNKNOWN) or any other code
+// is treated as a setup problem and opens nothing.
+export const TRANSIENT_MAIL = Object.freeze(['E_RATE_LIMIT_EXCEEDED', 'E_DAILY_LIMIT_EXCEEDED']);
 
 // One line of plain text: unpaired surrogates and zero-width, bidirectional and format controls (U+200B-U+200F,
 // U+202A-U+202E, U+2066-U+2069, U+FEFF) are dropped; control characters (also DEL, the C1 range and the Unicode line
@@ -41,19 +49,64 @@ function html(lines) {
   return `<!DOCTYPE html><html><body style="font-family:Arial,sans-serif;font-size:15px;color:#111;line-height:1.5">${body}</body></html>`;
 }
 
-// The sign-in code email. code: the 5 characters; device: the name the app gave (may be empty); at: ms.
-export function codeEmail({ code, device, at }) {
+const textOf = (lines) => `${lines.map(([, t]) => t).join('\n\n')}\n`;
+
+// The device name as the OTP email shows it: on one line, at most 40 characters, and only letters, digits, spaces and
+// . - _ ' ( ); anything else (the name is chosen by whoever typed the password) is shown as "Not named".
+export function deviceLabel(name) {
+  const s = [...oneLine(name)].slice(0, DEVICE_SHOWN).join('').trim();
+  return /^[\p{L}\p{N} ._'()-]+$/u.test(s) ? s : 'Not named';
+}
+
+// The email OTP. code: the 5 characters; device: the name the app gave (may be empty); at: ms; purpose: 'login' or
+// 'accept' (invite acceptance). The OTP is never in the subject.
+export function codeEmail({ code, device, at, purpose = 'login' }) {
   const shown = `${code.slice(0, 3)} ${code.slice(3)}`;
-  const dev = oneLine(device) || 'Not named';
   const lines = [
-    ['p', 'Your sign-in code for Mayobe Bros Admin:'],
+    ['p', purpose === 'accept'
+      ? 'Your one-time password (OTP) to accept your invitation to Mayobe Bros Admin:'
+      : 'Your one-time password (OTP) to sign in to Mayobe Bros Admin:'],
     ['code', shown],
-    ['p', 'It works for 10 minutes.'],
-    ['p', `Device: ${dev}`],
+    ['p', 'It expires in 10 minutes.'],
+    ['p', `Device: ${deviceLabel(device)}`],
     ['p', `Time: ${when(at)}`],
-    ['p', 'If this was not you, change your password and tell the owner.'],
+    ['p', 'Never share this OTP. Mayobe Bros never asks for it.'],
+    ['p', 'If this was not you, change your password.'],
   ];
-  return { subject: CODE_SUBJECT, text: `${lines.map(([, t]) => t).join('\n\n')}\n`, html: html(lines) };
+  return { subject: OTP_SUBJECT, text: textOf(lines), html: html(lines) };
+}
+
+const leftLine = (n) => (n === 1 ? '1 backup one-time password (OTP) is left.' : `${n} backup one-time passwords (OTPs) are left.`);
+
+// The security notices (to the person, and to the owner when the person is not the owner). kind: password |
+// authenticator | backup_renewed | backup_used | lock. name: the person; owner: true when the person is the owner (the
+// next step differs: nobody above them can reset the account); left: unused backup OTPs (backup_used); minutes: how
+// long sign-in is paused (lock); at: ms.
+export function noticeEmail({ kind, name, owner = false, left = 0, minutes = 15, at }) {
+  const reset = owner ? 'follow "Lost access (owner)" in the CMS README now.' : 'tell the owner now: they can reset the account.';
+  const all = {
+    password: ['Your Mayobe Bros Admin password was changed',
+      'The password of a Mayobe Bros Admin account was changed.', null, `If this was not you, ${reset}`],
+    authenticator: ['Your Mayobe Bros Admin authenticator was changed',
+      'A new authenticator app was set up for a Mayobe Bros Admin account. The earlier one no longer works.', null, `If this was not you, ${reset}`],
+    backup_renewed: ['New backup one-time passwords (OTPs) for Mayobe Bros Admin',
+      'New backup one-time passwords (OTPs) were made for a Mayobe Bros Admin account. The earlier ones no longer work.', null, `If this was not you, ${reset}`],
+    backup_used: ['A backup one-time password (OTP) was used for Mayobe Bros Admin',
+      'A backup one-time password (OTP) was used for a Mayobe Bros Admin account.', leftLine(left),
+      `If this was not you, change your password and ${owner ? 'make new backup OTPs in Account & Security.' : 'tell the owner now.'}`],
+    lock: ['Several sign-in attempts failed on Mayobe Bros Admin',
+      `Several sign-in attempts to a Mayobe Bros Admin account failed. Sign-in to it is paused for up to ${minutes} minutes.`, null,
+      `If this was not you, nothing was accepted. ${owner ? 'Sign-in works again within an hour.' : 'If you cannot sign in, the owner can clear the lock.'}`],
+  };
+  const [subject, head, extra, next] = all[kind];
+  const lines = [
+    ['p', head],
+    ...(extra ? [['p', extra]] : []),
+    ['p', `Person: ${oneLine(name) || 'Not named'}`],
+    ['p', `Time: ${when(at)}`],
+    ['p', next],
+  ];
+  return { subject, text: textOf(lines), html: html(lines) };
 }
 
 // The new-device alert. name: the person who signed in; device: the device name; at: ms.

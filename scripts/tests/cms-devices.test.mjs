@@ -22,7 +22,7 @@ const alerts = (env) => env.EMAIL.sent.filter((m) => m.subject === ALERT);
 // A user with setup finished (password from the invite, TOTP and profile in the database).
 async function ready(env, email, name, role) {
   const code = await createInvite(env, { email, name, role });
-  const r = await acceptInvite(env, { email, code, key: KEY, device: `${name} first PC` });
+  const r = await acceptInvite(env, { email, code, key: KEY, deviceName: `${name} first PC` });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   const id = r.json.me.id;
   const secret = newTotpSecret();
@@ -35,7 +35,7 @@ async function ready(env, email, name, role) {
 async function signInOn(env, who, deviceId, device = 'Laptop') {
   await ageMail(env);
   await env.DB.prepare('UPDATE users SET totp_last_step = 0 WHERE id = ?').bind(who.id).run();
-  const r = await signIn(env, { email: who.email, key: KEY, deviceId, device, totp: await totpCode(who.secret, Date.now() / 1000) });
+  const r = await signIn(env, { email: who.email, key: KEY, deviceId, deviceName: device, totp: await totpCode(who.secret, Date.now() / 1000) });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   return r.json.token;
 }
@@ -51,13 +51,15 @@ async function team(env) {
 test('cms devices: every migration applies in order on a fresh database', () => {
   const db = new DatabaseSync(':memory:');
   const names = fs.readdirSync(MIGRATIONS).filter((n) => n.endsWith('.sql')).sort();
-  assert.equal(names.at(-1), '0012_draft_media_sha.sql');
+  assert.equal(names.at(-1), '0013_login_update.sql');
   names.forEach((n, i) => assert.ok(n.startsWith(String(i + 1).padStart(4, '0')), n));
   for (const n of names) db.exec(fs.readFileSync(new URL(n, MIGRATIONS), 'utf8'));
   const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-  assert.deepEqual(cols('login_challenges'), ['id', 'user_id', 'purpose', 'code_hash', 'device_hash', 'sent_at', 'expires_at', 'tries', 'used_at']);
-  assert.deepEqual(cols('devices'), ['id', 'user_id', 'id_hash', 'name', 'first_at', 'last_at', 'removed_at']);
+  assert.deepEqual(cols('login_challenges'), ['id', 'user_id', 'purpose', 'code_hash', 'device_hash', 'sent_at', 'expires_at', 'tries', 'used_at', 'stage', 'factor']);
+  assert.deepEqual(cols('devices'), ['id', 'user_id', 'id_hash', 'name', 'first_at', 'last_at', 'removed_at', 'email_ok_at']);
   assert.ok(cols('sessions').includes('device_id'));
+  for (const c of ['full_at', 'unlock_fails']) assert.ok(cols('sessions').includes(c), c);
+  assert.throws(() => db.exec("INSERT INTO users (email, name, role, created_at) VALUES ('s@x.co', 'S', 'publisher', 1); INSERT INTO login_challenges (id, user_id, purpose, code_hash, device_hash, sent_at, expires_at, stage) VALUES ('s', 1, 'login', '', 'd', 1, 2, 'phone')"));
   db.exec("INSERT INTO users (email, name, role, created_at) VALUES ('a@x.co', 'A', 'publisher', 1)");
   assert.throws(() => db.exec("INSERT INTO login_challenges (id, user_id, purpose, code_hash, device_hash, sent_at, expires_at) VALUES ('c', 1, 'other', 'h', 'd', 1, 2)"));
   db.exec("INSERT INTO devices (user_id, id_hash, name, first_at, last_at) VALUES (1, 'h', 'n', 1, 1)");
@@ -100,13 +102,14 @@ test('cms devices: an alert that cannot be sent never blocks the sign-in and is 
   const env = makeEnv();
   const { pub } = await team(env);
   await ageMail(env);
-  const first = await call(env, 'POST', '/v1/auth/login', { body: { email: pub.email, key: KEY, deviceId: LAPTOP } });
-  assert.equal(first.json.error, 'code_needed');
+  const body = { email: pub.email, key: KEY, deviceId: LAPTOP };
+  const first = await call(env, 'POST', '/v1/auth/login', { body });
+  assert.deepEqual([first.json.error, first.json.stage], ['otp_needed', 'totp']);
+  const second = await call(env, 'POST', '/v1/auth/login', { body: { ...body, challenge: first.json.challenge, totp: await totpCode(pub.secret, Date.now() / 1000) } });
+  assert.deepEqual([second.json.error, second.json.stage], ['otp_needed', 'email']);
   const code = codeOf(env.EMAIL.sent.at(-1));
   env.EMAIL.failWith = 'E_RATE_LIMIT_EXCEEDED';
-  const r = await call(env, 'POST', '/v1/auth/login', {
-    body: { email: pub.email, key: KEY, deviceId: LAPTOP, challenge: first.json.challenge, emailCode: code, totp: await totpCode(pub.secret, Date.now() / 1000) },
-  });
+  const r = await call(env, 'POST', '/v1/auth/login', { body: { ...body, challenge: first.json.challenge, emailOtp: code } });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   const f = await audits(env, 'mail.fail');
   assert.ok(f.length >= 1);
@@ -206,7 +209,7 @@ test('cms devices: the invite acceptance remembers its device too', async () => 
   await ready(env, 'owner@example.com', 'Mclean Mbaga', 'owner');
   env.EMAIL.sent.length = 0;
   const code = await createInvite(env, { email: 'new@example.com', name: 'New One', role: 'publisher' });
-  const r = await acceptInvite(env, { email: 'new@example.com', code, key: KEY, deviceId: DEVICE_ID, device: 'New PC' });
+  const r = await acceptInvite(env, { email: 'new@example.com', code, key: KEY, deviceId: DEVICE_ID, deviceName: 'New PC' });
   assert.equal(r.status, 200);
   const d = await call(env, 'GET', '/v1/me/devices', { token: r.json.token });
   assert.deepEqual(d.json.devices.map((x) => [x.name, x.current]), [['New PC', true]]);
@@ -225,7 +228,8 @@ test('cms devices: device names are cleaned (control characters, line breaks, C1
   assert.equal(s.device, 'Work Bcc: x PC end');
   // the invite acceptance cleans and cuts too
   const code = await createInvite(env, { email: 'new@example.com', name: 'New One', role: 'publisher' });
-  const r = await acceptInvite(env, { email: 'new@example.com', code, key: KEY, deviceId: PHONE, device: `A\nB${'x'.repeat(100)}` });
+  const r = await acceptInvite(env, { email: 'new@example.com', code, key: KEY, deviceId: PHONE, deviceName: `A\nB${'x'.repeat(100)}` });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
   const n = (await call(env, 'GET', '/v1/me/devices', { token: r.json.token })).json.devices[0].name;
   assert.equal(n, `A B${'x'.repeat(77)}`);
 });
@@ -258,7 +262,7 @@ test('cms dev mail: the dev server writes emails to outbox.jsonl (mode 600), pri
     const env = makeEnv({ EMAIL: devMail(dir, { log: (l) => lines.push(l), env: {} }) });
     const code = await createInvite(env, { email: 'new@example.com', name: 'New', role: 'publisher' });
     const r = await call(env, 'POST', '/v1/setup/accept', { body: { email: 'new@example.com', code, key: KEY, deviceId: DEVICE_ID } });
-    assert.equal(r.json.error, 'code_needed');
+    assert.equal(r.json.error, 'otp_needed');
     const file = path.join(dir, 'outbox.jsonl');
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     const [msg] = fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
@@ -269,7 +273,7 @@ test('cms dev mail: the dev server writes emails to outbox.jsonl (mode 600), pri
     const failing = makeEnv({ EMAIL: devMail(dir, { log: () => {}, env: { MAYOBE_CMS_DEV_MAIL_FAIL: '1' } }) });
     const code2 = await createInvite(failing, { email: 'b@example.com', name: 'B', role: 'publisher' });
     const f = await call(failing, 'POST', '/v1/setup/accept', { body: { email: 'b@example.com', code: code2, key: KEY, deviceId: DEVICE_ID } });
-    assert.deepEqual([f.status, f.json], [503, { error: 'mail_unavailable' }]);
+    assert.deepEqual([f.status, f.json], [503, { error: 'mail_unavailable', backupAllowed: false }]);
     assert.deepEqual(JSON.parse((await audits(failing, 'mail.fail'))[0].detail_json), { code: 'E_RECIPIENT_NOT_ALLOWED' });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

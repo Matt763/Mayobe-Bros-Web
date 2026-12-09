@@ -77,22 +77,34 @@ export const DEVICE_ID = Buffer.alloc(32, 3).toString('base64url'); // what the 
 // that sign in many times. Tests of those limits never call this.
 export const ageMail = (env) => env.DB.prepare("UPDATE mail_log SET at = at - 3601000 WHERE kind = 'code'").run();
 
-// Sign-in or invite acceptance with the emailed code step done the way the app does it: the first request without the
-// codes (deviceId added unless given), then, when the answer is 401 code_needed, the same request again with the
-// challenge, the code from the newest email to that address and the other fields as given (totp, recovery).
-// Any other first answer is returned as it is. emailCode in the body replaces the code read from the email.
+// Sign-in or invite acceptance done the way the app does it: the first request without any OTP (deviceId added unless
+// given); then, while the answer is 401 otp_needed, the next stage: "totp" sends the given totp or backup, "email"
+// sends the email OTP from the newest email to that address (or the emailOtp given in the body). A 429 otp_wait is
+// retried after ageing the email slots (the first request again, or a resend: the challenge alone). Any other answer
+// is returned as it is (also otp_needed at stage totp when the body has neither totp nor backup).
 export async function twoStep(env, path, body, { ip } = {}) {
   const b = { deviceId: DEVICE_ID, ...body };
-  const { totp, recovery, emailCode, challenge, ...first } = b;
-  let r = await call(env, 'POST', path, { body: first, ip });
-  if (r.status === 429 && r.json?.error === 'code_wait') {
-    await ageMail(env);
-    r = await call(env, 'POST', path, { body: first, ip });
-  }
-  if (r.status !== 401 || r.json?.error !== 'code_needed' || !r.json.challenge) return r;
+  const { totp, backup, emailOtp, challenge, ...first } = b;
   const to = typeof b.email === 'string' ? b.email.trim().toLowerCase() : undefined;
-  const code = emailCode !== undefined ? emailCode : codeOf(lastCodeMail(env, to));
-  return call(env, 'POST', path, { body: { ...b, challenge: r.json.challenge, emailCode: code }, ip });
+  let r = await call(env, 'POST', path, { body: first, ip });
+  let ch = null;
+  for (let i = 0; i < 4; i++) {
+    if (r.status === 429 && r.json?.error === 'otp_wait') {
+      await ageMail(env);
+      r = await call(env, 'POST', path, { body: ch ? { ...first, challenge: ch } : first, ip });
+      continue;
+    }
+    if (r.status !== 401 || r.json?.error !== 'otp_needed' || !r.json.challenge) return r;
+    ch = r.json.challenge;
+    if (r.json.stage === 'totp') {
+      if (totp === undefined && backup === undefined) return r;
+      r = await call(env, 'POST', path, { body: { ...first, challenge: ch, ...(totp !== undefined ? { totp } : { backup }) }, ip });
+    } else {
+      const code = emailOtp !== undefined ? emailOtp : codeOf(lastCodeMail(env, to));
+      r = await call(env, 'POST', path, { body: { ...first, challenge: ch, emailOtp: code }, ip });
+    }
+  }
+  return r;
 }
 export const signIn = (env, body, opts) => twoStep(env, '/v1/auth/login', body, opts);
 export const acceptInvite = (env, body, opts) => twoStep(env, '/v1/setup/accept', body, opts);

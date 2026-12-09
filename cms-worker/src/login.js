@@ -1,17 +1,20 @@
-// Signing in: login with password key, the emailed code and the phone code (or a recovery code), unlock, logout and
-// password change.
-// Kept apart from auth.js (salts and invites) so neither file grows too long.
+// Signing in (password, authenticator OTP or a backup OTP, and the email OTP when the device needs one), unlock,
+// logout and password change. Kept apart from auth.js (salts and invites) so neither file grows too long.
 //
-// The lockout itself (reserve, fail, succeeded) is in lockout.js.
+// The lockout itself (reserve, fail, succeeded) is in lockout.js, the challenges and the email OTP in challenge.js.
+// Error ids keep the internal word "code" nowhere a person reads it; the app turns each id into its own sentence.
 import { json, error, readJson, noContent } from './http.js';
-import { hmacHex, safeEqual, sha256Hex, totpCode, unseal } from './crypto.js';
+import { hmacHex, safeEqual, sha256Hex, totpCode, unseal, normOtp, backupHash } from './crypto.js';
 import { normEmail, isKey, meOf } from './auth.js';
-import { startSession, requireSession } from './session.js';
+import { startSession, requireSession, SESSION_MS } from './session.js';
 import { audit } from './audit.js';
 import { oneLine } from './mail.js';
-import { reserve, fail, succeeded, refund, lockKeys, lockedAnswer, netKey } from './lockout.js';
-import { issueCode, takeTry, codeMatches, claim, needOf, isDeviceId, isChallengeId, mailFailedRecently } from './challenge.js';
-import { rememberDevice, forgetNewDevice, newDeviceAlerts } from './devices.js';
+import { reserve, fail, succeeded, refundAll, lockKeys, lockedAnswer, netKey } from './lockout.js';
+import {
+  openChallenge, openRow, bumpTry, toEmailStage, claimAt, issueEmail, takeTry, codeMatches, claim, isDeviceId, isChallengeId,
+  mailFailedRecently,
+} from './challenge.js';
+import { rememberDevice, forgetNewDevice, newDeviceAlerts, deviceNeedsEmail, securityNotice } from './devices.js';
 
 export { netKey };
 
@@ -19,6 +22,7 @@ const JSON_LIMIT = 64 * 1024;
 const NO_HASH = '0'.repeat(64); // compared against when there is no password, so every refusal does the same work
 const DEVICE_MAX = 80;
 const EMAIL_MAX = 254;
+export const UNLOCK_TRIES = 5; // wrong passwords one session may give to unlock; the 5th ends it
 
 // The stored TOTP secret, or null when it is missing or cannot be opened (sign-in then fails closed).
 async function openSecret(env, u) {
@@ -32,67 +36,83 @@ async function openSecret(env, u) {
   }
 }
 
-// A TOTP code for this or a neighbouring 30 s step, accepted only for a step later than the last one used.
+// An authenticator OTP (spaces and dashes ignored) for this or a neighbouring 30 s step (RFC 6238, +-1 step), accepted
+// only for a step later than the last one used. 'ok' (the step is recorded), 'used' (right, but that step or a later
+// one was already used: another computer or a check a moment ago) or 'wrong'.
 async function useTotp(env, u, secret, code, now) {
-  const c = code.trim();
-  if (!/^[0-9]{6}$/.test(c)) return false;
+  const c = code.replace(/[\s-]+/g, '');
+  if (!secret || !/^[0-9]{6}$/.test(c)) return 'wrong';
   const step = Math.floor(now / 30000);
   let matched = 0;
   for (const s of [step - 1, step, step + 1]) {
     if (safeEqual(await totpCode(secret, s * 30), c)) matched = s; // ascending: the latest matching step wins
   }
-  if (!matched || matched <= u.totp_last_step) return false;
+  if (!matched) return 'wrong';
+  if (matched <= u.totp_last_step) return 'used';
   const row = await env.DB.prepare('UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ? RETURNING id')
     .bind(matched, u.id, matched).first();
+  return row ? 'ok' : 'used';
+}
+
+// A backup OTP (any case, spaces and dashes ignored), used at most once. Compared by its keyed hash.
+async function useBackup(env, u, code, now) {
+  const norm = normOtp(code);
+  if (!norm) return false;
+  const row = await env.DB.prepare('UPDATE recovery_codes SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL RETURNING user_id')
+    .bind(now, u.id, await backupHash(env.PEPPER, u.id, norm)).first();
   return row != null;
 }
 
-// A recovery code (upper case, spaces and dashes removed), used at most once.
-async function useRecovery(env, u, code, now) {
-  const norm = code.toUpperCase().replace(/[\s-]+/g, '');
-  if (!norm) return false;
-  const row = await env.DB.prepare('UPDATE recovery_codes SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL RETURNING user_id')
-    .bind(now, u.id, await sha256Hex(norm)).first();
-  return row != null;
+// The "a backup OTP was used" notice, with how many are left.
+async function backupUsedNotice(env, ctx, u) {
+  const r = await env.DB.prepare('SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id = ? AND used_at IS NULL').bind(u.id).first();
+  await securityNotice(env, ctx, u, 'backup_used', { left: r?.n ?? 0 });
 }
 
 // '' when absent; for a string of at most 80 characters (trimmed) the name on one line (control characters, line
-// breaks, C1 and line separators become spaces); otherwise null (bad request).
-function deviceOf(d) {
+// breaks, C1 and line separators become spaces); otherwise null (bad request). cut: a longer name is cut to 80 instead
+// (the invite acceptance always did that).
+export function deviceOf(d, { cut = false } = {}) {
   if (d === undefined) return '';
   if (typeof d !== 'string') return null;
   const t = d.trim();
-  return t.length <= DEVICE_MAX ? oneLine(t, DEVICE_MAX) : null;
+  return cut || t.length <= DEVICE_MAX ? oneLine(t, DEVICE_MAX) : null;
 }
 
-// POST /v1/auth/login, two steps (owner's decision 2026-12-09). Body {email, key, deviceId, device?, totp?, recovery?,
-// emailCode?, challenge?}; deviceId (43 characters base64url) is required.
-//   1. The right key and no challenge -> 401 {error: "code_needed", challenge, need: {totp, email: true}, resendIn}
-//      and one email with a code (the open challenge of the last minute is answered again with no new email);
-//      429 code_wait {retryAfter} when no new code may go out yet; 503 mail_unavailable when it cannot be sent.
-//      The try is given back (code_needed counts nothing).
-//   2. challenge + the codes -> {token, me}. Checked in this order, each failure a counted try of the lockout
-//      (401 code_expired or code_wrong; never given back): the key, the challenge (open, this person's, this device's,
-//      purpose login: else code_expired), the emailed code, then the phone code, then (after the challenge is claimed,
-//      so a race loser never spends one) a recovery code. With TOTP on, two of the three are needed: emailCode + totp,
-//      emailCode + recovery (lost phone), or totp + recovery (no email) ONLY within 10 minutes of a transient send
-//      failure for this person (otherwise 401 code_needed, counted); without TOTP (first login, setup follows) the
-//      emailCode alone. Too few -> 401 code_needed (not counted); all three, or a phone/recovery code with TOTP off ->
-//      400 bad_request.
-// totp + recovery WITHOUT a challenge is taken only within 10 minutes of a failed send to this person (the email
-// could not go out); otherwise such a request is a first step.
+const otpNeededTotp = async (env, id, u, deviceHash, now) => json({
+  error: 'otp_needed', challenge: id, stage: 'totp', need: { totp: true, email: await deviceNeedsEmail(env, u.id, deviceHash, now) },
+}, 401);
+
+// POST /v1/auth/login (owner's decisions 2026-12-09). Body {email, key, deviceId, deviceName?, challenge?, totp?,
+// backup?, emailOtp?}; deviceId (43 characters base64url) is required; at most one of totp, backup, emailOtp.
+// Every request carries the key, checked first through the lockout (wrong key or unknown email: 401 sign_in_failed).
+//   1. No challenge: a new challenge. With the authenticator on: 401 {error: "otp_needed", challenge, stage: "totp",
+//      need: {totp: true, email: <this device needs an email OTP>}}; NOTHING is emailed. Without it (first-login
+//      setup follows) the email OTP is the second step on every device: it is sent now (answers as in 3).
+//   2. Stage "totp" + totp (or backup): checked (401 totp_wrong or backup_wrong, counted; 401 totp_used when that
+//      authenticator OTP was already used, not counted). Then, when the device needs no email OTP, 200; else the email
+//      OTP is sent now: 401 {error: "otp_needed", challenge, stage: "email", maskedEmail, expiresIn: 600, resendIn},
+//      429 otp_wait {retryAfter, hourly}, or 503 mail_unavailable {backupAllowed}.
+//   3. Stage "email" + emailOtp: 200, or 401 email_otp_wrong (counted) or email_otp_expired (not counted). With no OTP
+//      at all the email OTP is sent again (the resend; same answers as in 2). Within 10 minutes of a transient send
+//      failure the OTHER second factor (backup after totp, totp after backup) stands in for the email OTP; otherwise
+//      such a try is counted and answers otp_needed.
+// 200 {token, me, fullUntil}: fullUntil (ms) is when the session ends (the full sign-in + 24 hours). A step that only
+// asks for the next OTP gives the lockout tries back; the full sign-in clears the account's count.
 export async function loginRoute(request, _m, env, ctx) {
   const body = await readJson(request, JSON_LIMIT);
-  const { email, key, totp, recovery, emailCode, challenge, deviceId } = body;
-  const device = deviceOf(body.device);
+  const { email, key, totp, backup, emailOtp, challenge, deviceId } = body;
+  const device = deviceOf(body.deviceName);
   if (typeof email !== 'string' || typeof key !== 'string' || device === null) return error(400, 'bad_request');
-  for (const v of [totp, recovery, emailCode]) if (v !== undefined && typeof v !== 'string') return error(400, 'bad_request');
+  const given = [totp, backup, emailOtp].filter((v) => v !== undefined);
+  if (given.some((v) => typeof v !== 'string') || given.length > 1) return error(400, 'bad_request');
   if (!isDeviceId(deviceId) || (challenge !== undefined && !isChallengeId(challenge))) return error(400, 'bad_request');
+  if (challenge === undefined && given.length) return error(400, 'bad_request');
   if (!isKey(key)) return error(400, 'bad_key');
   if (normEmail(email).length > EMAIL_MAX) return error(400, 'bad_request');
 
   const now = Date.now();
-  // The try is taken BEFORE any password or code work; a locked or used-up key answers 429.
+  // The try is taken BEFORE any password or OTP work; a locked or used-up key answers 429.
   const { wait, slots } = await reserve(env, lockKeys(request, email), now);
   if (wait) return lockedAnswer(wait);
 
@@ -105,78 +125,133 @@ export async function loginRoute(request, _m, env, ctx) {
   const secret = totpOn ? await openSecret(env, u) : null;
   if (totpOn && !secret) return (await fail(env, slots, now, u.id, 'totp_unreadable')).res;
   const deviceHash = await sha256Hex(deviceId);
-  const giveBack = async () => { for (const s of slots) await refund(env, s.key); };
-  const has = { e: emailCode !== undefined, t: totp !== undefined, r: recovery !== undefined };
-  const wrong = async (reason, code = 'code_wrong') => (await fail(env, slots, now, u.id, reason, code)).res;
+  const giveBack = () => refundAll(env, slots);
+  const wrong = async (reason, code) => (await fail(env, slots, now, u.id, reason, code)).res;
+  const notCounted = async (status, code) => { await giveBack(); return error(status, code); };
+  const done = (method, emailOk = false) => finish(env, ctx, u, slots, now, { deviceHash, device, method, emailOk });
 
   if (challenge === undefined) {
-    // The email could not be sent a moment ago: the phone code and a recovery code together stand in for it.
-    if (totpOn && has.t && has.r && !has.e && (await mailFailedRecently(env, u.id, now))) {
-      if (!(await useTotp(env, u, secret, totp, now))) return wrong('totp');
-      if (!(await useRecovery(env, u, recovery, now))) return wrong('recovery');
-      return finish(env, ctx, u, slots, now, { deviceHash, device, method: 'totp+recovery' });
-    }
-    await giveBack(); // code_needed counts nothing
-    return issueCode(env, u, 'login', deviceHash, device, now);
+    await giveBack();
+    if (!totpOn) return issueEmail(env, u, await openChallenge(env, u.id, 'login', deviceHash, 'email', now), 'login', device, now);
+    return otpNeededTotp(env, await openChallenge(env, u.id, 'login', deviceHash, 'totp', now), u, deviceHash, now);
   }
 
-  const count = Number(has.e) + Number(has.t) + Number(has.r);
-  if ((totpOn && count > 2) || (!totpOn && (has.t || has.r))) {
+  const ch = await openRow(env, challenge, u.id, 'login', deviceHash, now);
+  if (!ch || (ch.stage === 'email' && totpOn && !ch.factor)) return notCounted(401, emailOtp !== undefined ? 'email_otp_expired' : 'challenge_expired');
+
+  if (ch.stage === 'totp') {
+    if (emailOtp !== undefined) return notCounted(400, 'bad_request');
+    if (!given.length) {
+      await giveBack();
+      return otpNeededTotp(env, ch.id, u, deviceHash, now);
+    }
+    let factor = 'totp';
+    if (totp !== undefined) {
+      const t = await useTotp(env, u, secret, totp, now);
+      if (t === 'used') return notCounted(401, 'totp_used');
+      if (t === 'wrong') {
+        await bumpTry(env, ch.id);
+        return wrong('totp', 'totp_wrong');
+      }
+    } else {
+      if (!(await useBackup(env, u, backup, now))) {
+        await bumpTry(env, ch.id);
+        return wrong('backup', 'backup_wrong');
+      }
+      factor = 'backup';
+      await backupUsedNotice(env, ctx, u);
+    }
+    if (!(await deviceNeedsEmail(env, u.id, deviceHash, now))) {
+      if (!(await claimAt(env, ch.id, 'totp', now))) return notCounted(401, 'challenge_expired');
+      return done(factor);
+    }
+    if (!(await toEmailStage(env, ch.id, factor, now))) return notCounted(401, 'challenge_expired');
     await giveBack();
-    return error(400, 'bad_request');
+    return issueEmail(env, u, ch.id, 'login', device, now);
   }
-  if ((totpOn && count < 2) || (!totpOn && !has.e)) {
-    await giveBack();
-    return json({ error: 'code_needed', challenge, need: needOf(u, 'login') }, 401);
+
+  // stage 'email'
+  if (!given.length) {
+    await giveBack(); // the resend
+    return issueEmail(env, u, ch.id, 'login', device, now);
   }
-  // A recovery code stands in for the email code only after a real (transient) send failure: else counted, refused.
-  if (!has.e && !(await mailFailedRecently(env, u.id, now))) {
-    await fail(env, slots, now, u.id, 'recovery_for_email');
-    return json({ error: 'code_needed', challenge, need: needOf(u, 'login') }, 401);
+  if (emailOtp === undefined) {
+    // The other second factor in place of the email OTP: only after a real, transient send failure.
+    const other = ch.factor === 'totp' ? backup : ch.factor === 'backup' ? totp : undefined;
+    if (other === undefined) return notCounted(400, 'bad_request');
+    if (!(await mailFailedRecently(env, u.id, now))) {
+      await fail(env, slots, now, u.id, 'backup_for_email');
+      return json({ error: 'otp_needed', challenge: ch.id, stage: 'email' }, 401);
+    }
+    if (ch.factor === 'backup') {
+      const t = await useTotp(env, u, secret, totp, now);
+      if (t === 'used') return notCounted(401, 'totp_used');
+      if (t === 'wrong') {
+        await bumpTry(env, ch.id);
+        return wrong('totp', 'totp_wrong');
+      }
+      if (!(await claimAt(env, ch.id, 'email', now))) return notCounted(401, 'email_otp_expired');
+    } else {
+      // claimed first, so a request that loses a race never spends a backup OTP
+      if (!(await claimAt(env, ch.id, 'email', now))) return notCounted(401, 'email_otp_expired');
+      if (!(await useBackup(env, u, backup, now))) return wrong('backup', 'backup_wrong');
+      await backupUsedNotice(env, ctx, u);
+    }
+    return done('totp+backup');
   }
-  const ch = await takeTry(env, challenge, u.id, 'login', deviceHash, now);
-  if (!ch) return wrong('email_code', 'code_expired');
-  if (has.e && !(await codeMatches(env, ch, emailCode))) return wrong('email_code');
-  if (has.t && !(await useTotp(env, u, secret, totp, now))) return wrong('totp');
-  if (!(await claim(env, ch, now))) return wrong('email_code', 'code_expired');
-  if (has.r && !(await useRecovery(env, u, recovery, now))) return wrong('recovery');
-  const method = !totpOn ? 'email' : !has.e ? 'totp+recovery' : has.t ? 'totp+email' : 'recovery+email';
-  return finish(env, ctx, u, slots, now, { deviceHash, device, method });
+  const t = await takeTry(env, ch.id, u.id, 'login', deviceHash, now);
+  if (!t) return notCounted(401, 'email_otp_expired');
+  if (!(await codeMatches(env, t, emailOtp))) return wrong('email_otp', 'email_otp_wrong');
+  if (!(await claim(env, t, now))) return notCounted(401, 'email_otp_expired');
+  return done(t.factor ? `${t.factor}+email` : 'email', true);
 }
 
-// Everything right: the device remembered (a new one alerts after the answer), the session started on it.
-async function finish(env, ctx, u, slots, now, { deviceHash, device, method }) {
-  const dev = await rememberDevice(env, u.id, deviceHash, device, now);
+// Everything right: the device remembered (emailOk: an email OTP was accepted on it now; a new one alerts after the
+// answer), the session started on it, the account's lockout count and doubling cleared.
+async function finish(env, ctx, u, slots, now, { deviceHash, device, method, emailOk }) {
+  const dev = await rememberDevice(env, u.id, deviceHash, device, now, emailOk);
   // Only while the password checked is still the user's (a reset or deactivation may have landed since): else the
   // same answer as a wrong password.
-  const token = await startSession(env, u.id, device, { pwHash: u.pw_hash, deviceId: dev.id });
+  const token = await startSession(env, u.id, device, { pwHash: u.pw_hash, deviceId: dev.id, now });
   if (!token) {
     if (dev.isNew) await forgetNewDevice(env, dev.id, now);
     return (await fail(env, slots, now, u.id, 'password')).res;
   }
-  await succeeded(env, slots);
+  await succeeded(env, slots, { full: true });
   if (dev.isNew) await newDeviceAlerts(env, ctx, u, device, dev.id, now);
   await audit(env, u.id, 'auth.login', `user:${u.id}`, { method });
-  return json({ token, me: meOf(u) });
+  return json({ token, me: meOf(u), fullUntil: now + SESSION_MS });
 }
 
 // Checks the signed-in user's current key and/or second factor with the same reservation as login. `key`: checked
-// when given. `code`: when true, a TOTP code (`totp`) or an unused recovery code (`recovery`) is also needed; with
-// neither it answers 401 code_needed without counting a try. Returns null when right, else { res, locked }: res is the
-// answer (429, or 401 counted); locked is true only for the ACCOUNT key (it refused with 429, or this failure locked
-// it). A network-only lock (others on a shared network) is not the caller's doing. A wrong key never spends a code.
-export async function checkCurrent(env, request, user, { key, code = false, totp, recovery }, reason) {
-  if (code && totp === undefined && recovery === undefined) return { res: error(401, 'code_needed'), locked: false };
+// when given. `code`: when true, an authenticator OTP (`totp`) or an unused backup OTP (`backup`) is also needed; with
+// neither it answers 401 otp_needed without counting a try. Returns null when right, else { res, locked }: res is the
+// answer (429; 401 sign_in_failed, totp_wrong or backup_wrong, counted; 401 totp_used, not counted); locked is true
+// only for the ACCOUNT key. A wrong key never spends an OTP. A backup OTP used here sends the "backup OTP used" notice.
+export async function checkCurrent(env, request, user, { key, code = false, totp, backup }, reason, ctx = null) {
+  if (code && totp === undefined && backup === undefined) return { res: error(401, 'otp_needed'), locked: false };
+  if (code && totp !== undefined && backup !== undefined) return { res: error(400, 'bad_request'), locked: false };
   const now = Date.now();
   const { wait, slots, account } = await reserve(env, lockKeys(request, user.email), now);
   if (wait) return { res: lockedAnswer(wait), locked: account };
   if (key !== undefined && !safeEqual(await hmacHex(env.PEPPER, key), user.pw_hash ?? NO_HASH)) return fail(env, slots, now, user.id, reason);
+  let usedBackup = false;
   if (code) {
     const secret = await openSecret(env, user);
-    const ok = secret != null && (totp !== undefined ? await useTotp(env, user, secret, totp, now) : await useRecovery(env, user, recovery, now));
-    if (!ok) return fail(env, slots, now, user.id, `${reason}_code`);
+    if (totp !== undefined) {
+      const t = await useTotp(env, user, secret, totp, now);
+      if (t === 'used') {
+        await refundAll(env, slots);
+        return { res: error(401, 'totp_used'), locked: false };
+      }
+      if (t === 'wrong') return fail(env, slots, now, user.id, `${reason}_totp`, 'totp_wrong');
+    } else {
+      if (secret == null || !(await useBackup(env, user, backup, now))) return fail(env, slots, now, user.id, `${reason}_backup`, 'backup_wrong');
+      usedBackup = true;
+    }
   }
   await succeeded(env, slots);
+  if (usedBackup) await backupUsedNotice(env, ctx, user);
   return null;
 }
 
@@ -192,45 +267,59 @@ export async function countedTry(env, request, user, reason, check) {
   return null;
 }
 
-// The optional totp and recovery fields of a body: strings or absent. False when either has another type.
-export const codesOk = (b) => (b.totp === undefined || typeof b.totp === 'string') && (b.recovery === undefined || typeof b.recovery === 'string');
+// The optional totp and backup fields of a body: strings or absent. False when either has another type.
+export const codesOk = (b) => (b.totp === undefined || typeof b.totp === 'string') && (b.backup === undefined || typeof b.backup === 'string');
 
-// POST /v1/auth/unlock {key} (signed in) -> 204, or 401 sign_in_failed (counts toward the lockout).
-// The lock screen protects the token too: an unlock refused because the ACCOUNT is locked, or one whose failure locks
-// the account, ends this session. A network-only lock answers 429 and keeps the session.
+// POST /v1/auth/unlock {key} (signed in, also while the session is locked by the 1-hour idle limit) -> 200 {ok: true,
+// fullUntil}, or 401 {error: "unlock_failed", left}. The account lockout does NOT apply (someone hammering the address
+// must not sign out an open app): each session has its own count, a right password resets it, and the 5th wrong one
+// ends the session (401 {error: "session_ended", reason: "unlock"}). After the daily limit only a full sign-in helps
+// (requireSession answers session_ended daily).
 export async function unlockRoute(request, _m, env) {
-  const { user, session } = await requireSession(env, request, { allowSetup: true });
+  const { user, session } = await requireSession(env, request, { allowSetup: true, allowLocked: true });
   const { key } = await readJson(request, JSON_LIMIT);
   if (!isKey(key)) return error(400, 'bad_key');
-  const refused = await checkCurrent(env, request, user, { key }, 'unlock');
-  if (!refused) return noContent();
-  if (refused.locked) await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(session.id).run();
-  return refused.res;
+  const now = Date.now();
+  if (safeEqual(await hmacHex(env.PEPPER, key), user.pw_hash ?? NO_HASH)) {
+    await env.DB.batch([
+      env.DB.prepare('UPDATE sessions SET unlock_fails = 0, seen_at = ? WHERE id = ?').bind(now, session.id),
+      env.DB.prepare('UPDATE devices SET last_at = ? WHERE id = ? AND last_at < ?').bind(now, session.device_id, now),
+    ]);
+    return json({ ok: true, fullUntil: session.expires_at });
+  }
+  const row = await env.DB.prepare('UPDATE sessions SET unlock_fails = unlock_fails + 1 WHERE id = ? RETURNING unlock_fails').bind(session.id).first();
+  const left = UNLOCK_TRIES - (row?.unlock_fails ?? UNLOCK_TRIES);
+  await audit(env, user.id, 'auth.unlock_failed', `user:${user.id}`, { left: Math.max(left, 0) });
+  if (left > 0) return json({ error: 'unlock_failed', left }, 401);
+  await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(session.id).run();
+  await audit(env, user.id, 'auth.unlock_ended', `user:${user.id}`, {});
+  return json({ error: 'session_ended', reason: 'unlock' }, 401);
 }
 
-// POST /v1/auth/logout -> 204, the session deleted.
+// POST /v1/auth/logout -> 204, the session deleted (also while it is locked).
 export async function logoutRoute(request, _m, env) {
-  const { user, session } = await requireSession(env, request, { allowSetup: true });
+  const { user, session } = await requireSession(env, request, { allowSetup: true, allowLocked: true });
   await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(session.id).run();
   await audit(env, user.id, 'auth.logout', `user:${user.id}`);
   return noContent();
 }
 
-// POST /v1/me/password {key, newKey, totp?, recovery?} -> 204. With TOTP on, a current code or an unused recovery
-// code is needed too (401 code_needed without one; a wrong one counts like a wrong key). The salt stays; every other
-// session of the user is ended.
-export async function passwordRoute(request, _m, env) {
+// POST /v1/me/password {key, newKey, totp?, backup?} -> 204. With the authenticator on, a current authenticator OTP or
+// an unused backup OTP is needed too (401 otp_needed without one; a wrong one counts like a wrong key). The salt stays;
+// every other session of the user is ended; the person (and the owner) gets the "password changed" notice.
+export async function passwordRoute(request, _m, env, ctx) {
   const { user, session } = await requireSession(env, request, { allowSetup: true });
   const body = await readJson(request, JSON_LIMIT);
-  const { key, newKey, totp, recovery } = body;
+  const { key, newKey, totp, backup } = body;
   if (!codesOk(body)) return error(400, 'bad_request');
   if (!isKey(key) || !isKey(newKey)) return error(400, 'bad_key');
-  const refused = await checkCurrent(env, request, user, { key, code: user.totp_on === 1, totp, recovery }, 'password_change');
+  const refused = await checkCurrent(env, request, user, { key, code: user.totp_on === 1, totp, backup }, 'password_change', ctx);
   if (refused) return refused.res;
   await env.DB.batch([
     env.DB.prepare('UPDATE users SET pw_hash = ? WHERE id = ?').bind(await hmacHex(env.PEPPER, newKey), user.id),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').bind(user.id, session.id),
   ]);
   await audit(env, user.id, 'auth.password_changed', `user:${user.id}`);
+  await securityNotice(env, ctx, user, 'password');
   return noContent();
 }

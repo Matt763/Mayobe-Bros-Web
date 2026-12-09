@@ -1,21 +1,32 @@
-// The sign-in lockout, shared by sign-in, invite acceptance (its emailed code) and the checks of a signed-in user.
+// The sign-in lockout, shared by sign-in, invite acceptance and the checks of a signed-in user (password change, new
+// authenticator, new backup OTPs). Unlocking a locked app does NOT go through it (login.js unlockRoute has its own
+// count per session), so someone hammering a public address can never sign out an open app.
 //
-// Lockout: every try is counted against two keys, the account (`acct:<email>`, also for emails nobody has) and
-// the network (`net:<IPv4>` or `net:<IPv6 /64>`), BEFORE any password or code work, in one atomic statement per
-// key (reserveOne). So at most 5 tries per key per window are ever checked, even when they arrive in parallel; the
-// rest answer 429. A window starts at the first try; 15 minutes without a lock restart it. A failed 5th try locks the
-// key for 900 s x 2^locks (capped at 24 hours). A locked key answers 429, even for the right key. A right key clears
-// the account's count and lock (its `locks` kept, so a repeat offender keeps doubling; forgotten a day after the
-// key's last window start or lock end) and gives the network its try back; `code_needed` gives both tries back. A wrong emailed, phone or recovery code is a
-// failed try like a wrong key (never given back), and a new emailed code never resets the count.
+// Every try is counted, BEFORE any password or OTP work, in one atomic statement per key (reserveOne), against:
+//   - the account, `acct:<email>` (also for emails nobody has): 10 failed tries per 15-minute window, then a lock of
+//     15 minutes x 2^locks, capped at 1 hour (owner's decision 2026-12-09, audit H-1);
+//   - the network, `net:<IPv4>` or `net:<IPv6 /64>`: 5 failed tries per window, then 15 minutes x 2^locks, capped at
+//     24 hours.
+// So at most that many tries per key per window are ever checked, even in parallel; the rest answer 429. A window
+// starts at the first try; 15 minutes without a lock restart it. A locked key answers 429, even for the right
+// password. `locks` (the doubling) is forgotten a day after the key's last window start or lock end. A successful FULL
+// sign-in clears the account's count, lock and doubling; any other success clears the count and the lock (the doubling
+// is kept). The network gets its try back on any success. A step that only asks for the next OTP gives every try back.
+// When an account lock starts, the person (and the owner, for a team member) is emailed, at most once a day.
 import { json, error } from './http.js';
 import { audit } from './audit.js';
+import { securityNotice } from './devices.js';
 
 const WINDOW_MS = 15 * 60 * 1000;
-const MAX_FAILS = 5;
 const LOCK_BASE_MS = 900 * 1000;
-const LOCK_MAX_MS = 24 * 3600 * 1000;
 const LOCKS_FORGET_MS = 24 * 3600 * 1000;
+const NOTICE_EVERY_MS = 24 * 3600 * 1000; // at most one "several sign-in attempts failed" email a day per person
+const RULES = {
+  acct: { max: 10, cap: 3600 * 1000 },
+  net: { max: 5, cap: 24 * 3600 * 1000 },
+};
+export const isAccountKey = (key) => key.startsWith('acct:');
+const ruleOf = (key) => (isAccountKey(key) ? RULES.acct : RULES.net);
 
 // The network a request comes from: the IPv4 address, or the /64 prefix of an IPv6 address.
 export function netKey(ip) {
@@ -40,15 +51,17 @@ export function netKey(ip) {
   return `net:${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`;
 }
 
-export const lockKeys = (request, email) => [`acct:${email.trim().toLowerCase()}`, netKey(request.headers.get('cf-connecting-ip'))];
+export const accountKey = (email) => `acct:${email.trim().toLowerCase()}`;
+export const requestNet = (request) => netKey(request.headers.get('cf-connecting-ip'));
+export const lockKeys = (request, email) => [accountKey(email), requestNet(request)];
 export const lockedAnswer = (seconds) => json({ error: 'locked', retryAfter: seconds }, 429);
 
-const lockMs = (locks) => Math.min(LOCK_BASE_MS * 2 ** Math.min(locks, 7), LOCK_MAX_MS);
+const lockMs = (key, locks) => Math.min(LOCK_BASE_MS * 2 ** Math.min(locks, 7), ruleOf(key).cap);
 
-// Takes one try on one key in ONE atomic statement, before any password or code work (so parallel requests cannot
+// Takes one try on one key in ONE atomic statement, before any password or OTP work (so parallel requests cannot
 // all pass a check made earlier). A locked key is left as it is. Otherwise the window is restarted when it is
 // 15 minutes old or its lock has run out (`locks` is forgotten a day after the last window start or lock end),
-// and n goes up by one. Returns { ok, counted, n, wait }: ok when the key is not locked and n <= 5.
+// and n goes up by one. Returns { ok, counted, n, wait }: ok when the key is not locked and n <= its maximum.
 async function reserveOne(env, key, now) {
   const row = await env.DB.prepare(
     `INSERT INTO login_fails (key, n, first_at, until, locks) VALUES (?1, 1, ?2, NULL, 0)
@@ -60,16 +73,15 @@ async function reserveOne(env, key, now) {
      RETURNING n, until, locks`,
   ).bind(key, now, WINDOW_MS, LOCKS_FORGET_MS).first();
   if (row.until != null) return { ok: false, counted: false, n: row.n, wait: Math.ceil((row.until - now) / 1000) };
-  // n > 5 without a lock: the 5th try of this window is still being checked; refuse with the lock it would start.
-  if (row.n > MAX_FAILS) return { ok: false, counted: true, n: row.n, wait: lockMs(row.locks) / 1000 };
+  // n over the maximum without a lock: the last try of this window is still being checked; refuse with its lock.
+  if (row.n > ruleOf(key).max) return { ok: false, counted: true, n: row.n, wait: lockMs(key, row.locks) / 1000 };
   return { ok: true, counted: true, n: row.n, wait: 0 };
 }
 
 export const refund = (env, key) => env.DB.prepare('UPDATE login_fails SET n = MAX(n - 1, 0) WHERE key = ?').bind(key).run();
-const clearAccount = (env, key) => env.DB.prepare('UPDATE login_fails SET n = 0, until = NULL WHERE key = ?').bind(key).run();
 
-// Reserves a try on the account key, then the network key. If either refuses, every try taken here is given back
-// and { wait } says how long; otherwise { slots: [{key, n}] } for fail() and the refunds.
+// Reserves a try on each key in order. If one refuses, every try taken here is given back and { wait, account } says
+// how long and whether it was an ACCOUNT key; otherwise { slots: [{key, n}] } for fail(), succeeded() and the refunds.
 export async function reserve(env, keys, now) {
   const slots = [];
   for (const key of keys) {
@@ -77,36 +89,63 @@ export async function reserve(env, keys, now) {
     if (!r.ok) {
       if (r.counted) await refund(env, key);
       for (const s of slots) await refund(env, s.key);
-      return { wait: Math.max(1, r.wait), account: key === keys[0] }; // account: the ACCOUNT key refused
+      return { wait: Math.max(1, r.wait), account: isAccountKey(key) };
     }
     slots.push({ key, n: r.n });
   }
   return { wait: 0, slots };
 }
 
-// The try failed and stays counted. The try that was the 5th of its window starts the lock (only once:
-// `until IS NULL`). Audits; returns { res: 401 <code> (sign_in_failed unless given), locked: whether this try locked the ACCOUNT key }.
+// Gives every try of these slots back (a step that only asks for the next OTP, or one that is nobody's fault).
+export async function refundAll(env, slots) {
+  for (const s of slots) await refund(env, s.key);
+}
+
+// Emails "several sign-in attempts failed" about user userId, unless one went out in the last day. Never throws.
+async function lockNotice(env, userId, minutes, now) {
+  try {
+    const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first();
+    if (!u || u.active !== 1) return;
+    const recent = await env.DB.prepare("SELECT 1 AS x FROM audit WHERE action = 'notice.lock' AND target = ? AND at > ? LIMIT 1")
+      .bind(`user:${u.id}`, now - NOTICE_EVERY_MS).first();
+    if (!recent) await securityNotice(env, null, u, 'lock', { minutes });
+  } catch {
+    // a notice never changes the answer
+  }
+}
+
+// The try failed and stays counted. The try that was the last allowed of its window starts the lock (only once:
+// `until IS NULL`). Audits (the reason only, never what was typed); a new ACCOUNT lock of a real user emails them.
+// Returns { res: 401 <code> (sign_in_failed unless given), locked: whether this try locked an ACCOUNT key }.
 export async function fail(env, slots, now, userId, reason, code = 'sign_in_failed') {
   let locked = false;
-  const account = slots[0].key;
   for (const s of slots) {
-    if (s.n < MAX_FAILS) continue;
+    const rule = ruleOf(s.key);
+    if (s.n < rule.max) continue;
     const row = await env.DB.prepare(
       `UPDATE login_fails SET until = ?1 + MIN(?2 * (1 << MIN(locks, 7)), ?3), locks = locks + 1
-       WHERE key = ?4 AND until IS NULL RETURNING locks`,
-    ).bind(now, LOCK_BASE_MS, LOCK_MAX_MS, s.key).first();
+       WHERE key = ?4 AND until IS NULL RETURNING locks, until`,
+    ).bind(now, LOCK_BASE_MS, rule.cap, s.key).first();
     if (row) {
-      if (s.key === account) locked = true;
       await audit(env, null, 'auth.locked', s.key, { locks: row.locks });
+      if (isAccountKey(s.key)) {
+        locked = true;
+        if (userId) await lockNotice(env, userId, Math.round((row.until - now) / 60000), now);
+      }
     }
   }
   await audit(env, null, 'auth.login_failed', userId ? `user:${userId}` : null, { reason });
   return { res: error(401, code), locked };
 }
 
-// The key was right: the account's count and lock are cleared (its `locks` kept), the network gets its try back.
-export async function succeeded(env, slots) {
-  await clearAccount(env, slots[0].key);
-  await refund(env, slots[1].key);
+// The check passed: every ACCOUNT key's count and lock are cleared (with full: also its doubling, after a full
+// sign-in), every network key gets its try back.
+export async function succeeded(env, slots, { full = false } = {}) {
+  for (const s of slots) {
+    if (isAccountKey(s.key)) {
+      await env.DB.prepare(`UPDATE login_fails SET n = 0, until = NULL${full ? ', locks = 0' : ''} WHERE key = ?`).bind(s.key).run();
+    } else {
+      await refund(env, s.key);
+    }
+  }
 }
-

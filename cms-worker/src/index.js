@@ -6,7 +6,7 @@ import { route, error } from './http.js';
 import { saltRoute, acceptRoute } from './auth.js';
 import { loginRoute, unlockRoute, logoutRoute, passwordRoute } from './login.js';
 import { meRoute, sessionsRoute, endSessionRoute } from './session.js';
-import { teamListRoute, inviteRoute, patchRoute, resetRoute, teamSessionsRoute, teamEndSessionsRoute, auditRoute } from './team.js';
+import { teamListRoute, inviteRoute, patchRoute, resetRoute, unlockMemberRoute, teamSessionsRoute, teamEndSessionsRoute, auditRoute } from './team.js';
 import { totpStartRoute, totpConfirmRoute, profileRoute, photoPutRoute, photoGetRoute, recoveryAckRoute, recoveryRegenerateRoute, myRecoveryRoute } from './profile.js';
 import {
   siteRoute, postsRoute, postRoute, createDraftRoute, getDraftRoute, saveDraftRoute, versionsRoute, restoreRoute,
@@ -44,6 +44,7 @@ const ROUTES = [
   ['POST', /^\/v1\/team\/invite$/, inviteRoute],
   ['PATCH', /^\/v1\/team\/([0-9]{1,12})$/, patchRoute],
   ['POST', /^\/v1\/team\/([0-9]{1,12})\/reset$/, resetRoute],
+  ['POST', /^\/v1\/team\/([0-9]{1,12})\/unlock$/, unlockMemberRoute],
   ['GET', /^\/v1\/team\/([0-9]{1,12})\/sessions$/, teamSessionsRoute],
   ['DELETE', /^\/v1\/team\/([0-9]{1,12})\/sessions$/, teamEndSessionsRoute],
   ['GET', /^\/v1\/team\/([0-9]{1,12})\/devices$/, teamDevicesRoute],

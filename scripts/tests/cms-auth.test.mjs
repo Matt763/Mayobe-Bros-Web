@@ -7,7 +7,7 @@ import { makeEnv, call, acceptInvite, signIn, codeOf, DEVICE_ID, ageMail } from 
 import { createInvite } from '../../cms-worker/src/auth.js';
 import { sha256Hex, hmacHex, seal, totpCode, newTotpSecret } from '../../cms-worker/src/crypto.js';
 import { netKey } from '../../cms-worker/src/login.js';
-import { ownerInviteSql } from '../../cms-worker/scripts/owner-invite.mjs';
+import { ownerInviteSql, ownerResetSql, ownerUnlockSql } from '../../cms-worker/scripts/owner-invite.mjs';
 
 const KEY = Buffer.alloc(32, 7).toString('base64url'); // what the app derives with Argon2id (43 characters)
 const B64URL16 = /^[A-Za-z0-9_-]{22}$/;
@@ -44,23 +44,24 @@ test('cms auth: salt for a known and an unknown email look alike; the unknown on
   }
 });
 
-test('cms auth: invite code is 10 characters from the safe alphabet, stored only as SHA-256', async () => {
+test('cms auth: invitation key is 16 characters from the safe alphabet, stored only keyed with the PEPPER', async () => {
   const env = makeEnv();
   const code = await createInvite(env, { email: 'pub@example.com', name: 'Pub', role: 'publisher' });
-  assert.match(code, /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{10}$/);
+  assert.match(code, /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{16}$/);
   const u = await user(env, 'pub@example.com');
   assert.equal(u.role, 'publisher');
   assert.equal(u.pw_hash, null);
   assert.match(u.salt, B64URL16);
   const inv = await env.DB.prepare('SELECT * FROM invites WHERE user_id = ?').bind(u.id).first();
-  assert.equal(inv.code_hash, await sha256Hex(code));
+  assert.equal(inv.code_hash, await hmacHex(env.PEPPER, `inv:${code}`));
+  assert.notEqual(inv.code_hash, await sha256Hex(code));
   const week = 7 * 24 * 3600 * 1000;
   assert.ok(Math.abs(inv.expires_at - (Date.now() + week)) < 60000);
   // a second invite replaces the first, the user row is kept
   const code2 = await createInvite(env, { email: 'pub@example.com', name: 'Pub', role: 'publisher' });
   const all = await env.DB.prepare('SELECT * FROM invites').all();
   assert.equal(all.results.length, 1);
-  assert.equal(all.results[0].code_hash, await sha256Hex(code2));
+  assert.equal(all.results[0].code_hash, await hmacHex(env.PEPPER, `inv:${code2}`));
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first()).n, 1);
   await assert.rejects(createInvite(env, { email: 'x@example.com', name: 'X', role: 'boss' }));
 });
@@ -85,7 +86,10 @@ test('cms auth: accept with the right code returns a token and me; sets pw_hash,
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM invites').first()).n, 0);
   const s = await env.DB.prepare('SELECT * FROM sessions WHERE user_id = ?').bind(u.id).first();
   assert.equal(s.token_hash, await sha256Hex(r.json.token));
-  assert.ok(Math.abs(s.expires_at - (s.created_at + 30 * 24 * 3600 * 1000)) < 5);
+  // the session ends 24 hours after this full sign-in (invite + email OTP)
+  assert.equal(s.full_at, s.created_at);
+  assert.equal(s.expires_at - s.full_at, 24 * 3600 * 1000);
+  assert.equal(r.json.fullUntil, s.expires_at);
   const a = await env.DB.prepare("SELECT * FROM audit WHERE action = 'invite.accepted'").first();
   assert.equal(a.actor_id, u.id);
 });
@@ -135,8 +139,12 @@ test('cms auth: accept checks the body: field types and the key', async () => {
 
 test('cms auth: owner-invite SQL run on the database creates exactly one owner, whose invite can be accepted', async () => {
   const env = makeEnv();
-  const out = ownerInviteSql({ email: "O'Brien@Example.com", name: "Mclean O'Brien", now: 1_800_000_000_000 });
-  assert.match(out.code, /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{10}$/);
+  const out = ownerInviteSql({ email: "O'Brien@Example.com", name: "Mclean O'Brien", pepper: env.PEPPER, now: 1_800_000_000_000 });
+  assert.match(out.code, /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{16}$/);
+  // the invitation key is stored keyed, the same way the Worker checks it
+  assert.ok(out.sql[1].includes(await hmacHex(env.PEPPER, `inv:${out.code}`)));
+  assert.ok(!out.sql[1].includes(await sha256Hex(out.code)));
+  assert.throws(() => ownerInviteSql({ email: 'a@x.co', name: 'Ana' }), /CMS_PEPPER/);
   assert.equal(out.sql.length, 2);
   for (const s of out.sql) env.DB.raw.exec(s);
   const owners = await env.DB.prepare("SELECT * FROM users WHERE role = 'owner'").all();
@@ -145,7 +153,7 @@ test('cms auth: owner-invite SQL run on the database creates exactly one owner, 
   assert.equal(owners.results[0].name, "Mclean O'Brien");
   assert.match(owners.results[0].salt, B64URL16);
   // a second owner is refused by the database
-  const again = ownerInviteSql({ email: 'second@example.com', name: 'Second', now: 1_800_000_000_000 });
+  const again = ownerInviteSql({ email: 'second@example.com', name: 'Second', pepper: env.PEPPER, now: 1_800_000_000_000 });
   assert.throws(() => env.DB.raw.exec(again.sql[0]));
   assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'owner'").first()).n, 1);
   // the commands are printed for the owner to run
@@ -158,29 +166,41 @@ test('cms auth: owner-invite SQL run on the database creates exactly one owner, 
 });
 
 test('cms auth: owner-invite validates input and refuses another role', () => {
-  assert.throws(() => ownerInviteSql({ email: 'not-an-email', name: 'Ana' }));
-  assert.throws(() => ownerInviteSql({ email: `${'a'.repeat(250)}@x.co`, name: 'Ana' }));
-  assert.throws(() => ownerInviteSql({ email: 'a@x.co', name: 'A' }));
-  assert.throws(() => ownerInviteSql({ email: 'a@x.co', name: 'A'.repeat(61) }));
-  assert.throws(() => ownerInviteSql({ email: 'a@x.co', name: 'Ana\nDROP' }));
-  let r = spawnSync(process.execPath, [SCRIPT, '--email', 'a@x.co', '--name', 'Ana', '--role', 'admin'], { encoding: 'utf8' });
+  const pepper = 'test-pepper-0123456789abcdef0123456789abcdef';
+  assert.throws(() => ownerInviteSql({ email: 'not-an-email', name: 'Ana', pepper }));
+  assert.throws(() => ownerInviteSql({ email: `${'a'.repeat(250)}@x.co`, name: 'Ana', pepper }));
+  assert.throws(() => ownerInviteSql({ email: 'a@x.co', name: 'A', pepper }));
+  assert.throws(() => ownerInviteSql({ email: 'a@x.co', name: 'A'.repeat(61), pepper }));
+  assert.throws(() => ownerInviteSql({ email: 'a@x.co', name: 'Ana\nDROP', pepper }));
+  assert.throws(() => ownerInviteSql({ email: 'a@x.co', name: 'Ana', pepper: 'short' }), /CMS_PEPPER/);
+  const env = { ...process.env, CMS_PEPPER: pepper };
+  let r = spawnSync(process.execPath, [SCRIPT, '--email', 'a@x.co', '--name', 'Ana', '--role', 'admin'], { encoding: 'utf8', env });
   assert.equal(r.status, 1);
   assert.equal(r.stdout, '');
-  r = spawnSync(process.execPath, [SCRIPT, '--email', 'a@x.co', '--name', 'Ana Owner'], { encoding: 'utf8' });
+  // without CMS_PEPPER nothing is printed
+  const bare = { ...process.env };
+  delete bare.CMS_PEPPER;
+  r = spawnSync(process.execPath, [SCRIPT, '--email', 'a@x.co', '--name', 'Ana Owner'], { encoding: 'utf8', env: bare });
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, '');
+  r = spawnSync(process.execPath, [SCRIPT, '--email', 'a@x.co', '--name', 'Ana Owner'], { encoding: 'utf8', env });
   assert.equal(r.status, 0);
-  assert.match(r.stdout, /[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{10}/);
+  assert.match(r.stdout, /[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{16}/);
   assert.match(r.stdout, /npx wrangler d1 execute mayobe-cms --remote --command "INSERT INTO users/);
+  assert.doesNotMatch(r.stdout, /\bcodes?\b/i);
+  assert.ok(!r.stdout.includes(pepper));
 });
 
 test('cms auth: two accepts of the same code at once: exactly one wins', async () => {
   const env = makeEnv();
   const code = await createInvite(env, { email: 'ana@example.com', name: 'Ana', role: 'publisher' });
   const first = await call(env, 'POST', '/v1/setup/accept', { body: { email: 'ana@example.com', code, key: KEY, deviceId: DEVICE_ID } });
-  assert.equal(first.json.error, 'code_needed');
-  const body = { email: 'ana@example.com', code, key: KEY, deviceId: DEVICE_ID, challenge: first.json.challenge, emailCode: codeOf(env.EMAIL.sent[0]) };
+  assert.equal(first.json.error, 'otp_needed');
+  assert.equal(first.json.stage, 'email');
+  const body = { email: 'ana@example.com', code, key: KEY, deviceId: DEVICE_ID, challenge: first.json.challenge, emailOtp: codeOf(env.EMAIL.sent[0]) };
   const rs = await Promise.all([1, 2].map(() => call(env, 'POST', '/v1/setup/accept', { body })));
   assert.deepEqual(rs.map((r) => r.status).sort(), [200, 401]);
-  assert.deepEqual(rs.find((r) => r.status === 401).json, { error: 'code_expired' }); // the code was used by the other
+  assert.deepEqual(rs.find((r) => r.status === 401).json, { error: 'email_otp_expired' }); // the OTP was used by the other
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM sessions').first()).n, 1);
   assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM audit WHERE action = 'invite.accepted'").first()).n, 1);
 });
@@ -198,7 +218,7 @@ test('cms auth: createInvite never takes over an existing account', async () => 
   await assert.rejects(createInvite(env, { email: 'bo@example.com', name: 'Bo', role: 'admin' }), (e) => e.code === 'user_exists');
   await assert.rejects(createInvite(env, { email: 'bo@example.com', name: 'Someone Else', role: 'publisher' }), (e) => e.code === 'user_exists');
   const again = await createInvite(env, { email: 'bo@example.com', name: ' Bo ', role: 'publisher' });
-  assert.match(again, /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{10}$/);
+  assert.match(again, /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{16}$/);
   assert.equal((await user(env, 'bo@example.com')).role, 'publisher');
   assert.deepEqual(await user(env, 'ana@example.com'), before);
 });
@@ -208,8 +228,8 @@ test('cms auth: an invite for a user who already has a password is invite_invali
   const code = await createInvite(env, { email: 'ana@example.com', name: 'Ana', role: 'publisher' });
   assert.equal((await acceptInvite(env, { email: 'ana@example.com', code, key: KEY })).status, 200);
   const u = await user(env, 'ana@example.com');
-  const code2 = 'ABCDEFGHJK';
-  await env.DB.prepare('INSERT INTO invites (user_id, code_hash, expires_at) VALUES (?, ?, ?)').bind(u.id, await sha256Hex(code2), Date.now() + 3600000).run();
+  const code2 = 'ABCDEFGHJKMNPQRS';
+  await env.DB.prepare('INSERT INTO invites (user_id, code_hash, expires_at) VALUES (?, ?, ?)').bind(u.id, await hmacHex(env.PEPPER, `inv:${code2}`), Date.now() + 3600000).run();
   const other = Buffer.alloc(32, 9).toString('base64url');
   const r = await acceptInvite(env, { email: 'ana@example.com', code: code2, key: other });
   assert.equal(r.status, 400);
@@ -221,16 +241,62 @@ test('cms auth: an invite for a user who already has a password is invite_invali
 test('cms auth: owner-invite SQL run again after the owner set a password adds no invite', async () => {
   const env = makeEnv();
   const now = Date.now();
-  const out = ownerInviteSql({ email: 'own@example.com', name: 'Owner', now });
+  const out = ownerInviteSql({ email: 'own@example.com', name: 'Owner', pepper: env.PEPPER, now });
   for (const s of out.sql) env.DB.raw.exec(s);
   assert.equal((await acceptInvite(env, { email: 'own@example.com', code: out.code, key: KEY })).status, 200);
-  const again = ownerInviteSql({ email: 'own@example.com', name: 'Owner', now });
+  const again = ownerInviteSql({ email: 'own@example.com', name: 'Owner', pepper: env.PEPPER, now });
   assert.throws(() => env.DB.raw.exec(again.sql[0])); // the user exists
   env.DB.raw.exec(again.sql[1]); // runs, but inserts nothing
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM invites').first()).n, 0);
   const help = spawnSync(process.execPath, [SCRIPT, '--help'], { encoding: 'utf8' });
   assert.equal(help.status, 0);
-  assert.match(help.stdout, /first owner only/);
+  assert.match(help.stdout, /the first owner/);
+  assert.match(help.stdout, /--reset/);
+});
+
+test('cms auth: owner-invite --reset gives the locked-out owner a new invitation and clears the lock; --unlock clears only the lock', async () => {
+  const env = makeEnv();
+  const out = ownerInviteSql({ email: 'own@example.com', name: 'Owner', pepper: env.PEPPER });
+  for (const s of out.sql) env.DB.raw.exec(s);
+  const acc = await acceptInvite(env, { email: 'own@example.com', code: out.code, key: KEY });
+  assert.equal(acc.status, 200);
+  const id = acc.json.me.id;
+  await withTotp(env, id);
+  await env.DB.prepare('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)').bind(id, 'x').run();
+  // the owner is locked out
+  for (let i = 0; i < 10; i++) await call(env, 'POST', '/v1/auth/login', { body: { email: 'own@example.com', key: KEY2, deviceId: DEVICE_ID }, ip: `198.51.100.${i}` });
+  assert.ok((await fails(env, 'acct:own@example.com')).until > Date.now());
+  // --unlock: one DELETE of the account lock
+  const un = ownerUnlockSql({ email: 'OWN@example.com' });
+  assert.deepEqual(un.sql, ["DELETE FROM login_fails WHERE key = 'acct:own@example.com';"]);
+  // --reset: run every statement
+  const reset = ownerResetSql({ email: 'own@example.com', pepper: env.PEPPER });
+  assert.match(reset.code, /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{16}$/);
+  for (const c of reset.commands) assert.ok(c.startsWith('npx wrangler d1 execute mayobe-cms --remote --command "'));
+  for (const s of reset.sql) env.DB.raw.exec(s);
+  const u = await user(env, 'own@example.com');
+  assert.deepEqual([u.pw_hash, u.totp_on, u.totp_enc], [null, 0, null]);
+  assert.equal(await fails(env, 'acct:own@example.com'), null);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM sessions').first()).n, 0);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM recovery_codes').first()).n, 0);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM devices WHERE removed_at IS NULL').first()).n, 0);
+  assert.equal((await call(env, 'GET', '/v1/me', { token: acc.json.token })).status, 401);
+  // the new invitation works (with the email OTP, the device was forgotten)
+  const again = await acceptInvite(env, { email: 'own@example.com', code: reset.code, key: KEY2 });
+  assert.equal(again.status, 200, JSON.stringify(again.json));
+  assert.equal(again.json.me.role, 'owner');
+  // a member's address changes nothing
+  await createInvite(env, { email: 'pub@example.com', name: 'Pub', role: 'publisher' });
+  for (const s of ownerResetSql({ email: 'pub@example.com', pepper: env.PEPPER }).sql) env.DB.raw.exec(s);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM invites').first()).n, 1);
+  // the script prints them
+  const r = spawnSync(process.execPath, [SCRIPT, '--email', 'own@example.com', '--reset'], { encoding: 'utf8', env: { ...process.env, CMS_PEPPER: env.PEPPER } });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /Invitation key \(shown once, valid 7 days\): [23456789ABCDEFGHJKMNPQRSTUVWXYZ]{16}/);
+  assert.match(r.stdout, /DELETE FROM login_fails WHERE key = 'acct:own@example.com'/);
+  const r2 = spawnSync(process.execPath, [SCRIPT, '--email', 'own@example.com', '--unlock'], { encoding: 'utf8', env: { ...process.env, CMS_PEPPER: '' } });
+  assert.equal(r2.status, 0);
+  assert.doesNotMatch(r2.stdout, /Invitation key/);
 });
 
 test('cms auth: the salt route does the fake-salt work for known emails too', async () => {
@@ -275,7 +341,7 @@ async function withTotp(env, id) {
 test('cms login: the right key returns a token and me, starts a session, audits', async () => {
   const env = makeEnv();
   const { id } = await member(env);
-  const r = await login(env, { email: ' ANA@example.com', key: KEY, device: '  Laptop  ' });
+  const r = await login(env, { email: ' ANA@example.com', key: KEY, deviceName: '  Laptop  ' });
   assert.equal(r.status, 200);
   assert.match(r.json.token, /^[A-Za-z0-9_-]{43}$/);
   assert.equal(r.json.me.id, id);
@@ -283,21 +349,24 @@ test('cms login: the right key returns a token and me, starts a session, audits'
   const s = await env.DB.prepare('SELECT * FROM sessions WHERE token_hash = ?').bind(await sha256Hex(r.json.token)).first();
   assert.equal(s.user_id, id);
   assert.equal(s.device, 'Laptop');
-  assert.equal(s.expires_at - s.created_at, 30 * DAY_MS);
+  assert.equal(s.expires_at - s.created_at, DAY_MS);
+  assert.equal(r.json.fullUntil, s.expires_at);
   const a = await env.DB.prepare(`SELECT * FROM audit WHERE action = 'auth.login'`).first();
   assert.equal(a.actor_id, id);
-  // bad bodies
-  for (const body of [{}, { email: 'ana@example.com' }, { email: 1, key: KEY }, { email: 'ana@example.com', key: KEY, device: 5 },
-    { email: 'ana@example.com', key: KEY, device: 'x'.repeat(81) }, { email: 'ana@example.com', key: KEY, totp: 123456 }]) {
-    const b = await login(env, body);
+  // bad bodies (sent as they are; two OTPs at once too)
+  for (const body of [{}, { email: 'ana@example.com' }, { email: 1, key: KEY }, { email: 'ana@example.com', key: KEY, deviceName: 5 },
+    { email: 'ana@example.com', key: KEY, deviceName: 'x'.repeat(81) },
+    { email: 'ana@example.com', key: KEY, challenge: 'A'.repeat(22), totp: 123456 },
+    { email: 'ana@example.com', key: KEY, challenge: 'A'.repeat(22), totp: '123456', backup: 'ABCD' }]) {
+    const b = await call(env, 'POST', '/v1/auth/login', { body: { deviceId: DEVICE_ID, ...body } });
     assert.equal(b.status, 400, JSON.stringify(body));
   }
 });
 
-test('cms login: 5 wrong keys lock the account; the 6th, even right, is 429 with 900 s, the next lock 1800 s', async () => {
+test('cms login: 10 wrong keys lock the account; the 11th, even right, is 429 with 900 s, the next lock 1800 s, capped at 3600 s', async () => {
   const env = makeEnv();
   await member(env);
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 10; i++) {
     const r = await login(env, { email: 'ana@example.com', key: KEY2 }, `192.0.2.${i + 1}`); // other networks: only the account counts
     assert.equal(r.status, 401);
     assert.deepEqual(r.json, { error: 'sign_in_failed' });
@@ -306,36 +375,39 @@ test('cms login: 5 wrong keys lock the account; the 6th, even right, is 429 with
   assert.equal(r.status, 429);
   assert.deepEqual(r.json, { error: 'locked', retryAfter: 900 });
   assert.equal((await env.DB.prepare(`SELECT COUNT(*) AS n FROM audit WHERE action = 'auth.locked'`).first()).n, 1);
-  assert.equal((await env.DB.prepare(`SELECT COUNT(*) AS n FROM audit WHERE action = 'auth.login_failed'`).first()).n, 5);
+  assert.equal((await env.DB.prepare(`SELECT COUNT(*) AS n FROM audit WHERE action = 'auth.login_failed'`).first()).n, 10);
   await unlockAll(env);
-  for (let i = 0; i < 5; i++) assert.equal((await login(env, { email: 'ana@example.com', key: KEY2 }, `192.0.2.${i + 10}`)).status, 401);
+  for (let i = 0; i < 10; i++) assert.equal((await login(env, { email: 'ana@example.com', key: KEY2 }, `192.0.2.${i + 10}`)).status, 401);
   r = await login(env, { email: 'ana@example.com', key: KEY }, '192.0.2.98');
   assert.deepEqual([r.status, r.json], [429, { error: 'locked', retryAfter: 1800 }]);
-  // the lock lifts, a right key signs in and clears the count but keeps the doubling
+  // the wait is capped at 1 hour
+  await env.DB.prepare(`UPDATE login_fails SET locks = 20, until = ? WHERE key = 'acct:ana@example.com'`).bind(Date.now() - 1).run();
+  for (let i = 0; i < 10; i++) await login(env, { email: 'ana@example.com', key: KEY2 }, `192.0.2.${i + 30}`);
+  r = await login(env, { email: 'ana@example.com', key: KEY }, '192.0.2.96');
+  assert.deepEqual(r.json, { error: 'locked', retryAfter: 3600 });
+  // the lock lifts, the full sign-in clears the count AND the doubling
   await unlockAll(env);
   assert.equal((await login(env, { email: 'ana@example.com', key: KEY }, '192.0.2.97')).status, 200);
   const f = await fails(env, 'acct:ana@example.com');
-  assert.equal(f.n, 0);
-  assert.equal(f.until, null);
-  assert.equal(f.locks, 2);
-  // the wait is capped at 24 hours
-  await env.DB.prepare(`UPDATE login_fails SET locks = 20 WHERE key = 'acct:ana@example.com'`).run();
-  for (let i = 0; i < 5; i++) await login(env, { email: 'ana@example.com', key: KEY2 }, `192.0.2.${i + 20}`);
-  r = await login(env, { email: 'ana@example.com', key: KEY }, '192.0.2.96');
+  assert.deepEqual([f.n, f.until, f.locks], [0, null, 0]);
+  // a network still locks after 5 and doubles up to 24 hours
+  await env.DB.prepare(`INSERT INTO login_fails (key, n, first_at, until, locks) VALUES ('net:192.0.2.200', 0, ?, NULL, 20)`).bind(Date.now()).run();
+  for (let i = 0; i < 5; i++) await login(env, { email: `n${i}@example.com`, key: KEY2 }, '192.0.2.200');
+  r = await login(env, { email: 'ana@example.com', key: KEY }, '192.0.2.200');
   assert.deepEqual(r.json, { error: 'locked', retryAfter: 86400 });
 });
 
 test('cms login: a lock older than a day is forgotten; 15 minutes without a lock resets the count', async () => {
   const env = makeEnv();
   await member(env);
-  for (let i = 0; i < 4; i++) await login(env, { email: 'ana@example.com', key: KEY2 }, `192.0.2.${i + 1}`);
+  for (let i = 0; i < 9; i++) await login(env, { email: 'ana@example.com', key: KEY2 }, `192.0.2.${i + 1}`);
   await env.DB.prepare(`UPDATE login_fails SET first_at = ? WHERE key = 'acct:ana@example.com'`).bind(Date.now() - 16 * MIN).run();
   await login(env, { email: 'ana@example.com', key: KEY2 }, '192.0.2.50');
   assert.equal((await fails(env, 'acct:ana@example.com')).n, 1);
   await env.DB.prepare(`UPDATE login_fails SET locks = 3, until = ?, first_at = ? WHERE key = 'acct:ana@example.com'`)
     .bind(Date.now() - 25 * HOUR, Date.now() - 26 * HOUR).run();
-  for (let i = 0; i < 5; i++) await login(env, { email: 'ana@example.com', key: KEY2 }, `192.0.2.${i + 60}`);
-  const r = await login(env, { email: 'ana@example.com', key: KEY }, '192.0.2.70');
+  for (let i = 0; i < 10; i++) await login(env, { email: 'ana@example.com', key: KEY2 }, `192.0.2.${i + 60}`);
+  const r = await login(env, { email: 'ana@example.com', key: KEY }, '192.0.2.80');
   assert.deepEqual(r.json, { error: 'locked', retryAfter: 900 });
 });
 
@@ -376,14 +448,15 @@ test('cms login: unknown email and wrong key get the same answer', async () => {
   assert.deepEqual((await login(env, { email: 'new@example.com', key: KEY }, '192.0.2.4')).json, { error: 'sign_in_failed' });
 });
 
-test('cms login: TOTP on: code_needed counts nothing; a code works once; a recovery code works once', async () => {
+test('cms login: TOTP on: otp_needed counts nothing; an authenticator OTP works once; a backup OTP works once', async () => {
   const env = makeEnv();
   const { id } = await member(env, 'ana@example.com', 'admin');
   const secret = await withTotp(env, id);
-  let r = await login(env, { email: 'ana@example.com', key: KEY }); // the emailed code, no phone code
+  let r = await login(env, { email: 'ana@example.com', key: KEY }); // no authenticator OTP yet
   assert.equal(r.status, 401);
-  assert.equal(r.json.error, 'code_needed');
-  assert.deepEqual(r.json.need, { totp: true, email: true });
+  assert.equal(r.json.error, 'otp_needed');
+  assert.equal(r.json.stage, 'totp');
+  assert.deepEqual(r.json.need, { totp: true, email: false }); // the device accepted the invite with an email OTP
   assert.equal((await fails(env, 'acct:ana@example.com'))?.n ?? 0, 0); // the reserved tries are given back
   assert.equal((await fails(env, 'net:203.0.113.7'))?.n ?? 0, 0);
   r = await login(env, { email: 'ana@example.com', key: KEY2, totp: '000000' });
@@ -392,16 +465,17 @@ test('cms login: TOTP on: code_needed counts nothing; a code works once; a recov
   r = await login(env, { email: 'ana@example.com', key: KEY, totp: code });
   assert.equal(r.status, 200);
   r = await login(env, { email: 'ana@example.com', key: KEY, totp: code }); // replay
-  assert.deepEqual([r.status, r.json], [401, { error: 'code_wrong' }]);
+  assert.deepEqual([r.status, r.json], [401, { error: 'totp_used' }]);
   const wrong = code === '123456' ? '654321' : '123456';
-  assert.equal((await login(env, { email: 'ana@example.com', key: KEY, totp: wrong })).status, 401);
+  r = await login(env, { email: 'ana@example.com', key: KEY, totp: wrong });
+  assert.deepEqual([r.status, r.json], [401, { error: 'totp_wrong' }]);
 
-  await env.DB.prepare('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)').bind(id, await sha256Hex('ABCDE12345')).run();
-  r = await login(env, { email: 'ana@example.com', key: KEY, recovery: 'abcde-12345' });
+  await env.DB.prepare('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)').bind(id, await hmacHex(env.PEPPER, `rk:${id}:ABCDE23456789`)).run();
+  r = await login(env, { email: 'ana@example.com', key: KEY, backup: 'abcd-e2345-6789' });
   assert.equal(r.status, 200);
   assert.ok((await env.DB.prepare('SELECT used_at FROM recovery_codes WHERE user_id = ?').bind(id).first()).used_at > 0);
-  r = await login(env, { email: 'ana@example.com', key: KEY, recovery: 'ABCDE 12345' });
-  assert.deepEqual([r.status, r.json], [401, { error: 'code_wrong' }]);
+  r = await login(env, { email: 'ana@example.com', key: KEY, backup: 'ABCDE 23456789' });
+  assert.deepEqual([r.status, r.json], [401, { error: 'backup_wrong' }]);
 
   // TOTP on but no secret stored: fails closed and counts
   await env.DB.prepare('UPDATE login_fails SET n = 0').run();
@@ -411,7 +485,7 @@ test('cms login: TOTP on: code_needed counts nothing; a code works once; a recov
   assert.equal((await fails(env, 'acct:ana@example.com')).n, 1);
 });
 
-test('cms sessions: missing or unknown token is signed_out; idle 12 h and 30 days old are session_expired', async () => {
+test('cms sessions: missing or unknown token is signed_out; idle 1 h is locked; 24 h after the full sign-in is session_ended', async () => {
   const env = makeEnv();
   const { id, token } = await member(env);
   assert.deepEqual((await call(env, 'GET', '/v1/me')).json, { error: 'signed_out' });
@@ -422,16 +496,19 @@ test('cms sessions: missing or unknown token is signed_out; idle 12 h and 30 day
   assert.equal(me.json.id, id);
 
   const hash = await sha256Hex(token);
-  await env.DB.prepare('UPDATE sessions SET seen_at = ? WHERE token_hash = ?').bind(Date.now() - 12 * HOUR - 1000, hash).run();
+  // 59 minutes idle still works; over an hour is locked (the session is kept)
+  await env.DB.prepare('UPDATE sessions SET seen_at = ? WHERE token_hash = ?').bind(Date.now() - 59 * MIN, hash).run();
+  assert.equal((await call(env, 'GET', '/v1/me', { token })).status, 200);
+  await env.DB.prepare('UPDATE sessions SET seen_at = ? WHERE token_hash = ?').bind(Date.now() - HOUR - 1000, hash).run();
   let r = await call(env, 'GET', '/v1/me', { token });
-  assert.deepEqual([r.status, r.json], [401, { error: 'session_expired' }]);
-  assert.equal(await env.DB.prepare('SELECT * FROM sessions WHERE token_hash = ?').bind(hash).first(), null);
+  assert.deepEqual([r.status, r.json], [401, { error: 'locked' }]);
+  assert.notEqual(await env.DB.prepare('SELECT * FROM sessions WHERE token_hash = ?').bind(hash).first(), null);
 
   const t2 = (await login(env, { email: 'ana@example.com', key: KEY })).json.token;
   const h2 = await sha256Hex(t2);
-  await env.DB.prepare('UPDATE sessions SET created_at = ?, expires_at = ? WHERE token_hash = ?').bind(Date.now() - 30 * DAY_MS - 1000, Date.now() - 1000, h2).run();
+  await env.DB.prepare('UPDATE sessions SET created_at = ?, full_at = ?, expires_at = ? WHERE token_hash = ?').bind(Date.now() - DAY_MS - 1000, Date.now() - DAY_MS - 1000, Date.now() - 1000, h2).run();
   r = await call(env, 'GET', '/v1/me', { token: t2 });
-  assert.deepEqual([r.status, r.json], [401, { error: 'session_expired' }]);
+  assert.deepEqual([r.status, r.json], [401, { error: 'session_ended', reason: 'daily' }]);
   assert.equal(await env.DB.prepare('SELECT * FROM sessions WHERE token_hash = ?').bind(h2).first(), null);
 
   // an inactive user is signed out everywhere
@@ -497,7 +574,7 @@ test('cms sessions: list own sessions without hashes; delete only own; logout', 
   const env = makeEnv();
   const ana = await member(env, 'ana@example.com');
   const ben = await member(env, 'ben@example.com');
-  const t2 = (await login(env, { email: 'ana@example.com', key: KEY, device: 'Phone' })).json.token;
+  const t2 = (await login(env, { email: 'ana@example.com', key: KEY, deviceName: 'Phone' })).json.token;
   const r = await call(env, 'GET', '/v1/me/sessions', { token: t2 });
   assert.equal(r.status, 200);
   assert.equal(r.json.sessions.length, 2);
@@ -519,14 +596,18 @@ test('cms sessions: list own sessions without hashes; delete only own; logout', 
   assert.equal((await call(env, 'POST', '/v1/auth/logout')).status, 401);
 });
 
-test('cms unlock: right key 204, wrong key 401 and counts toward the lockout', async () => {
+test('cms unlock: right key 200, wrong key 401 unlock_failed with its own count (not the account lockout)', async () => {
   const env = makeEnv();
   const { token } = await member(env);
-  assert.equal((await call(env, 'POST', '/v1/auth/unlock', { token, body: { key: KEY } })).status, 204);
+  const ok = await call(env, 'POST', '/v1/auth/unlock', { token, body: { key: KEY } });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.ok, true);
+  assert.equal(ok.json.fullUntil, (await env.DB.prepare('SELECT expires_at FROM sessions').first()).expires_at);
   const r = await call(env, 'POST', '/v1/auth/unlock', { token, body: { key: KEY2 } });
-  assert.deepEqual([r.status, r.json], [401, { error: 'sign_in_failed' }]);
-  assert.equal((await fails(env, 'acct:ana@example.com')).n, 1);
+  assert.deepEqual([r.status, r.json], [401, { error: 'unlock_failed', left: 4 }]);
+  assert.equal((await fails(env, 'acct:ana@example.com'))?.n ?? 0, 0);
   assert.equal((await call(env, 'POST', '/v1/auth/unlock', { body: { key: KEY } })).status, 401);
+  assert.equal((await call(env, 'POST', '/v1/auth/unlock', { token, body: { key: 'short' } })).status, 400);
 });
 
 test('cms password: wrong current key 401 and counts; right one changes it and ends every other session', async () => {
@@ -551,19 +632,19 @@ test('cms password: wrong current key 401 and counts; right one changes it and e
 
 const tally = (rs) => rs.reduce((t, r) => { t[`${r.status}:${r.json?.error}`] = (t[`${r.status}:${r.json?.error}`] || 0) + 1; return t; }, {});
 
-test('cms lockout: 20 parallel wrong keys for one account from 20 networks: at most 5 are checked, the rest 429', async () => {
+test('cms lockout: 20 parallel wrong keys for one account from 20 networks: at most 10 are checked, the rest 429', async () => {
   const env = makeEnv();
   await member(env);
   const rs = await Promise.all(Array.from({ length: 20 }, (_, i) => login(env, { email: 'ana@example.com', key: KEY2 }, `192.0.2.${i + 1}`)));
   const t = tally(rs);
-  assert.equal(t['401:sign_in_failed'], 5, JSON.stringify(t));
-  assert.equal(t['429:locked'], 15, JSON.stringify(t));
+  assert.equal(t['401:sign_in_failed'], 10, JSON.stringify(t));
+  assert.equal(t['429:locked'], 10, JSON.stringify(t));
   for (const r of rs) if (r.status === 429) assert.ok(r.json.retryAfter >= 1 && r.json.retryAfter <= 900);
   assert.equal((await env.DB.prepare(`SELECT COUNT(*) AS n FROM audit WHERE action = 'auth.locked'`).first()).n, 1);
   assert.equal((await login(env, { email: 'ana@example.com', key: KEY }, '192.0.2.200')).status, 429);
 });
 
-test('cms lockout: 20 parallel right keys with wrong TOTP codes: at most 5 codes are checked', async () => {
+test('cms lockout: 20 parallel right keys with wrong authenticator OTPs: at most 10 are checked', async () => {
   const env = makeEnv();
   const { id } = await member(env, 'ana@example.com', 'admin');
   const secret = await withTotp(env, id);
@@ -571,13 +652,19 @@ test('cms lockout: 20 parallel right keys with wrong TOTP codes: at most 5 codes
   const good = new Set([await totpCode(secret, now - 30), await totpCode(secret, now), await totpCode(secret, now + 30)]);
   let wrong = 100000;
   while (good.has(String(wrong))) wrong++;
-  await ageMail(env); // the invite's code went out a moment ago (one code email a minute)
-  const first = await call(env, 'POST', '/v1/auth/login', { body: { email: 'ana@example.com', key: KEY, deviceId: DEVICE_ID } });
-  const body = { email: 'ana@example.com', key: KEY, deviceId: DEVICE_ID, challenge: first.json.challenge, emailCode: codeOf(env.EMAIL.sent.at(-1)), totp: String(wrong) };
-  const rs = await Promise.all(Array.from({ length: 20 }, (_, i) => call(env, 'POST', '/v1/auth/login', { body, ip: `192.0.2.${i + 1}` })));
+  // one challenge per network (a challenge also ends after 5 wrong tries of its own)
+  const bodies = [];
+  for (let i = 0; i < 20; i++) {
+    const deviceId = Buffer.alloc(32, 40 + i).toString('base64url');
+    const first = await call(env, 'POST', '/v1/auth/login', { body: { email: 'ana@example.com', key: KEY, deviceId }, ip: `192.0.2.${i + 1}` });
+    assert.equal(first.json.stage, 'totp');
+    bodies.push({ email: 'ana@example.com', key: KEY, deviceId, challenge: first.json.challenge, totp: String(wrong) });
+  }
+  const rs = await Promise.all(bodies.map((body, i) => call(env, 'POST', '/v1/auth/login', { body, ip: `192.0.2.${i + 1}` })));
   const t = tally(rs);
-  assert.equal(t['401:code_wrong'], 5, JSON.stringify(t));
-  assert.equal(t['429:locked'], 15, JSON.stringify(t));
+  assert.equal(t['401:totp_wrong'], 10, JSON.stringify(t));
+  assert.equal(t['429:locked'], 10, JSON.stringify(t));
+  assert.equal(env.EMAIL.sent.filter((m) => codeOf(m)).length, 1); // only the invite's email OTP: nothing was emailed
 });
 
 test('cms lockout: 20 parallel wrong keys from one network across 20 emails: at most 5 are checked', async () => {
@@ -594,14 +681,14 @@ test('cms lockout: 20 parallel wrong keys from one network across 20 emails: at 
   assert.equal((await login(env, { email: 'ana@example.com', key: KEY }, '198.51.100.78')).status, 200);
 });
 
-test('cms lockout: a success and code_needed give the network its try back', async () => {
+test('cms lockout: a success and otp_needed give the network its try back', async () => {
   const env = makeEnv();
   const { id } = await member(env, 'adm@example.com', 'admin');
   await withTotp(env, id);
   await member(env, 'pub@example.com');
   for (let i = 0; i < 8; i++) {
     assert.equal((await login(env, { email: 'pub@example.com', key: KEY }, '198.51.100.9')).status, 200);
-    assert.equal((await login(env, { email: 'adm@example.com', key: KEY }, '198.51.100.9')).json.error, 'code_needed');
+    assert.equal((await login(env, { email: 'adm@example.com', key: KEY }, '198.51.100.9')).json.error, 'otp_needed');
   }
   assert.equal((await fails(env, 'net:198.51.100.9')).n, 0);
 });
@@ -615,34 +702,41 @@ test('cms login: an email over 254 characters is 400 before any write', async ()
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM audit').first()).n, 0);
 });
 
-test('cms unlock: a refused unlock while locked, or one that starts a lock, ends the calling session', async () => {
+test('cms unlock: the 5th wrong unlock ends only the calling session; an account locked by others never ends one', async () => {
   const env = makeEnv();
   const { token } = await member(env);
   const t2 = (await login(env, { email: 'ana@example.com', key: KEY }, '192.0.2.40')).json.token;
   for (let i = 0; i < 4; i++) {
     const r = await call(env, 'POST', '/v1/auth/unlock', { token, body: { key: KEY2 }, ip: `192.0.2.${i + 1}` });
-    assert.equal(r.status, 401);
+    assert.deepEqual([r.status, r.json], [401, { error: 'unlock_failed', left: 4 - i }]);
     assert.equal((await call(env, 'GET', '/v1/me', { token })).status, 200); // still signed in
   }
   const r5 = await call(env, 'POST', '/v1/auth/unlock', { token, body: { key: KEY2 }, ip: '192.0.2.5' });
-  assert.deepEqual([r5.status, r5.json], [401, { error: 'sign_in_failed' }]);
-  assert.deepEqual((await call(env, 'GET', '/v1/me', { token })).json, { error: 'signed_out' }); // the 5th started the lock
-  // the account is locked now: an unlock (even right) from another session is 429 and ends that session too
+  assert.deepEqual([r5.status, r5.json], [401, { error: 'session_ended', reason: 'unlock' }]);
+  assert.deepEqual((await call(env, 'GET', '/v1/me', { token })).json, { error: 'signed_out' });
+  assert.equal((await env.DB.prepare(`SELECT COUNT(*) AS n FROM audit WHERE action = 'auth.unlock_ended'`).first()).n, 1);
+  // the other session is untouched, and the account was not counted
+  assert.equal((await call(env, 'GET', '/v1/me', { token: t2 })).status, 200);
+  assert.equal((await fails(env, 'acct:ana@example.com'))?.n ?? 0, 0);
+  // others lock the account: a right unlock still works and keeps the session
+  for (let i = 0; i < 10; i++) await login(env, { email: 'ana@example.com', key: KEY2 }, `192.0.2.${i + 100}`);
+  assert.equal((await login(env, { email: 'ana@example.com', key: KEY }, '192.0.2.120')).status, 429);
   const r6 = await call(env, 'POST', '/v1/auth/unlock', { token: t2, body: { key: KEY }, ip: '192.0.2.6' });
-  assert.equal(r6.status, 429);
-  assert.deepEqual((await call(env, 'GET', '/v1/me', { token: t2 })).json, { error: 'signed_out' });
+  assert.equal(r6.status, 200);
+  assert.equal((await call(env, 'GET', '/v1/me', { token: t2 })).status, 200);
 });
 
-test('cms unlock: a lock on the network only (others on a shared network) answers 429 and keeps the session', async () => {
+test('cms unlock: a lock on the network (others on a shared network) does not stop an unlock or end the session', async () => {
   const env = makeEnv();
   const { token } = await member(env, 'ana@example.com', 'publisher', '198.51.100.20');
   for (let i = 0; i < 5; i++) await login(env, { email: `other${i}@example.com`, key: KEY2 }, '198.51.100.20');
+  assert.equal((await login(env, { email: 'ana@example.com', key: KEY }, '198.51.100.20')).status, 429);
   const r = await call(env, 'POST', '/v1/auth/unlock', { token, body: { key: KEY }, ip: '198.51.100.20' });
-  assert.deepEqual([r.status, r.json], [429, { error: 'locked', retryAfter: 900 }]);
+  assert.equal(r.status, 200);
   assert.equal((await call(env, 'GET', '/v1/me', { token, ip: '198.51.100.20' })).status, 200);
-  // a wrong key that only meets the network lock keeps it too, and is not counted on the account
+  // a wrong key there counts only on the session
   const w = await call(env, 'POST', '/v1/auth/unlock', { token, body: { key: KEY2 }, ip: '198.51.100.20' });
-  assert.equal(w.status, 429);
+  assert.deepEqual(w.json, { error: 'unlock_failed', left: 4 });
   assert.equal((await call(env, 'GET', '/v1/me', { token })).status, 200);
   assert.equal((await fails(env, 'acct:ana@example.com'))?.n ?? 0, 0);
 });

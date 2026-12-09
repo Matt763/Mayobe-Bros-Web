@@ -2,8 +2,9 @@
 // Users are never deleted (audit rows and drafts point at them): they are deactivated. Every change is audited,
 // never with a code, key or token in the detail.
 import { json, error, readJson, noContent } from './http.js';
-import { sha256Hex } from './crypto.js';
+import { inviteHash } from './crypto.js';
 import { createInvite, newInviteCode, newSalt, normEmail, INVITE_DAYS } from './auth.js';
+import { accountKey } from './lockout.js';
 import { requireSession, setupDone, recordEnds } from './session.js';
 import { tidy, nameKey, HIDDEN } from './profile.js';
 import { catalog } from './catalog.js';
@@ -42,8 +43,8 @@ export async function teamListRoute(request, _m, env) {
   return json(results.map((u) => entryOf(u, u.last_seen)));
 }
 
-// POST /v1/team/invite {email, name, role: admin|publisher} -> {code, linksTo?} (code shown once; only its SHA-256 is
-// stored; linksTo = the slug of the site author the user will be linked to). 400 bad_request for unknown keys or wrong
+// POST /v1/team/invite {email, name, role: admin|publisher} -> {code, linksTo?} (the invitation key, shown once; only
+// its keyed hash is stored; linksTo = the slug of the site author the user will be linked to). 400 bad_request for unknown keys or wrong
 // types; 422 fields for values (a name equal, as compared by nameKey, to a user's or to a site author's other than the
 // one it links to is taken); 409 user_exists for any existing email (a reset is the way back in);
 // 503 catalog_unavailable when the site's authors cannot be read.
@@ -157,17 +158,28 @@ export async function resetRoute(request, m, env) {
     env.DB.prepare(
       "UPDATE users SET pw_hash = NULL, salt = ?, totp_enc = NULL, totp_on = 0, totp_pending = NULL, totp_pending_at = NULL, totp_last_step = 0 WHERE id = ? AND role != 'owner'",
     ).bind(newSalt(), u.id),
-    env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind(`acct:${u.email}`),
+    env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind(accountKey(u.email)),
     env.DB.prepare('DELETE FROM recovery_codes WHERE user_id = ?').bind(u.id),
     ...recordEnds(env, 'reset', 'user_id = ?', [u.id]),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id),
     env.DB.prepare('UPDATE devices SET removed_at = ? WHERE user_id = ? AND removed_at IS NULL').bind(Date.now(), u.id),
     env.DB.prepare(
       'INSERT INTO invites (user_id, code_hash, expires_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at',
-    ).bind(u.id, await sha256Hex(code), Date.now() + INVITE_DAYS * DAY),
+    ).bind(u.id, await inviteHash(env.PEPPER, code), Date.now() + INVITE_DAYS * DAY),
   ]);
   await audit(env, user.id, 'team.reset', target(u.id));
   return json({ code });
+}
+
+// POST /v1/team/:id/unlock (owner only) -> {ok: true}. Clears the person's ACCOUNT lockout (count, lock and doubling),
+// for someone locked out by others' wrong tries; the owner may clear their own too. Network locks are not touched.
+// Audited team.lock_cleared. 404 when there is no such person.
+export async function unlockMemberRoute(request, m, env) {
+  const { user } = await owner(env, request);
+  const u = await member(env, m[1], { allowOwner: true });
+  const r = await env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind(accountKey(u.email)).run();
+  await audit(env, user.id, 'team.lock_cleared', target(u.id), { cleared: (r.meta?.changes ?? 0) > 0 });
+  return json({ ok: true });
 }
 
 // GET /v1/team/:id/sessions -> {sessions: [{id, device, created_at, seen_at, expires_at}]}. Never a token hash.

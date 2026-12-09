@@ -81,6 +81,16 @@ export async function hmacHex(keyString, msg) {
   return hex(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
 }
 
+// A typed one-time secret (backup OTP, invitation key, email OTP) as compared: upper case, spaces and dashes removed.
+export const normOtp = (s) => String(s ?? '').toUpperCase().replace(/[\s-]+/g, '');
+
+// The stored form of a backup OTP: keyed with the PEPPER and bound to its user, so a database leak alone gives nothing
+// to try offline and one guess never covers two users. `norm` is the normalised OTP (normOtp).
+export const backupHash = (pepper, userId, norm) => hmacHex(pepper, `rk:${userId}:${norm}`);
+
+// The stored form of an invitation key (normalised with normOtp), keyed with the PEPPER.
+export const inviteHash = (pepper, norm) => hmacHex(pepper, `inv:${norm}`);
+
 // Constant-time string compare: always walks the longer length, folds the length difference into the result.
 // Anything that is not a string is never equal (no coercion: null must not equal "null").
 export function safeEqual(a, b) {

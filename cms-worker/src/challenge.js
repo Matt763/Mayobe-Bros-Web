@@ -1,20 +1,25 @@
-// Emailed sign-in codes (owner's decision 2026-12-09): every sign-in and every invite acceptance also needs a code
-// sent to the person's own address. NIST SP 800-63B-4 does not count email as an authenticator, so the code is an
-// EXTRA check next to the password and the phone code, never the only second step.
+// Sign-in challenges and the email one-time password (OTP) (owner's decisions 2026-12-09, updated after the audit).
+// NIST SP 800-63B-4 does not count email as an authenticator, so the email OTP is an EXTRA check next to the password
+// and the authenticator OTP, asked only on a new device (or one whose last email OTP is older than 30 days) and at
+// every invite acceptance.
 //
-// A challenge is one code: 5 characters from the invite alphabet (31 symbols, no 0/O, 1/I/L), made without modulo
-// bias, valid 10 minutes, bound to the person, the purpose ('login' or 'accept') and the device (SHA-256 of the app's
-// device id). Only HMAC-SHA-256(PEPPER, challengeId + code) is stored (a plain hash of so few codes could be reversed).
-// A try is counted on the challenge BEFORE comparing, in one statement that refuses a 6th (takeTry); the challenge is
-// marked used by the statement that accepts it (claim), so two requests can never both use one code.
-// Sending is limited per person (one email a minute: the open challenge is answered again instead; 5 an hour) and for
-// the whole CMS (200 a day), all counted before the email goes out. A failed send deletes the challenge and answers
-// 503 mail_unavailable; a transient failure is remembered for 10 minutes (a phone code + recovery code may then sign in
-// without the email; see opensHatch).
+// A challenge is one sign-in in progress, bound to the person, the purpose ('login' or 'accept') and the device
+// (SHA-256 of the app's device id), valid 10 minutes. A login challenge is made after the password alone, at stage
+// 'totp', with NO email (code_hash ''); once the authenticator OTP or a backup OTP was accepted it moves to stage
+// 'email' (factor records which one) when the device needs an email OTP, and only then is the email sent. An accept
+// challenge starts at stage 'email'.
+// The email OTP: 5 characters from the invite alphabet (31 symbols, no 0/O, 1/I/L), made without modulo bias, valid
+// 10 minutes. Only HMAC-SHA-256(PEPPER, challengeId + OTP) is stored. A try is counted on the challenge BEFORE comparing,
+// in one statement that refuses a 6th (takeTry); the challenge is marked used by the statement that accepts it (claim),
+// so two requests can never both use one OTP.
+// Sending is limited per person (one email a minute, 5 an hour) and for the whole CMS (200 a day), all counted before
+// the email goes out. A failed send answers 503 mail_unavailable; a transient failure (mail.js TRANSIENT_MAIL) is
+// remembered for 10 minutes, and then the other second factor (a backup OTP after the authenticator OTP, or the
+// reverse) may stand in for the email OTP (see opensHatch).
 import { json, error } from './http.js';
 import { hmacHex, safeEqual, randomToken } from './crypto.js';
 import { randomCode } from './auth.js';
-import { sendMail, codeEmail } from './mail.js';
+import { sendMail, codeEmail, TRANSIENT_MAIL } from './mail.js';
 import { audit } from './audit.js';
 
 const MIN = 60 * 1000;
@@ -35,22 +40,24 @@ export const isChallengeId = (s) => typeof s === 'string' && /^[A-Za-z0-9_-]{22}
 
 const codeHash = (env, id, code) => hmacHex(env.PEPPER, id + code);
 const today = (now) => new Date(now).toISOString().slice(0, 10);
-const wait = (retryAfter) => json({ error: 'code_wait', retryAfter: Math.max(1, Math.ceil(retryAfter / 1000)) }, 429);
-const needed = (id, need, resendMs) => json({ error: 'code_needed', challenge: id, need, resendIn: Math.max(1, Math.ceil(resendMs / 1000)) }, 401);
+const secs = (ms) => Math.max(1, Math.ceil(ms / 1000));
 
-// What the final step must carry: the email code always; the phone code when the person's TOTP is on (sign-in only).
-export const needOf = (u, purpose) => ({ totp: purpose === 'login' && u.totp_on === 1, email: true });
+// "m•••@g•••.com": the first character of the address and of the domain, and the domain's last part.
+export function maskEmail(email) {
+  const [local = '', domain = ''] = String(email).split('@');
+  const parts = domain.split('.');
+  const tld = parts.length > 1 ? `.${parts.at(-1)}` : '';
+  return `${local.slice(0, 1)}•••@${domain.slice(0, 1)}•••${tld}`;
+}
 
-// Only transient send failures let the phone + recovery code stand in for the email (an ALLOW-list): Cloudflare's rate
-// or daily limit (E_RATE_LIMIT_EXCEEDED, E_DAILY_LIMIT_EXCEEDED) and E_UNKNOWN (what sendMail records when the thrown
-// error had no code: a network error). Every other code (an unverified address, the plan, the sender or domain, a
-// missing binding or MAIL_FROM, a malformed message, the CMS's own daily cap, any code not listed) opens nothing: the
-// owner fixes the setup.
-const TRANSIENT = new Set(['E_RATE_LIMIT_EXCEEDED', 'E_DAILY_LIMIT_EXCEEDED', 'E_UNKNOWN']);
-export const opensHatch = (code) => TRANSIENT.has(code);
+// Only transient send failures let the other second factor stand in for the email OTP (an ALLOW-list, mail.js
+// TRANSIENT_MAIL: Cloudflare's rate or daily limit). Every other code, also E_UNKNOWN (an error without a code), an
+// unverified address, the plan, the sender or domain, a missing binding or MAIL_FROM, a malformed message and the
+// CMS's own daily cap, opens nothing: the owner fixes the setup.
+export const opensHatch = (code) => TRANSIENT_MAIL.includes(code);
 
-// A failed send: audited with the error code only (never the address); remembered for 10 minutes (the phone code +
-// a recovery code may then stand in for the email) only when the failure is transient.
+// A failed send: audited with the error code only (never the address); remembered for 10 minutes only when the
+// failure is transient.
 export async function mailFailed(env, userId, code, now) {
   if (opensHatch(code)) await env.DB.prepare("INSERT INTO mail_log (user_id, kind, at) VALUES (?, 'fail', ?)").bind(userId, now).run();
   await audit(env, userId, 'mail.fail', userId == null ? null : `user:${userId}`, { code });
@@ -71,76 +78,114 @@ export async function countDaily(env, now) {
   return row != null;
 }
 
-// Answers the first step (the right key, no codes yet): the open challenge of the last minute again (no email), or a
-// new challenge and its email. Returns a Response: 401 code_needed {challenge, need, resendIn}, 429 code_wait
-// {retryAfter} (a code went to this person in the last minute for another device or purpose, or 5 in the last hour),
-// or 503 mail_unavailable (the daily total is used up, or the send failed).
-export async function issueCode(env, u, purpose, deviceHash, deviceName, now) {
-  const need = needOf(u, purpose);
-  const open = await env.DB.prepare(
-    `SELECT id, sent_at FROM login_challenges WHERE user_id = ? AND purpose = ? AND device_hash = ? AND used_at IS NULL
-       AND expires_at > ? AND tries < ? AND sent_at > ? ORDER BY sent_at DESC LIMIT 1`,
-  ).bind(u.id, purpose, deviceHash, now, MAX_TRIES, now - RESEND_MS).first();
-  if (open) return needed(open.id, need, open.sent_at + RESEND_MS - now);
+// Starts a challenge for the person, purpose and device at `stage` ('totp' or 'email'), with no email OTP yet. The
+// earlier open challenge of the SAME device and purpose is closed (so someone with the password elsewhere cannot cancel
+// the real person's challenge). Returns its id.
+export async function openChallenge(env, userId, purpose, deviceHash, stage, now) {
+  const id = randomToken(16);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE login_challenges SET used_at = ? WHERE user_id = ? AND purpose = ? AND device_hash = ? AND used_at IS NULL')
+      .bind(now, userId, purpose, deviceHash),
+    env.DB.prepare('DELETE FROM login_challenges WHERE expires_at < ?').bind(now - DAY),
+    env.DB.prepare(
+      "INSERT INTO login_challenges (id, user_id, purpose, code_hash, device_hash, sent_at, expires_at, tries, stage) VALUES (?, ?, ?, '', ?, ?, ?, 0, ?)",
+    ).bind(id, userId, purpose, deviceHash, now, now + CODE_TTL_MS, stage),
+  ]);
+  return id;
+}
 
-  // The person's slot, in one statement: none in the last minute and fewer than 5 in the last hour.
+// The challenge `id` when it is open (not used, not expired, fewer than 5 tries) and belongs to this person, purpose
+// and device; else null. Counts nothing.
+export function openRow(env, id, userId, purpose, deviceHash, now) {
+  return env.DB.prepare(
+    `SELECT id, stage, factor, code_hash FROM login_challenges
+     WHERE id = ? AND user_id = ? AND purpose = ? AND device_hash = ? AND used_at IS NULL AND expires_at > ? AND tries < ?`,
+  ).bind(id, userId, purpose, deviceHash, now, MAX_TRIES).first();
+}
+
+// One wrong second factor at stage 'totp': counted on the challenge (5 end it).
+export const bumpTry = (env, id) => env.DB.prepare('UPDATE login_challenges SET tries = tries + 1 WHERE id = ?').bind(id).run();
+
+// Stage 'totp' passed with `factor` ('totp' or 'backup'): moves to stage 'email'. False when it is no longer open.
+export async function toEmailStage(env, id, factor, now) {
+  const row = await env.DB.prepare(
+    "UPDATE login_challenges SET stage = 'email', factor = ? WHERE id = ? AND stage = 'totp' AND used_at IS NULL AND expires_at > ? RETURNING id",
+  ).bind(factor, id, now).first();
+  return row != null;
+}
+
+// Marks the challenge used at `stage`, only if it is still open there: of two requests, only one gets true.
+export async function claimAt(env, id, stage, now) {
+  const row = await env.DB.prepare('UPDATE login_challenges SET used_at = ? WHERE id = ? AND stage = ? AND used_at IS NULL AND expires_at > ? RETURNING id')
+    .bind(now, id, stage, now).first();
+  return row != null;
+}
+
+// When the person may get the next email OTP: { ok: true } after taking the slot (one statement: none in the last
+// minute and fewer than 5 in the last hour), else { retryAfter (ms), hourly (the hourly limit is what holds it) }.
+async function takeSlot(env, userId, now) {
   const slot = await env.DB.prepare(
     `INSERT INTO mail_log (user_id, kind, at) SELECT ?1, 'code', ?2
      WHERE NOT EXISTS (SELECT 1 FROM mail_log WHERE user_id = ?1 AND kind = 'code' AND at > ?2 - ?3)
        AND (SELECT COUNT(*) FROM mail_log WHERE user_id = ?1 AND kind = 'code' AND at > ?2 - ?4) < ?5
      RETURNING id`,
-  ).bind(u.id, now, RESEND_MS, HOUR, PER_HOUR).first();
-  if (!slot) {
-    const { results } = await env.DB.prepare("SELECT at FROM mail_log WHERE user_id = ? AND kind = 'code' AND at > ? ORDER BY at DESC")
-      .bind(u.id, now - HOUR).all();
-    const ats = results.map((r) => r.at);
-    let until = ats.length ? ats[0] + RESEND_MS : now + 1000;
-    if (ats.length >= PER_HOUR) until = Math.max(until, ats[PER_HOUR - 1] + HOUR);
-    return wait(until - now);
-  }
+  ).bind(userId, now, RESEND_MS, HOUR, PER_HOUR).first();
+  if (slot) return { ok: true };
+  const { results } = await env.DB.prepare("SELECT at FROM mail_log WHERE user_id = ? AND kind = 'code' AND at > ? ORDER BY at DESC")
+    .bind(userId, now - HOUR).all();
+  const ats = results.map((r) => r.at);
+  const minute = ats.length ? ats[0] + RESEND_MS : now + 1000;
+  const hour = ats.length >= PER_HOUR ? ats[PER_HOUR - 1] + HOUR : 0;
+  return { ok: false, retryAfter: Math.max(minute, hour) - now, hourly: hour > minute };
+}
+
+// Sends a new email OTP for the open stage-'email' challenge `id` of user u ({id, email, totp_on}). Returns a
+// Response: 401 otp_needed {challenge, stage: 'email', maskedEmail, expiresIn: 600, resendIn}; 429 otp_wait
+// {retryAfter, hourly} when no new email OTP may go out yet; 503 mail_unavailable {backupAllowed} when the CMS's daily
+// total is used up or the send failed (backupAllowed: a transient failure of a sign-in with the authenticator on, so
+// the other second factor may now stand in); 401 email_otp_expired when the challenge closed meanwhile.
+// A new email OTP replaces the earlier one of this challenge and starts its 5 tries again (the lockout count is not reset).
+export async function issueEmail(env, u, id, purpose, deviceName, now) {
+  const slot = await takeSlot(env, u.id, now);
+  if (!slot.ok) return json({ error: 'otp_wait', retryAfter: secs(slot.retryAfter), hourly: slot.hourly }, 429);
   if (!(await countDaily(env, now))) {
     await mailFailed(env, u.id, 'E_DAILY_LIMIT_CMS', now);
-    return error(503, 'mail_unavailable');
+    return json({ error: 'mail_unavailable', backupAllowed: false }, 503);
   }
-
-  const id = randomToken(16);
   const code = randomCode(5);
-  await env.DB.batch([
-    // one open code per person, purpose and device: a new one replaces the earlier code of the SAME device only (so
-    // someone with the password elsewhere cannot cancel the real person's code; its tries stay in the lockout count)
-    env.DB.prepare('UPDATE login_challenges SET used_at = ? WHERE user_id = ? AND purpose = ? AND device_hash = ? AND used_at IS NULL')
-      .bind(now, u.id, purpose, deviceHash),
+  const [, , , set] = await env.DB.batch([
     env.DB.prepare('DELETE FROM login_challenges WHERE expires_at < ?').bind(now - DAY),
     env.DB.prepare('DELETE FROM mail_log WHERE at < ?').bind(now - DAY),
     env.DB.prepare('DELETE FROM mail_daily WHERE day < ?').bind(today(now - DAY)),
     env.DB.prepare(
-      'INSERT INTO login_challenges (id, user_id, purpose, code_hash, device_hash, sent_at, expires_at, tries) VALUES (?, ?, ?, ?, ?, ?, ?, 0)',
-    ).bind(id, u.id, purpose, await codeHash(env, id, code), deviceHash, now, now + CODE_TTL_MS),
+      "UPDATE login_challenges SET code_hash = ?, sent_at = ?, expires_at = ?, tries = 0 WHERE id = ? AND stage = 'email' AND used_at IS NULL RETURNING id",
+    ).bind(await codeHash(env, id, code), now, now + CODE_TTL_MS, id),
   ]);
-  const sent = await sendMail(env, { to: u.email, ...codeEmail({ code, device: deviceName, at: now }) });
+  if (!set?.results?.length) return error(401, 'email_otp_expired');
+  const sent = await sendMail(env, { to: u.email, ...codeEmail({ code, device: deviceName, at: now, purpose }) });
   if (!sent.ok) {
-    await env.DB.prepare('DELETE FROM login_challenges WHERE id = ?').bind(id).run();
+    await env.DB.prepare("UPDATE login_challenges SET code_hash = '' WHERE id = ?").bind(id).run(); // the OTP never arrived
     await mailFailed(env, u.id, sent.code, now);
-    return error(503, 'mail_unavailable');
+    return json({ error: 'mail_unavailable', backupAllowed: purpose === 'login' && u.totp_on === 1 && opensHatch(sent.code) }, 503);
   }
-  // the email works again: an open phone + recovery hatch for this person is closed
+  // the email works again: an open hatch for this person is closed
   await env.DB.prepare("DELETE FROM mail_log WHERE user_id = ? AND kind = 'fail'").bind(u.id).run();
-  return needed(id, need, RESEND_MS);
+  return json({ error: 'otp_needed', challenge: id, stage: 'email', maskedEmail: maskEmail(u.email), expiresIn: CODE_TTL_MS / 1000, resendIn: RESEND_MS / 1000 }, 401);
 }
 
-// Counts one try on the challenge, in one statement, before any comparison: only an open challenge (not used, not
-// expired, fewer than 5 tries) of this person, purpose and device. Returns the row, or null (the caller answers
-// code_expired and counts a failed sign-in try).
+// Counts one try on a stage-'email' challenge, in one statement, before any comparison: only an open challenge (not
+// used, not expired, fewer than 5 tries) of this person, purpose and device. Returns the row, or null.
 export function takeTry(env, id, userId, purpose, deviceHash, now) {
   return env.DB.prepare(
     `UPDATE login_challenges SET tries = tries + 1
-     WHERE id = ? AND user_id = ? AND purpose = ? AND device_hash = ? AND used_at IS NULL AND expires_at > ? AND tries < ?
-     RETURNING id, code_hash`,
+     WHERE id = ? AND user_id = ? AND purpose = ? AND device_hash = ? AND stage = 'email' AND used_at IS NULL AND expires_at > ? AND tries < ?
+     RETURNING id, code_hash, factor`,
   ).bind(id, userId, purpose, deviceHash, now, MAX_TRIES).first();
 }
 
-// The typed code (any case, spaces and dashes ignored) against the challenge, in constant time. A character outside
-// the alphabet is simply wrong (the try is already counted).
+// The typed email OTP (any case, spaces and dashes ignored) against the challenge, in constant time. A character
+// outside the alphabet is simply wrong (the try is already counted); a challenge whose email never went out ('')
+// matches nothing.
 export async function codeMatches(env, ch, typed) {
   if (typeof typed !== 'string') return false;
   const norm = typed.toUpperCase().replace(/[\s-]+/g, '');
@@ -148,9 +193,11 @@ export async function codeMatches(env, ch, typed) {
   return safeEqual(given, ch.code_hash) && CODE_RE.test(norm);
 }
 
-// Marks the challenge used, only if it is still open: of two requests with one code, only one gets true.
+// Marks the stage-'email' challenge used, only if it still holds this OTP: of two requests with one OTP, only one
+// gets true.
 export async function claim(env, ch, now) {
-  const row = await env.DB.prepare('UPDATE login_challenges SET used_at = ? WHERE id = ? AND code_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING id')
-    .bind(now, ch.id, ch.code_hash, now).first();
+  const row = await env.DB.prepare(
+    "UPDATE login_challenges SET used_at = ? WHERE id = ? AND code_hash = ? AND code_hash != '' AND stage = 'email' AND used_at IS NULL AND expires_at > ? RETURNING id",
+  ).bind(now, ch.id, ch.code_hash, now).first();
   return row != null;
 }

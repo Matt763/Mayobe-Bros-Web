@@ -5,7 +5,7 @@
 //   - GitHub: FakeGitHub, loaded from the local repository's files. Commits made in dev change only that fake,
 //     never the real repository; nothing is sent to GitHub or to the live site.
 //   - Email: a fake Email Service binding. Every message is appended to ~/.cache/mayobe-cms-dev/outbox.jsonl (mode 600,
-//     one JSON line {to, subject, text, at}) and a sign-in code is printed: "[mail] to=<address> code=<code>".
+//     one JSON line {to, subject, text, at}) and an email OTP is printed: "[mail] to=<address> code=<code>".
 //     MAYOBE_CMS_DEV_MAIL_FAIL=1 makes every send throw E_RECIPIENT_NOT_ALLOWED (to try mail_unavailable).
 // Secrets (PEPPER, TOTP_KEY) are made once and kept in ~/.cache/mayobe-cms-dev/secrets.json (mode 600), never printed.
 //   node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset]
@@ -126,10 +126,11 @@ async function devAppKey() {
 
 // The dev owner's invite, made the same way as cms-worker/scripts/owner-invite.mjs makes the real one.
 // Returns the code, or null when the dev owner has already signed up.
-function ownerInvite(db, name) {
+// pepper: the dev PEPPER (the invitation key is stored keyed with it, as the Worker checks it).
+function ownerInvite(db, name, pepper) {
   const owner = db.prepare("SELECT id, pw_hash FROM users WHERE role = 'owner'").get();
   if (owner?.pw_hash) return null;
-  const { code, sql } = ownerInviteSql({ email: DEV_EMAIL, name });
+  const { code, sql } = ownerInviteSql({ email: DEV_EMAIL, name, pepper });
   if (owner) {
     db.prepare('DELETE FROM invites WHERE user_id = ?').run(owner.id); // a new code replaces the earlier one
     db.exec(sql[1]);
@@ -313,13 +314,13 @@ async function main() {
     process.exit(1);
   });
   server.listen(port, HOST, () => {
-    const code = ownerInvite(db, ownerName);
+    const code = ownerInvite(db, ownerName, env.PEPPER);
     const posts = [...files.keys()].filter((k) => k.startsWith('content/posts/')).length;
     console.log('Mayobe Bros CMS dev server (development only, fake GitHub, nothing is published).');
     console.log(`Repository read from ${repo}: ${posts} posts. Data in ${dir}`);
     if (code) console.log(`Dev owner invite code (email ${DEV_EMAIL}, name ${ownerName}): ${code}`);
     else console.log(`The dev owner (${DEV_EMAIL}) has already signed up. Run with --reset to start over.`);
-    console.log(`Emails go to ${path.join(dir, 'outbox.jsonl')}; sign-in codes are printed here as [mail] lines.`);
+    console.log(`Emails go to ${path.join(dir, 'outbox.jsonl')}; email OTPs are printed here as [mail] lines.`);
     console.log(`Listening on http://${HOST}:${port}`);
   });
   const stop = () => {

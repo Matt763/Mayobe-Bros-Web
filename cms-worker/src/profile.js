@@ -1,10 +1,12 @@
-// First-login setup that is not the password: the phone code (TOTP) with its recovery codes, the author profile and
+// First-login setup that is not the password: the authenticator (TOTP) with its backup OTPs (stored as recovery_codes),
+// the author profile and
 // the profile photo. Also authorEntry(), the user's entry for site.config.json "authors".
 import { json, error, readJson, readBytes, noContent } from './http.js';
-import { newTotpSecret, totpCode, safeEqual, seal, unseal, sha256Hex } from './crypto.js';
+import { newTotpSecret, totpCode, safeEqual, seal, unseal, normOtp, backupHash } from './crypto.js';
 import { meOf, normEmail, parseProfile, randomCode, isKey } from './auth.js';
 import { requireSession, setupDone } from './session.js';
 import { checkCurrent, countedTry, codesOk } from './login.js';
+import { securityNotice } from './devices.js';
 import { catalog } from './catalog.js';
 import { audit } from './audit.js';
 import { webpSize } from './webp.js';
@@ -35,31 +37,36 @@ async function matchStep(secret, code, now) {
   return matched;
 }
 
-// XXXX-XXXX from the unambiguous alphabet (about 40 bits each).
+// 10 backup OTPs, each 13 characters from the unambiguous alphabet (about 64 bits, NIST SP 800-63B-4 4.2.1.1), shown
+// grouped XXXX-XXXX-XXXXX.
+export const BACKUP_LEN = 13;
 function recoveryCodes() {
   const out = new Set();
   while (out.size < RECOVERY_COUNT) {
-    const c = randomCode(8);
-    out.add(`${c.slice(0, 4)}-${c.slice(4)}`);
+    const c = randomCode(BACKUP_LEN);
+    out.add(`${c.slice(0, 4)}-${c.slice(4, 8)}-${c.slice(8)}`);
   }
   return [...out];
 }
 
-// POST /v1/me/totp/start {key?, totp? | recovery?} -> {secret, uri}. The new secret is kept sealed as PENDING (with
+// The stored form of a shown backup OTP for user userId (keyed, see crypto.js backupHash).
+const storedBackup = (env, userId, shown) => backupHash(env.PEPPER, userId, normOtp(shown));
+
+// POST /v1/me/totp/start {key?, totp? | backup?} -> {secret, uri}. The new secret is kept sealed as PENDING (with
 // its time; it can be confirmed for 15 minutes): an active secret is replaced only by /confirm, and starting again
 // replaces the pending one. Who must prove what (a session alone is never enough once setup is done):
-//   - TOTP on: the current password key AND a current code or an unused recovery code (400 bad_key without a key,
-//     401 code_needed without a code; a wrong key or code counts toward the lockout);
+//   - TOTP on: the current password key AND a current authenticator OTP or an unused backup OTP (the lost-phone
+//     path) (400 bad_key without a key, 401 otp_needed without an OTP; a wrong key or OTP counts toward the lockout);
 //   - TOTP off but setup done (the gate is open): the current password key;
 //   - still in first-login setup: nothing more (the session was made from the invite or password moments ago).
-export async function totpStartRoute(request, _m, env) {
+export async function totpStartRoute(request, _m, env, ctx) {
   const { user } = await requireSession(env, request, { allowSetup: true });
   const body = request.body ? await readJson(request, JSON_LIMIT) : {};
   if (!codesOk(body)) return error(400, 'bad_request');
   const on = user.totp_on === 1;
   if (on || setupDone(user)) {
     if (!isKey(body.key)) return error(400, 'bad_key');
-    const refused = await checkCurrent(env, request, user, { key: body.key, code: on, totp: body.totp, recovery: body.recovery }, 'totp_start');
+    const refused = await checkCurrent(env, request, user, { key: body.key, code: on, totp: body.totp, backup: body.backup }, 'totp_start', ctx);
     if (refused) return refused.res;
   }
   const secret = newTotpSecret();
@@ -69,8 +76,9 @@ export async function totpStartRoute(request, _m, env) {
   return json({ secret, uri: `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(ISSUER)}` });
 }
 
-// POST /v1/me/totp/confirm {code} -> {recoveryCodes: [10 x "XXXX-XXXX"]}, shown this once (only SHA-256 hashes of the
-// codes without the dash are kept, as login checks them).
+// POST /v1/me/totp/confirm {code} -> {recoveryCodes: [10 x "XXXX-XXXX-XXXXX"]}: the backup OTPs, shown this once
+// (only their keyed hashes are kept, as login checks them). Replacing an active authenticator sends the
+// "authenticator changed" notice.
 //   - nothing pending, or a pending secret that cannot be opened: 400 code_invalid;
 //   - pending for more than 15 minutes: 400 code_expired, and the pending secret is cleared;
 //   - every code checked is a try counted by the sign-in lockout (reason totp_confirm): a wrong code is 400
@@ -79,7 +87,7 @@ export async function totpStartRoute(request, _m, env) {
 // every other session of the user is ended (none of them gave this phone's code), and recovery_acked goes to 0, so the
 // setup gate stays shut until the app says the new codes are saved. Everything happens in one batch that applies only
 // while the same pending secret is still there.
-export async function totpConfirmRoute(request, _m, env) {
+export async function totpConfirmRoute(request, _m, env, ctx) {
   const { user, session } = await requireSession(env, request, { allowSetup: true });
   const { code } = await readJson(request, JSON_LIMIT);
   if (typeof code !== 'string') return error(400, 'bad_request');
@@ -105,7 +113,7 @@ export async function totpConfirmRoute(request, _m, env) {
   const results = await env.DB.batch([
     env.DB.prepare(`DELETE FROM recovery_codes WHERE user_id = ? AND ${still}`).bind(user.id, user.id, user.totp_pending),
     ...(await Promise.all(codes.map(async (c) => env.DB.prepare(`INSERT INTO recovery_codes (user_id, code_hash) SELECT ?, ? WHERE ${still}`)
-      .bind(user.id, await sha256Hex(c.replace('-', '')), user.id, user.totp_pending)))),
+      .bind(user.id, await storedBackup(env, user.id, c), user.id, user.totp_pending)))),
     env.DB.prepare(`DELETE FROM sessions WHERE user_id = ? AND id != ? AND ${still}`).bind(user.id, session.id, user.id, user.totp_pending),
     env.DB.prepare(
       'UPDATE users SET totp_enc = totp_pending, totp_pending = NULL, totp_pending_at = NULL, totp_on = 1, totp_last_step = MAX(totp_last_step, ?), recovery_acked = 0, recovery_session = ?, recovery_at = ? WHERE id = ? AND totp_pending = ? RETURNING id',
@@ -114,6 +122,7 @@ export async function totpConfirmRoute(request, _m, env) {
   if (!results.at(-1)?.results?.length) return error(400, 'code_invalid');
   await audit(env, user.id, 'totp.on', `user:${user.id}`, { replaced: wasOn });
   await audit(env, user.id, 'recovery.made', `user:${user.id}`, { count: RECOVERY_COUNT });
+  if (wasOn) await securityNotice(env, ctx, user, 'authenticator');
   return json({ recoveryCodes: codes });
 }
 
@@ -149,35 +158,35 @@ export async function recoveryRegenerateRoute(request, _m, env) {
   const results = await env.DB.batch([
     env.DB.prepare(`DELETE FROM recovery_codes WHERE user_id = ? AND ${still}`).bind(user.id, user.id),
     ...(await Promise.all(codes.map(async (c) => env.DB.prepare(`INSERT INTO recovery_codes (user_id, code_hash) SELECT ?, ? WHERE ${still} RETURNING user_id`)
-      .bind(user.id, await sha256Hex(c.replace('-', '')), user.id)))),
+      .bind(user.id, await storedBackup(env, user.id, c), user.id)))),
   ]);
   if (!results.at(-1)?.results?.length) return error(409, 'not_allowed');
   await audit(env, user.id, 'recovery.made', `user:${user.id}`, { count: RECOVERY_COUNT, regenerated: true });
   return json({ recoveryCodes: codes });
 }
 
-// POST /v1/me/recovery {key, totp} -> {recoveryCodes}: new recovery codes from the Account screen (Task 15). Needs the
-// current password key AND a current phone code (never a recovery code: 400 for one), checked through the sign-in
-// lockout (a wrong key or code is counted; 401 code_needed without a code counts nothing; 429 when locked). The earlier
-// codes are replaced by 10 new ones, shown this once, and recovery_acked goes to 0: the setup gate stays shut until the
+// POST /v1/me/recovery {key, totp} -> {recoveryCodes}: new backup OTPs from the Account screen (Task 15). Needs the
+// current password key AND a current authenticator OTP (never a backup OTP: 400 for one), checked through the sign-in
+// lockout (a wrong key or OTP is counted; 401 otp_needed without one counts nothing; 429 when locked). The earlier
+// ones are replaced by 10 new ones, shown this once, and recovery_acked goes to 0: the setup gate stays shut until the
 // app says they are saved (POST /v1/setup/recovery-ack). This is the one way setup turns undone for a set-up user, and
 // it needed the password and the phone. Every other session of the user is ended in the same batch, and this session
-// is recorded as the issuer (mayRecover). 409 totp_off when TOTP is not on.
-export async function myRecoveryRoute(request, _m, env) {
+// is recorded as the issuer (mayRecover). 409 totp_off when TOTP is not on. Sends the "backup OTPs renewed" notice.
+export async function myRecoveryRoute(request, _m, env, ctx) {
   const { user, session } = await requireSession(env, request, { allowSetup: true });
   const body = await readJson(request, JSON_LIMIT);
   if (!Object.keys(body).every((k) => k === 'key' || k === 'totp')) return error(400, 'bad_request');
   if (body.totp !== undefined && typeof body.totp !== 'string') return error(400, 'bad_request');
   if (!isKey(body.key)) return error(400, 'bad_key');
   if (user.totp_on !== 1) return error(409, 'totp_off');
-  const refused = await checkCurrent(env, request, user, { key: body.key, code: true, totp: body.totp }, 'recovery_regenerate');
+  const refused = await checkCurrent(env, request, user, { key: body.key, code: true, totp: body.totp }, 'recovery_regenerate', ctx);
   if (refused) return refused.res;
   const codes = recoveryCodes();
   const still = 'EXISTS (SELECT 1 FROM users WHERE id = ? AND totp_on = 1)';
   const results = await env.DB.batch([
     env.DB.prepare(`DELETE FROM recovery_codes WHERE user_id = ? AND ${still}`).bind(user.id, user.id),
     ...(await Promise.all(codes.map(async (c) => env.DB.prepare(`INSERT INTO recovery_codes (user_id, code_hash) SELECT ?, ? WHERE ${still}`)
-      .bind(user.id, await sha256Hex(c.replace('-', '')), user.id)))),
+      .bind(user.id, await storedBackup(env, user.id, c), user.id)))),
     // every other session of the user ends (plain signed_out, no reason kept): none of them gave this password and code,
     // and while the codes are unacknowledged they must not reach setup/recovery-regenerate
     env.DB.prepare(`DELETE FROM sessions WHERE user_id = ? AND id != ? AND ${still}`).bind(user.id, session.id, user.id),
@@ -186,6 +195,7 @@ export async function myRecoveryRoute(request, _m, env) {
   ]);
   if (!results.at(-1)?.results?.length) return error(409, 'totp_off');
   await audit(env, user.id, 'recovery.regenerate', `user:${user.id}`, { count: RECOVERY_COUNT });
+  await securityNotice(env, ctx, user, 'backup_renewed');
   return json({ recoveryCodes: codes });
 }
 

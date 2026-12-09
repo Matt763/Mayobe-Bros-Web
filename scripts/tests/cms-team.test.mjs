@@ -11,7 +11,7 @@ import { resetCatalogCache } from '../../cms-worker/src/catalog.js';
 import { resetTokenCache, setClock } from '../../cms-worker/src/github.js';
 
 const KEY = Buffer.alloc(32, 7).toString('base64url');
-const CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{10}$/;
+const CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{16}$/;
 
 const pair = await crypto.subtle.generateKey(
   { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },

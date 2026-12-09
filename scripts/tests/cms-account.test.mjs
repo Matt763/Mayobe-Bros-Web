@@ -4,12 +4,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeEnv, call, acceptInvite, signIn, ageMail } from '../../cms-worker/test/helpers.mjs';
 import { createInvite } from '../../cms-worker/src/auth.js';
-import { seal, totpCode, newTotpSecret, sha256Hex } from '../../cms-worker/src/crypto.js';
+import { seal, totpCode, newTotpSecret, sha256Hex, hmacHex } from '../../cms-worker/src/crypto.js';
 
 const KEY = Buffer.alloc(32, 7).toString('base64url');
 const WRONG = Buffer.alloc(32, 8).toString('base64url');
 const LAPTOP = Buffer.alloc(32, 11).toString('base64url');
-const CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/;
+const CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{5}$/;
 const DAY = 24 * 3600 * 1000;
 
 const audits = (env, action) => env.DB.prepare('SELECT * FROM audit WHERE action = ? ORDER BY id').bind(action).all().then((r) => r.results);
@@ -19,7 +19,7 @@ const fails = async (env, email) => (await env.DB.prepare('SELECT n FROM login_f
 // A user with setup finished (password from the invite, TOTP and profile in the database).
 async function ready(env, email, name, role) {
   const code = await createInvite(env, { email, name, role });
-  const r = await acceptInvite(env, { email, code, key: KEY, device: `${name} PC` });
+  const r = await acceptInvite(env, { email, code, key: KEY, deviceName: `${name} PC` });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   const id = r.json.me.id;
   const secret = newTotpSecret();
@@ -38,7 +38,7 @@ async function team(env) {
 async function signInOn(env, who, deviceId, device = 'Laptop') {
   await ageMail(env);
   await env.DB.prepare('UPDATE users SET totp_last_step = 0 WHERE id = ?').bind(who.id).run();
-  const r = await signIn(env, { email: who.email, key: KEY, deviceId, device, totp: await totpCode(who.secret, Date.now() / 1000) });
+  const r = await signIn(env, { email: who.email, key: KEY, deviceId, deviceName: device, totp: await totpCode(who.secret, Date.now() / 1000) });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   return r.json.token;
 }
@@ -136,7 +136,10 @@ test('cms account: POST /v1/me/recovery needs the password key and a current pho
   const stored = (await env.DB.prepare('SELECT code_hash FROM recovery_codes WHERE user_id = ?').bind(pub.id).all()).results.map((x) => x.code_hash);
   assert.equal(stored.length, 10);
   assert.ok(!stored.includes(await sha256Hex('OLDCODE1')));
-  assert.ok(stored.includes(await sha256Hex(r.json.recoveryCodes[0].replace('-', ''))));
+  assert.ok(stored.includes(await hmacHex(env.PEPPER, `rk:${pub.id}:${r.json.recoveryCodes[0].replaceAll('-', '')}`)));
+  assert.ok(!stored.includes(await sha256Hex(r.json.recoveryCodes[0].replaceAll('-', ''))));
+  // the person is told (the owner too)
+  assert.deepEqual(env.EMAIL.sent.filter((m) => /New backup one-time passwords/.test(m.subject)).map((m) => m.to).sort(), ['owner@example.com', 'pub@example.com']);
   // the gate waits for "I saved them"; then everything opens again
   assert.equal((await row(env, pub.id)).recovery_acked, 0);
   let g = await call(env, 'GET', '/v1/audit', { token: pub.token });
@@ -153,8 +156,8 @@ test('cms account: POST /v1/me/recovery needs the password key and a current pho
 test('cms account: POST /v1/me/recovery refuses a wrong key, a wrong phone code and a recovery code as proof (counted)', async () => {
   const env = makeEnv();
   const { pub } = await team(env);
-  const recov = 'ABCD-EFGH';
-  await env.DB.prepare('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)').bind(pub.id, await sha256Hex('ABCDEFGH')).run();
+  const recov = 'ABCD-EFGH-JKMNP';
+  await env.DB.prepare('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)').bind(pub.id, await hmacHex(env.PEPPER, `rk:${pub.id}:ABCDEFGHJKMNP`)).run();
   const post = (body) => call(env, 'POST', '/v1/me/recovery', { token: pub.token, body });
 
   let r = await post({ key: WRONG, totp: await freshTotp(env, pub) });
@@ -164,8 +167,8 @@ test('cms account: POST /v1/me/recovery refuses a wrong key, a wrong phone code 
   r = await post({ key: KEY, totp: good === '000000' ? '111111' : '000000' });
   assert.equal(r.status, 401);
   assert.equal(await fails(env, pub.email), 2);
-  // a recovery code is never proof here, and the code stays unused
-  r = await post({ key: KEY, recovery: recov });
+  // a backup OTP is never proof here, and it stays unused
+  r = await post({ key: KEY, backup: recov });
   assert.deepEqual([r.status, r.json], [400, { error: 'bad_request' }]);
   r = await post({ key: KEY, totp: recov });
   assert.equal(r.status, 401);
@@ -178,9 +181,8 @@ test('cms account: POST /v1/me/recovery refuses a wrong key, a wrong phone code 
   }
   assert.equal((await row(env, pub.id)).recovery_acked, 1);
   assert.equal((await audits(env, 'recovery.regenerate')).length, 0);
-  // five failures lock the account: the right proof then gets 429
-  await post({ key: WRONG, totp: '000000' });
-  await post({ key: WRONG, totp: '000000' });
+  // ten failures lock the account: the right proof then gets 429
+  for (let i = 0; i < 7; i++) await post({ key: WRONG, totp: '000000' });
   r = await post({ key: KEY, totp: await freshTotp(env, pub) });
   assert.equal(r.status, 429);
 });

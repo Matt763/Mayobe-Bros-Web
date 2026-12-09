@@ -6,23 +6,65 @@
 // devices; the owner lists and removes anyone's.
 import { json, error, noContent } from './http.js';
 import { requireSession, recordEnds } from './session.js';
-import { sendMail, alertEmail } from './mail.js';
+import { sendMail, alertEmail, noticeEmail } from './mail.js';
 import { countDaily } from './challenge.js';
 import { audit } from './audit.js';
 
-// Records a successful sign-in on the device: a new row, a removed one revived (first_at starts again), or last use
-// and name updated. One statement. Returns { id, isNew }.
-export async function rememberDevice(env, userId, idHash, name, now) {
+export const EMAIL_OK_MS = 30 * 24 * 3600 * 1000; // an email OTP accepted on a device is good for this long
+
+// Records a successful sign-in on the device: a new row, a removed one revived (first_at starts again, and its earlier
+// email OTP no longer counts), or last use and name updated. emailOk: an email OTP was accepted in this sign-in
+// (email_ok_at becomes now). One statement. Returns { id, isNew }.
+export async function rememberDevice(env, userId, idHash, name, now, emailOk = false) {
   const row = await env.DB.prepare(
-    `INSERT INTO devices (user_id, id_hash, name, first_at, last_at) VALUES (?1, ?2, ?3, ?4, ?4)
+    `INSERT INTO devices (user_id, id_hash, name, first_at, last_at, email_ok_at) VALUES (?1, ?2, ?3, ?4, ?4, ?5)
      ON CONFLICT(user_id, id_hash) DO UPDATE SET
        name = excluded.name,
        last_at = excluded.last_at,
        first_at = CASE WHEN devices.removed_at IS NOT NULL THEN excluded.first_at ELSE devices.first_at END,
+       email_ok_at = CASE WHEN excluded.email_ok_at IS NOT NULL THEN excluded.email_ok_at
+                          WHEN devices.removed_at IS NOT NULL THEN NULL ELSE devices.email_ok_at END,
        removed_at = NULL
      RETURNING id, first_at`,
-  ).bind(userId, idHash, String(name || '').slice(0, 80), now).first();
+  ).bind(userId, idHash, String(name || '').slice(0, 80), now, emailOk ? now : null).first();
   return { id: row.id, isNew: row.first_at === now };
+}
+
+// True when a full sign-in on this device must also give an email OTP: the device is new, was removed, or its last
+// accepted email OTP is missing or older than 30 days.
+export async function deviceNeedsEmail(env, userId, idHash, now) {
+  const d = await env.DB.prepare('SELECT email_ok_at FROM devices WHERE user_id = ? AND id_hash = ? AND removed_at IS NULL').bind(userId, idHash).first();
+  return !(d?.email_ok_at && d.email_ok_at > now - EMAIL_OK_MS);
+}
+
+// Sends one message to the person and, when the person is not the owner, to the active owner, each counted against
+// the CMS's daily total. A failed or skipped send is audited (mail.fail, error code only) and never throws. Sent after
+// the answer when ctx is given.
+async function toPersonAndOwner(env, ctx, u, msg) {
+  const send = async () => {
+    try {
+      const to = [u.email];
+      if (u.role !== 'owner') {
+        const owner = await env.DB.prepare("SELECT email FROM users WHERE role = 'owner' AND active = 1").first();
+        if (owner?.email && owner.email !== u.email) to.push(owner.email);
+      }
+      for (const address of to) {
+        const r = (await countDaily(env, Date.now())) ? await sendMail(env, { to: address, ...msg }) : { ok: false, code: 'E_DAILY_LIMIT_CMS' };
+        if (!r.ok) await audit(env, u.id, 'mail.fail', `user:${u.id}`, { code: r.code });
+      }
+    } catch {
+      // never let a notice turn into an error
+    }
+  };
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(send());
+  else await send();
+}
+
+// A security notice (mail.js noticeEmail: password, authenticator, backup_renewed, backup_used, lock) about user u
+// (a users row), to the person and the owner. extra: { left } or { minutes }. Audited as notice.<kind> (no secrets).
+export async function securityNotice(env, ctx, u, kind, extra = {}) {
+  await audit(env, u.id, `notice.${kind}`, `user:${u.id}`, {});
+  await toPersonAndOwner(env, ctx, u, noticeEmail({ kind, name: u.name, owner: u.role === 'owner', at: Date.now(), ...extra }));
 }
 
 // Undoes rememberDevice for a new device whose sign-in did not finish: marked removed, so the next sign-in from it
@@ -33,24 +75,7 @@ export const forgetNewDevice = (env, id, now) => env.DB.prepare('UPDATE devices 
 // the answer. A failed or skipped alert is audited (mail.fail, error code only) and never changes the sign-in.
 export async function newDeviceAlerts(env, ctx, u, device, deviceId, now) {
   await audit(env, u.id, 'device.new', `user:${u.id}`, { device: deviceId, name: device });
-  const send = async () => {
-    try {
-      const to = [u.email];
-      if (u.role !== 'owner') {
-        const owner = await env.DB.prepare("SELECT email FROM users WHERE role = 'owner' AND active = 1").first();
-        if (owner?.email && owner.email !== u.email) to.push(owner.email);
-      }
-      const msg = alertEmail({ name: u.name, device, at: now });
-      for (const address of to) {
-        const r = (await countDaily(env, now)) ? await sendMail(env, { to: address, ...msg }) : { ok: false, code: 'E_DAILY_LIMIT_CMS' };
-        if (!r.ok) await audit(env, u.id, 'mail.fail', `user:${u.id}`, { code: r.code });
-      }
-    } catch {
-      // never let an alert turn into an error
-    }
-  };
-  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(send());
-  else await send();
+  await toPersonAndOwner(env, ctx, u, alertEmail({ name: u.name, device, at: now }));
 }
 
 const listOf = async (env, userId, currentId) => {

@@ -5,7 +5,7 @@ import { makeEnv, call, acceptInvite, signIn } from '../../cms-worker/test/helpe
 import { FakeGitHub } from '../../cms-worker/test/fake-github.mjs';
 import { vp8, vp8l, vp8x, padded } from '../../cms-worker/test/webp-samples.mjs';
 import { createInvite } from '../../cms-worker/src/auth.js';
-import { totpCode, sha256Hex, unseal } from '../../cms-worker/src/crypto.js';
+import { totpCode, sha256Hex, hmacHex, unseal } from '../../cms-worker/src/crypto.js';
 import { resetCatalogCache } from '../../cms-worker/src/catalog.js';
 import { resetTokenCache, setClock } from '../../cms-worker/src/github.js';
 import { authorEntry } from '../../cms-worker/src/profile.js';
@@ -16,7 +16,8 @@ import fs from 'node:fs';
 
 const KEY = Buffer.alloc(32, 7).toString('base64url');
 const KEY2 = Buffer.alloc(32, 9).toString('base64url');
-const CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/;
+const CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{5}$/;
+const bk = (env, id, c) => hmacHex(env.PEPPER, `rk:${id}:${c.replaceAll('-', '')}`); // how a backup OTP is stored
 const BIO = 'Ana writes about study plans, exams and money for students in Tanzania. Every article is checked against official sources and corrected openly when needed.';
 
 const pair = await crypto.subtle.generateKey(
@@ -132,7 +133,8 @@ test('cms totp: confirm turns it on and gives 10 recovery codes once, stored has
   const { results } = await env.DB.prepare('SELECT code_hash, used_at FROM recovery_codes WHERE user_id = ?').bind(ana.id).all();
   assert.equal(results.length, 10);
   const hashes = new Set(results.map((x) => x.code_hash));
-  for (const k of codes) assert.ok(hashes.has(await sha256Hex(k.replace('-', '')))); // only hashes are kept
+  for (const k of codes) assert.ok(hashes.has(await bk(env, ana.id, k))); // only keyed hashes are kept
+  for (const k of codes) assert.ok(!hashes.has(await sha256Hex(k.replaceAll('-', '')))); // never a plain SHA-256
   assert.ok(results.every((x) => x.used_at === null));
   assert.equal(await audits(env, 'totp.on'), 1);
   assert.equal(await audits(env, 'recovery.made'), 1);
@@ -140,14 +142,14 @@ test('cms totp: confirm turns it on and gives 10 recovery codes once, stored has
   // the confirm cannot be sent twice
   assert.equal((await call(env, 'POST', '/v1/me/totp/confirm', { token: ana.token, body: { code } })).status, 400);
 
-  let r = await login(env, { email: 'ana@example.com', key: KEY }); // the emailed code alone is not enough now
-  assert.deepEqual([r.status, r.json.error, r.json.need], [401, 'code_needed', { totp: true, email: true }]);
-  r = await login(env, { email: 'ana@example.com', key: KEY, totp: code }); // the code used to confirm is spent
-  assert.equal(r.status, 401);
-  r = await login(env, { email: 'ana@example.com', key: KEY, recovery: codes[3].toLowerCase() });
+  let r = await login(env, { email: 'ana@example.com', key: KEY }); // the password alone is not enough now
+  assert.deepEqual([r.status, r.json.error, r.json.stage, r.json.need], [401, 'otp_needed', 'totp', { totp: true, email: false }]);
+  r = await login(env, { email: 'ana@example.com', key: KEY, totp: code }); // the OTP used to confirm is spent
+  assert.deepEqual([r.status, r.json], [401, { error: 'totp_used' }]);
+  r = await login(env, { email: 'ana@example.com', key: KEY, backup: codes[3].toLowerCase() });
   assert.equal(r.status, 200);
-  r = await login(env, { email: 'ana@example.com', key: KEY, recovery: codes[3] });
-  assert.equal(r.status, 401);
+  r = await login(env, { email: 'ana@example.com', key: KEY, backup: codes[3] });
+  assert.deepEqual([r.status, r.json], [401, { error: 'backup_wrong' }]);
   r = await login(env, { email: 'ana@example.com', key: KEY, totp: await totpCode(s.json.secret, now() + 30) });
   assert.equal(r.status, 200);
 });
@@ -166,20 +168,20 @@ test('cms totp: starting again while TOTP is on needs the password AND a current
   r = await start({ totp: '123456' }); // a code alone is not enough
   assert.deepEqual([r.status, r.json], [400, { error: 'bad_key' }]);
   r = await start({ key: KEY });
-  assert.deepEqual([r.status, r.json], [401, { error: 'code_needed' }]);
+  assert.deepEqual([r.status, r.json], [401, { error: 'otp_needed' }]);
   r = await start({ key: KEY, totp: 5 });
   assert.equal(r.status, 400);
   r = await start({ key: KEY, totp: '000000' });
-  assert.deepEqual([r.status, r.json], [401, { error: 'sign_in_failed' }]);
+  assert.deepEqual([r.status, r.json], [401, { error: 'totp_wrong' }]);
   assert.equal((await env.DB.prepare(`SELECT n FROM login_fails WHERE key = 'acct:ana@example.com'`).first()).n, 1); // counted
-  r = await start({ key: KEY2, recovery: codes[5] }); // wrong password: counted, the recovery code not spent
+  r = await start({ key: KEY2, backup: codes[5] }); // wrong password: counted, the recovery code not spent
   assert.deepEqual([r.status, r.json], [401, { error: 'sign_in_failed' }]);
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM recovery_codes WHERE used_at IS NOT NULL').first()).n, 0);
   assert.equal((await row(env, ana.id)).totp_pending, null);
 
   r = await start({ key: KEY, totp: await totpCode(secret, now() + 30) });
   assert.equal(r.status, 401); // the step was used by the login above: replay refused
-  r = await start({ key: KEY, recovery: codes[1] });
+  r = await start({ key: KEY, backup: codes[1] });
   assert.equal(r.status, 200);
   const fresh = r.json.secret;
   let u = await row(env, ana.id);
@@ -189,7 +191,7 @@ test('cms totp: starting again while TOTP is on needs the password AND a current
   assert.equal((await call(env, 'GET', '/v1/me', { token: other })).status, 200); // a start alone ends nothing
 
   // a second start (recovery code again) replaces the pending secret
-  r = await start({ key: KEY, recovery: codes[0] });
+  r = await start({ key: KEY, backup: codes[0] });
   assert.equal(r.status, 200);
   r = await call(env, 'POST', '/v1/me/totp/confirm', { token: ana.token, body: { code: await totpCode(r.json.secret, now() + 30) } });
   assert.equal(r.status, 200);
@@ -199,7 +201,7 @@ test('cms totp: starting again while TOTP is on needs the password AND a current
   const all = await env.DB.prepare('SELECT code_hash FROM recovery_codes WHERE user_id = ?').bind(ana.id).all();
   assert.equal(all.results.length, 10);
   const fresh2 = new Set(all.results.map((x) => x.code_hash));
-  assert.ok(!fresh2.has(await sha256Hex(codes[2].replace('-', ''))));
+  assert.ok(!fresh2.has(await bk(env, ana.id, codes[2])));
   assert.equal(r.json.recoveryCodes.length, 10);
   // the new secret ended every other session; this one stays
   assert.equal((await call(env, 'GET', '/v1/me', { token: other })).status, 401);
@@ -363,19 +365,19 @@ test('cms password: with TOTP on the change also needs a code or a recovery code
   const ana = await member(env, 'ana@example.com', 'Ana Juma', 'admin');
   const { secret, codes } = await enrol(env, ana.token);
   let r = await call(env, 'POST', '/v1/me/password', { token: ana.token, body: { key: KEY, newKey: KEY2 } });
-  assert.deepEqual([r.status, r.json], [401, { error: 'code_needed' }]);
+  assert.deepEqual([r.status, r.json], [401, { error: 'otp_needed' }]);
   assert.equal((await env.DB.prepare(`SELECT n FROM login_fails WHERE key = 'acct:ana@example.com'`).first())?.n ?? 0, 0); // nothing counted
   r = await call(env, 'POST', '/v1/me/password', { token: ana.token, body: { key: KEY, newKey: KEY2, totp: 123456 } });
   assert.equal(r.status, 400);
   r = await call(env, 'POST', '/v1/me/password', { token: ana.token, body: { key: KEY, newKey: KEY2, totp: '000000' } });
-  assert.deepEqual([r.status, r.json], [401, { error: 'sign_in_failed' }]);
+  assert.deepEqual([r.status, r.json], [401, { error: 'totp_wrong' }]);
   assert.equal((await env.DB.prepare(`SELECT n FROM login_fails WHERE key = 'acct:ana@example.com'`).first()).n, 1);
-  r = await call(env, 'POST', '/v1/me/password', { token: ana.token, body: { key: KEY, newKey: KEY2, recovery: 'AAAA-AAAA' } });
-  assert.equal(r.status, 401);
-  r = await call(env, 'POST', '/v1/me/password', { token: ana.token, body: { key: KEY2, newKey: KEY2, recovery: codes[0] } });
+  r = await call(env, 'POST', '/v1/me/password', { token: ana.token, body: { key: KEY, newKey: KEY2, backup: 'AAAA-AAAA-AAAAA' } });
+  assert.deepEqual([r.status, r.json], [401, { error: 'backup_wrong' }]);
+  r = await call(env, 'POST', '/v1/me/password', { token: ana.token, body: { key: KEY2, newKey: KEY2, backup: codes[0] } });
   assert.equal(r.status, 401); // wrong key: the recovery code is not spent
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM recovery_codes WHERE used_at IS NOT NULL').first()).n, 0);
-  r = await call(env, 'POST', '/v1/me/password', { token: ana.token, body: { key: KEY, newKey: KEY2, recovery: codes[0] } });
+  r = await call(env, 'POST', '/v1/me/password', { token: ana.token, body: { key: KEY, newKey: KEY2, backup: codes[0] } });
   assert.equal(r.status, 204);
   r = await call(env, 'POST', '/v1/me/password', { token: ana.token, body: { key: KEY2, newKey: KEY, totp: await totpCode(secret, now() + 30) } });
   assert.equal(r.status, 204);
@@ -592,8 +594,8 @@ test('cms recovery: setup waits for "I saved them"; until then the codes can be 
   const { results } = await env.DB.prepare('SELECT code_hash FROM recovery_codes WHERE user_id = ?').bind(adm.id).all();
   assert.equal(results.length, 10);
   const hashes = new Set(results.map((x) => x.code_hash));
-  assert.equal(hashes.has(await sha256Hex(codes[0].replace('-', ''))), false);
-  assert.equal(hashes.has(await sha256Hex(fresh[0].replace('-', ''))), true);
+  assert.equal(hashes.has(await bk(env, adm.id, codes[0])), false);
+  assert.equal(hashes.has(await bk(env, adm.id, fresh[0])), true);
   assert.equal(await audits(env, 'recovery.made'), 2);
 
   // acknowledged once (idempotent: a second ack changes and audits nothing); the gate opens
@@ -608,8 +610,8 @@ test('cms recovery: setup waits for "I saved them"; until then the codes can be 
   assert.deepEqual([(await regen()).status, (await regen()).json], [409, { error: 'not_allowed' }]);
   assert.equal(await audits(env, 'recovery.made'), 2);
   // a login with an old (replaced) code fails, with a fresh one works
-  assert.equal((await login(env, { email: 'adm@example.com', key: KEY, recovery: codes[1] })).status, 401);
-  assert.equal((await login(env, { email: 'adm@example.com', key: KEY, recovery: fresh[1] })).status, 200);
+  assert.equal((await login(env, { email: 'adm@example.com', key: KEY, backup: codes[1] })).status, 401);
+  assert.equal((await login(env, { email: 'adm@example.com', key: KEY, backup: fresh[1] })).status, 200);
 });
 
 test('cms recovery: a publisher without TOTP is held (every role needs it); publisher and admin are open once acked', async () => {
@@ -656,7 +658,7 @@ test('cms recovery: a new phone (password key + code) sends the user back to set
   const made = await audits(env, 'recovery.made');
 
   // a second session, signed in (with a recovery code) before the new phone is confirmed
-  const before = (await login(env, { email: 'adm@example.com', key: KEY, recovery: oldCodes[0] })).json.token;
+  const before = (await login(env, { email: 'adm@example.com', key: KEY, backup: oldCodes[0] })).json.token;
   assert.ok(before);
   assert.equal((await posts(before)).status, 200);
 
@@ -719,6 +721,6 @@ test('cms recovery: a new phone (password key + code) sends the user back to set
   assert.deepEqual([(await regen(adm.token)).status, (await regen(later)).status], [409, 409]);
   assert.equal(await audits(env, 'recovery.made'), made + 3);
   // only the last codes made work
-  assert.equal((await login(env, { email: 'adm@example.com', key: KEY, recovery: fresh[0] })).status, 401);
-  assert.equal((await login(env, { email: 'adm@example.com', key: KEY, recovery: latest[0] })).status, 200);
+  assert.equal((await login(env, { email: 'adm@example.com', key: KEY, backup: fresh[0] })).status, 401);
+  assert.equal((await login(env, { email: 'adm@example.com', key: KEY, backup: latest[0] })).status, 200);
 });

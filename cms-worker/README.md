@@ -13,19 +13,31 @@ A Cloudflare Worker that the desktop admin app talks to. It signs the team in, k
 
 ### Signing in (owner's decisions 2026-12-09)
 
-Every sign-in and every invite acceptance needs a code emailed to the person's own address, on top of the password
-and (for sign-in) the phone code; every role must turn the phone code on during first-login setup. The email code is an
-extra check (NIST SP 800-63B-4 does not count email as an authenticator). Codes: 5 characters from
+A sign-in goes in this order: the password, then the authenticator one-time password (OTP) (or a backup OTP, for a
+lost phone), then an email OTP **only** on a device that is new, was removed, or last passed an email OTP more than
+30 days ago. Step 1 never sends an email. Every invite acceptance needs the email OTP. Every role must turn the
+authenticator on during first-login setup; until then the email OTP is asked at every sign-in. The email OTP is an
+extra check (NIST SP 800-63B-4 does not count email as an authenticator): 5 characters from
 `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, valid 10 minutes, used once, 5 tries, at most one email a minute and 5 an hour per
-person and 200 a day for the whole CMS; every try counts toward the normal lockout. A recovery code may stand in for the
-phone code at any time (lost phone), never both codes. If an email cannot be sent the answer is
-`503 mail_unavailable`. Only a **passing** failure (Cloudflare's rate or daily limit, `E_RATE_LIMIT_EXCEEDED`,
-`E_DAILY_LIMIT_EXCEEDED`, or an error with no code, such as a network error) lets the phone code plus a recovery code
-sign in without the email, for the next 10 minutes or until a code email goes through again. Every other failure never
-does (an allow-list), for example: an unverified address (`E_RECIPIENT_NOT_ALLOWED`), the
-plan (`E_RECIPIENT_PLAN_RESTRICTED`), the sender or domain (`E_SENDER_*`), a missing `EMAIL` binding or `MAIL_FROM`
-(`E_NOT_CONFIGURED`), a malformed message, or the CMS's own 200-a-day cap. Those stay `mail_unavailable` until the
-owner fixes the setup; the activity log shows the error code (`mail.fail`). An invite cannot be accepted without mail.
+person and 200 a day for the whole CMS (`429 otp_wait {retryAfter, hourly}`). Backup OTPs are 13 characters
+(`XXXX-XXXX-XXXXX`) and invitation keys 16; both are stored only as HMAC with `PEPPER`.
+
+If the email cannot be sent the answer is `503 mail_unavailable {backupAllowed}`. Only a **passing** failure
+(Cloudflare's rate or daily limit, `E_RATE_LIMIT_EXCEEDED`, `E_DAILY_LIMIT_EXCEEDED`) lets the other second factor (a
+backup OTP after the authenticator OTP) stand in for the email OTP, for the next 10 minutes or until an email goes
+through again. Every other failure never does (an allow-list), also an error with no code (`E_UNKNOWN`), an unverified
+address (`E_RECIPIENT_NOT_ALLOWED`), the plan (`E_RECIPIENT_PLAN_RESTRICTED`), the sender or domain (`E_SENDER_*`), a
+missing `EMAIL` binding or `MAIL_FROM` (`E_NOT_CONFIGURED`), a malformed message, or the CMS's own 200-a-day cap. Those
+stay `mail_unavailable` until the owner fixes the setup; the activity log shows the error code (`mail.fail`). An invite
+cannot be accepted without mail.
+
+Lockout: 10 wrong tries on one account in 15 minutes pause its sign-in for 15 minutes, doubling up to **1 hour**; a
+full sign-in clears the count. 5 wrong tries from one network pause that network (doubling up to 24 hours). The person
+is emailed once a day when their account is paused. Sessions end 24 hours after the full sign-in
+(`401 session_ended {reason: "daily"}`); after 1 hour without use a session is locked (`401 locked`) until the password
+is typed again (`POST /v1/auth/unlock`, its own count of 5 per session, not the account lockout). The person (and the
+owner, when it is someone else) is emailed when the password or authenticator changes, new backup OTPs are made, or a
+backup OTP is used (with how many are left).
 
 The app sends a device id with every sign-in; the server keeps its SHA-256 per person. A sign-in from a device not seen
 before (or removed) emails an alert to the person and, when the person is not the owner, to the owner.
@@ -66,9 +78,10 @@ node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset]
   has no Actions runs, so the status of a dev publish stays `queued`.
 - Its own PEPPER and TOTP_KEY are made once and kept in `~/.cache/mayobe-cms-dev/secrets.json` (readable by you only).
 - Email is fake too: every message is appended to `~/.cache/mayobe-cms-dev/outbox.jsonl` (readable by you only) and
-  each sign-in code is printed as `[mail] to=<address> code=<code>`. Nothing is sent. `MAYOBE_CMS_DEV_MAIL_FAIL=1`
+  each email OTP is printed as `[mail] to=<address> code=<code>`. Nothing is sent. `MAYOBE_CMS_DEV_MAIL_FAIL=1`
   makes every send fail (the app then shows "mail unavailable").
-- It prints an invite code for the dev owner (`owner@dev.local`, the first author's name in `site.config.json`).
+- It prints an invitation key for the dev owner (`owner@dev.local`, the first author's name in `site.config.json`); the
+  console line still says "invite code" because the app's e2e setup reads it.
   Accept it in the app built with `CMS_URL=http://127.0.0.1:8790`.
 - `--reset` deletes the dev files in `~/.cache/mayobe-cms-dev/` (all dev users, drafts and secrets) before starting.
   It refuses, deleting nothing, when the folder holds any other file. The folder is set to mode 700 on every start.
@@ -136,8 +149,34 @@ export NODE_OPTIONS=--dns-result-order=ipv4first
    ```
 7. `npx wrangler deploy`
 8. Check it answers: `curl -s https://mayobe-cms.mattmclean763.workers.dev/v1/nothing` prints `{"error":"not_found"}`.
-9. Make the owner's invite (still in `cms-worker/`): `node scripts/owner-invite.mjs --email <your email> --name "<your name as on the site>"`.
-   It prints the code and two `wrangler d1 execute` commands; run them in order, then accept the invite in the app.
+9. Make the owner's invite (still in `cms-worker/`). The invitation key is stored keyed with the same `PEPPER` you set
+   as a secret, so give it to the script without it landing in your shell history:
+   ```
+   read -s CMS_PEPPER; export CMS_PEPPER
+   node scripts/owner-invite.mjs --email <your email> --name "<your name as on the site>"
+   unset CMS_PEPPER
+   ```
+   It prints the invitation key and two `wrangler d1 execute` commands; run them in order, then accept the invite in
+   the app.
+
+### Lost access (owner)
+
+Nobody is above the owner, so these are run by hand from `cms-worker/` (they print `wrangler d1 execute` commands; you
+run them, nothing is sent by the script):
+
+- **The account is paused** after wrong tries (it lifts by itself within an hour): to clear it at once,
+  `node scripts/owner-invite.mjs --email <your email> --unlock` and run the one command it prints. A member's pause is
+  cleared by the owner in the app (`POST /v1/team/:id/unlock`, audited as `team.lock_cleared`).
+- **Password, authenticator and backup OTPs all lost:** a fresh start for the owner account (the profile stays):
+  ```
+  read -s CMS_PEPPER; export CMS_PEPPER
+  node scripts/owner-invite.mjs --email <your email> --reset
+  unset CMS_PEPPER
+  ```
+  It prints a new 16-character invitation key (valid 7 days) and the commands; they clear the password and
+  authenticator, delete the backup OTPs and every session, forget every device, clear the pause and add the invite.
+  Run them in order, then accept the invite in the app (with the email OTP) and set everything up again.
+  `CMS_PEPPER` must be the same value as the Worker's `PEPPER` secret, or the key will not be accepted.
 
 ### What each secret is
 

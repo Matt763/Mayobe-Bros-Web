@@ -316,7 +316,7 @@ test('cms dev server: answers on 127.0.0.1 and prints an invite code', async () 
       await new Promise((r) => setTimeout(r, 100));
     }
     assert.match(out, /dev server/i);
-    assert.match(out, /invite code[^\n]*\b[2-9A-HJKMNP-Z]{10}\b/i);
+    assert.match(out, /invite code[^\n]*\b[2-9A-HJKMNP-Z]{16}\b/i);
     const res = await fetch(`http://127.0.0.1:${port}/v1/nothing`);
     assert.equal(res.status, 404);
     assert.deepEqual(await res.json(), { error: 'not_found' });
