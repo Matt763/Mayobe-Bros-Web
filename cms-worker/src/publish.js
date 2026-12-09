@@ -142,15 +142,29 @@ async function userByName(env, name) {
   return env.DB.prepare('SELECT * FROM users WHERE name_key = ? AND active = 1').bind(key).first();
 }
 
+// The live blob the person saw in a conflict and chose to publish over ("Use my version"): undefined when not sent.
+// THROWS 400 bad_data for anything but a 40-hex blob id.
+function baseOf(input) {
+  if (input.baseBlob === undefined || input.baseBlob === null) return undefined;
+  if (typeof input.baseBlob !== 'string' || !/^[0-9a-f]{40}$/.test(input.baseBlob)) throw error(400, 'bad_data');
+  return input.baseBlob;
+}
+
 // One publish try against the current head. Returns { commit, url, slug } or THROWS a ready Response or HeadMoved.
-async function publishOnce(env, user, row, reason) {
+// ack: the live blob the person accepted after a 409 live_changed; when it is the live file now, it becomes the draft's
+// base (kept, so a later try that fails for another reason does not show the same conflict again).
+async function publishOnce(env, user, row, reason, ack) {
   const c = await site(() => catalog(env));
   const draftData = JSON.parse(row.data_json);
   const body = row.body;
 
-  // 1. the live post is still the one the draft started from
+  // 1. the live post is still the one the draft started from (or the one the person accepted)
   if (row.live_slug) {
     const liveOid = c.postFiles.get(row.live_slug) ?? null;
+    if (ack && liveOid === ack && row.base_blob !== ack) {
+      await env.DB.prepare('UPDATE drafts SET base_blob = ? WHERE id = ?').bind(ack, row.id).run();
+      row.base_blob = ack;
+    }
     if (liveOid !== row.base_blob) {
       const live = liveOid ? await liveAt(env, c, row.live_slug) : null;
       throw json({
@@ -322,12 +336,15 @@ async function alreadyCommitted(env, row) {
   return { commit: c.headOid, url: `${env.SITE_ORIGIN}/post/${cat}/${label}${row.slug}/`, slug: row.slug, recovered: true };
 }
 
-// POST /v1/drafts/:id/publish {reason?} -> {commit, url}. Owner and admin only.
+// POST /v1/drafts/:id/publish {reason?, baseBlob?} -> {commit, url}. Owner and admin only. baseBlob: the live
+// version's blob id from a 409 live_changed the person chose to publish over.
 // 404 not_found; 409 already_published / busy (another publish of it is running) / not_open; 422 invalid {errors};
 // 422 reason_needed {warnings}; 409 live_changed {live, draft}; 409 picture_exists {name}; 409 try_again.
 export async function publishRoute(request, m, env) {
   const { user } = await requireSession(env, request, { roles: PRIVILEGED });
-  const reason = reasonOf(await optionalJson(request));
+  const input = await optionalJson(request);
+  const reason = reasonOf(input);
+  const ack = baseOf(input);
   const id = m[1];
   const now = Date.now();
   const before = await env.DB.prepare('SELECT status, updated_at FROM drafts WHERE id = ?').bind(id).first();
@@ -346,7 +363,7 @@ export async function publishRoute(request, m, env) {
     // a stale claim taken over: if the head already holds exactly the file that publish was about to write, the commit
     // went through and only the bookkeeping was lost; mark the draft published, make no second commit
     if (before.status === 'publishing') done = await alreadyCommitted(env, row);
-    if (!done) done = await withRetry(() => publishOnce(env, user, row, reason));
+    if (!done) done = await withRetry(() => publishOnce(env, user, row, reason, ack));
   } finally {
     if (!done) {
       await env.DB.prepare("UPDATE drafts SET status = 'draft', updated_at = ? WHERE id = ? AND status = 'publishing'")

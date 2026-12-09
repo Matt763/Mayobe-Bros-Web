@@ -66,6 +66,8 @@ async function draftOut(env, row) {
     authorId: row.author_id,
     updatedAt: row.updated_at,
     media: results.map((m) => ({ name: m.name, bytes: m.bytes })),
+    // the new post's request key (null for a draft of a live post): the app clears its local copy kept under it
+    clientKey: row.client_key ?? null,
   };
 }
 

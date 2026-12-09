@@ -71,9 +71,15 @@ export class FakeGitHub {
     this.tokenExpiry.clear();
   }
 
-  // Another push happened (same files, new head).
-  moveHead() {
-    return this.#advance(new Map(this.files));
+  // Another push happened: a new head with the same files, or with `changes` applied ({path: text | Uint8Array | null};
+  // null deletes the file), as when someone edits a post on GitHub.
+  moveHead(changes = {}) {
+    const next = new Map(this.files);
+    for (const [path, v] of Object.entries(changes)) {
+      if (v === null) next.delete(path);
+      else next.set(path, v);
+    }
+    return this.#advance(next);
   }
 
   // state: 'queued' | 'in_progress' | 'success' | 'failure', or an object with status, conclusion, dates and jobs.

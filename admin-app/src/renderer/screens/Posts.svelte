@@ -3,11 +3,16 @@
   // mine), a search, and category and label filters. Results and past-papers posts are read-only rows. A row opens the
   // editor (its open draft, or a new draft of the live post); "New post" opens an empty editor, and the server
   // draft is made only at the first change (a new post left untouched leaves nothing behind).
+  // Owner and admin also get Unpublish and Delete on published rows (a question naming the post first), then the
+  // site's build (BuildStatus) until the change is live.
   import { onMount, tick } from 'svelte';
   import { cms, safe } from '../lib/cms';
   import { me } from '../lib/stores';
   import { asRows, asSite, asDraft, filterPosts, newestFirst, today, STATUS_TEXT, type PostRow, type Site, type Show } from '../lib/posts';
   import Editor from './Editor.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
+  import BuildStatus from '../components/BuildStatus.svelte';
+  import { PUBLISH_TEXT, asPublished, removeProblem } from '../lib/publish';
 
   const PAGE = 50;
   let rows = $state<PostRow[]>([]);
@@ -27,6 +32,35 @@
   let limit = $state(PAGE);
 
   const myName = $derived($me?.profile?.name ?? $me?.name ?? '');
+  const canRemove = $derived($me?.role === 'owner' || $me?.role === 'admin');
+
+  // ---------- unpublish and delete ----------
+  type Kind = 'unpublish' | 'delete';
+  let asking = $state<{ kind: Kind; row: PostRow } | null>(null);
+  let removed = $state<{ kind: Kind; commit: string; title: string } | null>(null);
+
+  async function remove(kind: Kind, row: PostRow) {
+    asking = null;
+    if (busy) return;
+    busy = true;
+    actionError = '';
+    const r = await safe(() => (kind === 'unpublish' ? cms.call('posts.unpublish', { slug: row.slug }, {}) : cms.call('posts.delete', { slug: row.slug }, {})));
+    busy = false;
+    const done = r.ok ? asPublished(r.data) : null;
+    if (done) {
+      removed = { kind, commit: done.commit, title: row.title || row.slug };
+      await tick();
+      document.getElementById('bs-title')?.focus();
+    } else {
+      actionError = removeProblem(r.ok ? '' : r.error);
+    }
+  }
+
+  async function backFromBuild() {
+    removed = null;
+    await load();
+    await focusHeading();
+  }
   const labels = $derived(site?.categories.find((c) => c.slug === category)?.labels ?? []);
   const shown = $derived(filterPosts(rows, { show, q, category, label }, myName));
   const catName = (slug: string | null) => site?.categories.find((c) => c.slug === slug)?.name ?? slug ?? '';
@@ -93,7 +127,22 @@
   }
 </script>
 
-{#if (openId || fresh) && site}
+{#if asking}
+  <ConfirmDialog title={asking.kind === 'unpublish' ? PUBLISH_TEXT.unpublishTitle(asking.row.title || asking.row.slug) : PUBLISH_TEXT.deleteTitle(asking.row.title || asking.row.slug)}
+    text={asking.kind === 'unpublish' ? PUBLISH_TEXT.unpublishText : PUBLISH_TEXT.deleteText}
+    confirmLabel={asking.kind === 'unpublish' ? 'Unpublish' : 'Delete'}
+    onConfirm={() => asking && remove(asking.kind, asking.row)} onCancel={() => (asking = null)} />
+{/if}
+
+{#if removed}
+  <div class="content">
+    <div class="head">
+      <h1 tabindex="-1">Posts</h1>
+      <button type="button" class="btn btn-secondary" onclick={backFromBuild}>All posts</button>
+    </div>
+    <BuildStatus commit={removed.commit} title={removed.title} kind={removed.kind} />
+  </div>
+{:else if (openId || fresh) && site}
   <Editor draftId={openId} fresh={fresh ?? {}} {site} posts={rows} onClose={closeEditor} />
 {:else}
   <div class="content" id="posts">
@@ -150,7 +199,7 @@
         <div class="card list">
           <table class="table" aria-label="Posts">
             <thead>
-              <tr><th scope="col">Title</th><th scope="col">Status</th><th scope="col">Category</th><th scope="col">Date</th><th scope="col">Author</th></tr>
+              <tr><th scope="col">Title</th><th scope="col">Status</th><th scope="col">Category</th><th scope="col">Date</th><th scope="col">Author</th>{#if canRemove}<th scope="col"><span class="visually-hidden">Actions</span></th>{/if}</tr>
             </thead>
             <tbody>
               {#each shown.slice(0, limit) as r (r.slug + (r.draftId ?? ''))}
@@ -168,6 +217,16 @@
                   <td>{catName(r.category)}{#if r.label}<span class="sub">{labelName(r.category, r.label)}</span>{/if}</td>
                   <td class="nowrap">{r.date ?? ''}</td>
                   <td>{#if r.author}{r.author}{:else}<span aria-hidden="true">—</span><span class="visually-hidden"> Not listed</span>{/if}</td>
+                  {#if canRemove}
+                    <td class="actions">
+                      {#if r.status !== 'draft' && !r.readOnly}
+                        <button type="button" class="btn btn-secondary btn-sm" disabled={busy} aria-label="Unpublish {r.title || r.slug}"
+                          onclick={() => (asking = { kind: 'unpublish', row: r })}>Unpublish</button>
+                        <button type="button" class="btn btn-secondary btn-sm danger" disabled={busy} aria-label="Delete {r.title || r.slug}"
+                          onclick={() => (asking = { kind: 'delete', row: r })}>Delete</button>
+                      {/if}
+                    </td>
+                  {/if}
                 </tr>
               {/each}
             </tbody>
@@ -194,4 +253,7 @@
   .tag.draft { background: var(--soft); color: var(--text); }
   .tag.ro { margin-left: 0.4rem; }
   .more { margin-top: 1rem; }
+  .actions { white-space: nowrap; text-align: right; }
+  .actions .btn + .btn { margin-left: 0.35rem; }
+  .danger { color: var(--err); }
 </style>

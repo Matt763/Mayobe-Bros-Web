@@ -208,6 +208,20 @@ test('the publisher signs in again; the owner switches the account off; their ne
   test.setTimeout(240_000);
   await signIn(pubWin, PUB_EMAIL, PUB_PW, pubSecret, pubClock);
 
+  // a publisher is never offered what the server would refuse: no Unpublish or Delete, no Publish; "Send for review"
+  // is shown switched off with its note
+  await nav(pubWin, 'Posts').click();
+  await expect(pubWin.getByRole('table', { name: 'Posts' }).getByRole('row').nth(1)).toBeVisible({ timeout: 20_000 });
+  await expect(pubWin.getByRole('button', { name: /^(Unpublish|Delete) / })).toHaveCount(0);
+  await pubWin.getByRole('button', { name: 'New post' }).click();
+  await expect(pubWin.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
+  await expect(pubWin.getByRole('button', { name: 'Publish', exact: true })).toHaveCount(0);
+  const review = pubWin.getByRole('button', { name: 'Send for review' });
+  await expect(review).toBeDisabled();
+  await expect(review).toHaveAccessibleDescription('Coming in the next update');
+  await expect(pubWin.getByText('Coming in the next update')).toBeVisible();
+  await pubWin.getByRole('button', { name: 'All posts' }).click();
+
   const win = ownerWin;
   await nav(win, 'Posts').click();
   await nav(win, 'Team').click();

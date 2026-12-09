@@ -1,7 +1,9 @@
 <script lang="ts">
   // The post editor: the fields, a Markdown text editor (CodeMirror) with a toolbar for the site's syntax, the live
   // preview (the site's own code and stylesheet) and the build's checks, live. Autosave keeps every change on this
-  // computer at once and saves it 3 s after the last change; Save saves now. Publishing is not here yet.
+  // computer at once and saves it 3 s after the last change; Save saves now. Publish (owner and admin) saves first,
+  // asks in PublishDialog (errors block, warnings need a reason), then shows the build (BuildStatus) or, when the live
+  // post changed after the draft started, both versions (ConflictView). Publishers see "Send for review" (Phase 2).
   // A new post (draftId null) has no server draft until its first change: then one is made and autosave takes over.
   import { onMount, onDestroy, tick } from 'svelte';
   import { EditorView, keymap } from '@codemirror/view';
@@ -14,7 +16,7 @@
   import { me, editorFlush, locked } from '../lib/stores';
   import { asDraft, cleanData, type Draft, type PostRow, type Site } from '../lib/posts';
   import { autosave, readStored, restorePlan, AUTOSAVE_TEXT, NEW_DRAFT, type Autosave, type Snapshot } from '../lib/autosave';
-  import { runChecks, type CheckField } from '../lib/checks';
+  import { runChecks, locate, FIELD_NAMES, type CheckField, type CheckItem } from '../lib/checks';
   import { TOOLS, toolEdit, type ToolKind } from '../lib/toolbar';
   import FieldsForm from '../components/FieldsForm.svelte';
   import QualityPanel from '../components/QualityPanel.svelte';
@@ -22,6 +24,12 @@
   import PicturePicker from '../components/PicturePicker.svelte';
   import { insertAt, picturesInBody, removePicture, PICTURE_TEXT } from '../lib/picture';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import PublishDialog from '../components/PublishDialog.svelte';
+  import BuildStatus from '../components/BuildStatus.svelte';
+  import ConflictView from '../components/ConflictView.svelte';
+  import {
+    PUBLISH_TEXT, REASON_MIN, reasonLength, asPublished, asConflict, publishProblem, clearLocalCopies, postUrl, type Conflict,
+  } from '../lib/publish';
 
   let {
     draftId,
@@ -99,6 +107,7 @@
   // Retries are the autosave's own (when the network is back and every 15 s).
   let touched = $state(false);
   let newId = ''; // the server draft a new post got
+  let newKey = ''; // its request key (its copy on this computer carries it)
   const isNew = $derived(!!draft && !draft.id);
 
   function requestKey(): string {
@@ -109,6 +118,7 @@
   function attachNew(clientKey: string) {
     stopSaver();
     newId = '';
+    newKey = clientKey;
     let a!: Autosave;
     const save = async (s: Snapshot & { rev: number }) => {
       let rev = s.rev;
@@ -325,7 +335,7 @@
       const uid = $me?.id ?? 0;
       const stored = readStored(globalThis.localStorage ?? null, NEW_DRAFT);
       const mine = stored && stored.userId === uid ? stored : null;
-      draft = { id: '', slug: '', data: {}, body: '', rev: 0, baseBlob: null, liveSlug: null, authorId: uid, updatedAt: 0, media: [] };
+      draft = { id: '', slug: '', data: {}, body: '', rev: 0, baseBlob: null, liveSlug: null, authorId: uid, updatedAt: 0, media: [], clientKey: null };
       data = mine ? { ...mine.data } : { ...fresh };
       slug = mine?.slug ?? '';
       await tick();
@@ -353,6 +363,145 @@
     }
     start(d);
     void loadMedia(d);
+  }
+
+  // ---------- publish ----------
+  const canPublish = $derived($me?.role === 'owner' || $me?.role === 'admin');
+  let publishOpen = $state(false);
+  let publishBusy = $state(false);
+  let publishMsg = $state('');
+  let serverErrors = $state<CheckItem[]>([]);
+  let serverWarnings = $state<CheckItem[]>([]);
+  let reason = $state('');
+  // the live version's blob the person chose to publish over (Use my version, or Start again from the live version)
+  let ackBase: string | null = null;
+  let published = $state<{ commit: string; url: string | null; title: string; slug: string } | null>(null);
+  let conflictData = $state<Conflict | null>(null);
+
+  const asItems = (list: string[]): CheckItem[] => list.map((m) => ({ m, ...locate(m, settled.body) }));
+  const merge = (a: CheckItem[], b: CheckItem[]) => [...a, ...b.filter((x) => !a.some((y) => y.m === x.m))];
+  const dialogErrors = $derived(merge(asItems(checks.errors), serverErrors));
+  const dialogWarnings = $derived(merge(asItems(checks.warnings), serverWarnings));
+  const publishDisabled = $derived(!saver || saveStatus === 'conflict' || (isNew && !touched) || !!conflictData || publishBusy);
+
+  function openPublish() {
+    if (!canPublish || publishDisabled) return;
+    settle(true);
+    serverErrors = [];
+    serverWarnings = [];
+    publishMsg = '';
+    publishOpen = true;
+  }
+
+  /** The server's refusal as dialog items: field errors point at their field, the rest are placed like the checks. */
+  function refusalItems(list: string[], fields: Record<string, string> | undefined): CheckItem[] {
+    const out: CheckItem[] = [];
+    for (const [k, m] of Object.entries(fields ?? {})) out.push({ m, field: (k in FIELD_NAMES ? k : 'body') as CheckField });
+    for (const m of list) if (!out.some((x) => x.m === m)) out.push({ m, ...locate(m, settled.body) });
+    return out;
+  }
+
+  async function doPublish() {
+    if (publishBusy || !saver) return;
+    publishBusy = true;
+    publishMsg = 'Saving the text...';
+    let saved = false;
+    try {
+      saved = await saver.flush(); // whatever is waiting (or still on its way) is saved before the publish reads it
+    } catch {
+      saved = false;
+    }
+    const id = draft?.id || newId;
+    if (!saved || !id) {
+      publishBusy = false;
+      publishMsg = PUBLISH_TEXT.saveFirst;
+      return;
+    }
+    settle(true);
+    if (dialogErrors.length) {
+      publishBusy = false;
+      publishMsg = PUBLISH_TEXT.fixErrors;
+      return;
+    }
+    if (dialogWarnings.length && reasonLength(reason) < REASON_MIN) {
+      publishBusy = false;
+      publishMsg = PUBLISH_TEXT.reasonShort;
+      return;
+    }
+    publishMsg = PUBLISH_TEXT.saving;
+    const req: { reason?: string; baseBlob?: string } = {};
+    if (reason.trim()) req.reason = reason.trim();
+    if (ackBase) req.baseBlob = ackBase;
+    const r = await safe(() => cms.call('drafts.publish', { draftId: id }, req));
+    publishBusy = false;
+    const done = r.ok ? asPublished(r.data) : null;
+    if (done) {
+      const d = settled.data;
+      const cat = typeof d.category === 'string' ? d.category : null;
+      const label = typeof d.label === 'string' ? d.label : null;
+      clearLocalCopies(globalThis.localStorage ?? null, id, draft?.clientKey ?? (newKey || null));
+      stopSaver();
+      publishOpen = false;
+      publishMsg = '';
+      published = {
+        commit: done.commit,
+        url: done.url ?? postUrl(cat, label, slug),
+        title: typeof d.title === 'string' ? d.title : '',
+        slug,
+      };
+      await tick();
+      document.getElementById('bs-title')?.focus();
+      return;
+    }
+    const c = r.ok ? null : asConflict(r);
+    if (c) {
+      conflictData = c;
+      publishOpen = false;
+      publishMsg = '';
+      return;
+    }
+    if (r.ok) {
+      publishMsg = 'The post could not be published. Try again.';
+      return;
+    }
+    const p = publishProblem(r);
+    serverErrors = refusalItems(p.errors, r.error === 'invalid' ? r.fields : undefined);
+    serverWarnings = refusalItems(p.warnings, undefined);
+    publishMsg = p.message;
+  }
+
+  async function useMine() {
+    const live = conflictData?.live;
+    if (!live) return;
+    ackBase = live.oid;
+    conflictData = null;
+    serverErrors = [];
+    serverWarnings = [];
+    publishMsg = '';
+    settle(true);
+    publishOpen = true;
+    await tick();
+    // the reason given before still holds; without one (and with warnings) the dialog asks for it first
+    if (!dialogErrors.length && (!dialogWarnings.length || reasonLength(reason) >= REASON_MIN)) void doPublish();
+  }
+
+  async function startAgain() {
+    const live = conflictData?.live;
+    if (!live) return;
+    ackBase = live.oid;
+    conflictData = null;
+    data = { ...live.data };
+    setText(live.body);
+    changed();
+    notice = PUBLISH_TEXT.replaced;
+    await tick();
+    document.querySelector<HTMLElement>('.editor h1')?.focus();
+  }
+
+  async function conflictBack() {
+    conflictData = null;
+    await tick();
+    document.querySelector<HTMLElement>('.editor h1')?.focus();
   }
 
   async function save() {
@@ -415,6 +564,10 @@
   });
 </script>
 
+{#if publishOpen}
+  <PublishDialog title={typeof settled.data.title === 'string' ? settled.data.title : ''} errors={dialogErrors} warnings={dialogWarnings}
+    message={publishMsg} busy={publishBusy} bind:reason onPublish={doPublish} onCancel={() => { publishOpen = false; publishMsg = ''; }} onPick={pick} />
+{/if}
 {#if askLeave}
   <ConfirmDialog title="Leave?" text={AUTOSAVE_TEXT.leave} confirmLabel="Leave" onConfirm={() => { askLeave = false; onClose(); }} onCancel={() => (askLeave = false)} />
 {/if}
@@ -423,10 +576,19 @@
   <div class="top">
     <button type="button" class="btn btn-secondary btn-sm" onclick={back}>All posts</button>
     <h1 tabindex="-1">Edit post</h1>
-    <div class="save">
-      <span class="state" data-testid="save-state" role="status" class:warn={saveStatus === 'offline' || saveStatus === 'conflict' || saveStatus === 'error'}>{isNew && !touched ? '' : (STATUS_LABEL[saveStatus] ?? '')}</span>
-      <button type="button" class="btn btn-primary btn-sm" onclick={save} disabled={!saver || saveStatus === 'conflict' || (isNew && !touched)} title={isNew && !touched ? 'Nothing to save yet.' : undefined}>Save</button>
-    </div>
+    {#if !published}
+      <div class="save">
+        <span class="state" data-testid="save-state" role="status" class:warn={saveStatus === 'offline' || saveStatus === 'conflict' || saveStatus === 'error'}>{isNew && !touched ? '' : (STATUS_LABEL[saveStatus] ?? '')}</span>
+        <button type="button" class="btn btn-secondary btn-sm" onclick={save} disabled={!saver || saveStatus === 'conflict' || (isNew && !touched)} title={isNew && !touched ? 'Nothing to save yet.' : undefined}>Save</button>
+        {#if canPublish}
+          <button type="button" class="btn btn-primary btn-sm" onclick={openPublish} disabled={publishDisabled}
+            title={isNew && !touched ? PUBLISH_TEXT.nothing : undefined}>{PUBLISH_TEXT.publish}</button>
+        {:else}
+          <button type="button" class="btn btn-primary btn-sm" disabled aria-describedby="review-note">{PUBLISH_TEXT.review}</button>
+          <span class="note" id="review-note">{PUBLISH_TEXT.reviewNote}</span>
+        {/if}
+      </div>
+    {/if}
   </div>
 
   {#if loadError}
@@ -445,8 +607,14 @@
   {/if}
   {#if problem}<p class="form-error" role="alert">{problem.message}</p>{/if}
 
-  {#if draft}
-    <div class="cols">
+  {#if published}
+    <BuildStatus commit={published.commit} title={published.title} slug={published.slug} url={published.url} />
+  {:else if draft}
+    {#if conflictData}
+      <ConflictView conflict={conflictData} busy={publishBusy} onUseMine={useMine} onStartAgain={startAgain} onBack={conflictBack} />
+    {/if}
+    <!-- kept in the page under the conflict view: the text editor must not be destroyed while it is hidden -->
+    <div class="cols" hidden={!!conflictData}>
       <div class="write">
         <FieldsForm bind:data bind:slug {slugLocked} {site} {canPickAuthor} {myName} live={!!draft.liveSlug}
           fieldErrors={problem?.fields ?? {}} onChange={changed} {taken} {media} {ensureDraft} {onMedia} />
@@ -499,11 +667,13 @@
   .save { display: flex; align-items: center; gap: 0.75rem; }
   .state { font-size: 0.875rem; font-weight: 600; color: var(--ok); }
   .state.warn { color: var(--err); }
+  .note { font-size: 0.8125rem; font-weight: 600; color: var(--text-2); }
   .notice { margin: 0 0 1rem; padding: 0.6rem 0.8rem; font-weight: 600; color: var(--text); background: var(--soft); border-radius: 8px; }
   .banner { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin: 0 0 1rem; padding: 0.7rem 0.9rem; background: var(--bg-alt); border: 1px solid var(--err); border-radius: 8px; }
   .banner p { margin: 0; font-weight: 600; color: var(--text); }
   .banner .row { display: flex; gap: 0.5rem; }
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+  .cols[hidden] { display: none; }
   .side { position: sticky; top: 1rem; display: grid; grid-template-rows: minmax(26rem, 62vh) auto; gap: 1rem; max-height: calc(100vh - 2rem); overflow: auto; }
   .body-field { display: grid; gap: 0.4rem; }
   .toolbar { display: flex; flex-wrap: wrap; gap: 0.3rem; }

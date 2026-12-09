@@ -2,7 +2,7 @@
   // The build's checks, live: errors (the build would stop) and warnings (fix them or have a reason). Each item names
   // the field it belongs to; pressing it moves the focus to that field, or the text cursor to the line when known.
   // Saving is never blocked by these: a draft may be unfinished.
-  import { locate, type CheckField } from '../lib/checks';
+  import { locate, FIELD_NAMES, type CheckField } from '../lib/checks';
 
   let { errors, warnings, body, onPick }: {
     errors: string[];
@@ -10,13 +10,6 @@
     body: string;
     onPick: (field: CheckField, line?: number) => void;
   } = $props();
-
-  const FIELD_NAMES: Record<CheckField, string> = {
-    title: 'Title', slug: 'Slug', date: 'Date', updated: 'Updated', category: 'Category', label: 'Label', section: 'Section',
-    excerpt: 'Excerpt', metaTitle: 'Search title', metaDescription: 'Search description', image: 'Cover picture', imageAlt: 'Cover alt text',
-    imageFocus: 'Link preview focus', heroImage: 'Hero picture', heroImageAlt: 'Hero alt text', emailImage: 'Email picture',
-    emailImageAlt: 'Email alt text', tags: 'Tags', featured: "Editor's pick", body: 'Text',
-  };
 
   const items = (list: string[]) => list.map((m) => ({ m, ...locate(m, body) }));
   const errs = $derived(items(errors));

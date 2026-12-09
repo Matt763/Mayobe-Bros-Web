@@ -11,6 +11,12 @@
 //   node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset]
 // --reset deletes the dev files first (users, drafts, sessions, secrets); it refuses a folder holding anything else.
 // MAYOBE_CMS_DEV_DIR overrides the folder. Needs Node 22.5 or newer (node:sqlite).
+// Dev-only controls of the fake GitHub, for the app's end-to-end tests (answered here, before the Worker; the Worker
+// itself has no such routes, and they answer only callers on this machine):
+//   POST /__dev/github/move-head {files: {path: text | null}}  another push: a new head with these files changed
+//   POST /__dev/github/run {sha, state: queued|in_progress|success|failure}  a deploy run for that commit
+//   POST /__dev/github/live {sha}  the live site's /build.json now reports that commit
+//   GET  /__dev/github/commits  the commits made through the Worker, with the text of each text file
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -156,6 +162,54 @@ export function devMail(dir, { log = console.log, env = process.env } = {}) {
   };
 }
 
+const DEV_PATH_RE = /^(?:content\/posts\/[a-z0-9]+(?:-[a-z0-9]+)*\.md|site\.config\.json|data\/[a-z-]+\.json)$/;
+const SHA_RE = /^[0-9a-f]{40}$/;
+const RUN_STATES = new Set(['queued', 'in_progress', 'success', 'failure']);
+
+export const isLoopback = (addr) => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+
+// The dev-only controls of the fake GitHub (see the top of this file). Answers {status, json}.
+export async function devControl(fake, method, url, body = {}) {
+  const path = new URL(url, 'http://dev').pathname;
+  const bad = (msg) => ({ status: 400, json: { error: 'bad_request', message: msg } });
+  const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+  if (method === 'POST' && path === '/__dev/github/move-head') {
+    const files = input.files ?? {};
+    if (!files || typeof files !== 'object' || Array.isArray(files)) return bad('files must be an object');
+    for (const [p, v] of Object.entries(files)) {
+      if (!DEV_PATH_RE.test(p)) return bad(`path not allowed: ${p}`);
+      if (v !== null && typeof v !== 'string') return bad(`text expected for ${p}`);
+    }
+    return { status: 200, json: { head: fake.moveHead(files) } };
+  }
+  if (method === 'POST' && path === '/__dev/github/run') {
+    if (typeof input.sha !== 'string' || !SHA_RE.test(input.sha)) return bad('sha');
+    if (!RUN_STATES.has(input.state)) return bad('state');
+    return { status: 200, json: { id: fake.addRun(input.sha, input.state) } };
+  }
+  if (method === 'POST' && path === '/__dev/github/live') {
+    if (typeof input.sha !== 'string' || !SHA_RE.test(input.sha)) return bad('sha');
+    fake.files.set('build.json', JSON.stringify({ commit: input.sha, builtAt: new Date().toISOString() }));
+    return { status: 200, json: { live: input.sha } };
+  }
+  if (method === 'GET' && path === '/__dev/github/commits') {
+    const commits = fake.commits.map((c) => ({
+      headline: c.message?.headline ?? '',
+      body: c.message?.body ?? '',
+      additions: (c.fileChanges?.additions ?? []).map((a) => {
+        const bytes = Buffer.from(a.contents, 'base64');
+        const out = { path: a.path };
+        if (/\.(md|json)$/.test(a.path)) out.text = bytes.toString('utf8');
+        out.bytes = bytes.length;
+        return out;
+      }),
+      deletions: (c.fileChanges?.deletions ?? []).map((d) => d.path),
+    }));
+    return { status: 200, json: { head: fake.head, commits } };
+  }
+  return { status: 404, json: { error: 'not_found' } };
+}
+
 async function readBody(req) {
   const chunks = [];
   let size = 0;
@@ -218,6 +272,22 @@ async function main() {
     try {
       const method = req.method || 'GET';
       const body = method === 'GET' || method === 'HEAD' ? undefined : await readBody(req);
+      if ((req.url || '').startsWith('/__dev/')) {
+        // the dev-only controls: this machine only, never passed to the Worker
+        let out = { status: 403, json: { error: 'forbidden' } };
+        if (isLoopback(req.socket.remoteAddress)) {
+          let input = {};
+          try {
+            input = body && body.length ? JSON.parse(body.toString('utf8')) : {};
+          } catch {
+            input = null;
+          }
+          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input);
+        }
+        res.writeHead(out.status, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(out.json));
+        return;
+      }
       const headers = new Headers();
       for (const [k, v] of Object.entries(req.headers)) {
         if (k.toLowerCase() === 'cf-connecting-ip') continue; // set below from the real socket

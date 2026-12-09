@@ -44,6 +44,8 @@ export interface Draft {
   authorId: number;
   updatedAt: number;
   media: { name: string; bytes: number }[];
+  /** A new post's request key (null for a draft of a live post). */
+  clientKey: string | null;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -97,6 +99,7 @@ export function asDraft(v: unknown): Draft | null {
     authorId: typeof v.authorId === 'number' ? v.authorId : 0,
     updatedAt: typeof v.updatedAt === 'number' ? v.updatedAt : 0,
     media: Array.isArray(v.media) ? (v.media.filter((m) => isObj(m) && typeof m.name === 'string') as Draft['media']) : [],
+    clientKey: strOrNull(v.clientKey),
   };
 }
 

@@ -96,6 +96,17 @@ const FIELD_WORDS: [RegExp, CheckField][] = [
   [/\btags?; use 3 to 5/, 'tags'],
 ];
 
+/** A check message with the field (and text line) it belongs to. */
+export type CheckItem = { m: string; field: CheckField; line?: number };
+
+/** What the panel and the publish dialog call each field. */
+export const FIELD_NAMES: Record<CheckField, string> = {
+  title: 'Title', slug: 'Slug', date: 'Date', updated: 'Updated', category: 'Category', label: 'Label', section: 'Section',
+  excerpt: 'Excerpt', metaTitle: 'Search title', metaDescription: 'Search description', image: 'Cover picture', imageAlt: 'Cover alt text',
+  imageFocus: 'Link preview focus', heroImage: 'Hero picture', heroImageAlt: 'Hero alt text', emailImage: 'Email picture',
+  emailImageAlt: 'Email alt text', tags: 'Tags', featured: "Editor's pick", body: 'Text',
+};
+
 /** The field a message belongs to and, for the body, the line (1-based) when it can be found. */
 export function locate(message: string, body: string): { field: CheckField; line?: number } {
   for (const [re, field] of FIELD_WORDS) if (re.test(message)) return { field };

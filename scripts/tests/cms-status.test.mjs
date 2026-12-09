@@ -386,3 +386,35 @@ test('cms dev server: the dev folder is made private (0700) on every start', asy
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('cms dev server: the dev-only GitHub controls (move the head with a change, add runs, go live, list commits)', async () => {
+  const { devControl } = await import('../../cms-worker/dev.mjs');
+  const fake = new FakeGitHub({ files: new Map([['content/posts/a.md', 'one\n'], ['site.config.json', '{}']]) });
+  const before = fake.head;
+  let r = await devControl(fake, 'POST', '/__dev/github/move-head', { files: { 'content/posts/a.md': 'two\n', 'content/posts/b.md': null } });
+  assert.equal(r.status, 200);
+  assert.notEqual(r.json.head, before);
+  assert.equal(fake.files.get('content/posts/a.md'), 'two\n');
+  assert.equal(fake.snapshots.get(before).get('content/posts/a.md'), 'one\n', 'the earlier commit keeps its files');
+  r = await devControl(fake, 'POST', '/__dev/github/run', { sha: fake.head, state: 'in_progress' });
+  assert.equal(r.status, 200);
+  assert.equal(fake.runs.at(-1).head_sha, fake.head);
+  r = await devControl(fake, 'POST', '/__dev/github/live', { sha: fake.head });
+  assert.equal(r.status, 200);
+  assert.equal(JSON.parse(fake.files.get('build.json')).commit, fake.head);
+  fake.commits.push({ message: { headline: 'Publish: A', body: 'x' }, fileChanges: { additions: [{ path: 'content/posts/a.md', contents: Buffer.from('three\n').toString('base64') }], deletions: [{ path: 'content/posts/c.md' }] } });
+  r = await devControl(fake, 'GET', '/__dev/github/commits');
+  assert.deepEqual(r.json.commits, [{ headline: 'Publish: A', body: 'x', additions: [{ path: 'content/posts/a.md', text: 'three\n', bytes: 6 }], deletions: ['content/posts/c.md'] }]);
+  for (const bad of [['POST', '/__dev/github/run', { sha: 'zz', state: 'in_progress' }], ['POST', '/__dev/github/run', { sha: fake.head, state: 'odd' }],
+    ['POST', '/__dev/github/live', { sha: 1 }], ['POST', '/__dev/github/move-head', { files: { '../x': 'y' } }], ['GET', '/__dev/nothing']]) {
+    assert.ok((await devControl(fake, ...bad)).status >= 400, JSON.stringify(bad));
+  }
+});
+
+test('cms dev server: the dev controls exist only in dev.mjs, never in the Worker', () => {
+  for (const f of fs.readdirSync(path.join(ROOT, 'cms-worker/src'))) {
+    assert.ok(!fs.readFileSync(path.join(ROOT, 'cms-worker/src', f), 'utf8').includes('__dev'), f);
+  }
+  const src = fs.readFileSync(path.join(ROOT, 'cms-worker/dev.mjs'), 'utf8');
+  assert.match(src, /isLoopback\(req\.socket\.remoteAddress\)/);
+});

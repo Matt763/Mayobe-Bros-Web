@@ -742,3 +742,95 @@ test('cms publish: two posts already sharing a picture can each be edited; a thi
   assert.equal(r.json.fields.image, 'That picture belongs to another post.');
   assert.equal(fake.commits.length, 2);
 });
+
+// ---------- Task 18: what the app relies on ----------
+
+test('cms publish: only the draft pictures the post shows go in the commit; an unused upload stays out', async () => {
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  const d = await newDraft(env, owner);
+  const orphan = await raw(env, 'PUT', `/v1/drafts/${d.id}/media/habari-unused.webp`, { token: owner.token, bytes: pic(11) });
+  assert.equal(orphan.status, 200, JSON.stringify(orphan.json));
+  const r = await publish(env, owner, d.id);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.deepEqual(commitPaths(fake.commits[0]), ['+assets/posts/habari-cover.webp', '+content/posts/habari-za-leo.md']);
+});
+
+test('cms publish: two drafts holding the same picture bytes (uploaded at the same moment): the second publish is refused', async () => {
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  const a = await newDraft(env, owner, { slug: 'twin-a', picture: null, data: { ...DATA, image: 'assets/posts/twin-a.webp' } });
+  const b = await newDraft(env, owner, { slug: 'twin-b', picture: null, data: { ...DATA, image: 'assets/posts/twin-b.webp' } });
+  // both passed the upload check before either was stored (written straight to storage here)
+  for (const [id, name] of [[a.id, 'twin-a.webp'], [b.id, 'twin-b.webp']]) {
+    await env.MEDIA.put(`drafts/${id}/${name}`, pic(30));
+    await env.DB.prepare('INSERT INTO draft_media (draft_id, name, bytes, sha256) VALUES (?, ?, ?, ?)')
+      .bind(id, name, pic(30).length, createHash('sha256').update(pic(30)).digest('hex')).run();
+  }
+  assert.equal((await publish(env, owner, a.id)).status, 200);
+  const r = await publish(env, owner, b.id);
+  assert.equal(r.status, 422, JSON.stringify(r.json));
+  assert.equal(r.json.fields.image, 'That picture belongs to another post.');
+  assert.equal(fake.commits.length, 1);
+});
+
+test('cms publish: a draft whose slug another open or publishing draft holds is refused', async () => {
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  const a = await newDraft(env, owner, { slug: 'same-slug', picture: null, data: { ...DATA, image: 'assets/posts/existing.webp' } });
+  await env.DB.prepare("UPDATE drafts SET status = 'publishing', updated_at = ? WHERE id = ?").bind(Date.now(), a.id).run();
+  // a second draft that got the same slug while the first was being published (the open-slug index covers 'draft' only)
+  await env.DB.prepare(`INSERT INTO drafts (id, slug, author_id, data_json, body, base_blob, live_slug, status, rev, updated_at)
+    VALUES ('second-same-slug', 'same-slug', ?, ?, ?, NULL, NULL, 'draft', 1, ?)`).bind(owner.id, JSON.stringify({ ...DATA, image: 'assets/posts/existing.webp' }), cleanBody(), Date.now()).run();
+  const r = await call(env, 'POST', '/v1/drafts/second-same-slug/publish', { token: owner.token, body: {} });
+  assert.equal(r.status, 422, JSON.stringify(r.json));
+  assert.equal(r.json.fields.slug, 'That slug is already used.');
+  assert.equal(fake.commits.length, 0);
+});
+
+test('cms publish: "Use my version" sends baseBlob = the live blob shown in the conflict; it publishes and is remembered', async () => {
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  const d = (await call(env, 'POST', '/v1/drafts', { token: owner.token, body: { fromLive: 'first-post' } })).json;
+  const { custom: _c, ...data } = d.data;
+  const mine = d.body.replace('Body of the first post.', 'Body as I wrote it.');
+  assert.equal((await call(env, 'PUT', `/v1/drafts/${d.id}`, { token: owner.token, body: { data, body: mine, rev: d.rev } })).status, 200);
+  fake.moveHead({ 'content/posts/first-post.md': FIRST_MD.replace('Body of the first post.', 'Body edited by Claude.') });
+  const conflict = await publish(env, owner, d.id, { reason: 'Publishing the edit.' });
+  assert.equal(conflict.status, 409);
+  // a baseBlob that is not the live one is still a conflict; a wrong type is 400
+  const stale = await publish(env, owner, d.id, { reason: 'Publishing the edit.', baseBlob: d.baseBlob });
+  assert.equal(stale.status, 409);
+  assert.equal((await publish(env, owner, d.id, { reason: 'Publishing the edit.', baseBlob: 42 })).status, 400);
+  assert.equal((await publish(env, owner, d.id, { reason: 'Publishing the edit.', baseBlob: 'not-an-oid' })).status, 400);
+  // warnings but no reason: refused, yet the acknowledged live version is remembered for the next try
+  const noReason = await publish(env, owner, d.id, { baseBlob: conflict.json.live.oid });
+  assert.equal(noReason.json.error, 'reason_needed');
+  assert.equal((await env.DB.prepare('SELECT base_blob FROM drafts WHERE id = ?').bind(d.id).first()).base_blob, conflict.json.live.oid);
+  const ok = await publish(env, owner, d.id, { reason: 'Publishing the edit.' });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  assert.match(added(fake.commits[0], 'content/posts/first-post.md').toString(), /Body as I wrote it\./);
+});
+
+test('cms drafts: a draft made with a request key answers its clientKey (the app clears its stale local copy after publish)', async () => {
+  const { env } = setup();
+  const { owner } = await team(env);
+  const key = 'k'.repeat(22);
+  const r = await call(env, 'POST', '/v1/drafts', { token: owner.token, body: { slug: '', data: {}, body: '', clientKey: key } });
+  assert.equal(r.json.clientKey, key);
+  assert.equal((await call(env, 'GET', `/v1/drafts/${r.json.id}`, { token: owner.token })).json.clientKey, key);
+  const live = await call(env, 'POST', '/v1/drafts', { token: owner.token, body: { fromLive: 'first-post' } });
+  assert.equal(live.json.clientKey, null);
+});
+
+test('cms publish: the reason given for publishing with warnings is kept in the activity log', async () => {
+  const { env } = setup();
+  const { owner } = await team(env);
+  const d = await newDraft(env, owner, { body: 'Too short.\n' });
+  assert.equal((await publish(env, owner, d.id, { reason: '  A short   notice on purpose. ' })).status, 200);
+  const a = await audits(env, 'post.published');
+  assert.equal(JSON.parse(a[0].detail_json).reason, 'A short notice on purpose.');
+  const log = await call(env, 'GET', '/v1/audit', { token: owner.token });
+  assert.equal(log.status, 200);
+  assert.ok(JSON.stringify(log.json).includes('A short notice on purpose.'));
+});

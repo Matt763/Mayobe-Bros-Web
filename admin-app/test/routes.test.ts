@@ -81,6 +81,17 @@ describe('call', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('publish carries the reason and, after a conflict, the live blob id it publishes over', async () => {
+    const { api, fetch } = await signedIn();
+    await expect(api.call('drafts.publish', { draftId: 'd1' }, { reason: 'x', baseBlob: 'nope' })).rejects.toThrow();
+    await expect(api.call('drafts.publish', { draftId: 'd1' }, { baseBlob: 'A'.repeat(40) })).rejects.toThrow();
+    await expect(api.call('drafts.publish', { draftId: 'd1' }, { other: 1 })).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockResolvedValueOnce(jsonRes({ commit: 'c'.repeat(40), url: 'https://mayobebros.com/post/a/b/' }));
+    await api.call('drafts.publish', { draftId: 'd1' }, { reason: 'A reason of some length.', baseBlob: 'a'.repeat(40) });
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ reason: 'A reason of some length.', baseBlob: 'a'.repeat(40) });
+  });
+
   it('a new post carries its request key to the server', async () => {
     const { api, fetch } = await signedIn();
     fetch.mockResolvedValueOnce(new Response(JSON.stringify({ id: 'd1' }), { status: 201, headers: { 'content-type': 'application/json' } }));
