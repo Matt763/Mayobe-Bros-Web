@@ -68,6 +68,9 @@ const frame = () => win.locator('iframe[title="Preview of the article"]');
 const preview = (): FrameLocator => win.frameLocator('iframe[title="Preview of the article"]');
 const checks = () => win.getByRole('region', { name: 'Checks' });
 const saveState = () => win.getByTestId('save-state');
+// the formatting toolbar (Plan 1b Task 4: named "Formatting", it was "Insert") and the top bar's Preview button
+const toolbar = () => win.getByRole('toolbar', { name: 'Formatting' });
+const previewButton = () => win.getByRole('button', { name: 'Preview', exact: true });
 // the Posts list's filter pills (Plan 1b Task 3: they replaced the "Show" select)
 const showPill = (name: string) => win.getByRole('group', { name: 'Show' }).getByRole('button', { name, exact: true }).click();
 
@@ -121,13 +124,17 @@ test('Posts lists the live posts with filters; results and past-papers rows are 
 test('a new post: the preview follows within 400 ms and the checks list "only N words"', async () => {
   // a new post left untouched leaves no empty draft behind
   await win.getByRole('button', { name: 'New post' }).click();
-  await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
+  await expect(win.getByRole('heading', { name: 'New post', level: 1 })).toBeVisible();
   await win.getByRole('button', { name: 'All posts' }).click();
   await showPill('Drafts');
   await expect(win.getByText('No posts match.')).toBeVisible();
   await showPill('All');
   await win.getByRole('button', { name: 'New post' }).click();
-  await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
+  await expect(win.getByRole('heading', { name: 'New post', level: 1 })).toBeVisible();
+  // the preview opens from the top bar (Plan 1b Task 4), side by side with the text
+  await expect(frame()).toHaveCount(0);
+  await previewButton().click();
+  await expect(previewButton()).toHaveAttribute('aria-pressed', 'true');
   // the frame may keep its own origin (scroll place) but never runs scripts
   await expect(frame()).toHaveAttribute('sandbox', 'allow-same-origin');
   await win.getByLabel('Title', { exact: true }).fill('Habari za leo');
@@ -150,7 +157,7 @@ test('a new post: the preview follows within 400 ms and the checks list "only N 
   await win.keyboard.press('Control+End');
   await win.keyboard.press('Enter');
   await win.keyboard.press('Enter');
-  await win.getByRole('toolbar', { name: 'Insert' }).getByRole('button', { name: 'Heading 3' }).click();
+  await toolbar().getByRole('button', { name: 'Heading 3' }).click();
   await win.keyboard.type('Smaller part');
   await expect(preview().locator('.article-content h3')).toHaveText('Smaller part', { timeout: 400 });
   await expect(saveState()).toHaveText('Saved', { timeout: 10_000 });
@@ -172,6 +179,70 @@ test('a new post: the preview follows within 400 ms and the checks list "only N 
   await shoot('editor-desktop');
 });
 
+test('keyboard only: Ctrl+B and the toolbar bold a word; Hide panel keeps the fields; the preview drawer closes with Esc', async () => {
+  test.setTimeout(120_000);
+  // Ctrl+B on the word just typed
+  await body().click();
+  await win.keyboard.press('Control+End');
+  await win.keyboard.type('\n\nMake this strong');
+  await win.keyboard.press('Control+Shift+ArrowLeft');
+  await win.keyboard.press('Control+b');
+  await expect(body()).toContainText('Make this **strong**');
+  // the toolbar from the keyboard: one Tab stop before the text, the arrow keys inside it, Enter presses
+  await win.keyboard.press('End');
+  await win.keyboard.type(' and loud');
+  await win.keyboard.press('Control+Shift+ArrowLeft');
+  await win.keyboard.press('Shift+Tab');
+  expect(await win.evaluate(() => !!document.activeElement?.closest('[role="toolbar"]'))).toBe(true);
+  await win.keyboard.press('Home');
+  await expect(toolbar().getByRole('button', { name: 'Undo' })).toBeFocused();
+  await expect(toolbar().locator('button[tabindex="0"]')).toHaveCount(1);
+  while (!(await toolbar().getByRole('button', { name: 'Bold' }).evaluate((b) => b === document.activeElement))) await win.keyboard.press('ArrowRight');
+  await expect(toolbar().getByRole('button', { name: 'Bold' })).toHaveAttribute('title', 'Bold (Ctrl+B)');
+  await win.keyboard.press('Enter');
+  await expect(body()).toContainText('Make this **strong** and **loud**');
+  await expect(body()).toBeFocused();
+  await expect(preview().locator('.article-content strong').last()).toHaveText('loud', { timeout: 400 });
+
+  // Hide panel, then Ctrl+\ brings it back with every field as it was
+  await win.getByLabel('Excerpt').fill('Kept while the settings panel is folded away, word for word.');
+  await win.getByRole('button', { name: 'Hide panel' }).click();
+  await expect(win.locator('#side-panel')).toBeHidden();
+  await expect(win.getByRole('button', { name: 'Show panel' })).toHaveAttribute('aria-expanded', 'false');
+  await win.keyboard.press('Control+Backslash');
+  await expect(win.locator('#side-panel')).toBeVisible();
+  await expect(win.getByLabel('Excerpt')).toHaveValue('Kept while the settings panel is folded away, word for word.');
+  await expect(win.getByLabel('Category')).toHaveValue('educational');
+  await win.getByRole('button', { name: 'Hide panel' }).click();
+  await win.getByRole('button', { name: 'Show panel' }).click();
+  await expect(win.getByLabel('Excerpt')).toHaveValue('Kept while the settings panel is folded away, word for word.');
+
+  // "N of M checks passed" opens the Checks card
+  await win.getByRole('button', { name: /^\d+ of \d+ checks passed$/ }).click();
+  await expect(win.getByRole('heading', { name: 'Checks', level: 2 })).toBeFocused();
+
+  // the drawer: over the editor, the same sandbox, Escape closes it and gives the focus back to Preview
+  await win.getByRole('group', { name: 'Preview place' }).getByRole('button', { name: 'Drawer' }).click();
+  const drawer = win.getByRole('dialog', { name: 'Preview' });
+  await expect(drawer).toBeVisible();
+  await expect(drawer.locator('iframe[title="Preview of the article"]')).toHaveAttribute('sandbox', 'allow-same-origin');
+  expect(await frame().getAttribute('sandbox')).not.toContain('allow-scripts');
+  await expect(preview().locator('h1.hero-title')).toHaveText('Habari za leo');
+  await shoot('editor-drawer');
+  await win.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+  await expect(previewButton()).toBeFocused();
+  await expect(previewButton()).toHaveAttribute('aria-pressed', 'false');
+  // back to side by side
+  await previewButton().click();
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole('button', { name: 'Side by side' }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(frame()).toBeVisible();
+  expect(await frame().getAttribute('sandbox')).not.toContain('allow-scripts');
+  await expect(saveState()).toHaveText('Saved', { timeout: 10_000 });
+});
+
 test('text typed just before the app closes comes back after a restart (Review Focus 3)', async () => {
   test.setTimeout(180_000);
   await body().click();
@@ -184,6 +255,9 @@ test('text typed just before the app closes comes back after a restart (Review F
   await backIn();
   await openDraft('Habari za leo');
   await expect(win.getByText('Restored text that was not saved yet.')).toBeVisible();
+  // CodeMirror draws only the lines near the screen; the long text's end sits below the cover and title now
+  await body().click();
+  await win.keyboard.press('Control+End');
   await expect(body()).toContainText('Typed just before closing.');
   await expect(saveState()).toHaveText('Saved', { timeout: 10_000 });
 });
@@ -200,6 +274,8 @@ test('the session ends on the server while typing: the text stays, sign in again
   await signIn();
   await openDraft('Habari za leo');
   await expect(win.getByText('Restored text that was not saved yet.')).toBeVisible();
+  await body().click(); // the end of the long text is drawn once it is near the screen
+  await win.keyboard.press('Control+End');
   await expect(body()).toContainText('Typed after the session ended.');
   await expect(saveState()).toHaveText('Saved', { timeout: 10_000 });
 });
@@ -210,8 +286,8 @@ test('a new post typed while the server is unreachable: kept on this computer, b
   await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
   await server.stop();
   await win.getByRole('button', { name: 'New post' }).click();
-  await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
-  await expect(win.getByRole('button', { name: 'Save', exact: true })).toBeDisabled(); // nothing to save yet
+  await expect(win.getByRole('heading', { name: 'New post', level: 1 })).toBeVisible();
+  await expect(win.getByRole('button', { name: 'Save draft', exact: true })).toBeDisabled(); // nothing to save yet
   await win.getByLabel('Title', { exact: true }).fill('Offline post');
   await body().click();
   await win.keyboard.type('Written while the server was away.');

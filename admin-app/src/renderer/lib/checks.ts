@@ -8,6 +8,19 @@ import { lintPost } from '@site/lint.mjs';
 
 export const REQUIRED_SECTIONS = ['Common questions', 'What to do next', 'Sources and further reading'] as const;
 
+/**
+ * How many checks runChecks makes on an ordinary post (the "M" of "N of M checks passed"), counted rule by rule:
+ * checkPost (scripts/lib/validate.mjs) 21: draft/featured flags, slug form, slug unique, title, date, category,
+ * known category, known label, section, valid date, valid updated, date not in the future, excerpt there, excerpt
+ * length, cover there, cover file, hero picture, hero alt, email picture, email alt, imageFocus;
+ * lintPost (scripts/lib/lint.mjs) 18: too few words, too many words, reading grade, sentence length, AI phrases,
+ * em dashes, sources section, external links, absolute links, picture alt missing, alt too long, cover alt,
+ * percentages, story claims, income wording, old version, H2 headings, long paragraphs;
+ * the writing guide 5: "Common questions", "What to do next", excerpt 120 to 160, 3 to 5 tags, 1,200 to 2,200 words.
+ * Change it with those files.
+ */
+export const CHECK_TOTAL = 44;
+
 export interface CheckSite {
   /** The draft's slug (the post file is <slug>.md). */
   slug: string;

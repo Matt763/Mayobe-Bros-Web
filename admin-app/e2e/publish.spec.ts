@@ -169,7 +169,7 @@ test('a full post with a cover publishes as one commit; the build status follows
   await expect(win.getByRole('button', { name: /^More actions for / }).first()).toBeVisible({ timeout: 20_000 });
 
   await win.getByRole('button', { name: 'New post' }).click();
-  await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
+  await expect(win.getByRole('heading', { name: 'New post', level: 1 })).toBeVisible();
   // nothing typed yet: nothing to publish
   await expect(win.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
   await win.getByLabel('Title', { exact: true }).fill(TITLE);
@@ -276,7 +276,7 @@ test('the live file changed after the edit began: the conflict view, then "Use m
   const live = fileOf((await commits())[0], `content/posts/${SLUG}.md`);
   await dev('/__dev/github/move-head', { files: { [`content/posts/${SLUG}.md`]: live.replace('## What to do next', 'A line Claude added on GitHub.\n\n## What to do next') } });
 
-  await win.getByRole('button', { name: 'Publish', exact: true }).click();
+  await win.getByRole('button', { name: 'Update', exact: true }).click();
   await dialog().getByLabel('Reason for publishing with warnings').fill('Adding one line to the plan.');
   await dialog().getByRole('button', { name: 'Publish', exact: true }).click();
   const view = win.getByTestId('conflict-view');
@@ -308,7 +308,7 @@ test('another conflict: "Start again from the live version" asks, then the draft
   await typeAtEnd('\n\nMy second change.');
   const live = fileOf((await commits())[1], `content/posts/${SLUG}.md`);
   await dev('/__dev/github/move-head', { files: { [`content/posts/${SLUG}.md`]: live.replace('A line added in the app.', 'A line rewritten on GitHub.').replace(EXCERPT, EXCERPT.replace('A simple plan', 'A short plan')) } });
-  await win.getByRole('button', { name: 'Publish', exact: true }).click();
+  await win.getByRole('button', { name: 'Update', exact: true }).click();
   await dialog().getByLabel('Reason for publishing with warnings').fill('A second small change.');
   await dialog().getByRole('button', { name: 'Publish', exact: true }).click();
   const view = win.getByTestId('conflict-view');
@@ -380,7 +380,7 @@ test('the post was deleted while it was being edited: the conflict view offers "
   await dev('/__dev/github/move-head', { files: { [`content/posts/${slug}.md`]: null } });
   const before = (await commits()).length;
 
-  await win.getByRole('button', { name: 'Publish', exact: true }).click();
+  await win.getByRole('button', { name: 'Update', exact: true }).click();
   const pd = win.getByRole('dialog', { name: `Publish “${title}”?` });
   await expect(pd).toBeVisible();
   const why = pd.getByLabel('Reason for publishing with warnings');

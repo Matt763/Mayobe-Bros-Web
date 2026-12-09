@@ -9,6 +9,9 @@
 // (3:1 for large text). Icons, field edges and the focus ring colour are held to 3:1 the same way. The maths is a
 // copy of src/renderer/theme/contrast.ts (the spec runs in the page).
 //
+// The editor (Plan 1b Task 4) is measured the same way for all three: a new post, the panel hidden, the preview side
+// by side and in its drawer, a live post.
+//
 // Pictures of every screen for owner, admin and publisher, light and dark, at 1440 x 900 and 1000 x 700, go to
 // E2E_SHOTS when it is set.
 import { test, expect, type Page, type ElectronApplication } from '@playwright/test';
@@ -190,7 +193,7 @@ function lowContrast(win: Page, root: string): Promise<Low[]> {
     const focus = parse(rootStyle.getPropertyValue('--t-focus').trim() || '#000');
     const push = (what: string, el: Element, fg: RGBA, under: Element | null) => {
       const [q, bg] = worstOver(fg, under);
-      if (q < 3) low.push({ text: `${what}: ${(el.getAttribute('aria-label') || el.textContent || el.tagName).trim().slice(0, 50)}`, fg: css(fg), bg: css(bg), ratio: +q.toFixed(2), min: 3 });
+      if (q < 3) low.push({ text: `${what}: ${(el.getAttribute('aria-label') || el.textContent || (el.id ? `#${el.id}` : '') || el.tagName).trim().slice(0, 50)}`, fg: css(fg), bg: css(bg), ratio: +q.toFixed(2), min: 3 });
     };
     for (const r of roots) {
       for (const svg of r.querySelectorAll('svg')) {
@@ -260,6 +263,56 @@ async function startMeasured(email: string, password: string, who: { secret: str
   return { app, win };
 }
 
+/** The editor (Plan 1b Task 4) for one person: a new post, the panel hidden, both preview places, a live post. */
+async function editorPass(app: ElectronApplication, win: Page, tag: string) {
+  await openPage(win, 'Posts', 'Posts');
+  await expect(win.getByRole('table', { name: 'Posts' }).getByRole('row').nth(1)).toBeVisible({ timeout: 20_000 });
+  await win.getByRole('button', { name: 'New post' }).click();
+  await expect(win.getByRole('heading', { name: 'New post', level: 1 })).toBeVisible();
+  await expect(win.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();
+  await checkContrast(win, 'main.page', `Editor, new post (${tag})`);
+  await shoot(app, win, `${tag}-editor-new`);
+  await win.getByLabel('Title', { exact: true }).fill(`Habari za leo (${tag}): mpango wa wiki ya kujisomea kwa wanafunzi wa kidato cha nne na cha sita`);
+  await win.getByRole('textbox', { name: 'Text', exact: true }).click();
+  await win.keyboard.type('## First part\n\nA short body with **bold** words and a [source](https://example.org).');
+  await win.getByRole('button', { name: 'Hide panel' }).click();
+  await expect(win.locator('#side-panel')).toBeHidden();
+  await checkContrast(win, 'main.page', `Editor, panel hidden (${tag})`);
+  await shoot(app, win, `${tag}-editor-panel-hidden`);
+  await win.getByRole('button', { name: 'Show panel' }).click();
+  await win.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(win.locator('iframe[title="Preview of the article"]')).toBeVisible();
+  await checkContrast(win, 'main.page', `Editor, preview side by side (${tag})`);
+  await shoot(app, win, `${tag}-editor-preview-side`);
+  await win.getByRole('group', { name: 'Preview place' }).getByRole('button', { name: 'Drawer' }).click();
+  await expect(win.getByRole('dialog', { name: 'Preview' })).toBeVisible();
+  await checkContrast(win, 'dialog[open]', `Editor, preview drawer (${tag})`);
+  await shoot(app, win, `${tag}-editor-preview-drawer`);
+  await win.keyboard.press('Escape');
+  await expect(win.getByRole('dialog', { name: 'Preview' })).toHaveCount(0);
+  await expect(win.getByTestId('save-state')).toHaveText('Saved', { timeout: 15_000 });
+  await win.getByRole('button', { name: 'All posts' }).click();
+  // a live post: "Edit post", its address locked
+  const posts = win.getByRole('table', { name: 'Posts' });
+  await expect(posts.getByRole('row').nth(1)).toBeVisible({ timeout: 20_000 });
+  if (tag === 'publisher') {
+    // a publisher edits only their own drafts: reopen the one just written (its address is still free)
+    await win.getByLabel('Search posts').fill(`(${tag})`);
+    await posts.getByRole('button', { name: /\(publisher\)/ }).first().click();
+    await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible({ timeout: 20_000 });
+    await expect(win.getByLabel('Slug')).toBeEnabled();
+  } else {
+    await win.getByLabel('Search posts').fill('internship');
+    await posts.getByRole('button', { name: /internship/i }).first().click();
+    await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible({ timeout: 20_000 });
+    await expect(win.getByLabel('Slug')).toBeDisabled();
+  }
+  await checkContrast(win, 'main.page', `Editor, live post (${tag})`);
+  await shoot(app, win, `${tag}-editor-edit`);
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible({ timeout: 20_000 });
+}
+
 async function openPage(win: Page, name: string, heading: string) {
   await nav(win, name).click();
   await expect(win.getByRole('heading', { name: heading, level: 1 })).toBeVisible({ timeout: 20_000 });
@@ -294,7 +347,7 @@ test('sign-in (brand theme): the centred glass card passes contrast in light and
 });
 
 test('owner: every screen passes contrast in light and dark; pictures of each', async () => {
-  test.setTimeout(420_000);
+  test.setTimeout(720_000);
   const { app, win } = await start(OWNER_EMAIL, OWNER_PW, team.owner);
   const posts = win.getByRole('table', { name: 'Posts' });
   await expect(posts.getByRole('row').nth(1)).toBeVisible({ timeout: 20_000 });
@@ -354,6 +407,8 @@ test('owner: every screen passes contrast in light and dark; pictures of each', 
     }
   }
 
+  await editorPass(app, win, 'owner');
+
   // the lock screen (brand theme over the open page)
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('app:locked'));
   await expect(win.getByRole('heading', { name: 'Locked' })).toBeVisible({ timeout: 20_000 });
@@ -363,7 +418,7 @@ test('owner: every screen passes contrast in light and dark; pictures of each', 
 });
 
 test('admin and publisher: pictures of their screens, the publisher sees no Unpublish or Delete', async () => {
-  test.setTimeout(420_000);
+  test.setTimeout(900_000);
   for (const [who, tag] of [[ADMIN, 'admin'], [PUB, 'publisher']] as const) {
     const { app, win } = tag === 'admin' ? await startMeasured(who.email, who.password, team.members[who.email]) : await start(who.email, who.password, team.members[who.email]);
     await expect(win.getByRole('table', { name: 'Posts' }).getByRole('row').nth(1)).toBeVisible({ timeout: 20_000 });
@@ -375,6 +430,7 @@ test('admin and publisher: pictures of their screens, the publisher sees no Unpu
       await checkContrast(win, 'main.page', `${heading} (${tag})`);
       await shoot(app, win, `${tag}-${heading === 'Author profile' ? 'profile' : 'account'}`);
     }
+    await editorPass(app, win, tag);
     await app.close();
   }
 });

@@ -18,7 +18,9 @@ export const STEPS = Object.freeze(['Saving to GitHub...', 'Building...', 'Putti
 export const PUBLISH_TEXT = Object.freeze({
   publish: 'Publish',
   review: 'Send for review',
-  reviewNote: 'Coming in the next update',
+  update: 'Update',
+  republish: 'Re-publish',
+  reviewNote: 'Review comes in a later update.',
   dialogTitle: (t: string) => `Publish “${t}”?`,
   noErrors: 'No errors. The post can be published.',
   fixErrors: 'Fix the errors before publishing.',

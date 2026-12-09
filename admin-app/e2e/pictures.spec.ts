@@ -108,7 +108,7 @@ test('cover: too small is refused, a big JPEG is made to the rules, alt text blo
   win = await app.firstWindow();
   await signIn();
   await win.getByRole('button', { name: 'New post' }).click();
-  await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
+  await expect(win.getByRole('heading', { name: 'New post', level: 1 })).toBeVisible();
   await win.getByLabel('Title', { exact: true }).fill('Picture test post');
 
   // under 600 px wide: refused with the site's words
@@ -140,7 +140,8 @@ test('cover: too small is refused, a big JPEG is made to the rules, alt text blo
   await cover().getByRole('button', { name: 'Upload picture' }).click();
   await expect(cover().getByLabel('Cover picture file')).toHaveValue('assets/posts/picture-test-post.webp', { timeout: 20_000 });
   await expect(win.getByTestId('save-state')).toHaveText('Saved', { timeout: 15_000 });
-  // the preview shows the draft's picture as the hero
+  // the preview (opened from the top bar since Plan 1b Task 4) shows the draft's picture as the hero
+  await win.getByRole('button', { name: 'Preview', exact: true }).click();
   await expect(preview().locator('img.hero-img')).toHaveAttribute('src', /^data:image\/webp;base64,/);
 
   // the focus slider is a real range input with a visible value; the crop box follows it
@@ -167,7 +168,7 @@ test('inline: the picture goes in at the cursor with its credit line; Remove tak
   await win.keyboard.press('Enter');
   await win.keyboard.press('Enter');
   await answerDialog(await makeJpeg('inline.jpg', 1600, 1000, 20));
-  await win.getByRole('toolbar', { name: 'Insert' }).getByRole('button', { name: 'Picture' }).click();
+  await win.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name: 'Picture' }).click();
   const panel = win.getByRole('group', { name: 'Picture in the text' });
   await panel.getByRole('button', { name: 'Choose a picture' }).click();
   await expect(win.getByTestId('picture-result-inline')).toContainText('1400 x 875 px', { timeout: 20_000 });

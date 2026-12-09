@@ -1,8 +1,10 @@
 <script lang="ts">
   // The build's checks, live: errors (the build would stop) and warnings (fix them or have a reason). Each item names
   // the field it belongs to; pressing it moves the focus to that field, or the text cursor to the line when known.
-  // Saving is never blocked by these: a draft may be unfinished.
+  // Saving is never blocked by these: a draft may be unfinished. It sits inside the editor's Checks card (FieldsForm),
+  // which is the region its heading names.
   import { locate, FIELD_NAMES, type CheckField } from '../lib/checks';
+  import Icon from '../ui/Icon.svelte';
 
   let { errors, warnings, body, onPick }: {
     errors: string[];
@@ -16,8 +18,8 @@
   const warns = $derived(items(warnings));
 </script>
 
-<section class="quality" aria-labelledby="q-title">
-  <h2 id="q-title">Checks</h2>
+<div class="quality">
+  <h2 id="q-title" tabindex="-1"><Icon name="shield-check" size={16} />Checks</h2>
   <p class="sum" role="status">
     {errors.length === 0 && warnings.length === 0
       ? 'No problems found.'
@@ -45,22 +47,25 @@
       {/each}
     </ul>
   {/if}
-</section>
+</div>
 
 <style>
-  .quality { min-width: 0; }
-  h2 { margin: 0 0 0.25rem; font-size: 1rem; }
-  h3 { margin: 0.75rem 0 0.35rem; font-size: 0.8125rem; font-weight: 700; color: var(--text-3); }
-  .err-h { color: var(--err); }
-  .sum { margin: 0; font-size: 0.875rem; color: var(--text-2); }
+  .quality { min-width: 0; padding-bottom: 0.85rem; }
+  h2 { display: flex; align-items: center; gap: 0.45rem; margin: 0 0 0.35rem !important; font-size: 1rem !important; }
+  h2:focus { outline: none; }
+  h2:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+  h3 { margin: 0.75rem 0 0.35rem; font-size: 0.8125rem; font-weight: 700; color: var(--t-text-muted); }
+  .err-h { color: var(--t-danger); }
+  .sum { margin: 0; font-size: 0.875rem; color: var(--t-text); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
   .item {
     display: grid; gap: 0.1rem; width: 100%; text-align: left; padding: 0.45rem 0.6rem; font: inherit; font-size: 0.875rem;
-    color: var(--text-2); background: var(--surface); border: 1px solid var(--line-soft); border-left: 3px solid var(--line);
+    color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-left: 3px solid var(--t-warn);
     border-radius: 8px; cursor: pointer; overflow-wrap: anywhere;
   }
-  .item:hover { background: var(--bg-alt); }
-  .item.err { border-left-color: var(--err); }
-  .where { font-size: 0.75rem; font-weight: 700; color: var(--text-3); }
-  .err .where { color: var(--err); }
+  .item:hover { background: var(--t-accent-soft); }
+  .item:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+  .item.err { border-left-color: var(--t-danger); }
+  .where { font-size: 0.75rem; font-weight: 700; color: var(--t-text-muted); }
+  .err .where { color: var(--t-danger); }
 </style>

@@ -1,36 +1,38 @@
 <script lang="ts">
-  // The post's front matter (CLAUDE.md "Publishing a post"; spec section 7 item 4): title, slug (from the title,
-  // editable until the post is first published), date and updated, category -> label -> section from the site's own
-  // categories, tags (3 to 5, existing tags suggested), excerpt and search fields with counters, author (the signed-in
-  // person; owner and admin may pick another team author), editor's pick, the cover, hero and email pictures (PicturePicker:
-  // made to the site's rules and uploaded to the draft) and aliases.
-  // Every field id is f-<key>, so a check can move the focus to it.
+  // The post's front matter as the right panel's cards (CLAUDE.md "Publishing a post"; redesign spec 5.9), in this
+  // order: Publishing (status, editor's pick, date, updated, author), Organization (category -> label -> section from
+  // the site's own categories, tags 3 to 5 with the site's tags suggested), Featured image (the cover: PicturePicker,
+  // made to the site's rules and uploaded to the draft), More pictures (hero, email), Excerpt and search (counters),
+  // Checks (the editor's QualityPanel, passed in), Share pack (a slot, filled in Plan 1b Task 8) and Aliases.
+  // The title and the slug are on the canvas (Editor). Every field id is f-<key>, so a check can move the focus to it.
+  import type { Snippet } from 'svelte';
   import type { Site } from '../lib/posts';
-  import { slugFromTitle } from '../lib/posts';
   import PicturePicker from './PicturePicker.svelte';
+  import Chip from '../ui/Chip.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import type { IconName } from '../ui/icons';
 
   let {
     data = $bindable(),
-    slug = $bindable(),
-    slugLocked,
+    slug,
     site,
     canPickAuthor,
     myName,
-    fieldErrors,
     live,
     onChange,
     taken,
     media,
     ensureDraft,
     onMedia,
+    checks,
+    share,
   }: {
     data: Record<string, unknown>;
+    /** The post's slug (the picture names start with it). */
     slug: string;
-    slugLocked: boolean;
     site: Site;
     canPickAuthor: boolean;
     myName: string;
-    fieldErrors: Record<string, string>;
     live: boolean;
     onChange: () => void;
     /** For the picture pickers: every picture name in use, this draft's pictures, the server draft, a file added or removed. */
@@ -38,23 +40,17 @@
     media: Map<string, string>;
     ensureDraft: () => Promise<string | null>;
     onMedia: (name: string, url: string | null) => void;
+    /** The Checks card's content. */
+    checks: Snippet;
+    /** The Share pack card's content (Plan 1b Task 8); no card without it. */
+    share?: Snippet;
   } = $props();
 
   const s = (k: string) => (typeof data[k] === 'string' ? (data[k] as string) : data[k] == null ? '' : String(data[k]));
   const list = (k: string): string[] => (Array.isArray(data[k]) ? (data[k] as unknown[]).map(String) : s(k) ? s(k).split(',').map((x) => x.trim()).filter(Boolean) : []);
 
-  // the slug follows the title while it is empty or still the title's own slug, until someone types a slug
-  let slugTouched = $state(false);
-
   function set(k: string, v: unknown) {
-    const before = s('title');
     data[k] = v;
-    if (k === 'title' && !slugLocked && !slugTouched && (slug === '' || slug === slugFromTitle(before))) slug = slugFromTitle(String(v));
-    onChange();
-  }
-  function setSlug(v: string) {
-    slugTouched = true;
-    slug = v.trim().toLowerCase();
     onChange();
   }
 
@@ -112,24 +108,22 @@
   const ownName = $derived(s('author') || myName);
   const authors = $derived([...new Set([myName, ...site.authors.map((a) => a.name), s('author')].filter(Boolean))]);
   const count = (k: string) => s(k).length;
-  const err = (k: string) => fieldErrors[k] ?? '';
 </script>
 
-<div class="fields">
-  <div class="field wide">
-    <label for="f-title">Title</label>
-    <input id="f-title" type="text" value={s('title')} oninput={(e) => set('title', e.currentTarget.value)} aria-describedby="f-title-hint" />
-    <p class="hint" id="f-title-hint">Clear and specific, under 70 characters. <span class="count" class:over={count('title') > 70}>{count('title')}</span></p>
-  </div>
+{#snippet head(id: string, icon: IconName, title: string)}
+  <h2 class="pc-title" id={id} tabindex="-1"><Icon name={icon} size={16} />{title}</h2>
+{/snippet}
 
-  <div class="field wide">
-    <label for="f-slug">Slug</label>
-    <input id="f-slug" type="text" value={slug} oninput={(e) => setSlug(e.currentTarget.value)} disabled={slugLocked}
-      aria-describedby="f-slug-hint{err('slug') ? ' f-slug-err' : ''}" aria-invalid={err('slug') ? 'true' : undefined} spellcheck="false" autocomplete="off" />
-    <p class="hint" id="f-slug-hint">{slugLocked ? 'The address cannot change after the post is published.' : 'Lowercase words and hyphens. It becomes the address.'}</p>
-    {#if err('slug')}<p class="field-error" id="f-slug-err">{err('slug')}</p>{/if}
+<section class="pcard glass">
+  {@render head('pc-publishing', 'send', 'Publishing')}
+  <div class="status-row">
+    <span class="label">Status</span>
+    {#if live}<Chip kind="live" text="Published" />{:else}<Chip kind="draft" />{/if}
   </div>
-
+  <div class="field">
+    <span class="label">Home page</span>
+    <label class="check"><input id="f-featured" type="checkbox" checked={data.featured === true} onchange={(e) => set('featured', e.currentTarget.checked)} />Editor's pick</label>
+  </div>
   <div class="field">
     <label for="f-date">Date</label>
     <input id="f-date" type="text" value={s('date')} oninput={(e) => set('date', e.currentTarget.value)} placeholder="YYYY-MM-DD" aria-describedby="f-date-hint" inputmode="numeric" />
@@ -142,8 +136,22 @@
       <p class="hint" id="f-updated-hint">Only for a meaningful change to a published post.</p>
     </div>
   {/if}
+  <div class="field">
+    <label for="f-author">Author</label>
+    {#if canPickAuthor}
+      <select id="f-author" value={s('author') || myName} onchange={(e) => set('author', e.currentTarget.value)}>
+        {#each authors as a (a)}<option value={a}>{a}</option>{/each}
+      </select>
+    {:else}
+      <input id="f-author" type="text" value={s('author') || myName} readonly aria-describedby="f-author-hint" />
+      <p class="hint" id="f-author-hint">Posts carry the name of the person who writes them.</p>
+    {/if}
+  </div>
+</section>
 
-  <div class="field row-start">
+<section class="pcard glass">
+  {@render head('pc-organization', 'layout-dashboard', 'Organization')}
+  <div class="field">
     <label for="f-category">Category</label>
     <select id="f-category" value={s('category')} onchange={(e) => setCategory(e.currentTarget.value)}>
       <option value="">Choose a category</option>
@@ -159,7 +167,7 @@
     <p class="hint" id="f-label-hint">Optional. It must belong to the category.</p>
   </div>
   {#if sections.length}
-    <fieldset class="field wide sections">
+    <fieldset class="field sections">
       <legend class="label" id="f-section" tabindex="-1">Section</legend>
       <div class="checks">
         {#each sections as x (x.slug)}
@@ -168,8 +176,7 @@
       </div>
     </fieldset>
   {/if}
-
-  <div class="field wide">
+  <div class="field">
     <div class="label-row">
       <label class="label" for="f-tags">Tags</label>
       <span class="count" class:over={tags.length < 3 || tags.length > 5} aria-hidden="true">{tags.length} of 3 to 5</span>
@@ -185,91 +192,89 @@
     <datalist id="f-tags-list">{#each site.tags as t (t)}<option value={t}></option>{/each}</datalist>
     <p class="hint" id="f-tags-hint">Press Enter to add. Reuse the site's spelling; existing tags are suggested.</p>
   </div>
+</section>
 
-  <div class="field wide">
+<section class="pcard glass">
+  {@render head('pc-featured', 'image', 'Featured image')}
+  <PicturePicker kind="cover" bind:data {slug} {taken} {media} {ownName} {ensureDraft} {onMedia} {onChange} />
+</section>
+
+<section class="pcard glass">
+  {@render head('pc-pictures', 'image-plus', 'More pictures')}
+  <PicturePicker kind="hero" bind:data {slug} {taken} {media} {ownName} {ensureDraft} {onMedia} {onChange} />
+  <PicturePicker kind="email" bind:data {slug} {taken} {media} {ownName} {ensureDraft} {onMedia} {onChange} />
+</section>
+
+<section class="pcard glass">
+  {@render head('pc-search', 'search', 'Excerpt and search')}
+  <div class="field">
     <div class="label-row">
       <label class="label" for="f-excerpt">Excerpt</label>
       <span class="count" class:over={count('excerpt') > 0 && (count('excerpt') < 120 || count('excerpt') > 160)} aria-hidden="true">{count('excerpt')} of 120 to 160</span>
     </div>
-    <textarea id="f-excerpt" rows="3" value={s('excerpt')} oninput={(e) => set('excerpt', e.currentTarget.value.replace(/\n/g, ' '))} aria-describedby="f-excerpt-hint"></textarea>
+    <textarea id="f-excerpt" rows="4" value={s('excerpt')} oninput={(e) => set('excerpt', e.currentTarget.value.replace(/\n/g, ' '))} aria-describedby="f-excerpt-hint"></textarea>
     <p class="hint" id="f-excerpt-hint">What the reader will learn, 120 to 160 characters. No hype.</p>
   </div>
-
-  <div class="wide">
-    <PicturePicker kind="cover" bind:data {slug} {taken} {media} {ownName} {ensureDraft} {onMedia} {onChange} />
-  </div>
-
-  <details class="wide more">
-    <summary>Search, author and more pictures</summary>
-    <div class="fields inner">
-      <div class="field wide">
-        <div class="label-row">
-          <label class="label" for="f-metaTitle">Search title</label>
-          <span class="count" class:over={count('metaTitle') > 60} aria-hidden="true">{count('metaTitle')} of 60</span>
-        </div>
-        <input id="f-metaTitle" type="text" value={s('metaTitle')} oninput={(e) => set('metaTitle', e.currentTarget.value)} aria-describedby="f-metaTitle-hint" />
-        <p class="hint" id="f-metaTitle-hint">Optional. A shorter title for search results.</p>
-      </div>
-      <div class="field wide">
-        <div class="label-row">
-          <label class="label" for="f-metaDescription">Search description</label>
-          <span class="count" class:over={count('metaDescription') > 0 && (count('metaDescription') < 70 || count('metaDescription') > 160)} aria-hidden="true">{count('metaDescription')} of 70 to 160</span>
-        </div>
-        <textarea id="f-metaDescription" rows="2" value={s('metaDescription')} oninput={(e) => set('metaDescription', e.currentTarget.value.replace(/\n/g, ' '))} aria-describedby="f-metaDescription-hint"></textarea>
-        <p class="hint" id="f-metaDescription-hint">Optional. 70 to 160 characters, unique to this post.</p>
-      </div>
-      <div class="field">
-        <label for="f-author">Author</label>
-        {#if canPickAuthor}
-          <select id="f-author" value={s('author') || myName} onchange={(e) => set('author', e.currentTarget.value)}>
-            {#each authors as a (a)}<option value={a}>{a}</option>{/each}
-          </select>
-        {:else}
-          <input id="f-author" type="text" value={s('author') || myName} readonly aria-describedby="f-author-hint" />
-          <p class="hint" id="f-author-hint">Posts carry the name of the person who writes them.</p>
-        {/if}
-      </div>
-      <div class="field">
-        <span class="label">Home page</span>
-        <label class="check"><input id="f-featured" type="checkbox" checked={data.featured === true} onchange={(e) => set('featured', e.currentTarget.checked)} />Editor's pick</label>
-      </div>
-      <div class="field">
-        <label for="f-aliases">Old addresses</label>
-        <input id="f-aliases" type="text" value={list('aliases').join(', ')} onchange={(e) => set('aliases', e.currentTarget.value.split(',').map((x) => x.trim()).filter(Boolean))} aria-describedby="f-aliases-hint" spellcheck="false" />
-        <p class="hint" id="f-aliases-hint">Only after renaming a post. Old slugs, separated by commas.</p>
-      </div>
-      <div class="field wide">
-        <PicturePicker kind="hero" bind:data {slug} {taken} {media} {ownName} {ensureDraft} {onMedia} {onChange} />
-      </div>
-      <div class="field wide">
-        <PicturePicker kind="email" bind:data {slug} {taken} {media} {ownName} {ensureDraft} {onMedia} {onChange} />
-      </div>
+  <div class="field">
+    <div class="label-row">
+      <label class="label" for="f-metaTitle">Search title</label>
+      <span class="count" class:over={count('metaTitle') > 60} aria-hidden="true">{count('metaTitle')} of 60</span>
     </div>
-  </details>
-</div>
+    <input id="f-metaTitle" type="text" value={s('metaTitle')} oninput={(e) => set('metaTitle', e.currentTarget.value)} aria-describedby="f-metaTitle-hint" />
+    <p class="hint" id="f-metaTitle-hint">Optional. A shorter title for search results.</p>
+  </div>
+  <div class="field">
+    <div class="label-row">
+      <label class="label" for="f-metaDescription">Search description</label>
+      <span class="count" class:over={count('metaDescription') > 0 && (count('metaDescription') < 70 || count('metaDescription') > 160)} aria-hidden="true">{count('metaDescription')} of 70 to 160</span>
+    </div>
+    <textarea id="f-metaDescription" rows="3" value={s('metaDescription')} oninput={(e) => set('metaDescription', e.currentTarget.value.replace(/\n/g, ' '))} aria-describedby="f-metaDescription-hint"></textarea>
+    <p class="hint" id="f-metaDescription-hint">Optional. 70 to 160 characters, unique to this post.</p>
+  </div>
+</section>
+
+<section class="pcard glass" id="checks-card" aria-labelledby="q-title">
+  {@render checks()}
+</section>
+
+{#if share}
+  <section class="pcard glass">
+    {@render head('pc-share', 'external-link', 'Share pack')}
+    {@render share()}
+  </section>
+{/if}
+
+<section class="pcard glass">
+  {@render head('pc-aliases', 'link', 'Aliases')}
+  <div class="field">
+    <label for="f-aliases">Old addresses</label>
+    <input id="f-aliases" type="text" value={list('aliases').join(', ')} onchange={(e) => set('aliases', e.currentTarget.value.split(',').map((x) => x.trim()).filter(Boolean))} aria-describedby="f-aliases-hint" spellcheck="false" />
+    <p class="hint" id="f-aliases-hint">Only after renaming a post. Old slugs, separated by commas.</p>
+  </div>
+</section>
 
 <style>
-  .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1rem; }
-  .wide { grid-column: 1 / -1; }
-  .fields select { width: 100%; }
-  .fields .field { align-content: start; }
-  .row-start { grid-column-start: 1; }
-  .sections { border: 0; padding: 0; margin: 0 0 1rem; }
+  .pcard { padding: 1.1rem 1.15rem 0.35rem; border-radius: var(--radius); min-width: 0; }
+  .pc-title { display: flex; align-items: center; gap: 0.45rem; margin: 0 0 0.9rem !important; font-size: 1rem !important; }
+  .pc-title:focus { outline: none; }
+  .pc-title:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+  .pcard select, .pcard input[type='text'], .pcard textarea { width: 100%; }
+  .status-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 1rem; }
+  .sections { border: 0; padding: 0; margin: 0 0 1rem; min-width: 0; }
   .checks { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; }
   .checks .check { font-weight: 500; }
   .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35rem; }
   .chip {
-    display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.15rem 0.25rem 0.15rem 0.6rem; font-size: 0.875rem;
-    background: var(--soft); color: var(--text); border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 0.25rem; max-width: 100%; padding: 0.15rem 0.25rem 0.15rem 0.6rem; font-size: 0.875rem;
+    background: var(--t-accent-soft); color: var(--t-text); border-radius: 999px; overflow-wrap: anywhere;
   }
   .chip button {
-    width: 1.5rem; height: 1.5rem; display: inline-grid; place-items: center; font: inherit; line-height: 1;
-    color: var(--text); background: none; border: 0; border-radius: 999px; cursor: pointer;
+    flex: none; width: 1.5rem; height: 1.5rem; display: inline-grid; place-items: center; font: inherit; line-height: 1;
+    color: var(--t-text); background: none; border: 0; border-radius: 999px; cursor: pointer;
   }
-  .chip button:hover { background: var(--bg-alt); }
-  .more { margin: 0 0 1rem; border: 1px solid var(--line-soft); border-radius: 10px; padding: 0.6rem 0.9rem; }
-  .more summary { cursor: pointer; font-weight: 600; }
-  .more[open] summary { margin-bottom: 0.75rem; }
-  .inner { margin: 0; }
-  .hint .count { margin-left: 0.4rem; }
+  .chip button:hover { background: var(--t-surface-strong); }
+  .chip button:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 1px; }
+  /* the pickers sit inside a card already: no second frame */
+  .pcard :global(.picker) { padding: 0; border: 0; background: transparent; }
+  .pcard :global(.picker + .picker) { padding-top: 1rem; border-top: 1px solid var(--t-hairline); border-radius: 0; }
 </style>

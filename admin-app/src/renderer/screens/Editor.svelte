@@ -5,8 +5,11 @@
   // asks in PublishDialog (errors block, warnings need a reason), then shows the build (BuildStatus) or, when the live
   // post changed after the draft started, both versions (ConflictView). Publishers see "Send for review" (Phase 2).
   // A new post (draftId null) has no server draft until its first change: then one is made and autosave takes over.
+  // Layout (redesign spec 5.9, the old panel's): EditorTop, then the canvas (StatsStrip, CoverBlock, the big title,
+  // the address line, Toolbar, the text) beside the 320 px SidePanel of cards (FieldsForm); the preview is a column
+  // ("Side by side") or a drawer over the dimmed editor. Focus mode shows only the canvas.
   import { onMount, onDestroy, tick } from 'svelte';
-  import { EditorView, keymap } from '@codemirror/view';
+  import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
   import { EditorState } from '@codemirror/state';
   import { basicSetup } from 'codemirror';
   import { markdown as mdLang } from '@codemirror/lang-markdown';
@@ -14,11 +17,17 @@
   import { tags as t } from '@lezer/highlight';
   import { cms, safe } from '../lib/cms';
   import { me, editorFlush, locked } from '../lib/stores';
-  import { asDraft, cleanData, type Draft, type PostRow, type Site } from '../lib/posts';
+  import { asDraft, cleanData, slugFromTitle, type Draft, type PostRow, type Site } from '../lib/posts';
   import { autosave, readStored, restorePlan, AUTOSAVE_TEXT, NEW_DRAFT, type Autosave, type Snapshot } from '../lib/autosave';
   import { runChecks, locate, FIELD_NAMES, type CheckField, type CheckItem } from '../lib/checks';
-  import { TOOLS, toolEdit, type ToolKind } from '../lib/toolbar';
+  import { TOOLS, toolEdit, type ToolKind, type Command } from '../lib/toolbar';
+  import { textStats, readingGrade, checksPassed } from '../lib/textstats';
   import FieldsForm from '../components/FieldsForm.svelte';
+  import EditorTop from '../components/editor/EditorTop.svelte';
+  import StatsStrip from '../components/editor/StatsStrip.svelte';
+  import CoverBlock from '../components/editor/CoverBlock.svelte';
+  import Toolbar from '../components/editor/Toolbar.svelte';
+  import SidePanel from '../components/editor/SidePanel.svelte';
   import QualityPanel from '../components/QualityPanel.svelte';
   import Preview from '../components/Preview.svelte';
   import PicturePicker from '../components/PicturePicker.svelte';
@@ -66,10 +75,25 @@
   // true while the text is set by the app (loading a draft): those edits are not changes to save
   let quiet = false;
 
+  // ---------- layout ----------
+  // svelte-ignore state_referenced_locally
+  const openedNew = draftId === null; // "New post" for the whole visit; an existing draft or live post is "Edit post"
+  let panelOpen = $state(true);
+  let previewOpen = $state(false);
+  let previewMode = $state<'side' | 'drawer'>('side');
+  let focusMode = $state(false);
+  let previewButton: HTMLButtonElement | undefined = $state();
+  let drawer: HTMLDialogElement | undefined = $state();
+
   const otherSlugs = $derived(posts.filter((p) => (!draft?.id || p.draftId !== draft.id) && p.slug !== draft?.liveSlug && p.slug).map((p) => p.slug));
-  const checks = $derived(
+  const checksResult = $derived(
     runChecks(settled.data, settled.body, { slug: settled.slug, categories: site.categories, assetNames: site.assetNames, media: [...media.keys()], otherSlugs }),
   );
+
+  const stats = $derived(textStats(settled.body));
+  const grade = $derived(readingGrade(settled.body));
+  const passed = $derived(checksPassed(checksResult));
+  const title = $derived(typeof data.title === 'string' ? data.title : '');
 
   const STATUS_LABEL: Record<string, string> = {
     saved: AUTOSAVE_TEXT.saved,
@@ -99,6 +123,20 @@
     touched = true;
     saver?.change(snapshot());
     settle();
+  }
+
+  // the slug follows the title while it is empty or still the title's own slug, until someone types a slug
+  let slugTouched = $state(false);
+  function setTitle(v: string) {
+    const before = title;
+    data.title = v;
+    if (!slugLocked && !slugTouched && (slug === '' || slug === slugFromTitle(before))) slug = slugFromTitle(v);
+    changed();
+  }
+  function setSlug(v: string) {
+    slugTouched = true;
+    slug = v.trim().toLowerCase();
+    changed();
   }
 
   // A new post: kept on this computer under mb-admin-draft-new from the first change, like any draft. The first save
@@ -218,6 +256,26 @@
     }
   }
 
+  /** CodeMirror's own commands (undo, redo, the search panel) run through its keymap, as the shortcut would. */
+  function runKey(key: string, shift = false): boolean {
+    if (!view) return false;
+    const mac = /Mac/.test(navigator.platform);
+    const ev = new KeyboardEvent('keydown', { key, shiftKey: shift, ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true });
+    view.focus();
+    return runScopeHandlers(view, ev, 'editor');
+  }
+
+  async function applyCommand(id: Command['id']) {
+    if (id === 'undo') runKey('z');
+    else if (id === 'redo') runKey('y');
+    else if (id === 'find') runKey('f');
+    else {
+      focusMode = !focusMode;
+      await tick();
+      view?.focus();
+    }
+  }
+
   function applyTool(kind: ToolKind): boolean {
     if (!view) return false;
     if (kind === 'picture') {
@@ -319,8 +377,10 @@
     if (plan === 'same') a.discard();
     else if (plan === 'restore') {
       notice = AUTOSAVE_TEXT.restored;
+      touched = true; // changes not on the server yet: a live post's button says Update
       a.change(snapshot());
     } else if (plan === 'conflict') {
+      touched = true;
       a.startConflict(d.rev, snapshot());
     }
     settle(true);
@@ -381,9 +441,11 @@
 
   const asItems = (list: string[]): CheckItem[] => list.map((m) => ({ m, ...locate(m, settled.body) }));
   const merge = (a: CheckItem[], b: CheckItem[]) => [...a, ...b.filter((x) => !a.some((y) => y.m === x.m))];
-  const dialogErrors = $derived(merge(asItems(checks.errors), serverErrors));
-  const dialogWarnings = $derived(merge(asItems(checks.warnings), serverWarnings));
+  const dialogErrors = $derived(merge(asItems(checksResult.errors), serverErrors));
+  const dialogWarnings = $derived(merge(asItems(checksResult.warnings), serverWarnings));
   const publishDisabled = $derived(!saver || saveStatus === 'conflict' || (isNew && !touched) || !!conflictData || publishBusy);
+  // a post on the site: Update after a change in this visit, Re-publish (the same text again) before one
+  const publishLabel = $derived(!draft?.liveSlug ? PUBLISH_TEXT.publish : touched ? PUBLISH_TEXT.update : PUBLISH_TEXT.republish);
 
   function openPublish() {
     if (!canPublish || publishDisabled) return;
@@ -540,6 +602,72 @@
     else askLeave = true;
   }
 
+  // ---------- panel, preview, focus mode ----------
+  async function showPanel() {
+    if (panelOpen && !focusMode) return;
+    focusMode = false;
+    panelOpen = true;
+    await tick();
+  }
+
+  function togglePanel() {
+    if (focusMode) {
+      focusMode = false;
+      panelOpen = true;
+      return;
+    }
+    panelOpen = !panelOpen;
+  }
+
+  async function openChecks() {
+    await showPanel();
+    const h = document.getElementById('q-title');
+    h?.scrollIntoView({ block: 'nearest' });
+    h?.focus({ preventScroll: true });
+  }
+
+  async function openCover() {
+    await showPanel();
+    const group = document.getElementById('f-image')?.closest('fieldset');
+    group?.scrollIntoView({ block: 'nearest' });
+    group?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
+  }
+
+  function togglePreview() {
+    if (previewOpen) closePreview();
+    else {
+      focusMode = false;
+      previewOpen = true;
+    }
+  }
+
+  async function closePreview() {
+    const back = previewMode === 'drawer';
+    previewOpen = false;
+    await tick();
+    if (back) previewButton?.focus({ preventScroll: true });
+  }
+
+  // the drawer is a modal: shown with showModal (the editor behind is inert), Escape closes it
+  $effect(() => {
+    if (drawer && !drawer.open) drawer.showModal();
+  });
+
+  function drawerClick(e: MouseEvent) {
+    if (e.target === drawer) void closePreview(); // a press on the dimmed editor beside it
+  }
+
+  function globalKeys(e: KeyboardEvent) {
+    if (e.defaultPrevented || document.querySelector('dialog[open]')) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === '\\') {
+      e.preventDefault();
+      togglePanel();
+    } else if (e.key === 'Escape' && focusMode) {
+      e.preventDefault();
+      focusMode = false;
+    }
+  }
+
   async function pick(field: CheckField, line?: number) {
     if (field === 'body') {
       if (!view) return;
@@ -550,13 +678,15 @@
       view.focus();
       return;
     }
+    if (field !== 'title' && field !== 'slug') await showPanel();
     const el = document.getElementById(`f-${field}`);
     const details = el?.closest('details');
     if (details && !details.open) {
       details.open = true;
       await tick();
     }
-    el?.focus();
+    el?.scrollIntoView({ block: 'nearest' });
+    el?.focus({ preventScroll: true });
   }
 
   onMount(() => {
@@ -577,6 +707,8 @@
   });
 </script>
 
+<svelte:window onkeydown={globalKeys} />
+
 {#if publishOpen}
   <PublishDialog title={typeof settled.data.title === 'string' ? settled.data.title : ''} errors={dialogErrors} warnings={dialogWarnings}
     message={publishMsg} busy={publishBusy} bind:reason onPublish={doPublish} onCancel={() => { publishOpen = false; publishMsg = ''; }} onPick={pick} />
@@ -585,24 +717,12 @@
   <ConfirmDialog title="Leave?" text={AUTOSAVE_TEXT.leave} confirmLabel="Leave" onConfirm={() => { askLeave = false; onClose(); }} onCancel={() => (askLeave = false)} />
 {/if}
 
-<div class="editor">
-  <div class="top">
-    <button type="button" class="btn btn-secondary btn-sm" onclick={back}>All posts</button>
-    <h1 tabindex="-1">Edit post</h1>
-    {#if !published}
-      <div class="save">
-        <span class="state" data-testid="save-state" role="status" class:warn={saveStatus === 'offline' || saveStatus === 'conflict' || saveStatus === 'error'}>{isNew && !touched ? '' : (STATUS_LABEL[saveStatus] ?? '')}</span>
-        <button type="button" class="btn btn-secondary btn-sm" onclick={save} disabled={!saver || saveStatus === 'conflict' || (isNew && !touched)} title={isNew && !touched ? 'Nothing to save yet.' : undefined}>Save</button>
-        {#if canPublish}
-          <button type="button" class="btn btn-primary btn-sm" onclick={openPublish} disabled={publishDisabled}
-            title={isNew && !touched ? PUBLISH_TEXT.nothing : undefined}>{PUBLISH_TEXT.publish}</button>
-        {:else}
-          <button type="button" class="btn btn-primary btn-sm" disabled aria-describedby="review-note">{PUBLISH_TEXT.review}</button>
-          <span class="note" id="review-note">{PUBLISH_TEXT.reviewNote}</span>
-        {/if}
-      </div>
-    {/if}
-  </div>
+<div class="editor" class:focus={focusMode}>
+  <EditorTop heading={openedNew ? 'New post' : 'Edit post'} words={stats.words} minutes={stats.minutes} showActions={!published}
+    {panelOpen} onTogglePanel={togglePanel} {previewOpen} onPreview={togglePreview} bind:previewButton
+    saveDisabled={!saver || saveStatus === 'conflict' || (isNew && !touched)} saveTitle={isNew && !touched ? 'Nothing to save yet.' : undefined} onSave={save}
+    {canPublish} {publishLabel} {publishDisabled} publishTitle={isNew && !touched ? PUBLISH_TEXT.nothing : undefined} onPublish={openPublish}
+    reviewLabel={PUBLISH_TEXT.review} reviewNote={PUBLISH_TEXT.reviewNote} onBack={back} />
 
   {#if loadError}
     <p class="form-error" role="alert">{loadError}</p>
@@ -627,21 +747,37 @@
       <ConflictView conflict={conflictData} title={typeof data.title === 'string' ? data.title : ''} busy={publishBusy} onUseMine={useMine} onAsNew={asNew} onStartAgain={startAgain} onBack={conflictBack} />
     {/if}
     <!-- kept in the page under the conflict view: the text editor must not be destroyed while it is hidden -->
-    <div class="cols" hidden={!!conflictData}>
-      <div class="write">
-        <FieldsForm bind:data bind:slug {slugLocked} {site} {canPickAuthor} {myName} live={!!draft.liveSlug}
-          fieldErrors={problem?.fields ?? {}} onChange={changed} {taken} {media} {ensureDraft} {onMedia} />
-        <div class="body-field">
-          <div class="label-row">
-            <span class="label" id="body-label">Text</span>
-            <span class="hint" id="body-hint">Markdown. Ctrl+Alt+2 and Ctrl+Alt+3 make headings, Ctrl+K a link.</span>
+    <div class="body" hidden={!!conflictData} class:with-panel={panelOpen && !focusMode} class:with-preview={previewOpen && previewMode === 'side' && !focusMode}>
+      <div class="canvas glass">
+        <StatsStrip {stats} {grade} passed={passed.passed} total={passed.total}
+          saveText={isNew && !touched ? '' : (STATUS_LABEL[saveStatus] ?? '')} saveWarn={saveStatus === 'offline' || saveStatus === 'conflict' || saveStatus === 'error'}
+          onChecks={openChecks} />
+        <div class="paper">
+          <CoverBlock {data} {media} onOpen={openCover} />
+          <div class="title-field">
+            <label class="visually-hidden" for="f-title">Title</label>
+            <textarea id="f-title" class="title-input" rows="1" placeholder="Post title" value={title} oninput={(e) => setTitle(e.currentTarget.value.replace(/\n/g, ' '))}
+              onkeydown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+              aria-describedby="f-title-count"></textarea>
+            <p class="count" class:over={title.length > 70} id="f-title-count" title="Clear and specific, under 70 characters">{title.length}/70 characters</p>
           </div>
-          <div class="toolbar" role="toolbar" aria-label="Insert" aria-controls="body-editor">
-            {#each TOOLS as t (t.kind)}
-              <button type="button" aria-label={t.label} title={t.keyHint ? `${t.label} (${t.keyHint})` : t.label} onclick={() => applyTool(t.kind)}
-                aria-expanded={t.kind === 'picture' ? pictureOpen : undefined} aria-controls={t.kind === 'picture' ? 'inline-picture' : undefined}>{t.short}</button>
-            {/each}
+          <div class="address">
+            <label for="f-slug">Slug</label>
+            {#if slugLocked}
+              <input id="f-slug" type="text" value={slug} disabled aria-describedby="f-slug-hint" />
+              <p class="hint" id="f-slug-hint">The address cannot change after the post is published.</p>
+            {:else}
+              <input id="f-slug" type="text" value={slug} oninput={(e) => setSlug(e.currentTarget.value)} spellcheck="false" autocomplete="off"
+                aria-describedby="f-slug-hint{problem?.fields?.slug ? ' f-slug-err' : ''}" aria-invalid={problem?.fields?.slug ? 'true' : undefined} />
+              <p class="hint" id="f-slug-hint">Lowercase words and hyphens. It becomes the address.</p>
+            {/if}
+            {#if problem?.fields?.slug}<p class="field-error" id="f-slug-err">{problem.fields.slug}</p>{/if}
           </div>
+        </div>
+        <div class="tools">
+          <Toolbar onTool={applyTool} onCommand={applyCommand} {pictureOpen} {focusMode} />
+        </div>
+        <div class="paper text">
           <div id="inline-picture" hidden={!pictureOpen}>
             {#if pictureOpen}
               <PicturePicker kind="inline" bind:data {slug} {taken} {media} ownName={(typeof data.author === 'string' && data.author) || myName}
@@ -660,57 +796,127 @@
               {#if pictureError}<p class="field-error" role="alert">{pictureError}</p>{/if}
             </div>
           {/if}
+          <span class="visually-hidden" id="body-label">Text</span>
           <div class="cm" id="body-editor" bind:this={host}></div>
         </div>
       </div>
-      <div class="side">
-        <Preview data={settled.data} body={settled.body} {media} />
-        <QualityPanel errors={checks.errors} warnings={checks.warnings} body={settled.body} onPick={pick} />
-      </div>
+
+      {#if previewOpen && previewMode === 'side' && !focusMode}
+        <div class="pv-col glass">
+          <Preview data={settled.data} body={settled.body} {media} bind:mode={previewMode} onClose={closePreview} />
+        </div>
+      {/if}
+
+      <SidePanel open={panelOpen && !focusMode}>
+        <FieldsForm bind:data {slug} {site} {canPickAuthor} {myName} live={!!draft.liveSlug} onChange={changed} {taken} {media} {ensureDraft} {onMedia}>
+          {#snippet checks()}
+            <QualityPanel errors={checksResult.errors} warnings={checksResult.warnings} body={settled.body} onPick={pick} />
+          {/snippet}
+        </FieldsForm>
+      </SidePanel>
     </div>
+
+    {#if previewOpen && previewMode === 'drawer' && !conflictData}
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+      <dialog class="pv-drawer" bind:this={drawer} aria-labelledby="pv-title" onclose={() => { if (previewOpen && previewMode === 'drawer') void closePreview(); }} onclick={drawerClick}>
+        <div class="pv-sheet">
+          <Preview data={settled.data} body={settled.body} {media} bind:mode={previewMode} onClose={closePreview} />
+        </div>
+      </dialog>
+    {/if}
   {:else if !loadError}
     <p class="muted" role="status">Opening the draft</p>
   {/if}
 </div>
 
 <style>
-  .editor { max-width: 110rem; }
-  .top { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
-  .top h1 { margin: 0; flex: 1; }
-  .save { display: flex; align-items: center; gap: 0.75rem; }
-  .state { font-size: 0.875rem; font-weight: 600; color: var(--ok); }
-  .state.warn { color: var(--err); }
-  .note { font-size: 0.8125rem; font-weight: 600; color: var(--text-2); }
-  .notice { margin: 0 0 1rem; padding: 0.6rem 0.8rem; font-weight: 600; color: var(--text); background: var(--soft); border-radius: 8px; }
-  .banner { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin: 0 0 1rem; padding: 0.7rem 0.9rem; background: var(--bg-alt); border: 1px solid var(--err); border-radius: 8px; }
-  .banner p { margin: 0; font-weight: 600; color: var(--text); }
-  .banner .row { display: flex; gap: 0.5rem; }
-  .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
-  .cols[hidden] { display: none; }
-  .side { position: sticky; top: 1rem; display: grid; grid-template-rows: minmax(26rem, 62vh) auto; gap: 1rem; max-height: calc(100vh - 2rem); overflow: auto; }
-  .body-field { display: grid; gap: 0.4rem; }
-  .toolbar { display: flex; flex-wrap: wrap; gap: 0.3rem; }
-  .toolbar button {
-    min-height: 2rem; padding: 0.2rem 0.5rem; font: inherit; font-size: 0.8125rem; font-weight: 600; color: var(--text-2);
-    background: var(--surface); border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+  .editor { container: editor / inline-size; max-width: 110rem; }
+  .notice { margin: 0 0 1rem; padding: 0.6rem 0.8rem; font-weight: 600; color: var(--t-text); background: var(--t-accent-soft); border-radius: 8px; }
+  .banner {
+    display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin: 0 0 1rem; padding: 0.7rem 0.9rem;
+    background: var(--t-surface-strong); border: 1px solid var(--t-danger); border-radius: 8px;
   }
-  .toolbar button:hover { background: var(--bg-alt); color: var(--text); }
+  .banner p { margin: 0; font-weight: 600; color: var(--t-text); }
+  .banner .row { display: flex; gap: 0.5rem; }
+
+  /* the canvas beside the panel; the side-by-side preview between them on wide windows, under them on narrower ones */
+  .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+  .body[hidden] { display: none; }
+  @container editor (min-width: 56rem) {
+    .body.with-panel { grid-template-columns: minmax(0, 1fr) 20rem; }
+    .body.with-preview { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .body.with-panel.with-preview { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .body.with-panel.with-preview :global(.side-panel) { grid-column: 1 / -1; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); }
+  }
+  @container editor (min-width: 84rem) {
+    .body.with-panel.with-preview { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 20rem; }
+    .body.with-panel.with-preview :global(.side-panel) { grid-column: auto; grid-template-columns: none; }
+  }
+
+  .canvas { min-width: 0; border-radius: var(--radius-lg); }
+  .paper { padding: 1.5rem 2rem 1rem; display: grid; gap: 0.9rem; }
+  .paper.text { padding-top: 0.75rem; padding-bottom: 1.5rem; }
+  .title-field { display: grid; gap: 0.2rem; }
+  .title-input {
+    width: 100%; padding: 0.15rem 0; font: inherit; font-size: 2.1rem; font-weight: 800; line-height: 1.2; color: var(--t-text);
+    background: transparent; border: 0; border-bottom: 1px solid transparent; border-radius: 0; resize: none; field-sizing: content; overflow: hidden;
+  }
+  .title-input::placeholder { color: var(--t-text-muted); }
+  .title-input:focus { outline: none; border-bottom-color: var(--t-focus); }
+  .title-input { min-height: 0; }
+  .title-field .count { margin: 0; }
+  .address { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0.3rem 0.6rem; }
+  .address label { font-size: 0.8125rem; font-weight: 600; color: var(--t-text-muted); }
+  .address input { min-height: 2rem; padding: 0.25rem 0.55rem; font-size: 0.875rem; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
+  .address .hint, .address .field-error { grid-column: 2; margin: 0; }
   .inline-list { display: grid; gap: 0.35rem; }
   .inline-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
-  .inline-list li { display: flex; align-items: center; gap: 0.6rem; font-size: 0.875rem; color: var(--text-2); }
-  .inline-list img { width: 3.5rem; height: 2.25rem; object-fit: cover; border-radius: 4px; border: 1px solid var(--line-soft); }
+  .inline-list li { display: flex; align-items: center; gap: 0.6rem; font-size: 0.875rem; color: var(--t-text); }
+  .inline-list img { width: 3.5rem; height: 2.25rem; object-fit: cover; border-radius: 4px; border: 1px solid var(--t-hairline); }
   .inline-list code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .cm { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); min-height: 28rem; overflow: hidden; }
-  .cm :global(.cm-editor) { min-height: 28rem; color: var(--text); background: var(--bg); font-size: 0.9375rem; }
-  .cm :global(.cm-editor.cm-focused) { outline: 2px solid var(--text); outline-offset: 0; }
-  .cm :global(.cm-scroller) { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; line-height: 1.6; }
-  .cm :global(.cm-content) { caret-color: var(--text); padding: 0.75rem 0; }
-  .cm :global(.cm-gutters) { background: var(--bg-alt); color: var(--text-3); border-right: 1px solid var(--line-soft); }
-  .cm :global(.cm-activeLine), .cm :global(.cm-activeLineGutter) { background: color-mix(in srgb, var(--soft) 45%, transparent); }
-  .cm :global(.cm-selectionBackground), .cm :global(.cm-focused .cm-selectionBackground) { background: color-mix(in srgb, var(--link) 30%, transparent) !important; }
-  .cm :global(.cm-cursor) { border-left-color: var(--text); }
-  @media (max-width: 1100px) {
-    .cols { grid-template-columns: minmax(0, 1fr); }
-    .side { position: static; max-height: none; }
+
+  /* the text: the site's body size, a generous line */
+  .cm { min-height: 28rem; }
+  .cm :global(.cm-editor) { min-height: 28rem; color: var(--t-text); background: transparent; font-size: 1.0625rem; }
+  .cm :global(.cm-editor.cm-focused) { outline: 2px solid var(--t-focus); outline-offset: 4px; border-radius: 4px; }
+  .cm :global(.cm-scroller) { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; line-height: 1.75; }
+  .cm :global(.cm-content) { caret-color: var(--t-text); padding: 0.5rem 0; max-width: 46rem; }
+  .cm :global(.cm-gutters) { background: transparent; color: var(--t-text-muted); border-right: 1px solid var(--t-hairline); }
+  .cm :global(.cm-activeLine), .cm :global(.cm-activeLineGutter) { background: color-mix(in srgb, var(--t-accent-soft) 55%, transparent); }
+  .cm :global(.cm-selectionBackground), .cm :global(.cm-focused .cm-selectionBackground) { background: color-mix(in srgb, var(--t-focus) 30%, transparent) !important; }
+  .cm :global(.cm-cursor) { border-left-color: var(--t-text); }
+  .cm :global(.cm-panels) { color: var(--t-text); background: var(--t-surface-strong); border-color: var(--t-hairline); }
+  .cm :global(.cm-panels input), .cm :global(.cm-panels button) { font: inherit; font-size: 0.875rem; }
+
+  .pv-col { min-width: 0; position: sticky; top: 1rem; height: calc(100vh - 8rem); min-height: 30rem; padding: 1rem; border-radius: var(--radius-lg); }
+
+  /* the drawer: the right half over the dimmed, blurred editor */
+  .pv-drawer {
+    position: fixed; inset: 0 0 0 auto; width: min(52rem, 100vw - 3rem); height: 100vh; max-width: none; max-height: none; margin: 0;
+    padding: 0; border: 0; background: transparent; color: var(--t-text);
+  }
+  .pv-drawer::backdrop { background: var(--t-scrim); backdrop-filter: blur(6px); }
+  .pv-sheet { height: 100%; padding: 1rem 1.25rem; background: var(--t-surface-strong); border-left: 1px solid var(--t-border); box-shadow: var(--t-shadow-lg); }
+  @media (prefers-reduced-motion: no-preference) {
+    .pv-drawer[open] .pv-sheet { animation: drawer-in 0.32s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  }
+  @keyframes drawer-in {
+    from { opacity: 0; transform: translateX(32px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  /* focus mode: only the canvas, over the whole window */
+  .editor.focus { position: fixed; inset: 0; z-index: 60; max-width: none; padding: 1.25rem 1.5rem; overflow: auto; background: var(--t-page); }
+  .editor.focus .body { max-width: 56rem; margin: 0 auto; }
+  @media (prefers-reduced-motion: no-preference) {
+    .editor.focus .canvas { animation: focus-in 0.3s ease-out; }
+  }
+  @keyframes focus-in {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: none; }
+  }
+  @container editor (max-width: 40rem) {
+    .paper { padding-inline: 1.1rem; }
+    .title-input { font-size: 1.6rem; }
   }
 </style>
