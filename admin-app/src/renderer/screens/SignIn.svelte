@@ -112,11 +112,7 @@
     const p = passwordProblem(password, again, email.trim());
     if (p) f[p.field] = p.message;
     if (Object.keys(f).length) {
-      // an error on the password itself clears both fields; an error elsewhere keeps what was typed (L-6)
-      if (f.password || f.again) {
-        password = '';
-        again = '';
-      }
+      // nothing was sent: what was typed stays, the passwords too (show/hide lets the person check them; M-9)
       return show(f);
     }
     errors = {};

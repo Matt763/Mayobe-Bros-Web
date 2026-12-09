@@ -16,7 +16,8 @@
   import { cms, safe, type Fail } from '../lib/cms';
   import { MESSAGES, asMe, signInMessage, type Me } from '../lib/forms';
   import {
-    OTP_TEXT, KEEPS_FLOW, backupProblem, emailOtpProblem, formatWait, nextEmailText, otpMessage, resendText, totpProblem,
+    OTP_TEXT, OTP_LEAD, KEEPS_FLOW, backupProblem, emailOtpProblem, formatWait, nextEmailText, otpMessage, resendText, totpProblem,
+    worksFor,
   } from '../lib/otp';
   import { describedBy } from '../lib/focus';
   import { syncState } from '../lib/stores';
@@ -43,6 +44,8 @@
   let masked = $state(start.step === 'email' ? start.masked : '');
   // svelte-ignore state_referenced_locally
   let sent = $state(start.step === 'email' ? start.sent : false);
+  // svelte-ignore state_referenced_locally
+  let expiresIn = $state(start.step === 'email' ? start.expiresIn : 0);
   let useBackup = $state(false);
   /** In the hatch: which OTP stands in for the email OTP. */
   let hatchKind = $state<'backup' | 'totp'>('backup');
@@ -138,10 +141,13 @@
       emailNext = step.emailNext;
     } else {
       const wasEmail = stage === 'email';
+      const sentBefore = sent;
       stage = 'email';
       masked = step.masked;
       sent = step.sent;
-      if (wasEmail && step.sent) note = OTP_TEXT.sent;
+      expiresIn = step.expiresIn;
+      // "new" only when this sign-in had already sent one (M-4)
+      if (wasEmail && step.sent) note = sentBefore ? OTP_TEXT.sent : OTP_TEXT.firstSent;
       countFrom(step.resendIn);
     }
     await focusField();
@@ -174,6 +180,22 @@
       return;
     }
     const message = otpMessage(r) ?? signInMessage(r);
+    if (r.error === 'email_otp_expired') {
+      // the challenge lives on: Resend sends a new one at once (M-3)
+      value = '';
+      error = message;
+      countFrom(0);
+      return focusField();
+    }
+    if (r.error === 'hatch_closed') {
+      // the email can go out again: the backup OTP was not used (M-6)
+      stage = 'email';
+      sent = false;
+      value = '';
+      formError = message;
+      countFrom(0);
+      return;
+    }
     if (KEEPS_FLOW.has(r.error)) {
       if (r.error.endsWith('_wrong') || r.error === 'totp_used') error = message;
       else formError = message;
@@ -226,7 +248,6 @@
     if (r.ok) {
       const step = asStep(r.data);
       if (step) {
-        if (step.step === 'email' && step.sent) note = OTP_TEXT.sent;
         stage = 'email';
         return next(step);
       }
@@ -248,22 +269,21 @@
 
 <div class="otp-head">
   <span class="otp-icon"><Icon name={icon} size={22} /></span>
-  <h1 id="otp-title" tabindex="-1">{heading}</h1>
+  <h1 id="otp-title" tabindex="-1" aria-describedby="otp-lead">{heading}</h1>
 </div>
 {#if stage === 'totp'}
-  <p class="lead">
-    {#if useBackup}Enter one of the backup OTPs you saved. Each one works once, in place of the authenticator OTP.
-    {:else}Enter the one-time password (OTP) your authenticator app shows for Mayobe Bros.{/if}
-    {#if emailNext}An email OTP comes next, because this computer is new to your account.{/if}
+  <p class="lead" id="otp-lead">
+    {useBackup ? OTP_LEAD.totpBackup : OTP_LEAD.totp}
+    {#if emailNext}{OTP_LEAD.emailNext}{/if}
   </p>
 {:else if stage === 'email'}
   {#if sent}
-    <p class="lead">A one-time password (OTP) was sent to <strong class="addr">{masked}</strong>. It works for 10 minutes.</p>
+    <p class="lead" id="otp-lead">A one-time password (OTP) was sent to <strong class="addr">{masked}</strong>. It works for {worksFor(expiresIn)}.</p>
   {:else}
-    <p class="lead">A one-time password (OTP) goes to your email. Send one when the wait is over.</p>
+    <p class="lead" id="otp-lead">{OTP_LEAD.emailWait}</p>
   {/if}
 {:else}
-  <p class="lead">{hatchKind === 'backup' ? 'Enter one of the backup OTPs you saved.' : 'Enter the OTP your authenticator app shows now.'}</p>
+  <p class="lead" id="otp-lead">{hatchKind === 'backup' ? OTP_LEAD.hatchBackup : OTP_LEAD.hatchTotp}</p>
 {/if}
 {#if note}<p class="status" role="status">{note}</p>{/if}
 

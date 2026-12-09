@@ -45,8 +45,8 @@
   }
 </script>
 
-<h2 id="step-title" tabindex="-1" bind:this={heading}>Save your backup OTPs</h2>
-<p class="lead">If your phone is lost, each backup OTP stands in for the authenticator OTP once. They are shown only now; closing the app before Continue replaces them with new ones.</p>
+<h2 id="step-title" tabindex="-1" aria-describedby="step-lead" bind:this={heading}>Save your backup OTPs</h2>
+<p class="lead" id="step-lead">If your phone is lost, each backup one-time password (OTP) stands in for the authenticator OTP once. They are shown only now; closing the app before Continue replaces them with new ones.</p>
 
 <ul class="codes" data-testid="recovery-codes" aria-label="Backup OTPs">
   {#each codes as c (c)}

@@ -362,7 +362,7 @@ describe('password flows', () => {
     expect(await api.submitCodes({ totp: '123456' })).toMatchObject({ ok: false, error: 'wrong_step' });
   });
 
-  it('a wrong or reused OTP keeps the step for another try; an expired one or a lock ends the sign-in', async () => {
+  it('a wrong or reused OTP keeps the step for another try; an expired email OTP keeps it for a resend; a lock ends the sign-in', async () => {
     let answer: Response | null = null;
     const { api } = setup((c) => (path(c) === '/v1/auth/login' && body(c).challenge && answer ? answer : server(c)));
     await api.login('ann@example.com', 'correct horse battery');
@@ -376,6 +376,12 @@ describe('password flows', () => {
     expect(await api.submitCodes({ emailOtp: 'AAAAA' })).toMatchObject({ error: 'email_otp_wrong' });
     answer = jsonRes({ error: 'email_otp_expired' }, 401);
     expect(await api.submitCodes({ emailOtp: 'AAAAA' })).toMatchObject({ error: 'email_otp_expired' });
+    // the challenge lives 20 minutes: a new email OTP can be asked for (M-3)
+    expect(api.hasFlow()).toBe(true);
+    answer = null;
+    expect(await api.resendCode()).toMatchObject({ ok: true, data: { step: 'email', sent: true } });
+    answer = jsonRes({ error: 'challenge_expired' }, 401);
+    expect(await api.submitCodes({ emailOtp: 'AAAAA' })).toMatchObject({ error: 'challenge_expired' });
     expect(api.hasFlow()).toBe(false);
 
     for (const end of [jsonRes({ error: 'locked', retryAfter: 900 }, 429), jsonRes({ error: 'account_locked' }, 403)]) {
@@ -426,6 +432,28 @@ describe('password flows', () => {
     expect(await api.submitCodes({ totp: '123456' })).toMatchObject({ ok: false, error: 'wrong_step' });
     expect(await api.submitCodes({ backup: 'ABCDEFGHJKMNP' })).toEqual({ ok: true, data: { me: ME, usedBackup: true } });
     expect(body(calls.at(-1)!)).toEqual({ ...BASE_BODY, challenge: CHALLENGE, backup: 'ABCDEFGHJKMNP' });
+  });
+
+  it('a stand-in refused after the mail window says so and sends nothing by itself (M-6)', async () => {
+    let mail = false;
+    const { api, calls } = setup((c) => {
+      const b = path(c) === '/v1/auth/login' ? body(c) : {};
+      if (b.totp && !mail) {
+        mail = true;
+        return jsonRes({ error: 'mail_unavailable', backupAllowed: true }, 503);
+      }
+      if (b.backup) return jsonRes({ error: 'otp_needed', challenge: CHALLENGE, stage: 'email' }, 401);
+      return server(c);
+    });
+    await api.login('ann@example.com', 'correct horse battery');
+    await api.submitCodes({ totp: '123456' });
+    const n = calls.length;
+    expect(await api.submitCodes({ backup: 'ABCDEFGHJKMNP' })).toMatchObject({ ok: false, error: 'hatch_closed' });
+    expect(calls).toHaveLength(n + 1); // no resend behind the person's back
+    expect(api.hasFlow()).toBe(true);
+    expect(await api.submitCodes({ backup: 'ABCDEFGHJKMNP' })).toMatchObject({ error: 'wrong_step' });
+    expect(await api.resendCode()).toMatchObject({ ok: true, data: { step: 'email', sent: true } });
+    expect(await api.submitCodes({ emailOtp: 'K7P3M' })).toMatchObject({ ok: true });
   });
 
   it('a mail failure without the stand-in keeps only the resend', async () => {

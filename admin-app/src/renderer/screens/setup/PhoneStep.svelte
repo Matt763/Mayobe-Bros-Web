@@ -106,8 +106,8 @@
   }
 </script>
 
-<h2 id="step-title" tabindex="-1">{title}</h2>
-<p class="lead">Everyone signs in with a password and a one-time password (OTP) from an authenticator app on their phone.</p>
+<h2 id="step-title" tabindex="-1" aria-describedby="step-lead">{title}</h2>
+<p class="lead" id="step-lead">Everyone signs in with a password and a one-time password (OTP) from an authenticator app on their phone.</p>
 
 {#if loadError}
   <p class="form-error" role="alert">{loadError}</p>

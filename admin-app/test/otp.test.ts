@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   normalise, maskEmail, formatWait, resendText, nextEmailText, totpProblem, backupProblem, emailOtpProblem, otpMessage, OTP_TEXT,
-  LONG_OTP_TEXT, KEEPS_FLOW,
+  LONG_OTP_TEXT, KEEPS_FLOW, worksFor,
 } from '../src/renderer/lib/otp';
 
 const fail = (error: string, extra: Record<string, unknown> = {}) => ({ ok: false as const, status: 401, error, ...extra });
@@ -62,7 +62,7 @@ describe('OTP messages', () => {
     expect(otpMessage(fail('totp_used'))).toBe('That authenticator OTP was just used. Wait for the next one.');
     expect(otpMessage(fail('backup_wrong'))).toBe('The backup OTP is wrong or was used before.');
     expect(otpMessage(fail('email_otp_wrong'))).toBe('The email OTP is wrong.');
-    expect(otpMessage(fail('email_otp_expired'))).toBe('The email OTP expired. Sign in again.');
+    expect(otpMessage(fail('email_otp_expired'))).toBe('The email OTP expired. Send a new one.');
     expect(otpMessage(fail('challenge_expired'))).toBe('The sign-in took too long. Sign in again.');
     expect(otpMessage({ ok: false, status: 403, error: 'account_locked' })).toBe('This account is locked after many wrong OTPs. Ask the owner to unlock it.');
     expect(otpMessage(fail('otp_wait'))).toBeNull();
@@ -70,7 +70,7 @@ describe('OTP messages', () => {
 
   it('a wrong OTP keeps the sign-in; an expired one or a lock ends it', () => {
     for (const e of ['totp_wrong', 'totp_used', 'backup_wrong', 'email_otp_wrong', 'otp_wait', 'mail_unavailable', 'network']) expect(KEEPS_FLOW.has(e), e).toBe(true);
-    for (const e of ['email_otp_expired', 'challenge_expired', 'account_locked', 'locked', 'sign_in_failed']) expect(KEEPS_FLOW.has(e), e).toBe(false);
+    for (const e of ['challenge_expired', 'account_locked', 'locked', 'sign_in_failed']) expect(KEEPS_FLOW.has(e), e).toBe(false);
   });
 
   it('every sentence is short, with no apology, plea, exclamation mark or "code"', () => {
@@ -78,5 +78,28 @@ describe('OTP messages', () => {
       expect(m, k).not.toMatch(/sorry|please|!|\bcodes?\b/i);
       expect(m.length, k).toBeLessThanOrEqual(LONG_OTP_TEXT.has(k) ? 120 : 80);
     }
+  });
+});
+
+describe('fix round 1', () => {
+  it('an expired email OTP keeps the sign-in and offers a new one (M-3)', () => {
+    expect(OTP_TEXT.emailExpired).toBe('The email OTP expired. Send a new one.');
+    expect(KEEPS_FLOW.has('email_otp_expired')).toBe(true);
+    expect(KEEPS_FLOW.has('challenge_expired')).toBe(false);
+  });
+  it('a refused stand-in has its own sentence (M-6)', () => {
+    expect(KEEPS_FLOW.has('hatch_closed')).toBe(true);
+    expect(otpMessage({ ok: false, status: 401, error: 'hatch_closed' })).toBe('The email can be sent again now. Send a new email OTP.');
+  });
+  it('the first email OTP is not called new (M-4)', () => {
+    expect(OTP_TEXT.firstSent).toBe('An email OTP was sent.');
+    expect(OTP_TEXT.sent).toBe('A new email OTP was sent.');
+  });
+  it('how long an email OTP works comes from the server (M-10)', () => {
+    expect(worksFor(600)).toBe('10 minutes');
+    expect(worksFor(60)).toBe('1 minute');
+    expect(worksFor(299)).toBe('5 minutes');
+    expect(worksFor(0)).toBe('10 minutes');
+    expect(worksFor(Number.NaN)).toBe('10 minutes');
   });
 });

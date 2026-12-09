@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { OTP_LEAD } from '../src/renderer/lib/otp';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const RENDERER = join(ROOT, 'src/renderer');
@@ -106,14 +107,56 @@ describe('wording: no user-visible "code"', () => {
     expect(found).toEqual([]);
   });
 
-  it('no message in the wording modules uses it', () => {
-    const files = ['lib/forms.ts', 'lib/otp.ts', 'lib/team.ts', 'lib/stores.ts'].map((f) => join(RENDERER, f));
-    const found = files.flatMap((f) => hits(f, jsStrings(readFileSync(f, 'utf8')).filter(sentence)));
+  it('no message in any renderer module uses it', () => {
+    const found = walk(RENDERER, '.ts').flatMap((f) => hits(f, jsStrings(readFileSync(f, 'utf8')).filter(sentence)));
     expect(found).toEqual([]);
   });
 
   it('no email of the server uses it', () => {
     const f = join(ROOT, '../cms-worker/src/mail.js');
     expect(hits(f, jsStrings(readFileSync(f, 'utf8')).filter(sentence))).toEqual([]);
+  });
+});
+
+// Owner's rule (2026-12-09): the first time a screen names an OTP it says "one-time password (OTP)". A screen is a
+// .svelte file; a heading may stay short ("Email OTP") when the lead under it, tied to it, spells it out.
+const OTP_WORD = /\bOTPs?\b/;
+const SPELLED = /one-time passwords? \(OTPs?\)/;
+
+describe('wording: "one-time password (OTP)" at first mention', () => {
+  it('every screen that names an OTP spells it out once', () => {
+    const missing = walk(RENDERER, '.svelte').filter((f) => {
+      const texts = svelteTexts(readFileSync(f, 'utf8'));
+      return texts.some((t) => OTP_WORD.test(t)) && !texts.some((t) => SPELLED.test(t));
+    });
+    expect(missing.map((f) => relative(ROOT, f))).toEqual([]);
+  });
+
+  it('every lead of the OTP step spells it out (the heading above it is tied to it)', () => {
+    for (const [k, t] of Object.entries(OTP_LEAD)) if (k !== 'emailNext') expect(t, k).toMatch(SPELLED);
+    const src = readFileSync(join(RENDERER, 'screens/OtpStep.svelte'), 'utf8');
+    expect(src).toMatch(/<h1 id="otp-title"[^>]*aria-describedby="otp-lead"/);
+    expect(src.match(/<p class="lead"[^>]*>/g)!.every((p) => p.includes('id="otp-lead"'))).toBe(true);
+  });
+
+  it('the setup and account headings are tied to the lead that spells it out', () => {
+    for (const f of ['screens/setup/RecoveryStep.svelte', 'screens/setup/PhoneStep.svelte']) {
+      const src = readFileSync(join(RENDERER, f), 'utf8');
+      expect(src, f).toMatch(/<h2 id="step-title"[^>]*aria-describedby="step-lead"/);
+      expect(src, f).toMatch(/<p class="lead" id="step-lead">[^<]*one-time password/);
+    }
+  });
+});
+
+describe('wording: no apology, plea or exclamation mark on any screen', () => {
+  const BAD = /\bsorry\b|\bplease\b|[a-z0-9.)]!(?=\s|$)/i; // a word's "!", not Markdown "![", CSS "!important" or "(?!"
+  it('the scanner finds them in markup, attributes and script sentences', () => {
+    const sample = `<script>const a = !ok; const m = 'Please try again';</script><p>{x ? 'Done!' : y}</p><p>Sorry about that</p>`;
+    expect(svelteTexts(sample).filter((t) => BAD.test(t)).sort()).toEqual(['Done!', 'Please try again', 'Sorry about that']);
+  });
+  it('none in .svelte text or renderer messages', () => {
+    const svelte = walk(RENDERER, '.svelte').flatMap((f) => svelteTexts(readFileSync(f, 'utf8')).filter((t) => BAD.test(t)).map((t) => `${relative(ROOT, f)}: ${t}`));
+    const ts = walk(RENDERER, '.ts').flatMap((f) => jsStrings(readFileSync(f, 'utf8')).filter(sentence).filter((t) => BAD.test(t)).map((t) => `${relative(ROOT, f)}: ${t}`));
+    expect([...svelte, ...ts]).toEqual([]);
   });
 });

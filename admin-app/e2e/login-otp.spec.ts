@@ -110,6 +110,8 @@ test('the server locks a session idle for over an hour: the lock screen, then th
 test('an account locked after many wrong OTPs says so; the owner unlocks it from Team', async () => {
   test.setTimeout(240_000);
   db((d) => d.prepare('UPDATE users SET otp_fails = 100, otp_locked_at = ? WHERE email = ?').run(Date.now(), PUB_EMAIL));
+  // the owner is locked too for a moment (their open session goes on): their own row must not offer Unlock (M-1)
+  db((d) => d.prepare('UPDATE users SET otp_locked_at = ? WHERE email = ?').run(Date.now(), OWNER_EMAIL));
   const pubApp = await launch(userDir(), server.url);
   try {
     const pw = await pubApp.firstWindow();
@@ -124,8 +126,12 @@ test('an account locked after many wrong OTPs says so; the owner unlocks it from
     await expect(win.getByRole('heading', { name: 'Team', level: 1 })).toBeVisible();
     const row = win.getByRole('row', { name: /Lee Writer/ });
     await expect(row.getByTestId('locked-tag')).toHaveText('Locked');
-    await expect(win.getByRole('row', { name: /Otp Spec Owner/ }).getByRole('button', { name: /^Unlock/ })).toHaveCount(0);
+    const own = win.getByRole('row', { name: /Otp Spec Owner/ });
+    await expect(own.getByTestId('locked-tag')).toHaveText('Locked');
+    await expect(own.getByRole('button', { name: /^Unlock/ })).toHaveCount(0);
+    await expect(row.getByRole('button', { name: 'Unlock Lee Writer' })).toBeVisible();
     await shootAt(ownerApp, win, '07-team-unlock');
+    db((d) => d.prepare('UPDATE users SET otp_locked_at = NULL WHERE email = ?').run(OWNER_EMAIL));
     await row.getByRole('button', { name: 'Unlock Lee Writer' }).click();
     await expect(win.getByTestId('unlock-status')).toHaveText('Lee Writer: Account unlocked. They can sign in again.');
     await expect(row.getByTestId('locked-tag')).toHaveCount(0);

@@ -104,12 +104,11 @@ test('first login: invite, email OTP, authenticator, backup OTPs, profile, then 
     await again.fill(PASSWORD + 'x');
     await win.getByRole('button', { name: 'Accept invite', exact: true }).click();
     await expect(win.getByText('Passwords do not match.')).toBeVisible();
-    // a refused password is never left in the fields
-    await expect(pw).toHaveValue('');
-    await expect(again).toHaveValue('');
-    // an error on another field keeps the password that was typed (L-6)
+    // nothing was sent: both passwords stay to be checked with Show password (M-9)
+    await expect(pw).toHaveValue(PASSWORD);
+    await expect(again).toHaveValue(PASSWORD + 'x');
+    // an error on another field keeps them too (L-6)
     await win.getByLabel('Invitation key').fill('');
-    await pw.fill(PASSWORD);
     await again.fill(PASSWORD);
     await win.getByRole('button', { name: 'Accept invite', exact: true }).click();
     await expect(win.getByText('Invitation key is required.')).toBeVisible();
@@ -321,9 +320,13 @@ test('a new computer: the authenticator OTP, then the email OTP; a wrong one, th
     await expect(win.getByText('The authenticator OTP is wrong. Check that the time on your phone is set automatically.')).toBeVisible({ timeout: 20_000 });
     await shootAt(app, win, '02-authenticator-otp-wrong');
 
-    // a pasted OTP with a space works
+    // a real paste (clipboard, then Ctrl+V) of an OTP with a space works (M-11)
     const now = await freshTotp();
-    await auth.fill(`${now.slice(0, 3)} ${now.slice(3)}`);
+    await app.evaluate(({ clipboard }, t) => clipboard.writeText(t), `${now.slice(0, 3)} ${now.slice(3)}`);
+    await auth.fill('');
+    await auth.focus();
+    await win.keyboard.press('Control+V');
+    await expect(auth).toHaveValue(`${now.slice(0, 3)} ${now.slice(3)}`);
     await win.getByRole('button', { name: 'Continue', exact: true }).click();
     const first = await emailOtp(win, EMAIL, seen);
     const mailOtp = win.getByRole('textbox', { name: 'Email OTP', exact: true });

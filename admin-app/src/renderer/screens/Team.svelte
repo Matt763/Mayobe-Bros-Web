@@ -215,7 +215,7 @@
   function reset() {
     if (!open) return;
     const who = open.email;
-    ask(`Reset ${open.name}?`, 'Their password, authenticator and backup OTPs are cleared and they are signed out. They set up again with a new invitation key. Their profile and drafts stay.', 'Reset',
+    ask(`Reset ${open.name}?`, 'Their password, authenticator and backup one-time passwords (OTPs) are cleared and they are signed out. They set up again with a new invitation key. Their profile and drafts stay.', 'Reset',
       () => act(() => cms.call('team.reset', uid()), TEAM_TEXT.resetDone, async (data) => {
         const code = (data as { code?: unknown })?.code;
         if (typeof code === 'string') await showCode({ code, who, invite: false });
@@ -286,14 +286,14 @@
                   <span class="tag" class:on={m.active} class:off={!m.active}>{m.active ? 'On' : 'Switched off'}</span>
                   {#if m.locked}<span class="tag off locked" data-testid="locked-tag">Locked</span>{/if}
                 </td>
-                <td class="row-acts">
-                  {#if m.locked}
+                <td><div class="row-acts">
+                  {#if m.locked && m.id !== $me?.id}
                     <button type="button" class="btn btn-secondary btn-sm" disabled={unlocking != null} onclick={() => unlock(m)}>
                       {unlocking === m.id ? 'Unlocking…' : 'Unlock'}<span class="visually-hidden"> {m.name}</span></button>
                   {/if}
                   <button type="button" class="btn btn-secondary btn-sm" aria-expanded={m.id === openId} aria-controls="person"
                     onclick={() => manage(m)}>{m.id === openId ? 'Close' : 'Manage'}<span class="visually-hidden"> {m.name}</span></button>
-                </td>
+                </div></td>
               </tr>
             {/each}
           </tbody>
@@ -365,7 +365,7 @@
           </div>
         </div>
       {:else}
-        <p class="muted">This is your own account. Change your password, authenticator and backup OTPs, end sessions and remove computers on the Account page.</p>
+        <p class="muted">This is your own account. Change your password, authenticator and backup one-time passwords (OTPs), end sessions and remove computers on the Account page.</p>
         <div class="actions tight"><button type="button" class="btn btn-secondary" onclick={() => openPage('account')}>Open Account</button></div>
       {/if}
 

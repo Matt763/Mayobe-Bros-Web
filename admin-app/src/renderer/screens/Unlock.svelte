@@ -46,7 +46,11 @@
       return;
     }
     error = unlockMessage(r);
-    if (r.error === 'need_email') askEmail = true;
+    // need_email costs no try: the typed password stays, only the email is added (M-7)
+    if (r.error === 'need_email') {
+      askEmail = true;
+      password = pw;
+    }
     await syncState();
     await tick();
     if (r.error === 'need_email') document.getElementById('lock-email')?.focus();

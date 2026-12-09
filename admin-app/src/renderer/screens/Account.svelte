@@ -269,6 +269,7 @@
     <header>
       <h1 tabindex="-1">Account &amp; Security</h1>
       <p class="lead">{$me?.email}</p>
+      <p class="muted intro">Signing in takes your password and a one-time password (OTP): the authenticator OTP from your phone, an email OTP on a new computer, and backup OTPs as spares.</p>
     </header>
 
     {#if $backupSignIn}

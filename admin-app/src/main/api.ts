@@ -370,7 +370,10 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
         return { ok: true, data: step };
       }
       f.stage = 'email';
+      const wasHatch = f.hatch;
       f.hatch = false;
+      // the stand-in was refused (the mail window has passed): say so; the person asks for the email OTP (M-6)
+      if (wasHatch && a.data.maskedEmail === undefined) return fail(401, 'hatch_closed');
       if (a.data.maskedEmail === undefined && !f.autoSent) {
         // "an email OTP comes next" with nothing sent yet (no authenticator yet, new device): ask for it once
         f.autoSent = true;
@@ -405,6 +408,8 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       f.hatch = r.backupAllowed === true && f.factor !== null;
       return f.hatch ? { ...r, hatch: f.factor === 'backup' ? 'totp' : 'backup' } : r;
     }
+    // the email OTP expired but the challenge lives on: a new one can be sent (M-3)
+    if (r.error === 'email_otp_expired' && f.stage === 'email' && !f.hatch) return r;
     if (KEEP_FLOW.has(r.error)) {
       if (f.stage === 'totp' && r.error !== 'network' && r.error !== 'timeout') f.factor = null; // refused: nothing passed
       return r;

@@ -23,15 +23,34 @@ export const OTP_TEXT = {
   emailShape: 'An email OTP has 5 letters and digits.',
   emailAmbiguous: 'An email OTP never contains 0, O, 1, I or L.',
   emailWrong: 'The email OTP is wrong.',
-  emailExpired: 'The email OTP expired. Sign in again.',
+  emailExpired: 'The email OTP expired. Send a new one.',
+  hatchClosed: 'The email can be sent again now. Send a new email OTP.',
   stepExpired: 'The sign-in took too long. Sign in again.',
   sent: 'A new email OTP was sent.',
+  firstSent: 'An email OTP was sent.',
   mailHatch: 'The email could not be sent. Use a backup OTP instead, or ask the owner to check the email setup.',
   mailHatchTotp: 'The email could not be sent. Use your authenticator OTP instead, or ask the owner to check the email setup.',
   mailSetup: 'The email OTP could not be sent. Ask the owner to check the email setup.',
   accountLocked: 'This account is locked after many wrong OTPs. Ask the owner to unlock it.',
   canSend: 'A new email OTP can be sent now.',
 } as const;
+
+/** The line under each heading of the OTP step: the first mention there, so it spells out "one-time password (OTP)"
+ * (owner's rule). The email step's own line names the masked address and is written in OtpStep.svelte. */
+export const OTP_LEAD = {
+  totp: 'Enter the one-time password (OTP) your authenticator app shows for Mayobe Bros.',
+  totpBackup: 'Enter one of the backup one-time passwords (OTPs) you saved. Each one works once, in place of the authenticator OTP.',
+  emailNext: 'An email OTP comes next, because this computer is new to your account.',
+  emailWait: 'A one-time password (OTP) goes to your email. Send one when the wait is over.',
+  hatchBackup: 'Enter one of the backup one-time passwords (OTPs) you saved.',
+  hatchTotp: 'Enter the one-time password (OTP) your authenticator app shows now.',
+} as const;
+
+/** How long an email OTP works, from the server's expiresIn (10 minutes when it is missing). */
+export function worksFor(seconds: number): string {
+  const m = Number.isFinite(seconds) && seconds > 0 ? Math.max(1, Math.round(seconds / 60)) : 10;
+  return m === 1 ? '1 minute' : `${m} minutes`;
+}
 
 /** Sentences allowed past 80 characters (the mail-failure ones name both ways out). */
 export const LONG_OTP_TEXT: ReadonlySet<string> = new Set(['totpWrong', 'mailHatch', 'mailHatchTotp']);
@@ -91,6 +110,7 @@ export function otpMessage(r: Fail): string | null {
     case 'backup_wrong': return OTP_TEXT.backupWrong;
     case 'email_otp_wrong': return OTP_TEXT.emailWrong;
     case 'email_otp_expired': return OTP_TEXT.emailExpired;
+    case 'hatch_closed': return OTP_TEXT.hatchClosed;
     case 'challenge_expired':
     case 'flow_gone': return OTP_TEXT.stepExpired;
     case 'account_locked': return OTP_TEXT.accountLocked;
@@ -99,4 +119,4 @@ export function otpMessage(r: Fail): string | null {
 }
 
 /** Refusals after which the sign-in goes on (another try on the same step); anything else ends it. */
-export const KEEPS_FLOW: ReadonlySet<string> = new Set(['totp_wrong', 'totp_used', 'backup_wrong', 'email_otp_wrong', 'otp_wait', 'mail_unavailable', 'network', 'timeout', 'busy']);
+export const KEEPS_FLOW: ReadonlySet<string> = new Set(['totp_wrong', 'totp_used', 'backup_wrong', 'email_otp_wrong', 'email_otp_expired', 'hatch_closed', 'otp_wait', 'mail_unavailable', 'network', 'timeout', 'busy']);

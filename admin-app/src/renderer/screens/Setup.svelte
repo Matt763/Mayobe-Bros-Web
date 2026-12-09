@@ -85,6 +85,7 @@
     <div class="intro">
       <h1>Set up your account</h1>
       <p class="lead">Step {at + 1} of {steps.length}. Each step is needed once, before anything else in the app.</p>
+      {#if needsPhone}<p class="muted">Signing in uses one-time passwords (OTPs) from an authenticator app, with backup OTPs as spares.</p>{/if}
       <ol class="progress" aria-label="Setup steps">
         {#each steps as s, i (s.id)}
           <li class:done={i < at} class:now={i === at} aria-current={i === at ? 'step' : undefined}>
@@ -105,7 +106,7 @@
           <p class="form-error" role="alert">{regenError}</p>
           <div class="actions"><button type="button" class="btn btn-secondary" onclick={() => regenerate()}>Try again</button></div>
         {:else}
-          <p class="lead" role="status">Making new backup OTPs…</p>
+          <p class="lead" role="status">Making new backup one-time passwords (OTPs)…</p>
         {/if}
       {:else if step === 'profile'}
         <ProfileStep me={user} onDone={next} />
