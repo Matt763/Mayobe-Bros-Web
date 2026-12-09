@@ -48,7 +48,7 @@
 
 <style>
   .topbar {
-    position: sticky; top: 0; z-index: 40; height: 56px; display: flex; align-items: center; gap: 0.75rem; padding: 0 1rem 0 0.6rem;
+    position: sticky; top: 0; z-index: 40; height: var(--topbar-h); display: flex; align-items: center; gap: 0.75rem; padding: 0 1rem 0 0.6rem;
     background: var(--t-bar); backdrop-filter: blur(20px) saturate(180%); border-bottom: 1px solid var(--t-hairline);
   }
   .icon-btn {

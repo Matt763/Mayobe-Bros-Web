@@ -98,6 +98,22 @@ for (const [role, email, password] of [
     await expect(win.locator('.stat .value').first()).toHaveText(/^\d+$/, { timeout: 20_000 });
     await shoot(app, win, role, 'dashboard');
 
+    // the drawer at 1000 px, opened with the menu button (light and dark)
+    await size(app, win, 1000, 700);
+    const menu = win.locator('.topbar button[aria-controls="app-sidebar"]');
+    await menu.click();
+    await expect(win.locator('aside.side.drawer')).toBeVisible();
+    for (const mode of ['light', 'dark'] as const) {
+      await win.emulateMedia({ colorScheme: mode });
+      await expect(win.locator('html')).toHaveAttribute('data-mode', mode);
+      await win.waitForTimeout(450);
+      await win.screenshot({ path: join(OUT, `${role}-${mode}-1000-drawer.png`) });
+    }
+    await win.keyboard.press('Escape');
+    await expect(menu).toHaveAttribute('aria-expanded', 'false');
+    await win.emulateMedia({ colorScheme: 'light' });
+    await size(app, win, 1440, 900);
+
     await openPage(win, 'Posts', 'Posts');
     await expect(win.getByRole('table', { name: 'Posts' }).getByRole('row').nth(1)).toBeVisible({ timeout: 20_000 });
     await shoot(app, win, role, 'posts');

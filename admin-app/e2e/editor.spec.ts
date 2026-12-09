@@ -450,6 +450,11 @@ test('text typed just before the app closes comes back after a restart (Review F
   test.setTimeout(180_000);
   await body().click();
   await win.keyboard.press('Control+End');
+  // a long text, so the restore has to scroll down to the change and the notice at the top would leave the view
+  // without being pinned
+  const filler = Array.from({ length: 60 }, (_, i) => `Filler paragraph ${i + 1} so the post runs well past one screen.`).join('\n\n');
+  await win.keyboard.insertText(`\n\n${filler}`);
+  await expect(saveState()).toHaveText('Saved', { timeout: 10_000 });
   await win.keyboard.type('\n\nTyped just before closing.');
   await expect(saveState()).not.toHaveText('Saved');
   await app.close(); // well inside the 3 s before the save
@@ -459,6 +464,9 @@ test('text typed just before the app closes comes back after a restart (Review F
   await openDraft('Habari za leo');
   await expect(win.getByText('Restored text that was not saved yet.')).toBeVisible();
   // the restore scrolls the text to the change; the notice stays in sight under the top bar (Plan 1b Task 9)
+  await expect(win.getByText('Typed just before closing.')).toBeInViewport();
+  // the page really scrolled (without the pin the notice would be out of sight now)
+  expect(await win.evaluate(() => Math.max(document.scrollingElement?.scrollTop ?? 0, ...[...document.querySelectorAll('main, .page, .editor')].map((e) => e.scrollTop)))).toBeGreaterThan(300);
   await expect(win.getByText('Restored text that was not saved yet.')).toBeInViewport({ ratio: 1 });
   await expect(body()).toContainText('Typed just before closing.');
   await expect(saveState()).toHaveText('Saved', { timeout: 10_000 });

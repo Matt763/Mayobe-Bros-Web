@@ -2,11 +2,16 @@
 // look.spec in Plan 1b Task 9).
 //
 // Text: the computed colour of every piece of text is checked against the background it sits on, composited the way
-// the browser does (each translucent layer over the next, down to the page colour), at its worst over the brightest
-// mesh pool: 4.5:1 (3:1 for large text). Icons, colour marks and field edges: 3:1 the same way.
+// the browser does (each translucent layer over the next, down to the page colour; a gradient at its worst stop; an
+// ancestor's opacity applied to its whole group), at its worst over the brightest mesh pool: 4.5:1 (3:1 for large
+// text). Visible text inside aria-hidden is measured too (sighted people read it). Icons, colour marks and field
+// edges: 3:1 the same way. Every pass must have measured some text, or it fails (a root that drew nothing passes no
+// contrast test).
 // Focus rings: the DRAWN ring. Each focusable thing is focused in turn (keyboard modality, so :focus-visible applies)
 // and its computed outline colour is measured against what it is drawn over (the parent's background for a ring
-// outside the box, its own for a ring inside); a focusable thing whose focus changes nothing visible is reported too.
+// outside the box, its own for a ring inside). A focus shown another way is measured too: a border that changes colour
+// (the editor title's bottom line) or a box-shadow against the parent, a background that changes against the one it
+// replaced. A focusable thing whose focus changes nothing visible is reported.
 // Names and hit targets: every control has a name and is at least 24 x 24 px (a link inside a sentence is exempt).
 // The maths is a copy of src/renderer/theme/contrast.ts (the checker runs in the page).
 //
@@ -18,9 +23,11 @@ import { appendFileSync } from 'node:fs';
 import { ROLE_THEMES, TONES, type Role, type Mode } from '../../src/renderer/theme/tokens';
 
 export type Low = { text: string; fg: string; bg: string; ratio: number; min: number };
+export type Counts = { text: number; marks: number; controls: number; focus: number };
 
-/** Every text, icon, mark, field edge and drawn focus ring on screen under its minimum (runs in the page). */
-export function lowContrast(win: Page, root: string): Promise<Low[]> {
+/** Every text, icon, mark, field edge and drawn focus indicator on screen under its minimum, and how many of each
+ * were measured (runs in the page). */
+export function lowContrast(win: Page, root: string): Promise<{ low: Low[]; counts: Counts }> {
   return win.evaluate((rootSel) => {
     type RGBA = [number, number, number, number];
     const parse = (c: string): RGBA => {
@@ -66,26 +73,72 @@ export function lowContrast(win: Page, root: string): Promise<Low[]> {
     const pools = [1, 2, 3].map((i) => rootStyle.getPropertyValue(`--t-mesh-${i}`).trim()).filter(Boolean).map(parse);
     const bases = [page, ...pools.map((p) => over(p, page))];
 
-    /** The layers under `el`, nearest first (its own background included), up to the body. */
-    function layers(el: Element): RGBA[] {
-      const out: RGBA[] = [];
+    /** The nodes under `el`, nearest first (its own included), up to the body: each with the colours its background can
+     * show (the background colour, or every gradient stop over it) and its opacity. */
+    type Node = { bgs: RGBA[]; op: number };
+    const COLOUR = /rgba?\([^)]*\)|color\(srgb[^)]*\)|#[0-9a-f]{6}\b/gi;
+    function chain(el: Element | null): Node[] {
+      const out: Node[] = [];
       for (let n: Element | null = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
-        const c = parse(getComputedStyle(n).backgroundColor);
-        if (c[3] > 0) out.push(c);
+        const s = getComputedStyle(n);
+        const base = parse(s.backgroundColor);
+        const stops = s.backgroundImage.includes('gradient(') ? (s.backgroundImage.match(COLOUR) ?? []).map(parse) : [];
+        const bgs = stops.length ? stops.slice(0, 6).map((g) => over(g, base)) : [base];
+        const op = Number(s.opacity);
+        if (bgs.some((c) => c[3] > 0) || op < 1) out.push({ bgs, op });
       }
       return out;
+    }
+    /** The opacity the element is really drawn with (every ancestor's multiplied). */
+    const opacityOf = (el: Element) => {
+      let o = 1;
+      for (let n: Element | null = el; n; n = n.parentElement) o *= Number(getComputedStyle(n).opacity);
+      return o;
+    };
+    /** Every way the chain can be drawn: one pick of a gradient stop per node (at most 64 ways; first and last stop
+     * only when there are more). */
+    function picks(ch: Node[]): RGBA[][] {
+      let lists = ch.map((n) => n.bgs);
+      if (lists.reduce((k, l) => k * l.length, 1) > 64) lists = lists.map((l) => (l.length > 2 ? [l[0], l[l.length - 1]] : l));
+      let out: RGBA[][] = [[]];
+      for (const l of lists) out = out.flatMap((p) => l.map((c) => [...p, c])).slice(0, 64);
+      return out;
+    }
+    /** The colour a pixel ends up with: `top` drawn into the nearest node, each node's group faded by its opacity, down
+     * to the base (the page, or the page under a mesh pool). */
+    function drawn(top: RGBA, ch: Node[], pick: RGBA[], base: RGBA): RGBA {
+      let c = top;
+      ch.forEach((n, i) => {
+        c = over(c, pick[i]);
+        if (n.op < 1) c = [c[0], c[1], c[2], c[3] * n.op];
+      });
+      return over(c, base);
+    }
+    /** The worst ratio of `fg` drawn at the top of `ch` against the same place without it. */
+    function worstOf(fg: RGBA, ch: Node[]): [number, RGBA] {
+      let w = Infinity;
+      let wb: RGBA = page;
+      for (const base of bases) {
+        for (const pick of picks(ch)) {
+          const bg = drawn([0, 0, 0, 0], ch, pick, base);
+          const q = ratio(drawn(fg, ch, pick, base), bg);
+          if (q < w) [w, wb] = [q, bg];
+        }
+      }
+      return [w, wb];
     }
     const visible = (el: Element) => {
       const r = el.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) return false;
       for (let n: Element | null = el; n; n = n.parentElement) {
         const s = getComputedStyle(n);
-        if (s.visibility === 'hidden' || s.display === 'none' || Number(s.opacity) < 0.99) return false;
-        if (n.classList.contains('visually-hidden') || n.getAttribute('aria-hidden') === 'true') return false;
+        if (s.visibility === 'hidden' || s.display === 'none') return false;
+        if (n.classList.contains('visually-hidden')) return false;
         if ((n as HTMLButtonElement).disabled) return false;
       }
-      return true;
+      return opacityOf(el) >= 0.05; // faded right out: not drawn (anything in between is measured as drawn)
     };
+    const counts = { text: 0, marks: 0, controls: 0, focus: 0 };
     const roots = [...document.querySelectorAll(rootSel)];
     const low: Low[] = [];
     const seen = new Set<Element>();
@@ -101,48 +154,28 @@ export function lowContrast(win: Page, root: string): Promise<Low[]> {
         const px = parseFloat(s.fontSize);
         const bold = Number(s.fontWeight) >= 700;
         const min = px >= 24 || (bold && px >= 18.66) ? 3 : 4.5;
-        const ls = layers(el);
-        let worst = Infinity;
-        let worstBg: RGBA = page;
-        for (const base of bases) {
-          let bg = base;
-          for (let i = ls.length - 1; i >= 0; i--) bg = over(ls[i], bg);
-          const q = ratio(fg, bg);
-          if (q < worst) {
-            worst = q;
-            worstBg = bg;
-          }
-        }
+        counts.text++;
+        const [worst, worstBg] = worstOf(fg, chain(el));
         if (worst < min) low.push({ text: el.textContent!.trim().slice(0, 60), fg: css(fg), bg: css(worstBg), ratio: +worst.toFixed(2), min });
       }
     }
 
     // Non-text (WCAG 1.4.11, 3:1): icons (an svg draws with currentColor), colour marks, field edges, focus rings.
-    const worstOver = (fg: RGBA, under: Element | null): [number, RGBA] => {
-      const ls = under ? layers(under) : [];
-      let w = Infinity;
-      let wb: RGBA = page;
-      for (const base of bases) {
-        let bg = base;
-        for (let i = ls.length - 1; i >= 0; i--) bg = over(ls[i], bg);
-        const q = ratio(fg, bg);
-        if (q < w) [w, wb] = [q, bg];
-      }
-      return [w, wb];
-    };
+    const worstOver = (fg: RGBA, under: Element | null): [number, RGBA] => worstOf(fg, chain(under));
     const shown = (el: Element) => {
       const r = el.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) return false;
       for (let n: Element | null = el; n; n = n.parentElement) {
         const st = getComputedStyle(n);
-        if (st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) < 0.99) return false;
+        if (st.visibility === 'hidden' || st.display === 'none') return false;
         if (n.classList.contains('visually-hidden')) return false;
         if ((n as HTMLButtonElement).disabled || n.getAttribute('aria-disabled') === 'true') return false;
       }
-      return true;
+      return opacityOf(el) >= 0.05;
     };
     const label = (el: Element) => (el.getAttribute('aria-label') || el.textContent || (el.id ? `#${el.id}` : '') || el.tagName).trim().slice(0, 50);
     const push = (what: string, el: Element, fg: RGBA, under: Element | null) => {
+      counts.marks++;
       const [q, bg] = worstOver(fg, under);
       if (q < 3) low.push({ text: `${what}: ${label(el)}`, fg: css(fg), bg: css(bg), ratio: +q.toFixed(2), min: 3 });
     };
@@ -167,6 +200,7 @@ export function lowContrast(win: Page, root: string): Promise<Low[]> {
     for (const r of roots) {
       for (const f of r.querySelectorAll<HTMLElement>('button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=tab], [role=option]')) {
         if (!shown(f) || f.closest('.cm-editor')) continue;
+        counts.controls++;
         const labelled = f.getAttribute('aria-label') || f.getAttribute('aria-labelledby') || f.getAttribute('title') || (f.textContent ?? '').trim()
           || ((f as HTMLInputElement).labels?.length ?? 0) > 0 || f.getAttribute('placeholder');
         if (!labelled) low.push({ text: `no name: ${f.outerHTML.slice(0, 80)}`, fg: '', bg: '', ratio: 0, min: 0 });
@@ -202,12 +236,35 @@ export function lowContrast(win: Page, root: string): Promise<Low[]> {
         low.push({ text: `focus not shown (no keyboard modality): ${label(f)}`, fg: '', bg: '', ratio: 0, min: 3 });
         continue;
       }
+      counts.focus++;
       const s = getComputedStyle(f);
       if (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 1) {
         const inside = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth) <= 0;
         push('focus ring', f, parse(s.outlineColor), inside ? f : f.parentElement);
-      } else if (look(f) === rest) {
+        continue;
+      }
+      if (look(f) === rest) {
         low.push({ text: `no focus indicator: ${label(f)}`, fg: '', bg: '', ratio: 0, min: 3 });
+        continue;
+      }
+      // shown another way: measure what changed (WCAG 1.4.11, 3:1)
+      const [, , , shadow0, top0, bottom0, bg0] = rest.split('|');
+      if (s.borderBottomColor !== bottom0 && parseFloat(s.borderBottomWidth) >= 1) push('focus edge', f, parse(s.borderBottomColor), f.parentElement);
+      else if (s.borderTopColor !== top0 && parseFloat(s.borderTopWidth) >= 1) push('focus edge', f, parse(s.borderTopColor), f.parentElement);
+      if (s.boxShadow !== shadow0 && s.boxShadow !== 'none') {
+        const c = s.boxShadow.match(COLOUR)?.[0];
+        if (c) push('focus shadow', f, parse(c), f.parentElement);
+      }
+      if (s.backgroundColor !== bg0) {
+        // the new fill against the old one (both drawn over what lies under the element)
+        const ch = chain(f.parentElement);
+        let w = Infinity;
+        for (const base of bases) for (const pick of picks(ch)) {
+          const under = drawn([0, 0, 0, 0], ch, pick, base);
+          w = Math.min(w, ratio(over(parse(s.backgroundColor), under), over(parse(bg0), under)));
+        }
+        counts.marks++;
+        if (w < 3) low.push({ text: `focus fill: ${label(f)}`, fg: s.backgroundColor, bg: bg0, ratio: +w.toFixed(2), min: 3 });
       }
     }
     if (before && before.isConnected) before.focus({ preventScroll: true });
@@ -216,7 +273,7 @@ export function lowContrast(win: Page, root: string): Promise<Low[]> {
       n.scrollTop = t;
       n.scrollLeft = l;
     }
-    return low;
+    return { low, counts };
   }, root);
 }
 
@@ -236,11 +293,22 @@ async function wear(win: Page, role: Role, mode: Mode) {
   }, [vars, role] as const);
 }
 
-/** LOOK_SOFT=<file>: every finding is written to that file instead of failing (one pass that lists everything). */
-function report(what: string, low: Low[]) {
+/** Waits for every finite animation and transition on the page to end (a staggered rise-in can run past 450 ms), so
+ * what is measured is the settled screen; anything that stays faded after that is measured as drawn. */
+async function settle(win: Page) {
+  await win.evaluate(() => Promise.race([
+    Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))),
+    new Promise((r) => setTimeout(r, 5_000)),
+  ]));
+}
+
+/** LOOK_SOFT=<file>: one pass that lists everything. Every finding is also written to that file and the test goes on
+ * to the next screen, but it still FAILS at the end (a soft expectation), so the setting can never turn a spec green. */
+function report(what: string, low: Low[], counts: Counts) {
+  expect(counts.text, `${what}: no text was measured (the root drew nothing, or all of it was hidden)`).toBeGreaterThan(0);
   if (process.env.LOOK_SOFT) {
-    if (low.length) appendFileSync(process.env.LOOK_SOFT, low.map((l) => `${what}	${JSON.stringify(l)}
-`).join(''));
+    if (low.length) appendFileSync(process.env.LOOK_SOFT, low.map((l) => `${what}\t${JSON.stringify(l)}\n`).join(''));
+    expect.soft(low, `${what}: ${JSON.stringify(low, null, 1)}`).toEqual([]);
     return;
   }
   expect(low, `${what}: ${JSON.stringify(low, null, 1)}`).toEqual([]);
@@ -248,15 +316,17 @@ function report(what: string, low: Low[]) {
 
 /** The H1 (or a dialog's h2) must be there, and nothing under its minimum, in light and in dark (and, with `roles`, as
  * each of those roles would draw it). */
-export async function checkContrast(win: Page, root: string, what: string, opts: { roles?: Role[] } = {}) {
+export async function checkContrast(win: Page, root: string, what: string, opts: { roles?: Role[]; heading?: boolean } = {}) {
   for (const scheme of ['light', 'dark'] as const) {
     await win.emulateMedia({ colorScheme: scheme });
     await expect(win.locator('html')).toHaveAttribute('data-mode', scheme);
     await win.waitForTimeout(450); // transitions and the rise-in settle
-    await expect(win.locator(`${root} :is(h1, h2)`).first()).toBeVisible(); // a dialog has an h2
+    await settle(win);
+    if (opts.heading !== false) await expect(win.locator(`${root} :is(h1, h2)`).first()).toBeVisible(); // a dialog has an h2
+    else await expect(win.locator(root).first()).toBeVisible();
     await win.keyboard.press('Shift'); // keyboard modality, so the focus rings are the ones a keyboard user sees
-    const low = await lowContrast(win, root);
-    report(`${what} (${scheme})`, low);
+    const own = await lowContrast(win, root);
+    report(`${what} (${scheme})`, own.low, own.counts);
     for (const role of opts.roles ?? []) {
       const saved = await win.evaluate(() => [document.documentElement.getAttribute('style'), document.documentElement.dataset.role] as const);
       // the tokens change at once, but a button's colour transition (0.18 s) would be measured half way: freeze them
@@ -268,13 +338,13 @@ export async function checkContrast(win: Page, root: string, what: string, opts:
       });
       await wear(win, role, scheme);
       await win.waitForTimeout(100);
-      const l = await lowContrast(win, root);
+      const worn = await lowContrast(win, root);
       await win.evaluate(([style, r]) => {
         document.documentElement.setAttribute('style', style ?? '');
         document.documentElement.dataset.role = r ?? '';
         document.getElementById('look-still')?.remove();
       }, saved);
-      report(`${what} (${role}, ${scheme})`, l);
+      report(`${what} (${role}, ${scheme})`, worn.low, worn.counts);
     }
   }
   await win.emulateMedia({ colorScheme: 'light' });

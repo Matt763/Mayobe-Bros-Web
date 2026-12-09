@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  TEAM_TEXT, actionLabel, filterAudit, auditFacets, targetName, detailText, inviteMessage, teamMessage, when, asTeam, asAudit,
+  TEAM_TEXT, actionLabel, filterAudit, auditFacets, targetName, detailText, inviteMessage, teamMessage, when, day, asTeam, asAudit,
   type AuditItem, type Member,
 } from '../src/renderer/lib/team';
 import { MESSAGES } from '../src/renderer/lib/forms';
@@ -65,6 +65,9 @@ describe('activity log', () => {
   });
   it('dates are written the same way everywhere', () => {
     expect(when(null)).toBe('Never');
+    expect(day(null)).toBe('Never');
+    expect(day(Date.UTC(2026, 11, 9, 12, 0))).toMatch(/2026/);
+    expect(day(Date.UTC(2026, 11, 9, 12, 0))).not.toMatch(/:/);
     expect(when(Date.UTC(2026, 11, 9, 8, 5))).toMatch(/2026/);
   });
   it('reads only well-shaped answers', () => {

@@ -78,15 +78,23 @@ test('a new computer needs the email OTP; the same computer later does not; a ju
   // the OTP of the sign-in a moment ago: refused as just used, not counted. The server accepts a step one either side
   // of its own and reads "used" only inside that window, so the test never lets the 30 s boundary fall between making
   // the OTP and the server reading it: it waits until at least 5 s of the step remain. When the earlier sign-in is
-  // already more than one step old (the email OTP step can wait over a minute for its resend), the server's record of
-  // the last used step is set to the current one, which is what that sign-in would have left a moment ago.
+  // already more than one step old (the email OTP step can wait over a minute for its resend), it signs in once more
+  // now, through the app (the normal route records the step), and comes back to this step: no database write.
   const auth = win.getByRole('textbox', { name: 'Authenticator OTP', exact: true });
   const left = 30_000 - (Date.now() % 30_000);
   if (left < 5_000) await new Promise((r) => setTimeout(r, left + 200));
   const now = Math.floor(Date.now() / 30_000);
   if (now - owner.clock.lastStep > 1) {
-    db((d) => d.prepare('UPDATE users SET totp_last_step = ? WHERE email = ?').run(now, OWNER_EMAIL));
+    await auth.fill(totp(owner.secret, now * 30));
+    await win.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(dashboardHeading(win)).toBeVisible({ timeout: 20_000 });
     owner.clock.lastStep = now;
+    await win.getByRole('button', { name: 'Sign out', exact: true }).first().click();
+    await expect(win.getByRole('heading', { name: 'Sign in' })).toBeVisible({ timeout: 20_000 });
+    await win.getByLabel('Email').fill(OWNER_EMAIL);
+    await win.getByLabel('Password', { exact: true }).fill(OWNER_PW);
+    await win.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(win.getByRole('heading', { name: 'Authenticator OTP' })).toBeVisible({ timeout: 20_000 });
   }
   await auth.fill(totp(owner.secret, owner.clock.lastStep * 30));
   await win.getByRole('button', { name: 'Continue', exact: true }).click();

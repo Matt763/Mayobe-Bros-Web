@@ -159,7 +159,7 @@
 
 <style>
   .side {
-    position: sticky; top: 56px; height: calc(100vh - 56px); width: 256px; display: flex; flex-direction: column; gap: 0.75rem;
+    position: sticky; top: var(--topbar-h); height: calc(100vh - var(--topbar-h)); width: 256px; display: flex; flex-direction: column; gap: 0.75rem;
     padding: 0.85rem 0.75rem 0.85rem; background: var(--t-side); border-right: 1px solid var(--t-hairline); overflow: hidden;
     /* open <-> rail snaps (no width animation: motion is transform and opacity only); the words fade in instead */
   }

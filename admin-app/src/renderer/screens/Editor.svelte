@@ -715,7 +715,7 @@
     else if (id === 'save') void save();
     else if (id === 'publish') {
       if (canPublish) openPublish();
-      else toast(PUBLISH_TEXT.reviewNote, 'info'); // Send for review is not built yet: say so instead of nothing
+      else toast(PUBLISH_TEXT.reviewNote, 'info'); // Send for review is not built yet (Phase 2): say who publishes instead of nothing
     } else if (id === 'preview') togglePreview();
     else if (id === 'panel') void togglePanel();
     else if (id === 'focus') void toggleFocus();
@@ -963,7 +963,7 @@
   .notice { margin: 0 0 1rem; padding: 0.6rem 0.8rem; font-weight: 600; color: var(--t-text); background: var(--t-accent-soft); border-radius: 8px; }
   /* opaque while it floats over the text: the tint over the strong surface */
   .notice.pinned {
-    position: sticky; top: calc(56px + 0.5rem); z-index: 30;
+    position: sticky; top: calc(var(--topbar-h) + 0.5rem); z-index: 30;
     background: linear-gradient(var(--t-accent-soft), var(--t-accent-soft)), var(--t-surface-strong);
     box-shadow: var(--t-shadow-lg);
   }

@@ -20,7 +20,7 @@ export const PUBLISH_TEXT = Object.freeze({
   review: 'Send for review',
   update: 'Update',
   republish: 'Re-publish',
-  reviewNote: 'Review comes in a later update.',
+  reviewNote: 'The owner or an admin publishes it. Save your draft and tell them it is ready.',
   dialogTitle: (t: string) => `Publish “${t}”?`,
   noErrors: 'No errors. The post can be published.',
   fixErrors: 'Fix the errors before publishing.',

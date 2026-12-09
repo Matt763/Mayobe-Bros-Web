@@ -166,6 +166,23 @@ async function editorPass(app: ElectronApplication, win: Page, tag: string) {
 }
 
 /** The Ctrl+K palette (Plan 1b Task 5) with results and with none, and the shortcuts list, for one person. */
+/** The shell on every screen (Task 9 fix round 1): the top bar and the open sidebar at 1440, then the drawer at 1000 px
+ * opened with the menu button: drawn text, icons, edges, focus indicators, names and 24 px targets, light and dark. */
+async function shellPass(app: ElectronApplication, win: Page, tag: string) {
+  await checkContrast(win, '.shell > .topbar, .shell aside.side', `Shell, sidebar open (${tag})`, { heading: false });
+  await size(app, 1000, 700);
+  const menu = win.locator('.topbar button[aria-controls="app-sidebar"]');
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+  await menu.click();
+  await expect(menu).toHaveAttribute('aria-expanded', 'true');
+  await expect(win.locator('aside.side.drawer')).toBeVisible();
+  await checkContrast(win, '.shell > .topbar, .shell aside.side', `Shell, drawer open at 1000 px (${tag})`, { heading: false });
+  if (SHOTS) await win.screenshot({ path: join(SHOTS, `${tag}-drawer-1000.png`) });
+  await win.keyboard.press('Escape');
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+  await size(app, 1440, 900);
+}
+
 async function palettePass(app: ElectronApplication, win: Page, tag: string) {
   await win.locator('main.page h1').first().focus();
   await win.keyboard.press('Control+k');
@@ -361,6 +378,7 @@ test('owner: every screen passes contrast in light and dark; pictures of each', 
   await expect(win.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await checkContrast(win, 'main.page', 'Posts');
   await shoot(app, win, 'owner-posts');
+  await shellPass(app, win, 'owner');
   await win.getByRole('button', { name: 'Compact rows' }).click();
   await expect(win.getByRole('button', { name: 'Compact rows' })).toHaveAttribute('aria-pressed', 'true');
   expect(await win.evaluate(() => localStorage.getItem('mb-admin-density'))).toBe('compact');
@@ -435,6 +453,7 @@ test('admin and publisher: pictures of their screens, the publisher sees no Unpu
     if (tag === 'publisher') await expect(win.getByRole('button', { name: /^More actions for / })).toHaveCount(0);
     await checkContrast(win, 'main.page', `Posts (${tag})`);
     await shoot(app, win, `${tag}-posts`);
+    await shellPass(app, win, tag);
     for (const [menu, heading] of [['Account & Security', 'Account & Security'], ['Author profile', 'Author profile']] as const) {
       await openPage(win, menu, heading);
       await checkContrast(win, 'main.page', `${heading} (${tag})`);

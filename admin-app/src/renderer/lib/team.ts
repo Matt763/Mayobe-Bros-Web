@@ -150,6 +150,12 @@ export function detailText(d: Record<string, unknown>): string {
     .join(', ');
 }
 
+/** The day only ("Dec 9, 2026"), for a narrow table cell; the full time goes in its tooltip. null is "Never". */
+export function day(t: number | null | undefined): string {
+  if (t == null) return 'Never';
+  return new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
 /** A time as the reader's local date and time; null is "Never". */
 export function when(t: number | null | undefined): string {
   if (t == null) return 'Never';

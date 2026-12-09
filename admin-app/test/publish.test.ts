@@ -26,7 +26,7 @@ describe('publish wording', () => {
     expect(PUBLISH_TEXT.reasonLabel).toBe('Reason for publishing with warnings');
     expect(PUBLISH_TEXT.startAgain).toBe('Your changes in this draft will be replaced.');
     expect(PUBLISH_TEXT.review).toBe('Send for review');
-    expect(PUBLISH_TEXT.reviewNote).toBe('Review comes in a later update.');
+    expect(PUBLISH_TEXT.reviewNote).toBe('The owner or an admin publishes it. Save your draft and tell them it is ready.');
     expect([PUBLISH_TEXT.publish, PUBLISH_TEXT.update, PUBLISH_TEXT.republish]).toEqual(['Publish', 'Update', 'Re-publish']);
     expect(PUBLISH_TEXT.unpublishTitle('Ndiyo 📚')).toBe('Unpublish “Ndiyo 📚”?');
     expect(PUBLISH_TEXT.unpublishText).toBe('It goes back to a draft and leaves the site.');

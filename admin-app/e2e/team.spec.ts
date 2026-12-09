@@ -200,8 +200,8 @@ test('the publisher signs in again; the owner switches the account off; their ne
   await expect(pubWin.getByRole('button', { name: 'Publish', exact: true })).toHaveCount(0);
   const review = pubWin.getByRole('button', { name: 'Send for review' });
   await expect(review).toBeDisabled();
-  await expect(review).toHaveAccessibleDescription('Review comes in a later update.');
-  await expect(pubWin.getByText('Review comes in a later update.')).toBeVisible();
+  await expect(review).toHaveAccessibleDescription('The owner or an admin publishes it. Save your draft and tell them it is ready.');
+  await expect(pubWin.getByText('The owner or an admin publishes it. Save your draft and tell them it is ready.')).toBeVisible();
   await pubWin.getByRole('button', { name: 'All posts' }).click();
 
   const win = ownerWin;

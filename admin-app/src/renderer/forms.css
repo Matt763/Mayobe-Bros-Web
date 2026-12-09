@@ -114,7 +114,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, input[type='che
   border-radius: 10px;
   border: 1px solid transparent;
   cursor: pointer;
-  transition: background-color 0.18s, color 0.18s, border-color 0.18s, transform 0.18s;
+  transition: background-color 0.18s, color 0.18s, border-color 0.18s, transform 0.2s; /* colour fades are feedback (at most 200 ms); the press movement 200 ms (Task 9 ruling) */
 }
 .btn:active:not(:disabled) { transform: translateY(1px); }
 .btn-primary { background: var(--t-accent-fill); color: var(--t-accent-text); }

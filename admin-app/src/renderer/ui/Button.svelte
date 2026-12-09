@@ -24,7 +24,7 @@
   .ui-btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; min-height: 2.5rem; padding: 0.5rem 1rem;
     font: inherit; font-weight: 600; line-height: 1.2; border-radius: 10px; border: 1px solid transparent; cursor: pointer;
-    transition: background-color 0.18s, color 0.18s, border-color 0.18s, transform 0.18s;
+    transition: background-color 0.18s, color 0.18s, border-color 0.18s, transform 0.2s; /* colour fades are feedback (at most 200 ms); the press movement 200 ms (Task 9 ruling) */
   }
   .ui-btn.sm { min-height: 2rem; padding: 0.3rem 0.75rem; font-size: 0.875rem; border-radius: 8px; }
   .ui-btn:active:not(:disabled) { transform: translateY(1px); }

@@ -1,7 +1,7 @@
 <script lang="ts">
   // The editor's top bar (old panel, spec 5.9): back to all posts, "New post" / "Edit post" with words and reading
   // time under it, then Hide panel, Preview, Save draft and the one primary action: Publish, Update or Re-publish for
-  // owner and admin; for a publisher "Send for review", switched off with its reason (review comes in Phase 2).
+  // owner and admin; for a publisher "Send for review", switched off with its reason: who publishes (review is Phase 2).
   import { shortcutHint } from '../../lib/shortcuts';
   import Button from '../../ui/Button.svelte';
   import Icon from '../../ui/Icon.svelte';
@@ -95,5 +95,5 @@
   .sub span { display: inline-flex; align-items: center; gap: 0.3rem; font-variant-numeric: tabular-nums; }
   .actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 0.5rem; }
   .review { display: inline-flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
-  .note { font-size: 0.8125rem; font-weight: 600; color: var(--t-text-muted); }
+  .note { max-width: 17rem; font-size: 0.8125rem; font-weight: 600; line-height: 1.35; color: var(--t-text-muted); }
 </style>

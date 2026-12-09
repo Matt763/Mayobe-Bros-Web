@@ -2,6 +2,7 @@
    (with data-role and data-mode). This file only reads them. Change colours in tokens.ts (test/theme.test.ts checks
    their contrast), never here. */
 :root {
+  --topbar-h: 56px; /* the top bar's height: the sidebar and sticky bars sit under it (TopBar, Sidebar, Editor) */
   /* the names the screens used before the role themes: kept, mapped to the tokens */
   --bg: var(--t-page);
   --bg-alt: var(--t-surface-strong);

@@ -146,11 +146,11 @@
   <div class="field">
     <label for="f-author">Author</label>
     {#if canPickAuthor}
-      <select id="f-author" value={s('author') || myName} onchange={(e) => set('author', e.currentTarget.value)}>
+      <select id="f-author" class="one-line" value={s('author') || myName} title={s('author') || myName} onchange={(e) => set('author', e.currentTarget.value)}>
         {#each authors as a (a)}<option value={a}>{a}</option>{/each}
       </select>
     {:else}
-      <input id="f-author" type="text" value={s('author') || myName} readonly aria-describedby="f-author-hint" />
+      <input id="f-author" class="one-line" type="text" value={s('author') || myName} title={s('author') || myName} readonly aria-describedby="f-author-hint" />
       <p class="hint" id="f-author-hint">Posts carry the name of the person who writes them.</p>
     {/if}
   </div>
@@ -288,4 +288,6 @@
   /* the pickers sit inside a card already: no second frame */
   .pcard :global(.picker) { padding: 0; border: 0; background: transparent; }
   .pcard :global(.picker + .picker) { padding-top: 1rem; border-top: 1px solid var(--t-hairline); border-radius: 0; }
+  /* a long name ends in an ellipsis, not mid-word; the whole name is in the tooltip (Task 9 fix round 1) */
+  .one-line { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 </style>

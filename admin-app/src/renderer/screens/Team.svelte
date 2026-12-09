@@ -8,7 +8,7 @@
   import { describedBy, focusFirstError } from '../lib/focus';
   import { me, syncState, openPage } from '../lib/stores';
   import {
-    TEAM_TEXT, asTeam, asList, inviteMessage, teamMessage, when, type Member, type Session, type Device,
+    TEAM_TEXT, asTeam, asList, inviteMessage, teamMessage, when, day, type Member, type Session, type Device,
   } from '../lib/team';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
@@ -319,11 +319,11 @@
           <tbody>
             {#each team as m (m.id)}
               <tr class:sel={m.id === openId}>
-                <td><span class="name">{m.name}</span><br /><span class="muted email">{emailHead(m.email)}<wbr />{emailTail(m.email)}</span></td>
+                <td><span class="name" title={m.name}>{m.name}</span><span class="muted email">{emailHead(m.email)}<wbr />{emailTail(m.email)}</span></td>
                 <td class="cap nowrap"><span class="role role-{roleOf(m.role)}" style:--rc-l={ROLE_THEMES[roleOf(m.role)].light.focus}
                   style:--rc-d={ROLE_THEMES[roleOf(m.role)].dark.focus}><Icon name={ROLE_ICON[roleOf(m.role)]} size={15} />{m.role}</span></td>
                 <td class="nowrap">{m.setupDone ? 'Done' : 'Not yet'}</td>
-                <td>{when(m.lastSeen)}</td>
+                <td class="nowrap" title={m.lastSeen == null ? undefined : when(m.lastSeen)}>{day(m.lastSeen)}</td>
                 <td class="nowrap">
                   <span class="tag" class:on={m.active} class:off={!m.active}>{m.active ? 'On' : 'Switched off'}</span>
                   {#if m.locked}<span class="tag off locked" data-testid="locked-tag">Locked</span>{/if}
@@ -491,7 +491,8 @@
   .role :global(.icon) { color: var(--rc); }
   @media (max-width: 62rem) { .roles { grid-template-columns: 1fr; } }
   .grid { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 1.5rem; align-items: start; }
-  .name { font-weight: 700; color: var(--text); }
+  /* a long name: two lines at most, the whole name in the tooltip (Task 9 fix round 1) */
+  .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; font-weight: 700; color: var(--text); }
   .cap { text-transform: capitalize; }
   .email { overflow-wrap: anywhere; }
   tr.sel td { background: var(--bg-alt); }
