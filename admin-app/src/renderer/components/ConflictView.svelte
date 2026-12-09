@@ -3,19 +3,24 @@
   // side, the fields in a table and the text as a line diff (live left, this draft right; long unchanged runs folded).
   // A changed line is marked with a sign and words, not only a colour. "Use my version" publishes this draft over the
   // live one; "Start again from the live version" replaces the draft's text with the live one after a question.
+  // When the live post is gone (deleted after the draft started), "Publish as a new post" asks first, then puts the
+  // draft out again at its slug (the server checks it as a new post).
   import { onMount } from 'svelte';
   import ConfirmDialog from '../screens/ConfirmDialog.svelte';
   import { PUBLISH_TEXT, lineDiff, sideBySide, fieldRows, type Conflict } from '../lib/publish';
 
-  let { conflict, busy = false, onUseMine, onStartAgain, onBack }: {
+  let { conflict, title = '', busy = false, onUseMine, onAsNew, onStartAgain, onBack }: {
     conflict: Conflict;
+    title?: string;
     busy?: boolean;
     onUseMine: () => void;
+    onAsNew: () => void;
     onStartAgain: () => void;
     onBack: () => void;
   } = $props();
 
   let asking = $state(false);
+  let askingNew = $state(false);
   let heading: HTMLHeadingElement | undefined = $state();
 
   const live = $derived(conflict.live);
@@ -26,6 +31,11 @@
 
   onMount(() => heading?.focus({ preventScroll: false }));
 </script>
+
+{#if askingNew}
+  <ConfirmDialog title={PUBLISH_TEXT.asNewTitle(title || 'this post')} text={PUBLISH_TEXT.asNewText} confirmLabel={PUBLISH_TEXT.asNewButton}
+    onConfirm={() => { askingNew = false; onAsNew(); }} onCancel={() => (askingNew = false)} />
+{/if}
 
 {#if asking}
   <ConfirmDialog title={PUBLISH_TEXT.startAgainTitle} text={PUBLISH_TEXT.startAgain} confirmLabel="Replace my changes"
@@ -83,7 +93,8 @@
   {:else}
     <p class="lead">{PUBLISH_TEXT.conflictGone}</p>
     <div class="row actions">
-      <button type="button" class="btn btn-secondary" onclick={onBack}>Back to the draft</button>
+      <button type="button" class="btn btn-primary" onclick={() => (askingNew = true)} disabled={busy}>{PUBLISH_TEXT.asNewButton}</button>
+      <button type="button" class="btn btn-secondary" onclick={onBack} disabled={busy}>Back to the draft</button>
     </div>
   {/if}
 </section>

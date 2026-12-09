@@ -143,7 +143,7 @@ export const ROUTES = Object.freeze({
   'media.delete': r('DELETE', '/v1/drafts/:draftId/media/:name', P.media),
   // baseBlob: after a 409 live_changed, the live version's blob id the person chose to publish over ("Use my version")
   'drafts.publish': r('POST', '/v1/drafts/:draftId/publish', P.draftId, {
-    body: z.strictObject({ reason: str(2000).nullable().optional(), baseBlob: z.string().regex(/^[0-9a-f]{40}$/).optional() }).optional(),
+    body: z.strictObject({ reason: str(2000).nullable().optional(), baseBlob: z.string().regex(/^[0-9a-f]{40}$/).optional(), asNew: z.literal(true).optional() }).optional(),
   }),
   status: r('GET', '/v1/status/:oid', P.status),
 } satisfies Record<string, RouteDef>);

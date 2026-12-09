@@ -834,3 +834,42 @@ test('cms publish: the reason given for publishing with warnings is kept in the 
   assert.equal(log.status, 200);
   assert.ok(JSON.stringify(log.json).includes('A short notice on purpose.'));
 });
+
+test('cms delete/publish: a post deleted while someone edits it keeps the cover their draft shows; the draft publishes again only as a new post the person asked for', async () => {
+  const { env, fake } = setup();
+  const { owner, admin } = await team(env);
+  const d = (await call(env, 'POST', '/v1/drafts', { token: admin.token, body: { fromLive: 'first-post' } })).json;
+  const { custom: _c, ...data } = d.data;
+  const mine = d.body.replace('Body of the first post.', 'Body as I wrote it.');
+  assert.equal((await call(env, 'PUT', `/v1/drafts/${d.id}`, { token: admin.token, body: { data, body: mine, rev: d.rev } })).status, 200);
+
+  // the owner deletes the post: the cover the open draft shows stays on the site
+  assert.equal((await call(env, 'DELETE', '/v1/posts/first-post', { token: owner.token })).status, 200);
+  assert.deepEqual(commitPaths(fake.commits[0]), ['-content/posts/first-post.md']);
+
+  // a plain publish says the post is gone (nothing written)
+  const gone = await publish(env, admin, d.id, { reason: 'Publishing the edit.' });
+  assert.equal(gone.status, 409);
+  assert.equal(gone.json.error, 'live_changed');
+  assert.equal(gone.json.live, null);
+  assert.equal((await publish(env, admin, d.id, { reason: 'Publishing the edit.', asNew: 'yes' })).status, 400);
+  assert.equal(fake.commits.length, 1);
+
+  // "Publish as a new post": the same slug, the normal new-post checks, the cover kept
+  const ok = await publish(env, admin, d.id, { reason: 'Publishing the edit.', asNew: true });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  assert.deepEqual(commitPaths(fake.commits[1]), ['+content/posts/first-post.md']);
+  assert.match(added(fake.commits[1], 'content/posts/first-post.md').toString(), /Body as I wrote it\./);
+});
+
+test('cms publish: asNew is refused while the live post still exists (it is a conflict, not a new post)', async () => {
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  const d = (await call(env, 'POST', '/v1/drafts', { token: owner.token, body: { fromLive: 'first-post' } })).json;
+  fake.moveHead({ 'content/posts/first-post.md': FIRST_MD.replace('Body of the first post.', 'Body edited by Claude.') });
+  const r = await publish(env, owner, d.id, { reason: 'Publishing the edit.', asNew: true });
+  assert.equal(r.status, 409);
+  assert.equal(r.json.error, 'live_changed');
+  assert.ok(r.json.live);
+  assert.equal(fake.commits.length, 0);
+});

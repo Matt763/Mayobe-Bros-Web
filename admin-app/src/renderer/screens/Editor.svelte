@@ -375,6 +375,7 @@
   let reason = $state('');
   // the live version's blob the person chose to publish over (Use my version, or Start again from the live version)
   let ackBase: string | null = null;
+  let ackNew = false; // the person chose "Publish as a new post" (the post this draft came from is gone)
   let published = $state<{ commit: string; url: string | null; title: string; slug: string } | null>(null);
   let conflictData = $state<Conflict | null>(null);
 
@@ -429,9 +430,10 @@
       return;
     }
     publishMsg = PUBLISH_TEXT.saving;
-    const req: { reason?: string; baseBlob?: string } = {};
+    const req: { reason?: string; baseBlob?: string; asNew?: true } = {};
     if (reason.trim()) req.reason = reason.trim();
     if (ackBase) req.baseBlob = ackBase;
+    if (ackNew) req.asNew = true;
     const r = await safe(() => cms.call('drafts.publish', { draftId: id }, req));
     publishBusy = false;
     const done = r.ok ? asPublished(r.data) : null;
@@ -474,6 +476,17 @@
     const live = conflictData?.live;
     if (!live) return;
     ackBase = live.oid;
+    await republish();
+  }
+
+  // the post this draft came from is gone and the person confirmed: publish it as a new post at the same slug
+  async function asNew() {
+    if (!conflictData || conflictData.live) return;
+    ackNew = true;
+    await republish();
+  }
+
+  async function republish() {
     conflictData = null;
     serverErrors = [];
     serverWarnings = [];
@@ -611,7 +624,7 @@
     <BuildStatus commit={published.commit} title={published.title} slug={published.slug} url={published.url} />
   {:else if draft}
     {#if conflictData}
-      <ConflictView conflict={conflictData} busy={publishBusy} onUseMine={useMine} onStartAgain={startAgain} onBack={conflictBack} />
+      <ConflictView conflict={conflictData} title={typeof data.title === 'string' ? data.title : ''} busy={publishBusy} onUseMine={useMine} onAsNew={asNew} onStartAgain={startAgain} onBack={conflictBack} />
     {/if}
     <!-- kept in the page under the conflict view: the text editor must not be destroyed while it is hidden -->
     <div class="cols" hidden={!!conflictData}>

@@ -341,3 +341,40 @@ test('Unpublish writes draft: true; Delete removes the post file; both ask first
   await expect(buildLine()).toHaveText('Live', { timeout: 15_000 });
   await expect(build().getByRole('link', { name: 'View on the site' })).toHaveCount(0);
 });
+
+test('the post was deleted while it was being edited: the conflict view offers "Publish as a new post", which asks, then puts the draft out at the same slug', async () => {
+  test.setTimeout(180_000);
+  await win.getByRole('button', { name: 'All posts' }).click();
+  const title = 'Ajira Portal: How to Apply for Public Service Jobs Step by Step';
+  const slug = 'ajira-portal-how-to-apply-public-service-jobs';
+  await win.getByLabel('Search posts').fill('Ajira Portal');
+  await win.getByRole('button', { name: title, exact: true }).click();
+  await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
+  await typeAtEnd('\n\nA line added before the post was deleted.');
+  await dev('/__dev/github/move-head', { files: { [`content/posts/${slug}.md`]: null } });
+  const before = (await commits()).length;
+
+  await win.getByRole('button', { name: 'Publish', exact: true }).click();
+  const pd = win.getByRole('dialog', { name: `Publish “${title}”?` });
+  await expect(pd).toBeVisible();
+  const why = pd.getByLabel('Reason for publishing with warnings');
+  if (await why.count()) await why.fill('Putting the edited guide back.');
+  await pd.getByRole('button', { name: 'Publish', exact: true }).click();
+  const view = win.getByTestId('conflict-view');
+  await expect(view).toBeVisible({ timeout: 20_000 });
+  await expect(view).toContainText('The published post was removed from the site after this draft started.');
+  expect((await commits()).length).toBe(before);
+
+  await view.getByRole('button', { name: 'Publish as a new post' }).click();
+  const ask = win.getByRole('dialog', { name: `Publish “${title}” as a new post?` });
+  await expect(ask).toContainText('It goes back on the site at its old address, with the text of this draft.');
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(view).toBeVisible();
+  expect((await commits()).length).toBe(before);
+  await view.getByRole('button', { name: 'Publish as a new post' }).click();
+  await ask.getByRole('button', { name: 'Publish as a new post' }).click();
+  await expect(build()).toBeVisible({ timeout: 20_000 });
+  const list = await commits();
+  expect(list).toHaveLength(before + 1);
+  expect(fileOf(list[before], `content/posts/${slug}.md`)).toContain('A line added before the post was deleted.');
+});

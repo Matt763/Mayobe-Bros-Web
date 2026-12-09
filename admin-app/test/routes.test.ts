@@ -92,6 +92,16 @@ describe('call', () => {
     expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ reason: 'A reason of some length.', baseBlob: 'a'.repeat(40) });
   });
 
+  it('publish as a new post (the post it came from is gone) sends asNew: true and nothing else for it', async () => {
+    const { api, fetch } = await signedIn();
+    await expect(api.call('drafts.publish', { draftId: 'd1' }, { asNew: 'yes' })).rejects.toThrow();
+    await expect(api.call('drafts.publish', { draftId: 'd1' }, { asNew: false })).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockResolvedValueOnce(jsonRes({ commit: 'c'.repeat(40), url: 'https://mayobebros.com/post/a/b/' }));
+    await api.call('drafts.publish', { draftId: 'd1' }, { reason: 'A reason of some length.', asNew: true });
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ reason: 'A reason of some length.', asNew: true });
+  });
+
   it('a new post carries its request key to the server', async () => {
     const { api, fetch } = await signedIn();
     fetch.mockResolvedValueOnce(new Response(JSON.stringify({ id: 'd1' }), { status: 201, headers: { 'content-type': 'application/json' } }));
