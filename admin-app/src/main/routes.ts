@@ -149,6 +149,8 @@ export const ROUTES = Object.freeze({
     body: z.strictObject({ reason: str(2000).nullable().optional(), baseBlob: z.string().regex(/^[0-9a-f]{40}$/).optional(), asNew: z.literal(true).optional() }).optional(),
   }),
   status: r('GET', '/v1/status/:oid', P.status),
+  // AdSense readiness facts (owner and admin; the server refuses a publisher)
+  'readiness.get': r('GET', '/v1/readiness', P.none),
 } satisfies Record<string, RouteDef>);
 
 export type RouteName = keyof typeof ROUTES;

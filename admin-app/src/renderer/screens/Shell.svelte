@@ -17,6 +17,8 @@
   import Posts from './Posts.svelte';
   import Dashboard from './Dashboard.svelte';
   import Calendar from './Calendar.svelte';
+  import Quality from './Quality.svelte';
+  import Readiness from './Readiness.svelte';
   import Bell from '../ui/Bell.svelte';
   import Team from './Team.svelte';
   import Activity from './Activity.svelte';
@@ -264,6 +266,10 @@
         <Dashboard onGo={(p) => void go(p)} onNewPost={() => void toPosts({ kind: 'new' })} onOpenPost={openPostBySlug} />
       {:else if $screen === 'calendar'}
         <Calendar onOpenPost={openPostBySlug} />
+      {:else if $screen === 'quality'}
+        <Quality onOpenPost={openPostBySlug} />
+      {:else if $screen === 'readiness'}
+        <Readiness onGo={(p) => void go(p)} />
       {:else if $screen === 'team'}
         <Team />
       {:else if $screen === 'activity'}

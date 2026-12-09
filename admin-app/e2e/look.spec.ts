@@ -372,6 +372,30 @@ async function insightPass(app: ElectronApplication, win: Page, tag: string) {
   await shoot(app, win, `${tag}-calendar-november`);
 }
 
+/** The quality report and (owner, admin) AdSense readiness (Plan 1b Task 7). For the owner one post file fails to read
+ * (the dev server's fail-file control), so the failed row with Retry is measured too. */
+async function qualityPass(app: ElectronApplication, win: Page, tag: string) {
+  const failOne = tag === 'owner';
+  const failing = (path: string | null) =>
+    fetch(`${server.url}/__dev/github/fail-file`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path }) });
+  if (failOne) expect((await failing('content/posts/how-to-find-an-internship-in-tanzania-real-or-fake.md')).status).toBe(200);
+  await openPage(win, 'Quality', 'Quality report');
+  await win.getByRole('button', { name: /^(Run report|Run again)$/ }).click();
+  await expect(win.getByTestId('quality-progress')).toHaveText(/^Done: /, { timeout: 600_000 });
+  if (failOne) await expect(win.locator('tbody tr.failed')).toHaveCount(1);
+  await checkContrast(win, 'main.page', `Quality report (${tag})`);
+  await shoot(app, win, `${tag}-quality`);
+  if (failOne) expect((await failing(null)).status).toBe(200);
+  if (tag === 'publisher') {
+    await expect(nav(win, 'AdSense readiness')).toHaveCount(0);
+    return;
+  }
+  await openPage(win, 'AdSense readiness', 'AdSense readiness');
+  await expect(win.getByTestId('ready-summary')).toHaveText(/ of 9 checks pass\./, { timeout: 20_000 });
+  await checkContrast(win, 'main.page', `AdSense readiness (${tag})`);
+  await shoot(app, win, `${tag}-readiness`);
+}
+
 /** A failed publish for the owner: this computer's note of a made-up commit whose fake run fails. */
 async function alertPass(app: ElectronApplication, win: Page) {
   const oid = 'f'.repeat(40);
@@ -490,6 +514,7 @@ test('owner: every screen passes contrast in light and dark; pictures of each', 
   await palettePass(app, win, 'owner');
   await alertPass(app, win);
   await insightPass(app, win, 'owner');
+  await qualityPass(app, win, 'owner');
 
   // the lock screen (brand theme over the open page)
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('app:locked'));
@@ -515,6 +540,7 @@ test('admin and publisher: pictures of their screens, the publisher sees no Unpu
     await editorPass(app, win, tag);
     await palettePass(app, win, tag);
     await insightPass(app, win, tag);
+    await qualityPass(app, win, tag);
     await app.close();
   }
 });

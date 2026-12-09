@@ -17,6 +17,8 @@
 //   POST /__dev/github/run {sha, state: queued|in_progress|success|failure}  a deploy run for that commit
 //   POST /__dev/github/live {sha}  the live site's /build.json now reports that commit
 //   GET  /__dev/github/commits  the commits made through the Worker, with the text of each text file
+//   POST /__dev/github/fail-file {path: "content/posts/<slug>.md" | null}  reading that one post file fails (a GitHub
+//        error) until it is called again with another path or null: for the app's Retry of a quality report row
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -103,8 +105,10 @@ function repoFiles(repo) {
     if (!fs.existsSync(abs)) return;
     for (const name of fs.readdirSync(abs).sort()) if (re.test(name)) add(`${dir}/${name}`, binary);
   };
-  for (const f of ['content/categories.json', 'site.config.json', 'data/search.json', 'data/post-index.json', 'data/tags.json']) add(f);
+  for (const f of ['content/categories.json', 'site.config.json', 'data/search.json', 'data/post-index.json', 'data/tags.json', 'ads.txt']) add(f);
   each('content/posts', /\.md$/, false);
+  each('content/pages', /\.(html|md)$/, false); // the AdSense readiness route reads the policy pages
+
   // real bytes: the publish guards compare git blob ids, so a stand-in file would look like a different picture
   each('assets/posts', /\.webp$/, true);
   each('assets/img/authors', /\.webp$/, true);
@@ -166,11 +170,30 @@ export function devMail(dir, { log = console.log, env = process.env } = {}) {
 const DEV_PATH_RE = /^(?:content\/posts\/[a-z0-9]+(?:-[a-z0-9]+)*\.md|site\.config\.json|data\/[a-z-]+\.json)$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
 const RUN_STATES = new Set(['queued', 'in_progress', 'success', 'failure']);
+const POST_PATH_RE = /^content\/posts\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
+
+// The fake GitHub as the Worker sees it, with one post file that can be made to fail (the fail-file control): a
+// GraphQL File query for it answers a GitHub error, everything else goes to the fake unchanged.
+export function failingGitHub(fake) {
+  const state = { path: null };
+  return {
+    state,
+    fetch(url, init = {}) {
+      if (state.path && typeof init.body === 'string' && /^\s*query\s+File\b/.test(JSON.parse(init.body).query ?? '')) {
+        const expr = JSON.parse(init.body).variables?.expr ?? '';
+        if (expr.endsWith(`:${state.path}`)) {
+          return Promise.resolve(new Response(JSON.stringify({ data: null, errors: [{ type: 'INTERNAL', message: 'dev: this file fails on purpose' }] }), { headers: { 'content-type': 'application/json' } }));
+        }
+      }
+      return fake.fetch(url, init);
+    },
+  };
+}
 
 export const isLoopback = (addr) => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 
 // The dev-only controls of the fake GitHub (see the top of this file). Answers {status, json}.
-export async function devControl(fake, method, url, body = {}) {
+export async function devControl(fake, method, url, body = {}, failing = null) {
   const path = new URL(url, 'http://dev').pathname;
   const bad = (msg) => ({ status: 400, json: { error: 'bad_request', message: msg } });
   const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -192,6 +215,11 @@ export async function devControl(fake, method, url, body = {}) {
     if (typeof input.sha !== 'string' || !SHA_RE.test(input.sha)) return bad('sha');
     fake.files.set('build.json', JSON.stringify({ commit: input.sha, builtAt: new Date().toISOString() }));
     return { status: 200, json: { live: input.sha } };
+  }
+  if (method === 'POST' && path === '/__dev/github/fail-file' && failing) {
+    if (input.path !== null && (typeof input.path !== 'string' || !POST_PATH_RE.test(input.path))) return bad('path');
+    failing.state.path = input.path;
+    return { status: 200, json: { failing: input.path } };
   }
   if (method === 'GET' && path === '/__dev/github/commits') {
     const commits = fake.commits.map((c) => ({
@@ -253,6 +281,7 @@ async function main() {
   const config = JSON.parse(files.get('site.config.json'));
   const ownerName = String(config.authors?.[0]?.name || 'Dev Owner');
   const fake = new FakeGitHub({ files });
+  const failing = failingGitHub(fake);
   const env = {
     DB: wrapD1(db),
     MEDIA: makeR2(),
@@ -263,7 +292,7 @@ async function main() {
     GH_APP_ID: '1',
     GH_INSTALLATION_ID: '1',
     GH_APP_KEY: await devAppKey(),
-    GITHUB: fake,
+    GITHUB: failing,
     EMAIL: devMail(dir),
     MAIL_FROM: 'Mayobe Bros Admin <admin@dev.local>',
     ...secrets(dir),
@@ -283,7 +312,7 @@ async function main() {
           } catch {
             input = null;
           }
-          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input);
+          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input, failing);
         }
         res.writeHead(out.status, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(out.json));

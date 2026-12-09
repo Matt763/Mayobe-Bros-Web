@@ -14,6 +14,8 @@
   import { monthGrid, eventsFor, monthTitle, dayName, WEEKDAYS, type CalEvent } from '../lib/calendar';
   import { today, statusChip, STATUS_TEXT, type PostRow } from '../lib/posts';
   import { asAudit, actionLabel, when, type AuditItem } from '../lib/team';
+  import { quality, hydrateQuality } from '../lib/qualityRun';
+  import { liveTotals } from '../lib/quality';
   import EXAMS from '../data/exam-dates.json';
   import PageHeader from '../ui/PageHeader.svelte';
   import StatCard from '../ui/StatCard.svelte';
@@ -96,10 +98,18 @@
     return parts.join(', ');
   }
 
+  // the quality card and quick action: only once a report has run to the end in this session
+  const qDone = $derived($quality.status === 'done' && $quality.at !== null);
+  const qTotals = $derived(liveTotals($quality.rows));
+  const qSource = $derived(
+    qDone ? `Quality report, ${when($quality.at)}: warnings on published posts${qTotals.failed ? `; ${qTotals.failed} not loaded` : ''}` : '',
+  );
+
   const rowDay = (r: PostRow) => r.date ?? (typeof r.updatedAt === 'number' ? today(new Date(r.updatedAt)) : '');
 
   onMount(() => {
     void posts.load();
+    hydrateQuality();
     void checkLastPublish();
     if (get(me)?.role === 'owner') void loadAudit();
   });
@@ -126,6 +136,9 @@
     <StatCard label="Published posts" value={loaded ? counts.published : '…'} icon="circle-check" tone="green" source="Posts on the site" />
     <StatCard label={role === 'publisher' ? 'Your drafts' : 'Drafts'} value={loaded ? counts.drafts : '…'} icon="file-pen" tone="amber" source="CMS drafts" />
     <StatCard label={lastLabel} value={lastValue} icon="send" tone={stage === 'failed' ? 'pink' : 'blue'} source={lastSource} />
+    {#if qDone}
+      <StatCard label="Quality warnings" value={qTotals.warnings} icon="chart-column" tone="amber" source={qSource} onclick={() => onGo('quality')} />
+    {/if}
   </section>
   {#if $postsState === 'loading' && !loaded}<p class="muted" role="status">Loading posts</p>{/if}
   {#if $postsState === 'error'}
@@ -141,6 +154,7 @@
       <button type="button" class="qa-btn" onclick={onNewPost}><span class="qa-ico t-blue"><Icon name="plus" size={16} /></span>New post</button>
       <button type="button" class="qa-btn" onclick={() => onGo('posts')}><span class="qa-ico t-green"><Icon name="file-text" size={16} /></span>Posts</button>
       <button type="button" class="qa-btn" onclick={() => onGo('calendar')}><span class="qa-ico t-amber"><Icon name="calendar-days" size={16} /></span>Calendar</button>
+      {#if qDone}<button type="button" class="qa-btn" onclick={() => onGo('quality')}><span class="qa-ico t-blue"><Icon name="chart-column" size={16} /></span>Quality report</button>{/if}
     </div>
   </section>
 
@@ -301,6 +315,7 @@
     .stats > :global(*), .quick, .two > section, .month { animation: dash-rise 0.4s ease-out backwards; }
     .stats > :global(*:nth-child(2)) { animation-delay: 50ms; }
     .stats > :global(*:nth-child(3)) { animation-delay: 100ms; }
+    .stats > :global(*:nth-child(4)) { animation-delay: 150ms; }
     .quick { animation-delay: 150ms; }
     .two > section { animation-delay: 200ms; }
     .two > section + section { animation-delay: 250ms; }
