@@ -4,7 +4,7 @@
   // component and are cleared as soon as they are sent: main keeps the derived key for the OTP steps.
   import { tick } from 'svelte';
   import { cms, safe, type Fail } from '../lib/cms';
-  import { asMe, emailProblem, isSetUp, passwordProblem, signInMessage, MESSAGES, MIN_PASSWORD, type Me } from '../lib/forms';
+  import { asMe, emailProblem, isSetUp, passwordProblem, signInMessage, MESSAGES, type Me } from '../lib/forms';
   import { OTP_TEXT, nextEmailText } from '../lib/otp';
   import { describedBy, focusFirstError } from '../lib/focus';
   import { route, syncState, notice, backupSignIn, openPage } from '../lib/stores';
@@ -190,8 +190,7 @@
             aria-invalid={errors.invite ? 'true' : undefined} aria-describedby={describedBy(errors.invite && 'si-invite-error')} />
           {#if errors.invite}<p class="field-error" id="si-invite-error">{errors.invite}</p>{/if}
         </div>
-        <PasswordField id="si-password" label="New password" autocomplete="new-password" bind:value={password} error={errors.password}
-          hint={`At least ${MIN_PASSWORD} characters. Not a common password, not your email name.`} />
+        <PasswordField id="si-password" label="New password" autocomplete="new-password" bind:value={password} error={errors.password} />
         <PasswordField id="si-again" label="New password again" autocomplete="new-password" bind:value={again} error={errors.again} />
         <button class="btn btn-primary btn-block" type="submit" disabled={busy}>{busy ? 'Checking…' : 'Accept invite'}</button>
         {#if formError}<p class="form-error" id="si-form-error" role="alert">{formError}</p>{/if}

@@ -294,18 +294,15 @@
       {#if field === 'totp'}
         <input id="otp-value" class="otp-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7"
           spellcheck="false" value={value} oninput={typed}
-          aria-invalid={error ? 'true' : undefined} aria-describedby={describedBy('otp-hint', error && 'otp-error')} />
-        <p class="hint" id="otp-hint">6 digits. A new one shows every 30 seconds.</p>
+          aria-invalid={error ? 'true' : undefined} aria-describedby={describedBy(error && 'otp-error')} />
       {:else if field === 'backup'}
         <input id="otp-value" class="otp-input" type="text" autocomplete="one-time-code" autocapitalize="characters" maxlength="20"
           spellcheck="false" value={value} oninput={typed}
-          aria-invalid={error ? 'true' : undefined} aria-describedby={describedBy('otp-hint', error && 'otp-error')} />
-        <p class="hint" id="otp-hint">13 letters and digits, like ABCD-EFGH-JKMNP. Each one works once.</p>
+          aria-invalid={error ? 'true' : undefined} aria-describedby={describedBy(error && 'otp-error')} />
       {:else}
         <input id="otp-value" class="otp-input" type="text" autocomplete="one-time-code" autocapitalize="characters" maxlength="11"
           spellcheck="false" value={value} oninput={typed}
-          aria-invalid={error ? 'true' : undefined} aria-describedby={describedBy('otp-hint', error && 'otp-error')} />
-        <p class="hint" id="otp-hint">5 letters and digits, like K7P 3M. The email holds no link.</p>
+          aria-invalid={error ? 'true' : undefined} aria-describedby={describedBy(error && 'otp-error')} />
       {/if}
       {#if error}<p class="field-error" id="otp-error">{error}</p>{/if}
     </div>

@@ -6,7 +6,7 @@
   // backup OTP or the current authenticator OTP; offered first after a sign-in with a backup OTP).
   import { onMount, tick } from 'svelte';
   import { cms, safe, type Fail } from '../lib/cms';
-  import { MESSAGES, passwordProblem, waitText, generalMessage, MIN_PASSWORD } from '../lib/forms';
+  import { MESSAGES, passwordProblem, waitText, generalMessage } from '../lib/forms';
   import { backupProblem, normalise, otpMessage, totpProblem } from '../lib/otp';
   import { describedBy, focusFirstError } from '../lib/focus';
   import { backupSignIn, me, reloadMe, signedOut, syncState } from '../lib/stores';
@@ -319,8 +319,7 @@
         <form novalidate onsubmit={changePassword} aria-describedby={pwError ? 'ap-form-error' : undefined}>
           <PasswordField id="ap-cur" label="Current password" autocomplete="current-password" bind:value={pwCur} error={pwErrors.cur}
             describe={pwError ? 'ap-form-error' : ''} />
-          <PasswordField id="ap-new" label="New password" autocomplete="new-password" bind:value={pwNew} error={pwErrors.new}
-            hint={`At least ${MIN_PASSWORD} characters. Not a common password, not your email name.`} />
+          <PasswordField id="ap-new" label="New password" autocomplete="new-password" bind:value={pwNew} error={pwErrors.new} />
           <PasswordField id="ap-again" label="New password again" autocomplete="new-password" bind:value={pwAgain} error={pwErrors.again} />
           <div class="field">
             <label for="ap-otp">{pwBackup ? 'Backup OTP' : 'Authenticator OTP'}</label>
@@ -355,8 +354,7 @@
           <div class="field">
             <label for="ar-otp">Authenticator OTP</label>
             <input id="ar-otp" class="otp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" spellcheck="false" bind:value={rcOtp}
-              aria-invalid={rcErrors.otp ? 'true' : undefined} aria-describedby={describedBy('ar-otp-hint', rcErrors.otp && 'ar-otp-error')} />
-            <p class="hint" id="ar-otp-hint">A backup OTP does not work here.</p>
+              aria-invalid={rcErrors.otp ? 'true' : undefined} aria-describedby={describedBy(rcErrors.otp && 'ar-otp-error')} />
             {#if rcErrors.otp}<p class="field-error" id="ar-otp-error">{rcErrors.otp}</p>{/if}
           </div>
           <button class="btn btn-primary" type="submit" disabled={rcBusy}>{rcBusy ? 'Checking…' : 'Make new backup OTPs'}</button>

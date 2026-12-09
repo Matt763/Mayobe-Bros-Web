@@ -135,8 +135,7 @@
     <div class="field code">
       <label for="totp-code">Authenticator OTP</label>
       <input id="totp-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" bind:value={code}
-        aria-invalid={error ? 'true' : undefined} aria-describedby={describedBy('totp-hint', error && 'totp-error')} />
-      <p class="hint" id="totp-hint">The 6 digits the app shows now for Mayobe Bros Admin.</p>
+        aria-invalid={error ? 'true' : undefined} aria-describedby={describedBy(error && 'totp-error')} />
       {#if error}<p class="field-error" id="totp-error" role="alert">{error}</p>{/if}
     </div>
     <button class="btn btn-primary" type="submit" disabled={busy || !secret}>{busy ? 'Checking…' : 'Turn on'}</button>
