@@ -104,10 +104,10 @@
   .toolbar button:focus-visible { outline: 2px solid var(--t-focus); outline-offset: -2px; }
   .sep { flex: none; width: 1px; height: 1.25rem; margin: 0 0.3rem; background: var(--t-hairline); }
   .keys { flex: 1 1 16rem; margin: 0; font-size: 0.75rem; color: var(--t-text-muted); text-align: right; }
-  /* narrow windows: one row that scrolls sideways, the shortcut line under it */
+  /* narrow windows: the tools wrap onto a second row (every tool in sight, no sideways scroll bar; look pass of Plan 1b
+     Task 9), the shortcut line under them, wrapping inside the canvas */
   @media (max-width: 1179.98px) {
-    .tb-wrap { display: grid; }
-    .toolbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 0.15rem; }
-    .keys { text-align: left; }
+    .tb-wrap { display: grid; grid-template-columns: minmax(0, 1fr); }
+    .keys { text-align: left; overflow-wrap: anywhere; }
   }
 </style>

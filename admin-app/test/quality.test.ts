@@ -197,6 +197,22 @@ describe('runQuality', () => {
     expect(fetchOne.mock.calls.length).toBeLessThanOrEqual(4);
   });
 
+  it('Stop during the wait before a retry ends the wait at once and asks no second time', async () => {
+    const ctl = new AbortController();
+    const fetchOne = vi.fn(async () => {
+      throw new Error('network');
+    });
+    const got: QualityRow[] = [];
+    const t0 = Date.now();
+    const p = runQuality([row({ slug: 'a' })], me('owner', 'O'), fetchOne, createQualityCache(new MemStore(), 1), SITE, (r) => got.push(r), { head: 'h', signal: ctl.signal, yieldEvery: 0, retryWait: 60_000 });
+    await new Promise((r) => setTimeout(r, 20));
+    ctl.abort();
+    await p;
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(fetchOne).toHaveBeenCalledTimes(1);
+    expect(got[0].failed).toBe('network');
+  });
+
   it('counts errors, warnings by kind, words and the last change', async () => {
     const { got } = await run([row({ slug: 'thin' })], me('owner', 'O'), async () => ({ data: { title: 'Thin', date: '2026-01-02', updated: '2026-02-03' }, body: 'Few words.', blob: 'b' }));
     const r = got[0];

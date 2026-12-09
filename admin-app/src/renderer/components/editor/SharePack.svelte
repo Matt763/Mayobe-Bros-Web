@@ -82,6 +82,6 @@
   .pic { display: grid; gap: 0.4rem; min-width: 0; }
   img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; border-radius: 8px; border: 1px solid var(--t-border); }
   .missing { display: flex; align-items: center; gap: 0.4rem; margin: 0; font-size: 0.8125rem; color: var(--t-text); }
-  .open { display: inline-flex; align-items: center; gap: 0.35rem; justify-self: start; font-size: 0.8125rem; font-weight: 600; color: var(--t-text); text-decoration: underline; text-underline-offset: 3px; }
+  .open { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 1.5rem; justify-self: start; font-size: 0.8125rem; font-weight: 600; color: var(--t-text); text-decoration: underline; text-underline-offset: 3px; }
   .open:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; border-radius: 4px; }
 </style>

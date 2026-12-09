@@ -35,6 +35,17 @@ describe('posts list', () => {
     expect(filterPosts(rows, { ...f, q: 'ALPHA' }, '').map((r) => r.slug)).toEqual(['a']);
     expect(filterPosts(rows, { ...f, q: 'csee-results' }, '').map((r) => r.slug)).toEqual(['necta-csee-results-2025']);
   });
+  it('"Mine" for a publisher: every row with a draft is theirs (the server sends only their own drafts, by author id), so a draft saved under a former name still shows; published posts by byline', () => {
+    const list = asRows([
+      { slug: 'old-name', title: 'Old name draft', status: 'draft', author: 'Ana Former', draftId: 'd9', readOnly: false },
+      { slug: 'changed', title: 'Changed', status: 'live+draft', author: 'Someone Else', draftId: 'd8', readOnly: false },
+      { slug: 'byline', title: 'Byline', status: 'live', author: 'Ana', readOnly: false },
+      { slug: 'other', title: 'Other', status: 'live', author: 'Baraka', readOnly: false },
+    ]);
+    expect(filterPosts(list, { ...f, show: 'mine' }, 'Ana', true).map((r) => r.slug)).toEqual(['old-name', 'changed', 'byline']);
+    // owner and admin receive everyone's drafts: by name (no author id on the rows)
+    expect(filterPosts(list, { ...f, show: 'mine' }, 'Ana').map((r) => r.slug)).toEqual(['byline']);
+  });
   it('lists the newest first: a draft by its last save, a live post by its date, a live post with a draft by the later of both', () => {
     const day = (d: string) => Date.parse(`${d}T00:00:00Z`);
     const list = asRows([

@@ -32,7 +32,7 @@ export const SHORTCUTS: readonly Shortcut[] = Object.freeze([
   { id: 'panel', keys: 'Ctrl+\\', action: 'Hide or show the side panel', label: 'panel', where: 'editor', cm: 'Mod-\\' },
   // Plan 1b Task 8: CodeMirror's own Ctrl+Shift+L (select every match of the selection) gives way to it
   { id: 'link', keys: 'Ctrl+Shift+L', action: 'Link to a published post', label: 'link to a post', where: 'editor', cm: 'Shift-Mod-l' },
-  { id: 'focus', keys: 'F11', action: 'Focus mode: only the text (Esc leaves)', label: 'focus mode', where: 'editor', cm: 'F11' },
+  { id: 'focus', keys: 'F11', action: 'Focus mode in the editor: only the text (Esc leaves)', label: 'focus mode', where: 'editor', cm: 'F11' },
   { id: 'help', keys: '?', action: 'List these shortcuts', label: 'all shortcuts', where: 'everywhere', note: 'Outside text fields' },
 ]);
 
@@ -49,6 +49,20 @@ export interface KeyLike {
   shiftKey: boolean;
   altKey: boolean;
   target: EventTarget | { tagName?: string; isContentEditable?: boolean } | null;
+  /** The key's place on the keyboard ('KeyK', 'Backslash'): read only when the printed key cannot match. */
+  code?: string;
+  /** A held key repeating. */
+  repeat?: boolean;
+}
+
+/** The shortcuts that switch something on and off: a held key must not flicker them (only the first press runs). */
+const TOGGLES: ReadonlySet<ShortcutId> = new Set(['preview', 'panel', 'focus']);
+
+/** Whether this press is a held toggle repeating: the handler swallows it (preventDefault, no action). */
+export function repeatedToggle(e: KeyLike, where: 'everywhere' | 'editor'): boolean {
+  if (!e.repeat) return false;
+  const id = matchShortcut(e, where);
+  return !!id && TOGGLES.has(id);
 }
 
 /** Whether the key went to a place that takes typed text (an input, a text area, a select, CodeMirror). */
@@ -79,8 +93,21 @@ export function matchShortcut(e: KeyLike, where: 'everywhere' | 'editor'): Short
     if (mod !== p.mod || e.shiftKey !== p.shift || e.altKey) continue;
     if (e.key.toLowerCase() === p.key.toLowerCase()) return s.id;
   }
+  // Another keyboard layout: a letter shortcut by the key's place when the printed key is not a Latin letter
+  // (Cyrillic, Greek...; a Latin layout such as AZERTY keeps the letter it prints), and Ctrl+Backslash by the place of
+  // the backslash key when that key prints a sign no shortcut uses (German: #).
+  if (!e.code || e.key.length !== 1 || /^[a-z]$/i.test(e.key)) return null;
+  const taken = SHORTCUTS.some((s) => parse(s.keys).key.toLowerCase() === e.key.toLowerCase());
+  for (const s of SHORTCUTS) {
+    if (s.where !== 'everywhere' && s.where !== where) continue;
+    const p = parse(s.keys);
+    if (!p.mod || mod !== p.mod || e.shiftKey !== p.shift || e.altKey) continue;
+    if (/^[a-z]$/i.test(p.key) && e.code === `Key${p.key.toUpperCase()}`) return s.id;
+    if (p.key === BACKSLASH && !taken && e.code === 'Backslash') return s.id;
+  }
   return null;
 }
+const BACKSLASH = String.fromCharCode(92);
 
 /** The same shortcuts inside CodeMirror's text, ahead of its own keymap: each is handled there and goes no further. */
 export function editorShortcutKeymap(run: (id: ShortcutId) => boolean): { key: string; run: (v: unknown) => boolean; preventDefault: true; stopPropagation: true }[] {

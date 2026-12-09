@@ -141,13 +141,16 @@ export interface ListFilter {
 }
 
 /** The rows the list shows for this filter; `myName` is the signed-in person's author name. "Mine" is every row
- * whose author is this person (their drafts and their published posts). */
-export function filterPosts(rows: PostRow[], f: ListFilter, myName: string): PostRow[] {
+ * whose author is this person (their drafts and their published posts). `draftsAreMine`: a publisher, whose list the
+ * server fills with their own drafts only (by author id), so every row with a draft is theirs whatever name it carries
+ * (the same rule as the Dashboard and the calendar); owner and admin receive everyone's drafts and the rows carry no
+ * author id, so theirs are found by name. */
+export function filterPosts(rows: PostRow[], f: ListFilter, myName: string, draftsAreMine = false): PostRow[] {
   const q = f.q.trim().toLowerCase();
   return rows.filter((r) => {
     if (f.show === 'published' && r.status === 'draft') return false;
     if (f.show === 'drafts' && r.status === 'live') return false;
-    if (f.show === 'mine' && (!myName || r.author !== myName)) return false;
+    if (f.show === 'mine' && !(draftsAreMine && r.draftId) && (!myName || r.author !== myName)) return false;
     if (f.category && r.category !== f.category) return false;
     if (f.label && r.label !== f.label) return false;
     if (q && !r.title.toLowerCase().includes(q) && !r.slug.includes(q)) return false;

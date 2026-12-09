@@ -58,6 +58,7 @@ describe('activity log', () => {
     expect(detailText({ active: false })).toBe('active: no');
     expect(detailText({ nested: { a: 1 } })).toBe('nested: {"a":1}');
     expect(detailText({})).toBe('');
+    expect(detailText({ slug: '', fromLive: null, kept: 0 })).toBe('kept: 0');
     // identifiers the owner reads are put in words: no "code" in the Activity list
     expect(detailText({ code: 'E_RATE_LIMIT_EXCEEDED' })).toBe('error: E_RATE_LIMIT_EXCEEDED');
     expect(detailText({ reason: 'password_change_code' })).toBe('reason: password_change_otp');

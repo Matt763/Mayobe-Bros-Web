@@ -209,7 +209,7 @@
   .item {
     position: relative; width: 100%; display: flex; align-items: center; gap: 0.65rem; padding: 0.5rem 0.65rem 0.5rem 0.75rem;
     font: inherit; font-size: 0.875rem; font-weight: 500; color: var(--t-nav-text); background: none; border: 0; border-radius: 10px;
-    cursor: pointer; text-align: left; transition: background-color 0.18s, color 0.18s;
+    cursor: pointer; text-align: left; /* no colour transition: motion is transform and opacity only */
   }
   .item:hover { color: var(--t-nav-hover); background: var(--t-accent-soft); }
   .item[aria-current='page'] { color: var(--t-nav-active); background: var(--t-nav-active-bg); font-weight: 600; }

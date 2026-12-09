@@ -75,8 +75,19 @@ test('a new computer needs the email OTP; the same computer later does not; a ju
   await expect(win.getByRole('heading', { name: 'Authenticator OTP' })).toBeVisible({ timeout: 20_000 });
   await expect(win.getByText('An email OTP comes next', { exact: false })).toHaveCount(0);
   await shootAt(ownerApp, win, '02a-authenticator-otp-step');
-  // the OTP of the sign-in a moment ago: refused as just used, not counted
+  // the OTP of the sign-in a moment ago: refused as just used, not counted. The server accepts a step one either side
+  // of its own and reads "used" only inside that window, so the test never lets the 30 s boundary fall between making
+  // the OTP and the server reading it: it waits until at least 5 s of the step remain. When the earlier sign-in is
+  // already more than one step old (the email OTP step can wait over a minute for its resend), the server's record of
+  // the last used step is set to the current one, which is what that sign-in would have left a moment ago.
   const auth = win.getByRole('textbox', { name: 'Authenticator OTP', exact: true });
+  const left = 30_000 - (Date.now() % 30_000);
+  if (left < 5_000) await new Promise((r) => setTimeout(r, left + 200));
+  const now = Math.floor(Date.now() / 30_000);
+  if (now - owner.clock.lastStep > 1) {
+    db((d) => d.prepare('UPDATE users SET totp_last_step = ? WHERE email = ?').run(now, OWNER_EMAIL));
+    owner.clock.lastStep = now;
+  }
   await auth.fill(totp(owner.secret, owner.clock.lastStep * 30));
   await win.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(win.getByText('That authenticator OTP was just used. Wait for the next one.')).toBeVisible({ timeout: 20_000 });

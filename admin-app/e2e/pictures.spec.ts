@@ -10,6 +10,7 @@ import { signInApp } from './support/signin';
 import { outboxOf } from './support/mail';
 import { startDevServer, type DevServer } from './support/global-setup';
 import { setupOwner, OWNER_EMAIL } from './support/owner';
+import { checkContrast } from './support/contrast';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -127,6 +128,8 @@ test('cover: too small is refused, a big JPEG is made to the rules, alt text blo
   expect(kb).toBeLessThanOrEqual(245);
 
   await shoot('picker-result', { y: await topOf('fieldset.picker') });
+  // the picker's colours, drawn, in light and dark, for this owner and as admin and publisher draw it (Plan 1b Task 9)
+  await checkContrast(win, 'main.page', 'Cover picture picker, result', { roles: ['admin', 'publisher'] });
   // upload is blocked until the alt text (and the credit) is filled
   await cover().getByRole('button', { name: 'Upload picture' }).click();
   await expect(cover().getByText('Alt text is required.')).toBeVisible();
@@ -137,6 +140,7 @@ test('cover: too small is refused, a big JPEG is made to the rules, alt text blo
   await expect(cover().getByText('Credit is required unless you made the picture.')).toBeVisible();
   await cover().getByLabel('I made this picture').check();
   await expect(cover().getByLabel('Credit')).toHaveValue('Photo: Picture Spec Owner.');
+  await checkContrast(win, 'main.page', 'Cover picture picker, field errors', { roles: ['admin', 'publisher'] });
   await cover().getByRole('button', { name: 'Upload picture' }).click();
   await expect(cover().getByLabel('Cover picture file')).toHaveValue('assets/posts/picture-test-post.webp', { timeout: 20_000 });
   await expect(win.getByTestId('save-state')).toHaveText('Saved', { timeout: 15_000 });
@@ -265,4 +269,21 @@ test('a picture dropped onto the cover goes through the same picker: a text file
   await expect(win.locator(coverBlock)).toHaveAccessibleName('Change the cover picture');
   await expect(win.locator(`${coverBlock} img`)).toHaveAttribute('src', /^data:image\/webp;base64,/);
   await expect(win.getByTestId('save-state')).toHaveText('Saved', { timeout: 15_000 });
+});
+
+test('a picture pasted with a real Ctrl+V onto the focused cover goes through the same picker (Plan 1b Task 9)', async () => {
+  test.setTimeout(150_000);
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await win.getByRole('button', { name: 'New post' }).click();
+  await expect(win.getByRole('heading', { name: 'New post', level: 1 })).toBeVisible();
+  await win.getByLabel('Title', { exact: true }).fill('Pasted cover post');
+  // a picture on the system clipboard (as a screenshot tool or an image editor puts it there), then Ctrl+V on the cover
+  const path = await makeJpeg('pasted.jpg', 1800, 1200, 200);
+  await app.evaluate(({ clipboard, ClipboardItem, nativeImage }, p) =>
+    clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(nativeImage.createFromPath(p).toPNG())], { type: 'image/png' }) })]), path);
+  await win.locator('button.cover').focus();
+  await win.keyboard.press('Control+v');
+  await expect(win.getByTestId('picture-result-cover')).toContainText('1400 x 933 px', { timeout: 20_000 });
+  await expect(cover().getByRole('alert')).toHaveCount(0);
+  await app.evaluate(({ clipboard }) => clipboard.clear());
 });

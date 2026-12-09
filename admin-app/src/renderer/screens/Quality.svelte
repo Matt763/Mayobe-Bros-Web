@@ -237,15 +237,18 @@
   th.num, td.num { text-align: right; white-space: nowrap; }
   th.num .sort { margin-left: auto; }
   .sort {
-    display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.15rem 0.2rem; margin: -0.15rem -0.2rem; font: inherit; font-weight: inherit;
+    display: inline-flex; align-items: center; gap: 0.3rem; min-height: 1.5rem; padding: 0.15rem 0.2rem; margin: -0.15rem -0.2rem; font: inherit; font-weight: inherit;
     letter-spacing: inherit; text-transform: inherit; color: inherit; background: none; border: 0; border-radius: 6px; cursor: pointer;
   }
   .sort:hover { color: var(--t-text); }
   .sort:focus-visible, .open:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   td.post { max-width: 26rem; min-width: 13rem; }
-  @media (max-width: 1180px) { td.post { max-width: 15rem; min-width: 11rem; } .kinds { min-width: 7rem; } }
+  /* by the card's own width, not the window's: with the sidebar open at 1280 px the last column was off to the right
+     (look pass of Plan 1b Task 9) */
+  .card.tbl { container: qtbl / inline-size; }
+  @container qtbl (max-width: 66rem) { td.post { max-width: 15rem; min-width: 11rem; } .kinds { min-width: 7rem; } }
   .open {
-    display: block; max-width: 100%; padding: 0; font: inherit; font-weight: 600; text-align: left; color: var(--t-text); background: none; border: 0;
+    display: block; max-width: 100%; min-height: 1.5rem; padding: 0; font: inherit; font-weight: 600; text-align: left; color: var(--t-text); background: none; border: 0;
     cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .open:hover { text-decoration: underline; text-underline-offset: 3px; }

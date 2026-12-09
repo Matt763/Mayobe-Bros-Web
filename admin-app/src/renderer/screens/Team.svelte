@@ -452,7 +452,7 @@
 {/if}
 
 <style>
-  .team { display: grid; gap: 1.5rem; max-width: 76rem; }
+  .team { display: grid; gap: 1.5rem; max-width: 76rem; container: team / inline-size; }
   .team > :global(.ph) { margin-bottom: 0; }
   .team h2.section-label { /* beats the Shell's .page h2 */
     display: flex; align-items: center; gap: 0.75rem; margin: 0 0 0.75rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.1em;
@@ -513,5 +513,7 @@
   .items { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.6rem; }
   .items li { display: grid; gap: 0.2rem; padding: 0.65rem 0.8rem; border: 1px solid var(--line-soft); border-radius: 8px; justify-items: start; }
   .dev { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
-  @media (max-width: 70rem) { .grid, .lists { grid-template-columns: 1fr; } }
+  /* by the page's own width (the sidebar takes 256 px): at 1280 px the people table was squeezed beside the invite form,
+     a name and a date one word a line (look pass of Plan 1b Task 9) */
+  @container team (max-width: 64rem) { .grid, .lists { grid-template-columns: 1fr; } }
 </style>

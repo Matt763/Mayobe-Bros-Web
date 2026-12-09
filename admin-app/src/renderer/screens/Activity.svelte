@@ -186,6 +186,8 @@
   .n { font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
   .filters { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem 1rem; margin-bottom: 1rem; }
   .filters .field { margin: 0; flex: 0 1 20rem; min-width: 14rem; }
+  /* a long name in the options must not widen the field over its neighbour (look pass of Plan 1b Task 9) */
+  .filters select { width: 100%; min-width: 0; text-overflow: ellipsis; }
   .filters .hint { flex-basis: 100%; }
   .timeline { position: relative; margin: 0; padding: 0; list-style: none; }
   .entry {

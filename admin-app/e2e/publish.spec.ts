@@ -17,6 +17,7 @@ import { signInApp } from './support/signin';
 import { outboxOf } from './support/mail';
 import { startDevServer, type DevServer } from './support/global-setup';
 import { setupOwner, OWNER_EMAIL } from './support/owner';
+import { checkContrast } from './support/contrast';
 import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
 
 test.describe.configure({ mode: 'serial' });
@@ -209,6 +210,10 @@ test('a full post with a cover publishes as one commit; the build status follows
   await expect(reason).toBeFocused();
   await reason.fill('The plan is short on purpose; checked by the editor.');
   await shoot('publish-dialog-warnings');
+  // the dialog's colours, drawn, in light and dark, for this owner and as an admin draws it (Plan 1b Task 9; publishers
+  // have no Publish)
+  await checkContrast(win, 'dialog[open]', 'Publish dialog, warnings and a reason', { roles: ['admin'] });
+  await reason.focus();
   // Tab stays inside the dialog
   for (let i = 0; i < 12; i++) await win.keyboard.press('Tab');
   expect(await win.evaluate(() => !!document.activeElement?.closest('dialog'))).toBe(true);
@@ -229,6 +234,7 @@ test('a full post with a cover publishes as one commit; the build status follows
   await expect(build().getByRole('heading', { name: `Publishing “${TITLE}”` })).toBeFocused();
   await expect(buildLine()).toHaveText('Building...');
   await expect(win.getByTestId('build-eta')).toHaveText(/^Live in about \d+ minutes?\.$/);
+  await checkContrast(win, '[data-testid="build-status"]', 'Build status, building', { roles: ['admin'] });
 
   // ONE commit: the post file (front matter as typed) and the cover
   const list = await commits();
@@ -265,6 +271,7 @@ test('a full post with a cover publishes as one commit; the build status follows
   await expect(view).toHaveAttribute('href', `https://mayobebros.com/post/educational/study-tips/${SLUG}/`);
   await expect(build().getByText('Readers who opened the page in the last 10 minutes may see the old version for a short while.')).toBeVisible();
   await expect(win.getByTestId('build-eta')).toHaveCount(0);
+  await checkContrast(win, '[data-testid="build-status"]', 'Build status, live', { roles: ['admin'] });
   await shoot('build-status-live');
 });
 
@@ -289,6 +296,7 @@ test('the live file changed after the edit began: the conflict view, then "Use m
   await expect(view.getByRole('table', { name: 'Fields' })).toHaveCount(0);
   await expect(view).toContainText('No field differs');
   expect((await commits()).length).toBe(1);
+  await checkContrast(win, '[data-testid="conflict-view"]', 'Conflict view', { roles: ['admin'] });
   await shoot('conflict-view');
 
   await view.getByRole('button', { name: 'Use my version' }).click();

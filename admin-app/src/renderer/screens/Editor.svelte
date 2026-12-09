@@ -17,7 +17,7 @@
   import { tags as t } from '@lezer/highlight';
   import { cms, safe } from '../lib/cms';
   import { me, editorFlush, locked, paletteOpen } from '../lib/stores';
-  import { matchShortcut, editorShortcutKeymap, type ShortcutId } from '../lib/shortcuts';
+  import { matchShortcut, editorShortcutKeymap, repeatedToggle, type ShortcutId } from '../lib/shortcuts';
   import { toast } from '../ui/toast';
   import { asDraft, cleanData, slugFromTitle, loadPanelOpen, savePanelOpen, type Draft, type PostRow, type Site } from '../lib/posts';
   import type { PreviewView } from '../lib/preview';
@@ -62,6 +62,9 @@
   let slug = $state('');
   let media = $state(new Map<string, string>());
   let notice = $state('');
+  // the "Restored text" notice stays in sight under the top bar (the restore scrolls the text to the change) until the
+  // next change to the post
+  let noticePinned = $state(false);
   let saver = $state<Autosave | null>(null);
   let host: HTMLDivElement | undefined = $state();
   let view: EditorView | null = null;
@@ -137,6 +140,7 @@
 
   function changed() {
     touched = true;
+    noticePinned = false;
     saver?.change(snapshot());
     settle();
   }
@@ -398,9 +402,11 @@
     attach(d);
     const a = saver!;
     notice = '';
+    noticePinned = false;
     if (plan === 'same') a.discard();
     else if (plan === 'restore') {
       notice = AUTOSAVE_TEXT.restored;
+      noticePinned = true;
       touched = true; // changes not on the server yet: a live post's button says Update
       a.change(snapshot());
       // show the restored text: the cursor where it first differs from the server copy, brought into view
@@ -431,6 +437,7 @@
       attachNew(mine?.clientKey && /^[A-Za-z0-9_-]{16,64}$/.test(mine.clientKey) ? mine.clientKey : requestKey());
       if (mine) {
         notice = AUTOSAVE_TEXT.restored;
+        noticePinned = true;
         touched = true;
         saver!.change(snapshot());
       }
@@ -752,6 +759,15 @@
     if (inText) view?.focus();
   }
 
+  /** A held toggle (Ctrl+Shift+P, Ctrl+Backslash, F11) repeating: swallowed before the text or anything else sees
+   * it, so only the first press switches (no flicker). Capture phase on the window: it runs ahead of CodeMirror. */
+  function dropRepeats(e: KeyboardEvent) {
+    if (repeatedToggle(e, 'editor')) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }
+
   function globalKeys(e: KeyboardEvent) {
     if (e.defaultPrevented || document.querySelector('dialog[open]')) return;
     const id = matchShortcut(e, 'editor');
@@ -804,7 +820,7 @@
   });
 </script>
 
-<svelte:window onkeydown={globalKeys} />
+<svelte:window onkeydown={globalKeys} onkeydowncapture={dropRepeats} />
 
 {#if publishOpen}
   <PublishDialog title={typeof settled.data.title === 'string' ? settled.data.title : ''} errors={dialogErrors} warnings={dialogWarnings}
@@ -825,7 +841,7 @@
     <p class="form-error" role="alert">{loadError}</p>
     <button type="button" class="btn btn-secondary" onclick={load}>Try again</button>
   {/if}
-  {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+  {#if notice}<p class="notice" class:pinned={noticePinned} role="status">{notice}</p>{/if}
   {#if conflict}
     <div class="banner" role="alert">
       <p>{AUTOSAVE_TEXT.conflict}</p>
@@ -945,6 +961,13 @@
 <style>
   .editor { container: editor / inline-size; max-width: 110rem; }
   .notice { margin: 0 0 1rem; padding: 0.6rem 0.8rem; font-weight: 600; color: var(--t-text); background: var(--t-accent-soft); border-radius: 8px; }
+  /* opaque while it floats over the text: the tint over the strong surface */
+  .notice.pinned {
+    position: sticky; top: calc(56px + 0.5rem); z-index: 30;
+    background: linear-gradient(var(--t-accent-soft), var(--t-accent-soft)), var(--t-surface-strong);
+    box-shadow: var(--t-shadow-lg);
+  }
+  .editor.focus .notice.pinned { top: 0; }
   .banner {
     display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin: 0 0 1rem; padding: 0.7rem 0.9rem;
     background: var(--t-surface-strong); border: 1px solid var(--t-danger); border-radius: 8px;

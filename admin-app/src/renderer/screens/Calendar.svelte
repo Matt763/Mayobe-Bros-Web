@@ -217,12 +217,12 @@
   .evs .chip { width: 100%; min-width: 0; overflow: hidden; box-sizing: border-box; }
   .chip :global(svg) { flex: none; }
   .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  button.chip { cursor: pointer; }
+  button.chip { cursor: pointer; min-height: 1.5rem; } /* 24 px pointer targets (WCAG 2.5.8; look pass of Plan 1b Task 9) */
   button.chip:hover { text-decoration: underline; text-underline-offset: 2px; }
   .published { color: var(--t-info); background: var(--t-info-bg); }
   .draft { color: var(--t-warn); background: var(--t-warn-bg); }
   .exam { color: var(--t-text-muted); background: var(--t-surface-strong); border-color: color-mix(in srgb, var(--t-border) 45%, transparent); }
-  .more { margin-top: 3px; padding: 0 0.3rem; font: inherit; font-size: 0.75rem; font-weight: 700; color: var(--t-nav-active); background: none; border: 0; border-radius: 6px; cursor: pointer; }
+  .more { min-height: 1.5rem; margin-top: 3px; padding: 0 0.3rem; font: inherit; font-size: 0.75rem; font-weight: 700; color: var(--t-nav-active); background: none; border: 0; border-radius: 6px; cursor: pointer; }
   .more:hover { text-decoration: underline; }
   .keys { margin: 0.6rem 0 0; }
   .note-line { margin: -0.25rem 0 0.75rem; font-size: 0.875rem; }

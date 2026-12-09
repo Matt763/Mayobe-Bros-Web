@@ -320,7 +320,8 @@
   }
   .check { margin-top: 0.15rem; }
   /* no edge of its own (the browser's default grey, 2.8:1 on the light page, is replaced by the text colour); the track and thumb carry the accent */
-  input[type='range'] { width: 100%; border: 0; color: var(--t-text); accent-color: var(--btn-bg); }
+  /* 24 px tall (hit target), and the role colour that passes 3:1 on the card (the bright fill does not in light) */
+  input[type='range'] { width: 100%; min-height: 1.5rem; border: 0; color: var(--t-text); accent-color: var(--t-accent); }
   input[type='range']:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   input[readonly] { color: var(--text-2); background: var(--bg-alt); }
   .crop {

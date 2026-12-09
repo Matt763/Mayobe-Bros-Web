@@ -140,6 +140,7 @@ export function targetName(target: string | null, team: Member[]): string {
  * "error" and an older "..._code" reason reads "..._otp", so the Activity list never shows the word. */
 export function detailText(d: Record<string, unknown>): string {
   return Object.entries(d ?? {})
+    .filter(([, v]) => v !== null && v !== undefined && v !== '') // an empty value says nothing ("slug: , fromLive: null")
     .map(([k, v]) => {
       const key = k === 'code' ? 'error' : k;
       let val = typeof v === 'boolean' ? (v ? 'yes' : 'no') : v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v);

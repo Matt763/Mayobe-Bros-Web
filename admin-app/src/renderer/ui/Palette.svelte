@@ -96,13 +96,19 @@
     }
   }
 
+  // the count's live region starts empty and is filled a moment after the dialog opens: a region mounted already
+  // filled is often not read out, so the first count would be lost
+  let counted = $state(false);
+
   onMount(() => {
     dialog?.showModal();
     input?.focus();
     const off = locked.subscribe((v) => {
       if (v) void close();
     });
+    const fill = setTimeout(() => (counted = true), 150);
     return () => {
+      clearTimeout(fill);
       off();
       if (dialog?.open) dialog.close();
     };
@@ -142,7 +148,7 @@
     </div>
     {#if order.length === 0}<p class="none">No match.</p>{/if}
   </div>
-  <p class="visually-hidden" role="status" aria-live="polite">{announce}</p>
+  <p class="visually-hidden" role="status" aria-live="polite">{counted ? announce : ''}</p>
   <p class="foot" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></p>
 </dialog>
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { SHORTCUTS, matchShortcut, editorShortcutKeymap, shortcutHint, type KeyLike } from '../src/renderer/lib/shortcuts';
+import { SHORTCUTS, matchShortcut, editorShortcutKeymap, shortcutHint, repeatedToggle, type KeyLike } from '../src/renderer/lib/shortcuts';
 import { shortcutLine, TOOLS } from '../src/renderer/lib/toolbar';
 
 const key = (k: Partial<KeyLike>): KeyLike => ({ key: '', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, target: null, ...k });
@@ -26,6 +26,33 @@ describe('SHORTCUTS: one table for the handlers, the help screen and the hint li
   it('no shortcut of the table takes a key a formatting tool already has (Ctrl+K stays the link inside the text)', () => {
     const tools = new Set(TOOLS.filter((t) => t.keyHint).map((t) => t.keyHint));
     for (const s of SHORTCUTS) if (s.keys !== 'Ctrl+K') expect(tools.has(s.keys), s.keys).toBe(false);
+  });
+});
+
+describe('held keys and other keyboard layouts (Plan 1b Task 9)', () => {
+  it('a held toggle (Ctrl+Shift+P, Ctrl+\\, F11) repeats nothing; a held Ctrl+S or Ctrl+K is not a toggle', () => {
+    expect(repeatedToggle(key({ key: 'P', ctrlKey: true, shiftKey: true, repeat: true }), 'editor')).toBe(true);
+    expect(repeatedToggle(key({ key: '\\', ctrlKey: true, repeat: true }), 'editor')).toBe(true);
+    expect(repeatedToggle(key({ key: 'F11', repeat: true }), 'editor')).toBe(true);
+    expect(repeatedToggle(key({ key: 'F11' }), 'editor')).toBe(false); // the first press runs
+    expect(repeatedToggle(key({ key: 's', ctrlKey: true, repeat: true }), 'editor')).toBe(false);
+    expect(repeatedToggle(key({ key: 'k', ctrlKey: true, repeat: true }), 'editor')).toBe(false);
+  });
+
+  it('a layout whose letters are not Latin (Cyrillic) still gives Ctrl+K, Ctrl+S and Ctrl+Shift+P by the key position', () => {
+    expect(matchShortcut(key({ key: '\u043b', code: 'KeyK', ctrlKey: true }), 'everywhere')).toBe('palette');
+    expect(matchShortcut(key({ key: '\u044b', code: 'KeyS', ctrlKey: true }), 'editor')).toBe('save');
+    expect(matchShortcut(key({ key: '\u0417', code: 'KeyP', ctrlKey: true, shiftKey: true }), 'editor')).toBe('preview');
+  });
+
+  it('a Latin layout keeps the letter the key prints (AZERTY: the key at Q types a)', () => {
+    expect(matchShortcut(key({ key: 'a', code: 'KeyQ', ctrlKey: true }), 'everywhere')).toBe(null);
+    expect(matchShortcut(key({ key: 'k', code: 'KeyL', ctrlKey: true }), 'everywhere')).toBe('palette');
+  });
+
+  it('Ctrl+\\ by the key position when that key prints another sign (German layout: #)', () => {
+    expect(matchShortcut(key({ key: '#', code: 'Backslash', ctrlKey: true }), 'editor')).toBe('panel');
+    expect(matchShortcut(key({ key: '#', code: 'Backslash', ctrlKey: true }), 'everywhere')).toBe(null); // editor only
   });
 });
 

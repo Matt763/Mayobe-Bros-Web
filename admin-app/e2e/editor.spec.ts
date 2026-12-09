@@ -221,12 +221,28 @@ test('keyboard only: Ctrl+B and the toolbar bold a word; Hide panel keeps the fi
   await win.getByLabel('Title', { exact: true }).focus();
   await win.keyboard.press('Control+k');
   // outside the text it reaches the window, where the app's palette takes it (Task 5); Esc gives the focus back
-  expect(await win.evaluate(() => (window as unknown as { seenK: string[] }).seenK)).toHaveLength(1);
+  expect(await win.evaluate(() => (window as unknown as { seenK: string[] }).seenK)).toEqual(['handled']);
   const palette = win.getByRole('dialog', { name: 'Command palette' });
   await expect(palette).toBeVisible();
   await win.keyboard.press('Escape');
   await expect(palette).toHaveCount(0);
   await expect(win.getByLabel('Title', { exact: true })).toBeFocused();
+  // Plan 1b Task 9: another keyboard layout (Cyrillic: the K key prints a Cyrillic letter) still opens the palette by
+  // the key's place; a held Ctrl+Backslash (key repeat) switches the panel once, the repeats do nothing
+  const press = (init: { key: string; code: string; ctrlKey: boolean; repeat?: boolean }) =>
+    win.getByLabel('Title', { exact: true }).evaluate((el, i) => el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...i })), init);
+  await press({ key: String.fromCharCode(0x43b), code: 'KeyK', ctrlKey: true });
+  await expect(palette).toBeVisible();
+  await win.keyboard.press('Escape');
+  await expect(palette).toHaveCount(0);
+  await press({ key: String.fromCharCode(92), code: 'Backslash', ctrlKey: true });
+  await expect(win.locator('#side-panel')).toBeHidden();
+  for (let i = 0; i < 3; i++) await press({ key: String.fromCharCode(92), code: 'Backslash', ctrlKey: true, repeat: true });
+  await win.waitForTimeout(300);
+  await expect(win.locator('#side-panel')).toBeHidden();
+  await press({ key: String.fromCharCode(92), code: 'Backslash', ctrlKey: true });
+  await expect(win.locator('#side-panel')).toBeVisible();
+  await win.getByLabel('Title', { exact: true }).focus();
 
   // Hide panel, then Ctrl+\ brings it back with every field as it was
   await win.getByLabel('Excerpt').fill('Kept while the settings panel is folded away, word for word.');
@@ -442,6 +458,8 @@ test('text typed just before the app closes comes back after a restart (Review F
   await backIn();
   await openDraft('Habari za leo');
   await expect(win.getByText('Restored text that was not saved yet.')).toBeVisible();
+  // the restore scrolls the text to the change; the notice stays in sight under the top bar (Plan 1b Task 9)
+  await expect(win.getByText('Restored text that was not saved yet.')).toBeInViewport({ ratio: 1 });
   await expect(body()).toContainText('Typed just before closing.');
   await expect(saveState()).toHaveText('Saved', { timeout: 10_000 });
 });

@@ -218,6 +218,19 @@ export interface RunOptions {
 
 const turn = () => new Promise<void>((r) => setTimeout(r, 0));
 export const RETRY_WAIT_MS = 1500;
+/** Waits `ms`, or less when `signal` aborts first (Stop ends the wait before a retry at once). */
+function pauseFor(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
 /** Answers that mean "this post is not there or not yours": asking again cannot help. */
 const FINAL = new Set(['not_found', 'bad_answer', 'forbidden', 'unauthorized', 'session_expired', 'bad_arguments']);
 
@@ -264,7 +277,8 @@ export async function runQuality(
       return await fetchOne(t);
     } catch (e) {
       if (FINAL.has(why(e)) || opts.signal?.aborted) throw e;
-      if (wait) await new Promise((r) => setTimeout(r, wait));
+      if (wait) await pauseFor(wait, opts.signal);
+      if (opts.signal?.aborted) throw e; // Stop during the wait: no second ask
       return fetchOne(t);
     }
   }

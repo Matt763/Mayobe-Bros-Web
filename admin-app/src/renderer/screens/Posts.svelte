@@ -162,7 +162,7 @@
     await focusHeading();
   }
   const labels = $derived(site?.categories.find((c) => c.slug === category)?.labels ?? []);
-  const shown = $derived(filterPosts(rows, { show, q, category, label, density }, myName));
+  const shown = $derived(filterPosts(rows, { show, q, category, label, density }, myName, $me?.role === 'publisher'));
   const catName = (slug: string | null) => site?.categories.find((c) => c.slug === slug)?.name ?? slug ?? '';
   const labelName = (cat: string | null, slug: string | null) =>
     site?.categories.find((c) => c.slug === cat)?.labels?.find((l) => l.slug === slug)?.name ?? slug ?? '';
@@ -389,7 +389,7 @@
                   </td>
                   <td><span title={STATUS_HINT[r.status]}><Chip kind={statusChip(r)} text={STATUS_TEXT[r.status]} /></span></td>
                   <td>{catName(r.category)}{#if r.label}<span class="sub">{labelName(r.category, r.label)}</span>{/if}</td>
-                  <td class="who">{#if r.author}{r.author}{:else}<span aria-hidden="true">—</span><span class="visually-hidden"> Not listed</span>{/if}</td>
+                  <td class="who">{#if r.author}<span class="who-name" title={r.author}>{r.author}</span>{:else}<span aria-hidden="true">—</span><span class="visually-hidden"> Not listed</span>{/if}</td>
                   <td class="nowrap">{r.date ?? ''}</td>
                   <td class="act-cell">
                     <div class="acts">
@@ -436,7 +436,7 @@
 {/if}
 
 <style>
-  .content { max-width: 75rem; }
+  .content { max-width: 75rem; container: posts / inline-size; }
   .tools {
     display: grid; grid-template-columns: auto minmax(12rem, 1fr) auto; align-items: center; gap: 0.75rem 1rem;
     padding: 0.9rem 1rem; margin-bottom: 1rem;
@@ -454,7 +454,8 @@
   .search input { padding-left: 2.25rem; }
   .selects { display: flex; gap: 0.5rem; }
   .selects select { min-width: 10rem; max-width: 14rem; }
-  @media (max-width: 1240px) {
+  /* by the list's own width (the sidebar takes 256 px of a 1280 px window): look pass of Plan 1b Task 9 */
+  @container posts (max-width: 62rem) {
     .tools { grid-template-columns: minmax(0, 1fr) auto; }
     .pills { grid-column: 1 / -1; }
   }
@@ -473,7 +474,7 @@
   .table.compact .slug, .table.compact .reason { display: none; }
   .t-cell { min-width: 14rem; }
   .title { font-weight: 600; text-align: left; color: var(--t-text); overflow-wrap: anywhere; }
-  .t-btn { padding: 0; font: inherit; font-weight: 600; background: none; border: 0; cursor: pointer; }
+  .t-btn { min-height: 1.5rem; padding: 0; font: inherit; font-weight: 600; background: none; border: 0; cursor: pointer; }
   .t-btn:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
   .t-btn:disabled { cursor: default; }
   .slug, .sub, .reason { display: block; font-size: 0.8125rem; color: var(--t-text-muted); overflow-wrap: anywhere; }
@@ -483,6 +484,8 @@
     vertical-align: 0.1em; white-space: nowrap;
   }
   .who { overflow-wrap: anywhere; max-width: 12rem; }
+  /* a long name: two lines at most, the whole name in the tooltip (Review Focus 1) */
+  .who-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   .acts-h { width: 1%; }
   /* not .actions: the global rule of that name is a flex row with a top margin, which broke the table cell */
   .act-cell { white-space: nowrap; text-align: right; }
