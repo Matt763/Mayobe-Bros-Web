@@ -2,6 +2,7 @@
   // The editor's top bar (old panel, spec 5.9): back to all posts, "New post" / "Edit post" with words and reading
   // time under it, then Hide panel, Preview, Save draft and the one primary action: Publish, Update or Re-publish for
   // owner and admin; for a publisher "Send for review", switched off with its reason (review comes in Phase 2).
+  import { shortcutHint } from '../../lib/shortcuts';
   import Button from '../../ui/Button.svelte';
   import Icon from '../../ui/Icon.svelte';
 
@@ -63,13 +64,13 @@
   {#if showActions}
     <div class="actions">
       <Button size="sm" icon={panelOpen ? 'panel-right-close' : 'panel-right-open'} onclick={onTogglePanel}
-        aria-expanded={panelOpen} aria-controls="side-panel" title="{panelOpen ? 'Hide' : 'Show'} the settings panel (Ctrl+\)">
+        aria-expanded={panelOpen} aria-controls="side-panel" title="{panelOpen ? 'Hide' : 'Show'} the settings panel ({shortcutHint('panel')})">
         {panelOpen ? 'Hide panel' : 'Show panel'}
       </Button>
-      <Button size="sm" icon="eye" bind:el={previewButton} onclick={onPreview} aria-pressed={previewOpen} title="Show how the article will look on the site">Preview</Button>
-      <Button size="sm" icon="save" onclick={onSave} disabled={saveDisabled} title={saveTitle}>Save draft</Button>
+      <Button size="sm" icon="eye" bind:el={previewButton} onclick={onPreview} aria-pressed={previewOpen} title="Show how the article will look on the site ({shortcutHint('preview')})">Preview</Button>
+      <Button size="sm" icon="save" onclick={onSave} disabled={saveDisabled} title={saveTitle ?? `Save the draft now (${shortcutHint('save')})`}>Save draft</Button>
       {#if canPublish}
-        <Button size="sm" variant="primary" icon="send" onclick={onPublish} disabled={publishDisabled} title={publishTitle}>{publishLabel}</Button>
+        <Button size="sm" variant="primary" icon="send" onclick={onPublish} disabled={publishDisabled} title={publishTitle ?? `${publishLabel} (${shortcutHint('publish')})`}>{publishLabel}</Button>
       {:else}
         <span class="review">
           <Button size="sm" variant="primary" icon="send" disabled aria-describedby="review-note">{reviewLabel}</Button>

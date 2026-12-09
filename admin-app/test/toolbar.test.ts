@@ -1,7 +1,8 @@
 // The toolbar inserts the site's own syntax at the cursor, and the site's Markdown code reads it back.
 import { describe, it, expect } from 'vitest';
 import { markdown } from '@site/markdown.mjs';
-import { toolEdit, TOOLS, COMMANDS, PANEL_KEY, toolKeymap, shortcutLine, type ToolKind } from '../src/renderer/lib/toolbar';
+import { toolEdit, TOOLS, COMMANDS, toolKeymap, shortcutLine, type ToolKind } from '../src/renderer/lib/toolbar';
+import { SHORTCUTS } from '../src/renderer/lib/shortcuts';
 
 const apply = (doc: string, e: ReturnType<typeof toolEdit>) => doc.slice(0, e.from) + e.insert + doc.slice(e.to);
 
@@ -135,11 +136,12 @@ describe('shortcuts', () => {
   it('the shortcut line under the toolbar is made from the shortcut tables, never typed by hand', () => {
     const line = shortcutLine();
     expect(line.startsWith('Markdown. ')).toBe(true);
-    const named = [...TOOLS, ...COMMANDS, PANEL_KEY].filter((t) => line.includes(`${t.keyHint} `));
-    expect(named.length).toBeGreaterThanOrEqual(6);
-    for (const part of line.slice('Markdown. '.length, -1).split(', ')) {
-      const hit = [...TOOLS, ...COMMANDS, PANEL_KEY].find((t) => part === `${t.keyHint} ${t.label.toLowerCase()}`);
-      expect(hit, part).toBeTruthy();
-    }
+    const known = [
+      ...[...TOOLS, ...COMMANDS].map((t) => `${t.keyHint} ${t.label.toLowerCase()}`),
+      ...SHORTCUTS.map((s) => `${s.keys} ${s.label}`),
+    ];
+    const parts = line.slice('Markdown. '.length, -1).split(', ');
+    expect(parts.length).toBeGreaterThanOrEqual(6);
+    for (const part of parts) expect(known, part).toContain(part);
   });
 });

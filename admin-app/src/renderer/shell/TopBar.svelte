@@ -1,10 +1,11 @@
 <script lang="ts">
   // The top bar (56 px, old panel): menu button, the site's logo, "CMS" in the role colour, the role badge (never
-  // clipped: it never shrinks), then on the right the search button (only once Ctrl+K exists), the connection state and
+  // clipped: it never shrinks), then on the right the search button (opens the Ctrl+K palette), the connection state and
   // the alerts bell (a slot, filled by a later task).
   import type { Snippet } from 'svelte';
   import logo from '@siteimg/logo-500.webp';
   import Icon from '../ui/Icon.svelte';
+  import { shortcutHint } from '../lib/shortcuts';
   import type { Connection } from '../lib/cms';
 
   let { role, menuLabel, menuExpanded, menuControls, onMenu, onSearch, connection, bell, menuButton = $bindable() }: {
@@ -35,7 +36,7 @@
   </span>
   <span class="grow"></span>
   {#if onSearch}
-    <button type="button" class="search" onclick={onSearch}><Icon name="search" size={16} /><span>Search</span><kbd>Ctrl K</kbd></button>
+    <button type="button" class="search" onclick={onSearch} title="Go to a page, find a post, run an action ({shortcutHint('palette')})"><Icon name="search" size={16} /><span>Search</span><kbd>{shortcutHint('palette')}</kbd></button>
   {/if}
   {#if connection === 'live'}
     <span class="conn live" title="Last request reached the CMS server"><span class="dot" aria-hidden="true"></span>Live</span>

@@ -16,7 +16,9 @@
   import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
   import { tags as t } from '@lezer/highlight';
   import { cms, safe } from '../lib/cms';
-  import { me, editorFlush, locked } from '../lib/stores';
+  import { me, editorFlush, locked, paletteOpen } from '../lib/stores';
+  import { matchShortcut, editorShortcutKeymap, type ShortcutId } from '../lib/shortcuts';
+  import { toast } from '../ui/toast';
   import { asDraft, cleanData, slugFromTitle, loadPanelOpen, savePanelOpen, type Draft, type PostRow, type Site } from '../lib/posts';
   import type { PreviewView } from '../lib/preview';
   import CountNote from '../ui/CountNote.svelte';
@@ -311,12 +313,19 @@
     if (!host) return;
     // handled in the text and stopped there (Ctrl+K is the link in the text; lib/toolbar.ts toolKeymap)
     const toolKeys = toolKeymap(applyTool);
+    // the app's editor shortcuts inside the text too (lib/shortcuts.ts): Ctrl+S, Ctrl+Enter, Ctrl+Shift+P, Ctrl+\, F11,
+    // and Ctrl+Shift+K for the palette (Ctrl+K here is the link); they take over CodeMirror's own Ctrl+Enter and
+    // Ctrl+Shift+K
+    const appKeys = editorShortcutKeymap((id) => (runShortcut(id), true));
     view = new EditorView({
       parent: host,
       state: EditorState.create({
         doc: text,
         extensions: [
           keymap.of(toolKeys),
+          keymap.of(appKeys),
+          // Esc in the text leaves focus mode (CodeMirror would keep the key for itself)
+          keymap.of([{ key: 'Escape', run: () => (focusMode ? ((focusMode = false), true) : false) }]),
           basicSetup,
           mdLang(),
           syntaxHighlighting(mdStyle),
@@ -684,11 +693,32 @@
     if (e.target === drawer) void closePreview(); // a press on the dimmed editor beside it
   }
 
+  /** One of the editor's shortcuts (lib/shortcuts.ts SHORTCUTS), from the window or from inside the text. */
+  function runShortcut(id: ShortcutId) {
+    if (id === 'palette') paletteOpen.set(true);
+    else if (id === 'save') void save();
+    else if (id === 'publish') {
+      if (canPublish) openPublish();
+      else toast(PUBLISH_TEXT.reviewNote, 'info'); // Send for review is not built yet: say so instead of nothing
+    } else if (id === 'preview') togglePreview();
+    else if (id === 'panel') void togglePanel();
+    else if (id === 'focus') void toggleFocus();
+  }
+
+  async function toggleFocus() {
+    const inText = !!view?.hasFocus;
+    focusMode = !focusMode;
+    await tick();
+    if (inText) view?.focus();
+  }
+
   function globalKeys(e: KeyboardEvent) {
     if (e.defaultPrevented || document.querySelector('dialog[open]')) return;
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === '\\') {
+    const id = matchShortcut(e, 'editor');
+    // the app-wide ones (palette, list) are the shell's; the editor's own are run here
+    if (id && id !== 'palette' && id !== 'help') {
       e.preventDefault();
-      togglePanel();
+      runShortcut(id);
     } else if (e.key === 'Escape' && focusMode) {
       e.preventDefault();
       focusMode = false;
@@ -784,7 +814,7 @@
           <div class="title-field">
             <label class="visually-hidden" for="f-title">Title</label>
             <textarea id="f-title" class="title-input" rows="1" placeholder="Post title" value={title} oninput={(e) => setTitle(e.currentTarget.value.replace(/\n/g, ' '))}
-              onkeydown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+              onkeydown={(e) => { if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) e.preventDefault(); }}
               aria-describedby="f-title-count"></textarea>
             <p class="count" class:over={title.length > 70} id="f-title-count" title="Clear and specific, under 70 characters">{title.length}/70 characters</p>
             <CountNote label="Title" n={title.length} range={{ max: 70 }} />

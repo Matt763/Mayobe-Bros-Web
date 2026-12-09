@@ -4,6 +4,7 @@ import { writable, get } from 'svelte/store';
 import { cms } from './cms';
 import { asMe, isSetUp, type Me } from './forms';
 import { PAGES, mayOpen, DEFAULT_PAGE, BUILT, type Page } from './pages';
+import type { PostRow } from './posts';
 
 export type Screen = 'loading' | 'signin' | 'setup' | Page;
 export { PAGES, mayOpen, DEFAULT_PAGE, BUILT, type Page };
@@ -28,6 +29,15 @@ export const backupSignIn = writable(false);
 /** The open editor's "save now" (Sign out tries it first); null when no editor is open. */
 export const editorFlush = writable<(() => Promise<boolean>) | null>(null);
 
+/** The rows GET /v1/posts last returned (Posts sets it); the Ctrl+K palette searches these (no fetch of its own).
+ * Emptied on sign-out, so the next person never sees them. */
+export const postRows = writable<PostRow[]>([]);
+/** Whether the Ctrl+K palette is open (Shell shows it; the editor's text opens it with Ctrl+Shift+K). */
+export const paletteOpen = writable(false);
+/** A request from the palette to the Posts screen: open this row in the editor, or start a new post. */
+export type PostRequest = { kind: 'edit'; row: PostRow } | { kind: 'new' };
+export const postRequest = writable<PostRequest | null>(null);
+
 /** Shows the screen this user belongs on: sign-in without a user, setup until it is done, then the menu's page that
  * was open (the first screen at first, or when the page is not this user's). */
 export function route(m: Me | null): void {
@@ -45,6 +55,9 @@ export function openPage(p: Page): void {
 
 export function signedOut(message = ''): void {
   locked.set(false);
+  postRows.set([]);
+  paletteOpen.set(false);
+  postRequest.set(null);
   notice.set(message);
   route(null);
 }

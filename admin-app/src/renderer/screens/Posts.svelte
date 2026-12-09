@@ -8,7 +8,7 @@
   // remembered on this computer (mb-admin-density).
   import { onMount, tick } from 'svelte';
   import { cms, safe } from '../lib/cms';
-  import { me } from '../lib/stores';
+  import { me, postRows, postRequest } from '../lib/stores';
   import {
     asRows, asSite, asDraft, filterPosts, newestFirst, today, statusChip, readOnlyReason, loadDensity, saveDensity,
     STATUS_TEXT, STATUS_HINT, type PostRow, type Site, type Show, type Density,
@@ -173,12 +173,33 @@
       return;
     }
     rows = newestFirst(asRows(p.data));
+    postRows.set(rows);
     site = asSite(s.data);
   }
 
   onMount(() => {
     void load();
   });
+
+  // The Ctrl+K palette asks for a post (or a new one). The shell has already saved an open editor (or the person chose to
+  // leave it), so the editor shown now closes first and the one asked for opens.
+  $effect(() => {
+    const req = $postRequest;
+    if (!req) return;
+    postRequest.set(null);
+    void take(req);
+  });
+
+  async function take(req: NonNullable<typeof $postRequest>) {
+    if (openId || fresh || removed) {
+      openId = null;
+      fresh = null;
+      removed = null;
+      await tick();
+    }
+    if (req.kind === 'new') await newPost();
+    else await open(req.row);
+  }
 
   async function focusHeading() {
     await tick();

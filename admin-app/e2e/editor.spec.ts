@@ -218,7 +218,13 @@ test('keyboard only: Ctrl+B and the toolbar bold a word; Hide panel keeps the fi
   expect(await win.evaluate(() => (window as unknown as { seenK: string[] }).seenK)).toEqual([]);
   await win.getByLabel('Title', { exact: true }).focus();
   await win.keyboard.press('Control+k');
-  expect(await win.evaluate(() => (window as unknown as { seenK: string[] }).seenK)).toEqual(['free']);
+  // outside the text it reaches the window, where the app's palette takes it (Task 5); Esc gives the focus back
+  expect(await win.evaluate(() => (window as unknown as { seenK: string[] }).seenK)).toHaveLength(1);
+  const palette = win.getByRole('dialog', { name: 'Command palette' });
+  await expect(palette).toBeVisible();
+  await win.keyboard.press('Escape');
+  await expect(palette).toHaveCount(0);
+  await expect(win.getByLabel('Title', { exact: true })).toBeFocused();
 
   // Hide panel, then Ctrl+\ brings it back with every field as it was
   await win.getByLabel('Excerpt').fill('Kept while the settings panel is folded away, word for word.');

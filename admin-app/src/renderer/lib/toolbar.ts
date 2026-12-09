@@ -3,6 +3,7 @@
 // one change and where the selection goes, so CodeMirror (or a test) applies it. No tool offers what the site cannot
 // render: no font size, colour or alignment.
 import type { IconName } from '../ui/icons';
+import { SHORTCUTS, shortcutHint } from './shortcuts';
 
 export type ToolKind =
   | 'p' | 'h2' | 'h3' | 'bold' | 'italic' | 'strike' | 'ul' | 'ol' | 'quote' | 'link'
@@ -54,14 +55,11 @@ export const COMMANDS: readonly Command[] = Object.freeze([
   { id: 'undo', label: 'Undo', icon: 'undo-2', keyHint: 'Ctrl+Z' },
   { id: 'redo', label: 'Redo', icon: 'redo-2', keyHint: 'Ctrl+Y' },
   { id: 'find', label: 'Find and replace', icon: 'text-search', keyHint: 'Ctrl+F' },
-  { id: 'focus', label: 'Focus mode', icon: 'maximize-2', keyHint: 'Esc to leave' },
+  { id: 'focus', label: 'Focus mode', icon: 'maximize-2', keyHint: shortcutHint('focus') },
 ]);
 
 /** The tooltip of a button: its name and its shortcut. */
 export const tooltip = (t: { label: string; keyHint?: string }): string => (t.keyHint ? `${t.label} (${t.keyHint})` : t.label);
-
-/** Shows or hides the settings panel (Editor.svelte, on the window). */
-export const PANEL_KEY = Object.freeze({ label: 'Panel', keyHint: 'Ctrl+\\' });
 
 /** The tools' shortcuts for the text (CodeMirror keymap, ahead of basicSetup). Each is handled in the text and goes no
  * further (preventDefault and stopPropagation): Ctrl+K inside the text is the link; the app-wide Ctrl+K (the command
@@ -70,14 +68,15 @@ export function toolKeymap(run: (kind: ToolKind) => boolean): { key: string; run
   return TOOLS.filter((t) => t.key).map((t) => ({ key: t.key!, run: () => run(t.kind), preventDefault: true, stopPropagation: true }));
 }
 
-/** The line under the toolbar: the main shortcuts, each "<keys> <name>", taken from TOOLS, COMMANDS and PANEL_KEY. */
+/** The line under the toolbar: the main shortcuts, each "<keys> <name>", taken from TOOLS, COMMANDS and the app's
+ * shortcut table (lib/shortcuts.ts). Inside the text Ctrl+K is the link, so the palette is named by Ctrl+Shift+K. */
 export function shortcutLine(): string {
-  const pick = [
-    ...(['bold', 'italic', 'link', 'h2'] as const).map((k) => TOOLS.find((t) => t.kind === k)!),
+  const tools = [
+    ...(['bold', 'link'] as const).map((k) => TOOLS.find((t) => t.kind === k)!),
     COMMANDS.find((c) => c.id === 'find')!,
-    PANEL_KEY,
-  ];
-  return `Markdown. ${pick.map((t) => `${t.keyHint} ${t.label.toLowerCase()}`).join(', ')}.`;
+  ].map((t) => `${t.keyHint} ${t.label.toLowerCase()}`);
+  const app = SHORTCUTS.filter((s) => s.id === 'save' || s.id === 'panel' || s.keys === 'Ctrl+Shift+K').map((s) => `${s.keys} ${s.label}`);
+  return `Markdown. ${[...tools, ...app].join(', ')}.`;
 }
 
 export interface Edit {

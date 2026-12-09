@@ -5,7 +5,7 @@
   import { tick } from 'svelte';
   import { get } from 'svelte/store';
   import { cms, safe } from '../lib/cms';
-  import { me, screen, signedOut, openPage, editorFlush, badges, connection, type Page } from '../lib/stores';
+  import { me, screen, signedOut, openPage, editorFlush, badges, connection, postRows, paletteOpen, postRequest, type Page, type PostRequest } from '../lib/stores';
   import { AUTOSAVE_TEXT, clearAllDrafts, hasUnsaved } from '../lib/autosave';
   import { themePref } from '../theme/apply';
   import { navFor } from '../shell/nav';
@@ -17,6 +17,10 @@
   import Activity from './Activity.svelte';
   import Account from './Account.svelte';
   import Profile from './Profile.svelte';
+  import Palette from '../ui/Palette.svelte';
+  import ShortcutsHelp from '../ui/ShortcutsHelp.svelte';
+  import { commandsFor } from '../lib/palette';
+  import { matchShortcut } from '../lib/shortcuts';
 
   const sections = $derived(navFor($me));
 
@@ -91,7 +95,7 @@
 
   // Another page of the menu: an open editor saves first; text the server has not taken stays on this computer, and
   // the person is asked before leaving it (never dropped silently).
-  let askLeave = $state<Page | null>(null);
+  let askLeave = $state<(() => Promise<void>) | null>(null);
   async function go(p: Page) {
     if (mode === 'drawer') drawerOpen = false;
     if ($screen === p) {
@@ -102,12 +106,73 @@
       }
       return;
     }
+    await leaveThen(() => show(p));
+  }
+
+  /** Runs `next` once an open editor has saved; when text is still waiting, asks before leaving it. */
+  async function leaveThen(next: () => Promise<void>) {
     const flush = get(editorFlush);
     if (flush && !(await flush().catch(() => false))) {
-      askLeave = p;
+      askLeave = next;
       return;
     }
-    await show(p);
+    await next();
+  }
+
+  // ---------- the Ctrl+K palette and the shortcuts list (spec 5.8) ----------
+  let helpOpen = $state(false);
+  let pal: ReturnType<typeof Palette> | undefined = $state();
+  let reopen = false;
+  function paletteClosed() {
+    paletteOpen.set(false);
+    if (reopen) {
+      reopen = false;
+      void tick().then(() => paletteOpen.set(true));
+    }
+  }
+  const commands = $derived(
+    $paletteOpen
+      ? commandsFor($me, $postRows, {
+          open: (p) => void go(p),
+          edit: (row) => void toPosts({ kind: 'edit', row }),
+          newPost: () => void toPosts({ kind: 'new' }),
+          setTheme: (p) => themePref.set(p),
+          visitSite: () => void window.open('https://mayobebros.com/', '_blank', 'noopener,noreferrer'),
+          signOut: () => void signOut(),
+          shortcuts: () => (helpOpen = true),
+        })
+      : [],
+  );
+
+  /** A post (or a new one) from the palette: the open editor saves first (or the person is asked), then Posts opens it. */
+  async function toPosts(req: PostRequest) {
+    if (mode === 'drawer') drawerOpen = false;
+    // also on the Posts screen itself: an open editor saves, closes, and the one asked for opens
+    await leaveThen(() => openPosts(req));
+  }
+
+  async function openPosts(req: PostRequest) {
+    postRequest.set(req);
+    if ($screen !== 'posts') openPage('posts');
+    await tick();
+  }
+
+  function shellKeys(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.isComposing) return; // handled already (the editor's text keeps Ctrl+K for its link)
+    const id = matchShortcut(e, 'everywhere');
+    if (!id) return;
+    // Ctrl+K again while the palette falls away: it ends at once and a fresh one opens
+    if (id === 'palette' && $paletteOpen && pal?.isClosing()) {
+      e.preventDefault();
+      reopen = true;
+      pal.hurry();
+      return;
+    }
+    // another dialog open (a question, the publish dialog, the lock): it keeps the keyboard
+    if (document.querySelector('dialog[open]') || $paletteOpen || helpOpen) return;
+    e.preventDefault();
+    if (id === 'palette') paletteOpen.set(true);
+    else if (id === 'help') helpOpen = true;
   }
 
   async function show(p: Page) {
@@ -150,9 +215,11 @@
   }
 </script>
 
+<svelte:window onkeydown={shellKeys} />
+
 <div class="shell">
   <TopBar role={$me?.role ?? ''} {menuLabel} menuExpanded={mode === 'drawer' ? drawerOpen : side === 'open'} menuControls={SIDE_ID}
-    onMenu={toggleMenu} connection={$connection} bind:menuButton />
+    onMenu={toggleMenu} onSearch={() => paletteOpen.set(true)} connection={$connection} bind:menuButton />
   <div class="body {mode}">
     <Sidebar id={SIDE_ID} {sections} current={$screen} {mode} {drawerOpen} badges={$badges} role={$me?.role ?? ''}
       name={$me?.profile?.name ?? $me?.name ?? ''} {avatar} pref={$themePref} {leaving}
@@ -176,7 +243,13 @@
   </div>
 </div>
 {#if askLeave}
-  <ConfirmDialog title="Leave?" text={AUTOSAVE_TEXT.leave} confirmLabel="Leave" onConfirm={() => { const p = askLeave; askLeave = null; if (p) void show(p); }} onCancel={() => (askLeave = null)} />
+  <ConfirmDialog title="Leave?" text={AUTOSAVE_TEXT.leave} confirmLabel="Leave" onConfirm={() => { const next = askLeave; askLeave = null; if (next) void next(); }} onCancel={() => (askLeave = null)} />
+{/if}
+{#if $paletteOpen}
+  <Palette bind:this={pal} {commands} onClose={paletteClosed} />
+{/if}
+{#if helpOpen}
+  <ShortcutsHelp onClose={() => (helpOpen = false)} />
 {/if}
 {#if asking}
   <ConfirmDialog title="Sign out?" text={AUTOSAVE_TEXT.signOut} confirmLabel="Sign out" onConfirm={() => answer(true)} onCancel={() => answer(false)} />

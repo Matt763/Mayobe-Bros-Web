@@ -313,6 +313,32 @@ async function editorPass(app: ElectronApplication, win: Page, tag: string) {
   await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible({ timeout: 20_000 });
 }
 
+/** The Ctrl+K palette (Plan 1b Task 5) with results and with none, and the shortcuts list, for one person. */
+async function palettePass(app: ElectronApplication, win: Page, tag: string) {
+  await win.locator('main.page h1').first().focus();
+  await win.keyboard.press('Control+k');
+  const pal = win.getByRole('dialog', { name: 'Command palette' });
+  await expect(pal).toBeVisible();
+  await pal.getByRole('combobox').fill('po');
+  await expect(pal.getByRole('option').first()).toBeVisible();
+  await checkContrast(win, 'dialog[open]', `Palette (${tag})`);
+  await shoot(app, win, `${tag}-palette`);
+  await pal.getByRole('combobox').fill('zzqx nothing here');
+  await expect(pal.getByText('No match.', { exact: true }).first()).toBeVisible();
+  await checkContrast(win, 'dialog[open]', `Palette, no match (${tag})`);
+  await shoot(app, win, `${tag}-palette-none`);
+  await win.keyboard.press('Escape');
+  await expect(pal).toHaveCount(0);
+  await win.locator('main.page h1').first().focus();
+  await win.keyboard.press('?');
+  const help = win.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  await expect(help).toBeVisible();
+  await checkContrast(win, 'dialog[open]', `Keyboard shortcuts (${tag})`);
+  await shoot(app, win, `${tag}-shortcuts`);
+  await win.keyboard.press('Escape');
+  await expect(help).toHaveCount(0);
+}
+
 async function openPage(win: Page, name: string, heading: string) {
   await nav(win, name).click();
   await expect(win.getByRole('heading', { name: heading, level: 1 })).toBeVisible({ timeout: 20_000 });
@@ -408,6 +434,7 @@ test('owner: every screen passes contrast in light and dark; pictures of each', 
   }
 
   await editorPass(app, win, 'owner');
+  await palettePass(app, win, 'owner');
 
   // the lock screen (brand theme over the open page)
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('app:locked'));
@@ -431,6 +458,7 @@ test('admin and publisher: pictures of their screens, the publisher sees no Unpu
       await shoot(app, win, `${tag}-${heading === 'Author profile' ? 'profile' : 'account'}`);
     }
     await editorPass(app, win, tag);
+    await palettePass(app, win, tag);
     await app.close();
   }
 });
