@@ -12,7 +12,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { launch, userDir } from './support/app';
-import { signInApp } from './support/signin';
+import { signInApp, toPostsPage } from './support/signin';
 import { outboxOf } from './support/mail';
 import { startDevServer, type DevServer } from './support/global-setup';
 import { setupOwner, OWNER_EMAIL } from './support/owner';
@@ -57,7 +57,7 @@ async function backIn() {
     await expect(win.getByRole('heading', { name: 'Locked' })).toBeVisible();
     await win.getByLabel('Password', { exact: true }).fill(PW);
     await win.getByRole('button', { name: 'Unlock' }).click();
-    await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible({ timeout: 20_000 });
+    await toPostsPage(win); // a restarted app opens on the Dashboard
   } else {
     await signIn();
   }

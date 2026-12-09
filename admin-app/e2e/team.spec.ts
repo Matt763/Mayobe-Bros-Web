@@ -12,7 +12,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, userDir } from './support/app';
 import { codeMails, nextCode, outboxOf } from './support/mail';
-import { signInApp } from './support/signin';
+import { signInApp, dashboardHeading } from './support/signin';
 import { startDevServer, type DevServer } from './support/global-setup';
 import { setupOwner, phoneCode, OWNER_EMAIL } from './support/owner';
 
@@ -145,7 +145,7 @@ test('a second app instance accepts the invite and sets up; its menu has no Team
   await win.getByLabel('Role line').fill('Writer, Mayobe Bros');
   await win.getByLabel('Bio').fill(BIO);
   await win.getByRole('button', { name: 'Save profile' }).click();
-  await expect(win.getByRole('heading', { name: 'Posts' })).toBeVisible({ timeout: 20_000 });
+  await expect(dashboardHeading(win)).toBeVisible({ timeout: 20_000 });
   await expect(nav(win, 'Account & Security')).toBeVisible();
   await expect(nav(win, 'Team')).toHaveCount(0);
   await expect(nav(win, 'Activity')).toHaveCount(0);

@@ -11,7 +11,8 @@
   import { rank, grouped, type Command } from '../lib/palette';
   import Icon from './Icon.svelte';
 
-  let { commands, onClose }: { commands: Command[]; onClose: () => void } = $props();
+  /** `note`: how complete the post list is ("Loading posts", or "Showing posts loaded so far" after a failed load). */
+  let { commands, onClose, note = '' }: { commands: Command[]; onClose: () => void; note?: string } = $props();
 
   const uid = `pal-${Math.random().toString(36).slice(2, 8)}`;
   let dialog: HTMLDialogElement | undefined = $state();
@@ -120,6 +121,7 @@
       aria-activedescendant={order.length ? optId(active) : undefined} placeholder="Go to a page, find a post, run an action"
       autocomplete="off" spellcheck="false" />
   </div>
+  {#if note}<p class="note" role="status" data-testid="palette-note">{note}</p>{/if}
   <div class="results" bind:this={list}>
     <div id="{uid}-list" role="listbox" aria-label="Results">
       {#each groups as g (g.group)}
@@ -176,6 +178,7 @@
   .opt :global(svg) { flex: none; }
   .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hint { flex: none; font-size: 0.8125rem; font-weight: 500; color: var(--t-text-muted); }
+  .note { margin: 0; padding: 0.45rem 1rem; font-size: 0.8125rem; color: var(--t-text-muted); border-bottom: 1px solid var(--t-hairline); }
   .none { margin: 0; padding: 1.5rem 0.75rem; text-align: center; color: var(--t-text-muted); }
   .foot {
     display: flex; flex-wrap: wrap; gap: 0.4rem 1.1rem; margin: 0; padding: 0.55rem 1rem; font-size: 0.8125rem; color: var(--t-text-muted);
@@ -185,8 +188,8 @@
   @media (prefers-reduced-motion: no-preference) {
     .palette[open] { animation: pal-in 0.22s ease-out; }
     .palette[open]::backdrop { animation: pal-fade 0.22s ease-out; }
-    .palette.out { animation: pal-out 0.2s ease-in forwards; }
-    .palette.out::backdrop { animation: pal-fade 0.2s ease-in reverse forwards; }
+    .palette:global(.out) { animation: pal-out 0.2s ease-in forwards; }
+    .palette:global(.out)::backdrop { animation: pal-fade 0.2s ease-in reverse forwards; }
   }
   @keyframes pal-in { from { opacity: 0; transform: translateY(-10px) scale(0.98); } }
   @keyframes pal-out { to { opacity: 0; transform: translateY(-6px) scale(0.98); } }

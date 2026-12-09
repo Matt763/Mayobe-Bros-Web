@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { launch, userDir } from './support/app';
 import { totp } from './support/totp';
 import { codeMails, nextCode, outboxOf } from './support/mail';
-import { emailOtp } from './support/signin';
+import { emailOtp, dashboardHeading, toPostsPage } from './support/signin';
 import { shootAt } from './support/shots';
 import { startDevServer } from './support/global-setup';
 
@@ -244,9 +244,10 @@ test('first login: invite, email OTP, authenticator, backup OTPs, profile, then 
     await win.getByLabel('Photo alt text').fill('The Mayobe Bros logo mark');
     await win.getByRole('button', { name: 'Save profile' }).click();
 
-    // set up: Posts with the menu
-    await expect(win.getByRole('heading', { name: 'Posts' })).toBeVisible({ timeout: 20_000 });
+    // set up: the Dashboard with the menu, then Posts
+    await expect(dashboardHeading(win)).toBeVisible({ timeout: 20_000 });
     await expect(win.getByRole('navigation', { name: 'Main' })).toBeVisible();
+    await toPostsPage(win);
 
     // the lock is an overlay: what was typed is still there after unlocking (the Posts search field; the editor's
     // own text is covered by editor.spec)
@@ -363,7 +364,7 @@ test('a new computer: the authenticator OTP, then the email OTP; a wrong one, th
     // with a dash, as some people copy it
     await mailOtp.fill(`${second.slice(0, 3)}-${second.slice(3)}`);
     await win.getByRole('button', { name: 'Continue', exact: true }).click();
-    await expect(win.getByRole('heading', { name: 'Posts' })).toBeVisible({ timeout: 20_000 });
+    await expect(dashboardHeading(win)).toBeVisible({ timeout: 20_000 });
   } finally {
     await app.close();
   }

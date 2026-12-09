@@ -19,7 +19,7 @@ export function mayOpen(m: Me | null, p: Page): boolean {
 
 /** The screens that exist so far. A page is in the menu (and can be opened) only once its screen is built; the plan's
  * later tasks add Dashboard, Calendar, Quality and AdSense readiness here when they build them. */
-export const BUILT: ReadonlySet<Page> = new Set<Page>(['posts', 'team', 'activity', 'account', 'profile']);
+export const BUILT: ReadonlySet<Page> = new Set<Page>(['dashboard', 'posts', 'calendar', 'team', 'activity', 'account', 'profile']);
 
 /** The first screen after sign-in: the Dashboard once it exists, Posts until then. */
 export const DEFAULT_PAGE: Page = BUILT.has('dashboard') ? 'dashboard' : 'posts';

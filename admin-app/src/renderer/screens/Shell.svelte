@@ -5,7 +5,8 @@
   import { tick } from 'svelte';
   import { get } from 'svelte/store';
   import { cms, safe } from '../lib/cms';
-  import { me, screen, signedOut, openPage, editorFlush, badges, connection, postRows, paletteOpen, postRequest, type Page, type PostRequest } from '../lib/stores';
+  import { me, screen, signedOut, openPage, editorFlush, badges, connection, posts, postRows, postsState, paletteOpen, postRequest, type Page, type PostRequest } from '../lib/stores';
+  import { publishAlert } from '../lib/lastPublish';
   import { AUTOSAVE_TEXT, clearAllDrafts, hasUnsaved } from '../lib/autosave';
   import { themePref } from '../theme/apply';
   import { navFor } from '../shell/nav';
@@ -13,6 +14,9 @@
   import Sidebar from '../shell/Sidebar.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import Posts from './Posts.svelte';
+  import Dashboard from './Dashboard.svelte';
+  import Calendar from './Calendar.svelte';
+  import Bell from '../ui/Bell.svelte';
   import Team from './Team.svelte';
   import Activity from './Activity.svelte';
   import Account from './Account.svelte';
@@ -144,6 +148,29 @@
       : [],
   );
 
+  // The palette searches the one post list: opened before anything loaded it (or after a failed load), it asks for it.
+  $effect(() => {
+    if ($paletteOpen && !$postRows.length && ($postsState === 'idle' || $postsState === 'error')) void posts.load();
+  });
+  const paletteNote = $derived($postsState === 'loading' ? 'Loading posts' : $postsState === 'error' ? 'Showing posts loaded so far' : '');
+
+  // The failed-publish alert (lib/lastPublish.ts): the bell's one item and the red count on Posts while it stands.
+  $effect(() => {
+    const on = !!$publishAlert;
+    badges.update((b) => {
+      const { posts: _drop, ...rest } = b;
+      return on ? { ...rest, posts: 1 } : rest;
+    });
+  });
+
+  /** A post by its slug (the Dashboard, the Calendar, the bell): opened in the editor when it can be; otherwise Posts. */
+  function openPostBySlug(slug: string) {
+    const rows = $postRows.filter((r) => r.slug === slug && !r.readOnly);
+    const row = rows.find((r) => r.draftId) ?? rows[0];
+    if (row) void toPosts({ kind: 'edit', row });
+    else void go('posts');
+  }
+
   /** A post (or a new one) from the palette: the open editor saves first (or the person is asked), then Posts opens it. */
   async function toPosts(req: PostRequest) {
     if (mode === 'drawer') drawerOpen = false;
@@ -219,7 +246,9 @@
 
 <div class="shell">
   <TopBar role={$me?.role ?? ''} {menuLabel} menuExpanded={mode === 'drawer' ? drawerOpen : side === 'open'} menuControls={SIDE_ID}
-    onMenu={toggleMenu} onSearch={() => paletteOpen.set(true)} connection={$connection} bind:menuButton />
+    onMenu={toggleMenu} onSearch={() => paletteOpen.set(true)} connection={$connection} bind:menuButton>
+    {#snippet bell()}<Bell items={$publishAlert ? [$publishAlert] : []} onOpen={openPostBySlug} />{/snippet}
+  </TopBar>
   <div class="body {mode}">
     <Sidebar id={SIDE_ID} {sections} current={$screen} {mode} {drawerOpen} badges={$badges} role={$me?.role ?? ''}
       name={$me?.profile?.name ?? $me?.name ?? ''} {avatar} pref={$themePref} {leaving}
@@ -228,7 +257,11 @@
       {#if $connection === 'offline'}
         <p class="offline" role="status">Offline. The CMS server cannot be reached.</p>
       {/if}
-      {#if $screen === 'team'}
+      {#if $screen === 'dashboard'}
+        <Dashboard onGo={(p) => void go(p)} onNewPost={() => void toPosts({ kind: 'new' })} onOpenPost={openPostBySlug} />
+      {:else if $screen === 'calendar'}
+        <Calendar onOpenPost={openPostBySlug} />
+      {:else if $screen === 'team'}
         <Team />
       {:else if $screen === 'activity'}
         <Activity />
@@ -246,7 +279,7 @@
   <ConfirmDialog title="Leave?" text={AUTOSAVE_TEXT.leave} confirmLabel="Leave" onConfirm={() => { const next = askLeave; askLeave = null; if (next) void next(); }} onCancel={() => (askLeave = null)} />
 {/if}
 {#if $paletteOpen}
-  <Palette bind:this={pal} {commands} onClose={paletteClosed} />
+  <Palette bind:this={pal} {commands} note={paletteNote} onClose={paletteClosed} />
 {/if}
 {#if helpOpen}
   <ShortcutsHelp onClose={() => (helpOpen = false)} />

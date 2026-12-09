@@ -6,8 +6,9 @@
 // the top bar's Search button opens it; `?` lists the shortcuts; a theme command switches the theme. A post title +
 // Enter opens it in the editor. In the editor: Ctrl+K inside the text adds a link (no palette), Ctrl+Shift+K opens the
 // palette there, Ctrl+Shift+P shows the preview, Ctrl+S saves, F11 is focus mode (the window does not go full screen)
-// and Esc leaves it. The owner leaves a draft with a unique title. Publisher: the palette has no Team, Activity or
-// AdSense readiness, and not the owner's draft.
+// and Esc leaves it. The owner leaves a draft with a unique title. Publisher: right after sign-in, on the Dashboard, the
+// palette finds a post by its title (one shared post list); it has no Team, Activity or AdSense readiness, and not the
+// owner's draft.
 import { test, expect, type Page, type ElectronApplication } from '@playwright/test';
 import { join } from 'node:path';
 import { launch, userDir } from './support/app';
@@ -33,7 +34,7 @@ const palette = (win: Page) => win.getByRole('dialog', { name: 'Command palette'
 const field = (win: Page) => palette(win).getByRole('combobox', { name: 'Search pages, posts and actions' });
 const options = (win: Page) => palette(win).getByRole('option');
 
-async function start(email: string, password: string, who: { secret: string; clock: { lastStep: number } }) {
+async function start(email: string, password: string, who: { secret: string; clock: { lastStep: number } }, land: true | 'dashboard' = true) {
   const app = await launch(userDir(), server.url);
   apps.push(app);
   const win = await app.firstWindow();
@@ -41,8 +42,8 @@ async function start(email: string, password: string, who: { secret: string; clo
   await win.waitForFunction(() => document.visibilityState === 'visible');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 900));
   await win.waitForFunction(() => innerWidth === 1440);
-  await signInApp(win, email, password, who, outbox);
-  await expect(win.getByRole('table', { name: 'Posts' }).getByRole('row').nth(1)).toBeVisible({ timeout: 20_000 });
+  await signInApp(win, email, password, who, outbox, land);
+  if (land === true) await expect(win.getByRole('table', { name: 'Posts' }).getByRole('row').nth(1)).toBeVisible({ timeout: 20_000 });
   return { app, win };
 }
 
@@ -207,7 +208,13 @@ test('owner: a post title + Enter opens it in the editor; the editor keys come f
 
 test("publisher: no Team, Activity or readiness, and not the owner's draft", async () => {
   test.setTimeout(150_000);
-  const { app: a, win: w } = await start(PUB.email, PUB.password, team.members[PUB.email]);
+  // a fresh sign-in stays on the Dashboard (the first page): the palette searches the one shared post list, so a post
+  // is found by its title without opening Posts first
+  const { app: a, win: w } = await start(PUB.email, PUB.password, team.members[PUB.email], 'dashboard');
+  await ask(w, 'internship tanzania');
+  await expect(options(w).first()).toHaveText(/Internship in Tanzania/, { timeout: 20_000 });
+  await expect(palette(w).getByTestId('palette-note')).toHaveCount(0);
+  await closePalette(w);
   for (const q of ['team', 'activity', 'readiness', 'adsense', 'kifaru']) {
     await ask(w, q);
     await expect(palette(w).getByText('No match.', { exact: true }).first(), q).toBeVisible();

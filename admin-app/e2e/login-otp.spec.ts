@@ -11,7 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { launch, userDir } from './support/app';
 import { outboxOf } from './support/mail';
 import { totp } from './support/totp';
-import { signInApp, passwordAndTotp } from './support/signin';
+import { signInApp, passwordAndTotp, dashboardHeading } from './support/signin';
 import { shootAt } from './support/shots';
 import { startDevServer, type DevServer } from './support/global-setup';
 import { setupTeam, OWNER_EMAIL } from './support/owner';
@@ -90,7 +90,7 @@ test('a new computer needs the email OTP; the same computer later does not; a ju
   owner.clock.lastStep = step;
   await auth.fill(totp(owner.secret, step * 30));
   await win.getByRole('button', { name: 'Continue', exact: true }).click();
-  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible({ timeout: 20_000 });
+  await expect(dashboardHeading(win)).toBeVisible({ timeout: 20_000 });
   await expect(win.getByRole('heading', { name: 'Email OTP' })).toHaveCount(0);
 });
 
@@ -152,5 +152,5 @@ test('24 hours after the full sign-in the session ends with its own sentence', a
   await expect(win.getByText('Signed out after 24 hours. Sign in again.')).toBeVisible();
   // the same computer signs in again with the authenticator OTP only
   await passwordAndTotp(win, OWNER_EMAIL, OWNER_PW, owner);
-  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible({ timeout: 20_000 });
+  await expect(dashboardHeading(win)).toBeVisible({ timeout: 20_000 });
 });

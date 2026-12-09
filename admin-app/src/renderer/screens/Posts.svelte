@@ -8,9 +8,10 @@
   // remembered on this computer (mb-admin-density).
   import { onMount, tick } from 'svelte';
   import { cms, safe } from '../lib/cms';
-  import { me, postRows, postRequest } from '../lib/stores';
+  import { me, posts, postRows, postsState, postRequest } from '../lib/stores';
+  import { get } from 'svelte/store';
   import {
-    asRows, asSite, asDraft, filterPosts, newestFirst, today, statusChip, readOnlyReason, loadDensity, saveDensity,
+    asSite, asDraft, filterPosts, today, statusChip, readOnlyReason, loadDensity, saveDensity,
     STATUS_TEXT, STATUS_HINT, type PostRow, type Site, type Show, type Density,
   } from '../lib/posts';
   import Editor from './Editor.svelte';
@@ -24,7 +25,8 @@
   import { PUBLISH_TEXT, asPublished, removeProblem } from '../lib/publish';
 
   const PAGE = 50;
-  let rows = $state<PostRow[]>([]);
+  // the app's one post list (lib/postsStore.ts): asked again whenever this screen opens or an editor closes
+  const rows = $derived($postRows);
   let site = $state<Site | null>(null);
   let loading = $state(true);
   let loadError = $state('');
@@ -166,14 +168,12 @@
   async function load() {
     loading = true;
     loadError = '';
-    const [p, s] = await Promise.all([safe(() => cms.call('posts.list')), safe(() => cms.call('site'))]);
+    const [, s] = await Promise.all([posts.load({ force: true }), safe(() => cms.call('site'))]);
     loading = false;
-    if (!p.ok || !s.ok) {
+    if (get(postsState) !== 'ready' || !s.ok) {
       loadError = 'Posts could not be loaded. Check the connection and try again.';
       return;
     }
-    rows = newestFirst(asRows(p.data));
-    postRows.set(rows);
     site = asSite(s.data);
   }
 

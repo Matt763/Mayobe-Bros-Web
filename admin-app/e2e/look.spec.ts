@@ -10,7 +10,9 @@
 // copy of src/renderer/theme/contrast.ts (the spec runs in the page).
 //
 // The editor (Plan 1b Task 4) is measured the same way for all three: a new post, the panel hidden, the preview side
-// by side and in its drawer, a live post.
+// by side and in its drawer, a live post. The Dashboard and the calendar (Plan 1b Task 6) too: this month (the draft
+// chips), November 2026 (published chips and an exam season), and for the owner a failed publish (Needs you and the
+// bell's panel; the fake GitHub's run for a made-up commit fails through its dev-only control).
 //
 // Pictures of every screen for owner, admin and publisher, light and dark, at 1440 x 900 and 1000 x 700, go to
 // E2E_SHOTS when it is set.
@@ -18,7 +20,7 @@ import { test, expect, type Page, type ElectronApplication } from '@playwright/t
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, userDir } from './support/app';
-import { signInApp } from './support/signin';
+import { signInApp, toPostsPage, dashboardHeading } from './support/signin';
 import { outboxOf } from './support/mail';
 import { startDevServer, type DevServer } from './support/global-setup';
 import { setupTeam, phoneCode, OWNER_EMAIL } from './support/owner';
@@ -259,7 +261,7 @@ async function startMeasured(email: string, password: string, who: { secret: str
   await shoot(app, win, 'email-otp');
   await win.getByRole('textbox', { name: 'Email OTP', exact: true }).fill(otp);
   await win.getByRole('button', { name: 'Continue', exact: true }).click();
-  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible({ timeout: 20_000 });
+  await toPostsPage(win);
   return { app, win };
 }
 
@@ -337,6 +339,50 @@ async function palettePass(app: ElectronApplication, win: Page, tag: string) {
   await shoot(app, win, `${tag}-shortcuts`);
   await win.keyboard.press('Escape');
   await expect(help).toHaveCount(0);
+}
+
+/** The Dashboard and the calendar (Plan 1b Task 6) for one person, after editorPass (which leaves a draft today). */
+async function insightPass(app: ElectronApplication, win: Page, tag: string) {
+  await nav(win, 'Dashboard').click();
+  await expect(dashboardHeading(win)).toBeVisible({ timeout: 20_000 });
+  await expect(win.locator('.stat .value').first()).toHaveText(/^\d+$/, { timeout: 20_000 });
+  await checkContrast(win, 'main.page', `Dashboard (${tag})`);
+  await shoot(app, win, `${tag}-dashboard`);
+  await openPage(win, 'Calendar', 'Calendar');
+  await expect(win.locator('.grid .chip.draft').first()).toBeVisible({ timeout: 20_000 });
+  await checkContrast(win, 'main.page', `Calendar (${tag})`);
+  await shoot(app, win, `${tag}-calendar`);
+  const month = win.locator('#cal-title');
+  for (let i = 0; i < 36 && (await month.textContent()) !== 'November 2026'; i++) {
+    const [y, m] = [Number((await month.textContent())!.slice(-4)), (await month.textContent())!.split(' ')[0]];
+    const before = y < 2026 || (y === 2026 && ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October'].includes(m));
+    await win.getByRole('button', { name: before ? 'Next month' : 'Previous month' }).click();
+  }
+  await expect(month).toHaveText('November 2026');
+  await expect(win.locator('.grid .chip.published').first()).toBeVisible();
+  await expect(win.locator('.grid .chip.exam').first()).toBeVisible();
+  await checkContrast(win, 'main.page', `Calendar, November 2026 (${tag})`);
+  await shoot(app, win, `${tag}-calendar-november`);
+}
+
+/** A failed publish for the owner: this computer's note of a made-up commit whose fake run fails. */
+async function alertPass(app: ElectronApplication, win: Page) {
+  const oid = 'f'.repeat(40);
+  await win.evaluate(async (o) => {
+    const r = await (window as any).cms.call('me.get');
+    localStorage.setItem('mb-admin-last-publish', JSON.stringify({ [r.data.id]: { last: { oid: o, title: 'A post whose build failed', slug: 'a-post-whose-build-failed', at: Date.now() } } }));
+  }, oid);
+  const res = await fetch(`${server.url}/__dev/github/run`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sha: oid, state: 'failure' }) });
+  expect(res.status).toBe(200);
+  await nav(win, 'Dashboard').click();
+  await expect(win.getByTestId('needs-you')).toBeVisible({ timeout: 20_000 });
+  await checkContrast(win, 'main.page', 'Dashboard, Needs you');
+  await shoot(app, win, 'owner-dashboard-needs-you');
+  await win.getByRole('button', { name: 'Notifications' }).click();
+  await checkContrast(win, '.bell', 'The bell, its count and its panel');
+  await shoot(app, win, 'owner-bell');
+  await win.keyboard.press('Escape');
+  await win.evaluate(() => localStorage.removeItem('mb-admin-last-publish'));
 }
 
 async function openPage(win: Page, name: string, heading: string) {
@@ -435,6 +481,8 @@ test('owner: every screen passes contrast in light and dark; pictures of each', 
 
   await editorPass(app, win, 'owner');
   await palettePass(app, win, 'owner');
+  await alertPass(app, win);
+  await insightPass(app, win, 'owner');
 
   // the lock screen (brand theme over the open page)
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('app:locked'));
@@ -459,6 +507,7 @@ test('admin and publisher: pictures of their screens, the publisher sees no Unpu
     }
     await editorPass(app, win, tag);
     await palettePass(app, win, tag);
+    await insightPass(app, win, tag);
     await app.close();
   }
 });

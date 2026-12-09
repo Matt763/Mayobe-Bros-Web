@@ -5,6 +5,8 @@ import { cms } from './cms';
 import { asMe, isSetUp, type Me } from './forms';
 import { PAGES, mayOpen, DEFAULT_PAGE, BUILT, type Page } from './pages';
 import type { PostRow } from './posts';
+import { posts, postRows, postsState } from './postsStore';
+import { publishAlert } from './lastPublish';
 
 export type Screen = 'loading' | 'signin' | 'setup' | Page;
 export { PAGES, mayOpen, DEFAULT_PAGE, BUILT, type Page };
@@ -29,9 +31,9 @@ export const backupSignIn = writable(false);
 /** The open editor's "save now" (Sign out tries it first); null when no editor is open. */
 export const editorFlush = writable<(() => Promise<boolean>) | null>(null);
 
-/** The rows GET /v1/posts last returned (Posts sets it); the Ctrl+K palette searches these (no fetch of its own).
- * Emptied on sign-out, so the next person never sees them. */
-export const postRows = writable<PostRow[]>([]);
+/** The one post list (lib/postsStore.ts): the Dashboard, Posts, the Calendar and the Ctrl+K palette read it. Emptied
+ * on sign-out, so the next person never sees it. */
+export { posts, postRows, postsState };
 /** Whether the Ctrl+K palette is open (Shell shows it; the editor's text opens it with Ctrl+Shift+K). */
 export const paletteOpen = writable(false);
 /** A request from the palette to the Posts screen: open this row in the editor, or start a new post. */
@@ -55,7 +57,8 @@ export function openPage(p: Page): void {
 
 export function signedOut(message = ''): void {
   locked.set(false);
-  postRows.set([]);
+  posts.reset();
+  publishAlert.set(null);
   paletteOpen.set(false);
   postRequest.set(null);
   notice.set(message);

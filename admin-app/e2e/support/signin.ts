@@ -30,8 +30,23 @@ export async function passwordAndTotp(win: Page, email: string, password: string
   await win.getByRole('button', { name: 'Continue', exact: true }).click();
 }
 
-/** A full sign-in; the email OTP only when asked. Ends on the first page (Posts) unless `land` is false. */
-export async function signInApp(win: Page, email: string, password: string, who: Who, outbox?: string, land = true): Promise<void> {
+/** The first page after sign-in is the Dashboard (Plan 1b Task 6); its heading greets the person. */
+export const dashboardHeading = (win: Page) => win.getByRole('heading', { name: /^Welcome back/, level: 1 });
+
+/** Waits for the Dashboard (or Posts, when it was already open) and opens Posts from the menu (the drawer below 1100 px). */
+export async function toPostsPage(win: Page): Promise<void> {
+  const posts = win.getByRole('heading', { name: 'Posts', level: 1 });
+  await expect(dashboardHeading(win).or(posts)).toBeVisible({ timeout: 20_000 });
+  if (await posts.isVisible()) return;
+  const item = win.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Posts', exact: true });
+  if (!(await item.isVisible())) await win.getByRole('button', { name: 'Open menu' }).click();
+  await item.click();
+  await expect(posts).toBeVisible({ timeout: 20_000 });
+}
+
+/** A full sign-in; the email OTP only when asked. Ends on Posts (opened from the Dashboard, the first page), or stays on
+ * the Dashboard with `land` 'dashboard', or on whatever comes next with `land` false. */
+export async function signInApp(win: Page, email: string, password: string, who: Who, outbox?: string, land: boolean | 'dashboard' = true): Promise<void> {
   const seen = codeMails(email, outbox).length;
   await passwordAndTotp(win, email, password, who);
   await expect(win.getByRole('heading', { name: 'Authenticator OTP' })).toHaveCount(0, { timeout: 20_000 });
@@ -40,5 +55,6 @@ export async function signInApp(win: Page, email: string, password: string, who:
     await win.getByRole('textbox', { name: 'Email OTP', exact: true }).fill(otp);
     await win.getByRole('button', { name: 'Continue', exact: true }).click();
   }
-  if (land) await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible({ timeout: 20_000 });
+  if (land === 'dashboard') await expect(dashboardHeading(win)).toBeVisible({ timeout: 20_000 });
+  else if (land) await toPostsPage(win);
 }

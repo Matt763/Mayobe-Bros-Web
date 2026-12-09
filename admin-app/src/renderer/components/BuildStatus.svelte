@@ -1,10 +1,14 @@
 <script lang="ts">
   // The site's build after a publish, unpublish or delete: the four steps (Saving to GitHub... Building... Putting it
   // live... Live) with "about N minutes" (the server's estimate from recent builds, or a fixed 2-minute build when it
-  // has none), read from GET /v1/status/:oid every 5 s. Stops at live or failed, and after 15 minutes ("Check again"
+  // has none), read from GET /v1/status/:oid every 5 s. A publish is remembered for this person (lib/lastPublish.ts):
+  // a failed build raises the alert (Dashboard's Needs you, the bell); going live clears it. Stops at live or failed, and after 15 minutes ("Check again"
   // starts another 15). Each step says its state in words; the step under way is announced once in a live region.
   import { onMount, onDestroy } from 'svelte';
+  import { get } from 'svelte/store';
   import { cms, safe } from '../lib/cms';
+  import { me } from '../lib/stores';
+  import { rememberPublish, readLastPublish, clearLastPublish, failedAlert, publishAlert } from '../lib/lastPublish';
   import Button from '../ui/Button.svelte';
   import { STEPS, PUBLISH_TEXT, POLL_MS, GIVE_UP_MS, stepStates, stageLine, etaText, asStatus, type Stage, type StepState } from '../lib/publish';
 
@@ -61,7 +65,10 @@
       eta = s.etaSeconds;
       failedStep = s.failedStep ?? '';
       if (s.url) liveUrl = s.url;
-      if (s.stage === 'live' || s.stage === 'failed') return;
+      if (s.stage === 'live' || s.stage === 'failed') {
+        settle(s);
+        return;
+      }
     }
     if (Date.now() - windowStart >= GIVE_UP_MS) {
       gaveUp = true;
@@ -77,7 +84,26 @@
     void poll();
   }
 
+  /** The end of this publish's build, for the alert: only while it is still this person's last publish. */
+  function settle(s: NonNullable<ReturnType<typeof asStatus>>) {
+    const id = get(me)?.id;
+    if (kind !== 'publish' || id == null) return;
+    const last = readLastPublish(id);
+    if (!last || last.oid !== commit) return;
+    if (s.stage === 'live') {
+      clearLastPublish(id);
+      publishAlert.set(null);
+    } else {
+      publishAlert.set(failedAlert(s, last));
+    }
+  }
+
   onMount(() => {
+    const id = get(me)?.id;
+    if (kind === 'publish' && id != null) {
+      rememberPublish(id, { oid: commit, title, slug: slug ?? '', at: Date.now() });
+      publishAlert.set(null); // a new publish replaces the one that failed
+    }
     void poll();
   });
   onDestroy(() => {

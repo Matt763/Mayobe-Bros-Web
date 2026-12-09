@@ -9,7 +9,7 @@ import { test, expect, type Page, type ElectronApplication } from '@playwright/t
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, userDir } from './support/app';
-import { signInApp } from './support/signin';
+import { signInApp, dashboardHeading } from './support/signin';
 import { outboxOf } from './support/mail';
 import { startDevServer, type DevServer } from './support/global-setup';
 import { setupTeam, OWNER_EMAIL } from './support/owner';
@@ -52,7 +52,7 @@ async function shoot(win: Page, name: string) {
 }
 
 async function signIn(win: Page, email: string, password: string, who: { secret: string; clock: { lastStep: number } }) {
-  // Posts stays the first screen until the Dashboard exists (plan ruling)
+  // lands on the Dashboard, then opens Posts (support/signin.ts)
   await signInApp(win, email, password, who, outbox);
 }
 
@@ -98,7 +98,8 @@ test('owner: FULL ACCESS, the CEO badge whole, a 60-character name inside a 256 
   expect(Math.round((await side(win).boundingBox())!.width)).toBe(256);
   expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   // the owner's menu: every built page, Configuration included
-  for (const n of ['Posts', 'Team', 'Activity', 'Account & Security', 'Author profile']) await expect(nav(win, n)).toBeVisible();
+  for (const n of ['Dashboard', 'Posts', 'Calendar', 'Team', 'Activity', 'Account & Security', 'Author profile']) await expect(nav(win, n)).toBeVisible();
+  // signInApp opens Posts after landing (the Dashboard as the first page is checked in dashboard.spec)
   await expect(nav(win, 'Posts')).toHaveAttribute('aria-current', 'page');
   await expect(win.getByRole('link', { name: 'Visit site' })).toHaveAttribute('href', 'https://mayobebros.com/');
   await expect(win.getByText('Live', { exact: true })).toBeVisible();
@@ -117,7 +118,7 @@ test('owner: the rail (64 px, names kept) survives a reload, then opens again', 
   await nav(win, 'Team').click();
   await expect(win.getByRole('heading', { name: 'Team', level: 1 })).toBeVisible();
   await win.reload();
-  await expect(win.getByRole('heading', { name: 'Team', level: 1 }).or(win.getByRole('heading', { name: 'Posts', level: 1 }))).toBeVisible({ timeout: 20_000 });
+  await expect(win.getByRole('heading', { name: 'Team', level: 1 }).or(dashboardHeading(win))).toBeVisible({ timeout: 20_000 });
   await expect.poll(async () => Math.round((await side(win).boundingBox())!.width)).toBe(64);
   await expect(win.getByRole('button', { name: 'Expand menu' })).toHaveAttribute('aria-expanded', 'false');
   await win.getByRole('button', { name: 'Expand menu' }).click();
