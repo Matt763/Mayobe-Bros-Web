@@ -339,7 +339,7 @@ test('cms mail code: a backup OTP replaces the authenticator OTP OR the email OT
   assert.equal((await chRow(env, s.ch)).tries, 0);
 });
 
-test('cms mail code: every role needs the authenticator; without one a new device gets the email OTP (never at step 1), a known one none, both into setup', async () => {
+test('cms mail code: every role needs the authenticator; without one every device needs the email OTP (never sent at step 1), into setup', async () => {
   const env = makeEnv();
   const { id } = await member(env, 'pub@example.com', 'publisher', { totp: false, name: 'Pub' });
   const { r, ch, code, base } = await start(env, 'pub@example.com');
@@ -351,12 +351,12 @@ test('cms mail code: every role needs the authenticator; without one a new devic
   assert.equal(x.json.me.setup.totp, false);
   const gated = await call(env, 'GET', '/v1/audit', { token: x.json.token });
   assert.deepEqual([gated.status, gated.json], [403, { error: 'setup_required' }]);
-  // the device that accepted the invite (known, email OTP within 30 days) gets no email: straight into setup
+  // the device that accepted the invite (known, email OTP within 30 days) still needs the email OTP while the
+  // authenticator is off (the 30-day device rule applies only once it is on)
   await ageMail(env);
   env.EMAIL.sent.length = 0;
   const known = await login(env, { email: 'pub@example.com', key: KEY, deviceId: DEVICE_ID });
-  assert.equal(known.status, 200, JSON.stringify(known.json));
-  assert.equal(known.json.me.setup.totp, false);
+  assert.deepEqual([known.status, known.json.stage, known.json.token], [401, 'email', undefined]);
   assert.equal(env.EMAIL.sent.length, 0);
   for (const role of ['owner', 'admin', 'publisher']) {
     assert.equal(meOf({ role, totp_on: 0 }).setup.totpRequired, true, role);

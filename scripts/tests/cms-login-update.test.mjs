@@ -556,18 +556,28 @@ test('login update: the lock email is sent after the answer (ctx.waitUntil)', as
   assert.equal(mailsTo(env, 'ana@example.com', /Several sign-in attempts failed/).length, 1);
 });
 
-test('login update: without the authenticator, step 1 sends no email; a known device signs in into setup, a new one asks for the email OTP', async () => {
+test('login update: without the authenticator, step 1 sends no email and every device, known or new, needs the email OTP (no setup session from the password alone)', async () => {
   const env = makeEnv();
   const code = await createInvite(env, { email: 'pub@example.com', name: 'Pub', role: 'publisher' });
   assert.equal((await acceptInvite(env, { email: 'pub@example.com', code, key: KEY })).status, 200);
   await ageMail(env);
   env.EMAIL.sent.length = 0;
-  // the device that accepted the invite: no email, a session that only reaches setup
+  const sessions = async () => (await env.DB.prepare('SELECT COUNT(*) AS n FROM sessions').first()).n;
+  const before = await sessions();
+  // the device that accepted the invite (known, email OTP today): still the email stage, no session, nothing sent yet
   let r = await login(env, { email: 'pub@example.com', key: KEY });
-  assert.equal(r.status, 200, JSON.stringify(r.json));
-  assert.equal(r.json.me.setup.totp, false);
-  assert.deepEqual((await call(env, 'GET', '/v1/audit', { token: r.json.token })).json, { error: 'setup_required' });
+  assert.deepEqual([r.status, r.json.error, r.json.stage, r.json.need], [401, 'otp_needed', 'email', { totp: false, email: true }]);
+  assert.equal(r.json.token, undefined);
+  assert.equal(await sessions(), before);
   assert.equal(env.EMAIL.sent.length, 0);
+  const k = await login(env, { email: 'pub@example.com', key: KEY, challenge: r.json.challenge });
+  assert.equal(k.json.stage, 'email');
+  const kok = await login(env, { email: 'pub@example.com', key: KEY, challenge: r.json.challenge, emailOtp: codeOf(lastCodeMail(env)) });
+  assert.equal(kok.status, 200, JSON.stringify(kok.json));
+  assert.equal(kok.json.me.setup.totp, false);
+  assert.deepEqual((await call(env, 'GET', '/v1/audit', { token: kok.json.token })).json, { error: 'setup_required' });
+  await ageMail(env);
+  env.EMAIL.sent.length = 0;
   // a new device: step 1 answers the email stage WITHOUT sending; the next call (the challenge alone) sends it
   r = await login(env, { email: 'pub@example.com', key: KEY, deviceId: NEW_DEVICE });
   assert.deepEqual([r.status, r.json.error, r.json.stage, r.json.need], [401, 'otp_needed', 'email', { totp: false, email: true }]);

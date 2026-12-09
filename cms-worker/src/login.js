@@ -88,9 +88,9 @@ const otpNeededTotp = async (env, id, u, deviceHash, now) => json({
 // Every request carries the key, checked first through the lockout (wrong key or unknown email: 401 sign_in_failed).
 //   1. No challenge: a new challenge. With the authenticator on: 401 {error: "otp_needed", challenge, stage: "totp",
 //      need: {totp: true, email: <this device needs an email OTP>}}; NOTHING is emailed. Without it (first-login
-//      setup follows): a known device signs in now (the session only reaches setup); a new one gets 401 {error:
-//      "otp_needed", challenge, stage: "email", need: {totp: false, email: true}}, still with no email: the next call
-//      with the challenge alone sends it (as in 3).
+//      setup follows): every device, known or new, gets 401 {error: "otp_needed", challenge, stage: "email",
+//      need: {totp: false, email: true}}, still with no email: the next call with the challenge alone sends it (as
+//      in 3).
 //   A correct password on an account locked after 100 wrong OTPs in a row answers 403 account_locked (nothing checked
 //   or sent; the owner clears it).
 //   2. Stage "totp" + totp (or backup): checked (401 totp_wrong or backup_wrong, counted; 401 totp_used when that
@@ -139,10 +139,9 @@ export async function loginRoute(request, _m, env, ctx) {
   if (challenge === undefined) {
     await giveBack();
     if (!totpOn) {
-      // Before first-login setup: no authenticator yet. A known device (email OTP accepted within 30 days) signs in
-      // into a session that only reaches setup; a new one is told the email OTP comes next, and NOTHING is sent until
-      // the next call (the challenge alone), so step 1 never emails.
-      if (!(await deviceNeedsEmail(env, u.id, deviceHash, now))) return done('password');
+      // Before first-login setup: no authenticator yet, so the email OTP is the second step on EVERY device (the
+      // 30-day device rule applies only once the authenticator is on: no session from the password alone). Step 1
+      // only announces it; NOTHING is sent until the next call (the challenge alone).
       const id = await openChallenge(env, u.id, 'login', deviceHash, 'email', now);
       return json({ error: 'otp_needed', challenge: id, stage: 'email', need: { totp: false, email: true } }, 401);
     }

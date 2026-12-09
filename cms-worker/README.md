@@ -16,10 +16,9 @@ A Cloudflare Worker that the desktop admin app talks to. It signs the team in, k
 A sign-in goes in this order: the password, then the authenticator one-time password (OTP) (or a backup OTP, for a
 lost phone), then an email OTP **only** on a device that is new, was removed, or last passed an email OTP more than
 30 days ago. Step 1 never sends an email. Every invite acceptance needs the email OTP. Every role must turn the
-authenticator on during first-login setup; until then the device that accepted the invite (or passed an email OTP in
-the last 30 days) signs in with the password into a session that only reaches setup, and any other device is told an
-email OTP comes next (`401 otp_needed {stage: "email"}`, nothing sent yet) and gets it when the app sends the
-challenge alone. The email OTP is an
+authenticator on during first-login setup; until then every device, known or new, needs the email OTP after the
+password (`401 otp_needed {stage: "email"}`, nothing sent yet; the app then sends the challenge alone to get it), and
+the session only reaches setup. The 30-day device rule applies only once the authenticator is on. The email OTP is an
 extra check (NIST SP 800-63B-4 does not count email as an authenticator): 5 characters from
 `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, valid 10 minutes, used once, 5 tries, at most one email a minute and 5 an hour per
 person and 200 a day for the whole CMS (`429 otp_wait {retryAfter, hourly}`). Backup OTPs are 13 characters
