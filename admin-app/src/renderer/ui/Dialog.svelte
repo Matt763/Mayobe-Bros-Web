@@ -1,0 +1,83 @@
+<script lang="ts">
+  // A modal (native <dialog> shown with showModal: the page behind is inert). Focus starts on `initial` (or the first
+  // control) and stays inside (Tab and Shift+Tab wrap); Escape and a lock of the app cancel. Focus goes back to what
+  // had it before. Mount it to show; it calls onCancel at most once (and never after the owner closed it on purpose).
+  import { onMount, type Snippet } from 'svelte';
+  import { locked } from '../lib/stores';
+
+  let { title, describedBy, onCancel, initial, children, actions, class: cls = '' }: {
+    title: string;
+    describedBy?: string;
+    onCancel: () => void;
+    /** The element to focus first (for a question: Cancel). */
+    initial?: () => HTMLElement | undefined;
+    children?: Snippet;
+    actions?: Snippet;
+    class?: string;
+  } = $props();
+
+  const uid = `dlg-${Math.random().toString(36).slice(2, 8)}`;
+  let dialog: HTMLDialogElement | undefined = $state();
+  let done = false;
+  const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+  /** Closes the dialog and puts focus back; `cancel` also calls onCancel. Used by the wrapping component. */
+  export function close(cancel = false): void {
+    if (done) return;
+    done = true;
+    if (dialog?.open) dialog.close();
+    if (before?.isConnected) before.focus({ preventScroll: true });
+    if (cancel) onCancel();
+  }
+
+  const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== 'Tab' || !dialog) return;
+    const f = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)];
+    if (!f.length) return;
+    const first = f[0];
+    const last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
+  onMount(() => {
+    dialog?.showModal();
+    (initial?.() ?? dialog?.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+    // the lock overlay must never sit under a modal: a lock cancels it
+    const off = locked.subscribe((v) => {
+      if (v) close(true);
+    });
+    return () => {
+      off();
+      if (dialog?.open) dialog.close();
+    };
+  });
+</script>
+
+<dialog bind:this={dialog} class="ui-dialog {cls}" aria-labelledby="{uid}-title" aria-describedby={describedBy}
+  oncancel={(e) => { e.preventDefault(); close(true); }} onclose={() => close(true)} onkeydown={onKey}>
+  <h2 id="{uid}-title">{title}</h2>
+  {@render children?.()}
+  {#if actions}<div class="row">{@render actions()}</div>{/if}
+</dialog>
+
+<style>
+  .ui-dialog {
+    width: min(28rem, calc(100vw - 2rem)); padding: 1.75rem; color: var(--t-text); background: var(--t-surface-strong);
+    border: 1px solid var(--t-border); border-radius: var(--radius-lg); box-shadow: var(--t-shadow-lg);
+  }
+  .ui-dialog::backdrop { background: var(--t-scrim); }
+  h2 { margin: 0 0 0.5rem; font-size: 1.25rem; line-height: 1.3; overflow-wrap: anywhere; }
+  .row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.75rem; margin-top: 1.5rem; }
+  @media (prefers-reduced-motion: no-preference) {
+    .ui-dialog[open] { animation: ui-dialog-in 0.22s ease-out; }
+  }
+  @keyframes ui-dialog-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+</style>

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parse, over, ratio, stops } from '../src/renderer/theme/contrast';
-import { ROLE_THEMES, BRAND, USAGE, type Theme, type Role, type Mode } from '../src/renderer/theme/tokens';
+import { ROLE_THEMES, BRAND, USAGE, TONES, type Theme, type Role, type Mode, type Tone } from '../src/renderer/theme/tokens';
 import { effectiveMode, themeRoleFor } from '../src/renderer/theme/apply';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -85,6 +85,28 @@ describe('every text, icon and border token passes on every surface it is used o
       for (const u of USAGE) {
         const r = worst(t, u.fg, u.bg);
         if (r < u.min) fails.push(`${name}: ${u.fg} on ${u.bg} is ${r.toFixed(2)}:1, needs ${u.min}:1`);
+      }
+      expect(fails).toEqual([]);
+    });
+  }
+});
+
+describe('stat card tones (icons and top lines of the dashboard cards)', () => {
+  it('has the old panel six tones in both modes', () => {
+    for (const mode of ['light', 'dark'] as Mode[]) expect(Object.keys(TONES[mode]).sort()).toEqual(['amber', 'blue', 'emerald', 'green', 'pink', 'sky']);
+  });
+  for (const [name, t] of variants) {
+    it(`${name}: every tone is at least 3:1 on the cards (icons)`, () => {
+      const tones = TONES[name.endsWith('dark') ? 'dark' : 'light'];
+      const fails: string[] = [];
+      for (const [tone, c] of Object.entries(tones) as [Tone, string][]) {
+        for (const base of backdrops(t)) {
+          for (const card of [t.surface, t.surfaceStrong]) {
+            const back = over(card, base);
+            const r = ratio(c, back);
+            if (r < 3) fails.push(`${tone} ${r.toFixed(2)}`);
+          }
+        }
       }
       expect(fails).toEqual([]);
     });

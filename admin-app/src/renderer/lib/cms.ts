@@ -1,4 +1,5 @@
 // The typed view of the preload's window.cms bridge (src/preload/index.ts).
+import { writable } from 'svelte/store';
 import type { AppState, CallResult, CodeInput, PhotoPick, PickResult, SaveResult } from '../../shared/ipc';
 
 export type Fail = Extract<CallResult, { ok: false }>;
@@ -26,7 +27,21 @@ export interface CmsBridge {
   copyText(text: string): Promise<void>;
 }
 
-export const cms: CmsBridge = (window as unknown as { cms: CmsBridge }).cms;
+/** Whether the CMS server answered: 'unknown' until the first call, 'live' once any call got an answer (even a refusal),
+ * 'offline' when the last call could not reach it. The top bar shows it (Live dot, Offline banner). */
+export type Connection = 'unknown' | 'live' | 'offline';
+export const connection = writable<Connection>('unknown');
+const UNREACHABLE = new Set(['network', 'timeout', 'no_server']);
+
+function note(r: CallResult): CallResult {
+  if (r.ok || r.status > 0) connection.set('live');
+  else if (UNREACHABLE.has(r.error)) connection.set('offline');
+  return r;
+}
+
+const bridge = (window as unknown as { cms: CmsBridge }).cms;
+/** The bridge, with every server call's answer noted in `connection`. */
+export const cms: CmsBridge = { ...bridge, call: (name, params, body) => bridge.call(name, params, body).then(note) };
 
 /** Calls the bridge; an argument the main process refuses (it throws) becomes an ordinary failed answer. */
 export async function safe(p: () => Promise<CallResult>): Promise<CallResult> {

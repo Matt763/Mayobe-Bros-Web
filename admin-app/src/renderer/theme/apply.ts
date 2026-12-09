@@ -1,7 +1,7 @@
 // Writes the theme to <html>: data-role, data-mode and one --t-<token> custom property per token (theme.css reads
 // only those). The role comes from the server's `me.role`; Light / Dark / System is this computer's choice.
 import { writable } from 'svelte/store';
-import { ROLE_THEMES, BRAND, type Role, type Mode, type Pref, type Theme } from './tokens';
+import { ROLE_THEMES, BRAND, TONES, type Role, type Mode, type Pref, type Theme } from './tokens';
 
 export const THEME_KEY = 'mb-admin-theme';
 
@@ -30,6 +30,7 @@ export function applyTheme(role: Role | null, mode: Mode): void {
     if (k === 'mesh') (v as string[]).forEach((c, i) => root.style.setProperty(`--t-mesh-${i + 1}`, c));
     else root.style.setProperty(`--t-${kebab(k)}`, v as string);
   }
+  for (const [k, v] of Object.entries(TONES[mode])) root.style.setProperty(`--t-tone-${k}`, v);
   root.dataset.role = role ?? 'brand';
   root.dataset.mode = mode;
   root.classList.toggle('dark', mode === 'dark'); // older code (preview) still reads the class

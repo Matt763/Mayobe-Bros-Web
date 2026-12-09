@@ -90,7 +90,7 @@ test('the owner signs in and sees Team and Activity in the menu', async () => {
   ownerApp = await launch(userDir(), server.url);
   ownerWin = await ownerApp.firstWindow();
   await signIn(ownerWin, OWNER_EMAIL, OWNER_PW, owner.secret, owner.clock);
-  for (const name of ['Posts', 'Team', 'Activity', 'Account', 'Sign out']) {
+  for (const name of ['Posts', 'Team', 'Activity', 'Account & Security', 'Sign out']) {
     await expect(ownerWin.getByRole('button', { name, exact: true })).toBeVisible();
   }
 });
@@ -164,7 +164,7 @@ test('a second app instance accepts the invite and sets up; its menu has no Team
   await win.getByLabel('Bio').fill(BIO);
   await win.getByRole('button', { name: 'Save profile' }).click();
   await expect(win.getByRole('heading', { name: 'Posts' })).toBeVisible({ timeout: 20_000 });
-  await expect(nav(win, 'Account')).toBeVisible();
+  await expect(nav(win, 'Account & Security')).toBeVisible();
   await expect(nav(win, 'Team')).toHaveCount(0);
   await expect(nav(win, 'Activity')).toHaveCount(0);
 });
@@ -198,7 +198,7 @@ test('the owner removes the publisher\'s computer: their next click says so and 
   await expect(win.getByText('Computer removed.')).toBeVisible();
   await expect(win.getByText('No computers.')).toBeVisible();
 
-  await nav(pubWin, 'Account').click();
+  await nav(pubWin, 'Account & Security').click();
   await expect(pubWin.getByRole('heading', { name: 'Sign in' })).toBeVisible({ timeout: 20_000 });
   await expect(pubWin.getByText('This computer was removed. Sign in again.')).toBeVisible();
   expect(await pubWin.evaluate(() => (window as any).cms.state())).toMatchObject({ signedIn: false });
@@ -236,7 +236,7 @@ test('the publisher signs in again; the owner switches the account off; their ne
   await expect(win.getByRole('row', { name: /Pat Publisher/ })).toContainText('Switched off');
   await expect(win.getByRole('button', { name: 'Switch on' })).toBeVisible();
 
-  await nav(pubWin, 'Account').click();
+  await nav(pubWin, 'Account & Security').click();
   await expect(pubWin.getByRole('heading', { name: 'Sign in' })).toBeVisible({ timeout: 20_000 });
   await expect(pubWin.getByText('Your account is switched off. Ask the owner.')).toBeVisible();
   await shoot(pubWin, 'signin-account-off');
@@ -261,7 +261,7 @@ test('Activity: newest first, filtered by person and action', async () => {
 test('Account: this computer is marked; new recovery codes need the password and a phone code', async () => {
   test.setTimeout(120_000);
   const win = ownerWin;
-  await nav(win, 'Account').click();
+  await nav(win, 'Account & Security').click();
   await expect(win.getByRole('heading', { name: 'Account', level: 1 })).toBeVisible();
   await expect(win.getByRole('list', { name: 'Your computers' })).toContainText('This computer');
   await expect(win.getByRole('list', { name: 'Your sessions' })).toContainText('This session');

@@ -1,8 +1,9 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, net, powerMonitor, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, net, powerMonitor, safeStorage, screen, shell } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { hostname } from 'node:os';
 import { windowOptions, hardenApp, externalHosts, rendererDevUrl, cancelSignInWith } from './window';
+import { readBounds, writeBounds, clampToDisplays, type Rect } from './windowState';
 import { createVault } from './vault';
 import { createApi, cmsBaseUrl } from './api';
 import { registerIpc, senderCheck, pickWebp, pickPhotoFile, saveTextFile } from './ipc';
@@ -28,9 +29,21 @@ function emit(event: AppEvent): void {
 /** Gives up a sign-in waiting for its codes (set once the api exists). */
 let cancelSignIn: () => void = () => {};
 
+/** Where the window's size and place are kept between runs. */
+const boundsFile = () => join(app.getPath('userData'), 'window.json');
+
 function createWindow(): void {
-  const win = new BrowserWindow(windowOptions());
-  win.once('ready-to-show', () => win.show());
+  // the last size and place, brought onto a display that is still there (the primary one's work area first)
+  const primary = screen.getPrimaryDisplay();
+  const areas: Rect[] = [primary, ...screen.getAllDisplays().filter((d) => d.id !== primary.id)].map((d) => d.workArea);
+  const saved = readBounds(boundsFile());
+  const b = saved ? clampToDisplays(saved, areas) : null;
+  const win = new BrowserWindow({ ...windowOptions(), ...(b ? { x: b.x, y: b.y, width: b.width, height: b.height } : {}) });
+  win.once('ready-to-show', () => {
+    if (b?.maximized) win.maximize();
+    win.show();
+  });
+  win.on('close', () => writeBounds(boundsFile(), { ...win.getNormalBounds(), maximized: win.isMaximized() }));
   cancelSignInWith(win, () => cancelSignIn());
   if (devUrl) {
     void win.loadURL(devUrl);

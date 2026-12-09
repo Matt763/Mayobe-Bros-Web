@@ -28,16 +28,18 @@ export async function phoneCode(secret: string, clock: { lastStep: number }): Pr
   return totp(secret, step * 30);
 }
 
-export async function setupOwner(server: DevServer, { password, name, bio }: { password: string; name: string; bio: string }) {
+/** Accepts an invite over HTTP (code emailed), turns on phone codes, acknowledges the recovery codes and saves a
+ * profile. Returns the session token (still signed in) and the phone secret. */
+async function acceptAndSetUp(server: DevServer, email: string, invite: string, password: string, name: string, bio: string) {
   const base = server.url;
   const outbox = outboxOf(server.dataDir);
-  const salt = await post(base, '/v1/auth/salt', { email: OWNER_EMAIL });
+  const salt = await post(base, '/v1/auth/salt', { email });
   const key = await deriveKey(password, salt.json.salt, checkKdf(salt.json.kdf));
-  const first = { email: OWNER_EMAIL, code: server.invite, key, deviceId: randomBytes(32).toString('base64url'), device: 'e2e helper' };
-  const seen = codeMails(OWNER_EMAIL, outbox).length;
+  const first = { email, code: invite, key, deviceId: randomBytes(32).toString('base64url'), device: 'e2e helper' };
+  const seen = codeMails(email, outbox).length;
   const a = await post(base, '/v1/setup/accept', first);
   if (a.status !== 401 || a.json?.error !== 'code_needed') throw new Error(`accept: ${a.status} ${JSON.stringify(a.json)}`);
-  const emailCode = await nextCode(OWNER_EMAIL, seen, outbox);
+  const emailCode = await nextCode(email, seen, outbox);
   const b = await post(base, '/v1/setup/accept', { ...first, challenge: a.json.challenge, emailCode });
   if (b.status !== 200) throw new Error(`accept code: ${b.status} ${JSON.stringify(b.json)}`);
   const token = b.json.token as string;
@@ -46,9 +48,34 @@ export async function setupOwner(server: DevServer, { password, name, bio }: { p
   const c = await post(base, '/v1/me/totp/confirm', { code: await phoneCode(s.json.secret, clock) }, token);
   if (c.status !== 200) throw new Error(`totp confirm: ${c.status}`);
   if ((await post(base, '/v1/setup/recovery-ack', undefined, token)).status !== 200) throw new Error('recovery ack');
-  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
   const p = await post(base, '/v1/me/profile', { name, slug, roleLine: 'Editor, Mayobe Bros', bio }, token, 'PUT');
   if (p.status !== 200) throw new Error(`profile: ${p.status} ${JSON.stringify(p.json)}`);
-  await post(base, '/v1/auth/logout', undefined, token);
-  return { secret: s.json.secret as string, clock };
+  return { token, secret: s.json.secret as string, clock };
+}
+
+export async function setupOwner(server: DevServer, { password, name, bio }: { password: string; name: string; bio: string }) {
+  const { token, secret, clock } = await acceptAndSetUp(server, OWNER_EMAIL, server.invite, password, name, bio);
+  await post(server.url, '/v1/auth/logout', undefined, token);
+  return { secret, clock };
+}
+
+/** Sets up the owner and, invited by them, the given team members (each set up the same way). Every helper session is
+ * signed out at the end. Code emails: one per person. */
+export async function setupTeam(
+  server: DevServer,
+  o: { password: string; name: string; bio: string },
+  members: { email: string; name: string; role: 'admin' | 'publisher'; password: string }[],
+) {
+  const own = await acceptAndSetUp(server, OWNER_EMAIL, server.invite, o.password, o.name, o.bio);
+  const out: Record<string, { secret: string; clock: { lastStep: number } }> = {};
+  for (const m of members) {
+    const inv = await post(server.url, '/v1/team/invite', { email: m.email, name: m.name, role: m.role }, own.token);
+    if (inv.status !== 200) throw new Error(`invite ${m.email}: ${inv.status} ${JSON.stringify(inv.json)}`);
+    const mine = await acceptAndSetUp(server, m.email, inv.json.code, m.password, m.name, o.bio);
+    await post(server.url, '/v1/auth/logout', undefined, mine.token);
+    out[m.email] = { secret: mine.secret, clock: mine.clock };
+  }
+  await post(server.url, '/v1/auth/logout', undefined, own.token);
+  return { owner: { secret: own.secret, clock: own.clock }, members: out };
 }

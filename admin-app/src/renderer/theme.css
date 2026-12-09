@@ -24,6 +24,13 @@
   --t-glass-blur: blur(24px) saturate(180%);
   --t-glass-edge: rgba(255, 255, 255, 0.58);
   --t-glass-shadow: 0 4px 24px rgba(0, 0, 0, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  /* behind dialogs and the drawer (old panel: rgba(0,0,0,.72)), and lifted surfaces (dialogs, toasts, menus) */
+  --t-scrim: rgba(0, 0, 0, 0.6);
+  --t-shadow-lg: 0 18px 50px rgba(4, 12, 32, 0.28);
+  /* the top bar and the sidebar: the page colour, slightly see-through, blurred */
+  --t-bar: color-mix(in srgb, var(--t-page) 88%, transparent);
+  --t-side: color-mix(in srgb, var(--t-surface-strong) 94%, transparent);
+  --t-hairline: color-mix(in srgb, var(--t-border) 35%, transparent);
 }
 :root[data-mode='light'] { color-scheme: light; }
 :root[data-mode='dark'] {

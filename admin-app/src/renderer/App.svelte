@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The app's screens: sign-in, first-login setup, then the menu's pages (Shell: Posts, Team, Activity, Account). The lock is an overlay above the open screen, which
+  // The app's screens: sign-in, first-login setup, then the menu's pages (Shell: top bar, role sidebar, the open page). The lock is an overlay above the open screen, which
   // stays mounted (inert) underneath so nothing typed is lost.
   import { onMount, tick } from 'svelte';
   import { cms } from './lib/cms';
@@ -11,6 +11,7 @@
   import Setup from './screens/Setup.svelte';
   import Shell from './screens/Shell.svelte';
   import Unlock from './screens/Unlock.svelte';
+  import Toast from './ui/Toast.svelte';
 
   // Where the reader was when the app locked: the focused element and, in a text field, the caret or selection.
   type Spot = { el: HTMLElement; start: number | null; end: number | null; dir: 'forward' | 'backward' | 'none' | null };
@@ -118,3 +119,4 @@
 {#if $locked}
   <Unlock />
 {/if}
+<Toast />

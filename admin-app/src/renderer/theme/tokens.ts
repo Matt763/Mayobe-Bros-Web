@@ -272,6 +272,16 @@ export const BRAND: Record<Mode, Theme> = {
   },
 };
 
+/** The six accents of the old dashboard's stat cards (CARD_PALETTES): an icon and a 2 px top line each, never text and
+ * never a status. Old values blue #3b82f6, green #22c55e, amber #f59e0b, sky #0ea5e9, pink #ec4899, emerald #10b981 are
+ * kept in dark mode where they reach 3:1 on the cards; in light mode they are deeper shades (the old ones were 2-3:1 on
+ * the white glass). test/theme.test.ts measures each on every card. */
+export type Tone = 'blue' | 'green' | 'amber' | 'sky' | 'pink' | 'emerald';
+export const TONES: Record<Mode, Record<Tone, string>> = {
+  light: { blue: '#1d4ed8', green: '#15803d', amber: '#b45309', sky: '#0369a1', pink: '#be185d', emerald: '#047857' },
+  dark: { blue: '#3b82f6', green: '#22c55e', amber: '#f59e0b', sky: '#0ea5e9', pink: '#ec4899', emerald: '#10b981' },
+};
+
 type K = keyof Theme;
 const on = (fgs: K[], bgs: K[], min: 4.5 | 3) => fgs.flatMap((fg) => bgs.map((bg) => ({ fg, bg, min })));
 

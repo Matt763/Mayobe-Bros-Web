@@ -5,3 +5,8 @@ declare module '*.css?raw' {
   const css: string;
   export default css;
 }
+// Pictures from the site (the logo): Vite gives their bundled address.
+declare module '*.webp' {
+  const url: string;
+  export default url;
+}

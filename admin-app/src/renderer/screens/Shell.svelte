@@ -1,29 +1,99 @@
 <script lang="ts">
-  // The app once setup is done: a left menu (Posts, Team, Activity, Account, Sign out) and the open page beside it.
-  // Team and Activity are in the menu only for the owner (the server refuses them to everyone else anyway).
+  // The app once setup is done (spec 5.2): the top bar, the role sidebar (beside the page from 1100 px, as a 64 px rail
+  // when collapsed, a slide-in drawer below 1100 px) and the open page. Only pages this person may open and whose screen
+  // exists are in the menu (shell/nav.ts); the server refuses the rest anyway.
   import { tick } from 'svelte';
   import { get } from 'svelte/store';
   import { cms, safe } from '../lib/cms';
-  import { me, screen, signedOut, openPage, mayOpen, editorFlush, type Page } from '../lib/stores';
+  import { me, screen, signedOut, openPage, editorFlush, badges, connection, type Page } from '../lib/stores';
   import { AUTOSAVE_TEXT, clearAllDrafts, hasUnsaved } from '../lib/autosave';
+  import { themePref } from '../theme/apply';
+  import { navFor } from '../shell/nav';
+  import TopBar from '../shell/TopBar.svelte';
+  import Sidebar from '../shell/Sidebar.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import Posts from './Posts.svelte';
   import Team from './Team.svelte';
   import Activity from './Activity.svelte';
   import Account from './Account.svelte';
+  import Profile from './Profile.svelte';
 
-  const ITEMS: { id: Page; label: string }[] = [
-    { id: 'posts', label: 'Posts' },
-    { id: 'team', label: 'Team' },
-    { id: 'activity', label: 'Activity' },
-    { id: 'account', label: 'Account' },
-  ];
-  const items = $derived(ITEMS.filter((i) => mayOpen($me, i.id)));
+  const sections = $derived(navFor($me));
+
+  // Sidebar: 'open' or 'rail' on wide windows (remembered under mb-admin-sidebar), a drawer below 1100 px.
+  const SIDEBAR_KEY = 'mb-admin-sidebar';
+  const SIDE_ID = 'app-sidebar';
+  function readSide(): 'open' | 'rail' {
+    try {
+      return localStorage.getItem(SIDEBAR_KEY) === 'rail' ? 'rail' : 'open';
+    } catch {
+      return 'open';
+    }
+  }
+  let side = $state<'open' | 'rail'>(readSide());
+  const wideQuery = window.matchMedia('(min-width: 1100px)');
+  let wide = $state(wideQuery.matches);
+  let drawerOpen = $state(false);
+  let menuButton: HTMLButtonElement | undefined = $state();
+  $effect(() => {
+    const follow = () => {
+      wide = wideQuery.matches;
+      if (wide) drawerOpen = false;
+    };
+    wideQuery.addEventListener('change', follow);
+    return () => wideQuery.removeEventListener('change', follow);
+  });
+  const mode = $derived<'open' | 'rail' | 'drawer'>(wide ? side : 'drawer');
+  const menuLabel = $derived(mode === 'drawer' ? (drawerOpen ? 'Close menu' : 'Open menu') : side === 'open' ? 'Collapse menu' : 'Expand menu');
+
+  function toggleMenu() {
+    if (mode === 'drawer') {
+      if (drawerOpen) closeDrawer();
+      else drawerOpen = true;
+      return;
+    }
+    side = side === 'open' ? 'rail' : 'open';
+    try {
+      localStorage.setItem(SIDEBAR_KEY, side);
+    } catch {
+      /* storage off: the choice lasts this session */
+    }
+  }
+
+  function closeDrawer() {
+    if (!drawerOpen) return;
+    drawerOpen = false;
+    menuButton?.focus({ preventScroll: true });
+  }
+
+  // The avatar: the author photo when there is one (read from the server as bytes), else the initial.
+  let avatar = $state<string | null>(null);
+  $effect(() => {
+    const m = $me;
+    if (!m?.profile) {
+      avatar = null;
+      return;
+    }
+    let live = true;
+    void safe(() => cms.call('me.photoGet')).then((r) => {
+      if (!live) return;
+      avatar = r.ok && r.data instanceof Uint8Array && r.data.byteLength ? dataUrl(r.data) : null;
+    });
+    return () => {
+      live = false;
+    };
+  });
+  function dataUrl(bytes: Uint8Array): string {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return `data:image/webp;base64,${btoa(s)}`;
+  }
 
   // Another page of the menu: an open editor saves first; text the server has not taken stays on this computer, and
   // the person is asked before leaving it (never dropped silently).
   let askLeave = $state<Page | null>(null);
   async function go(p: Page) {
+    if (mode === 'drawer') drawerOpen = false;
     if ($screen === p) return;
     const flush = get(editorFlush);
     if (flush && !(await flush().catch(() => false))) {
@@ -73,35 +143,30 @@
   }
 </script>
 
-<div class="app">
-  <aside class="side">
-    <p class="brand">Mayobe Bros Admin</p>
-    <nav aria-label="Main">
-      <ul>
-        {#each items as i (i.id)}
-          <li>
-            <button type="button" class="nav-item" aria-current={$screen === i.id ? 'page' : undefined} onclick={() => go(i.id)}>{i.label}</button>
-          </li>
-        {/each}
-      </ul>
-    </nav>
-    <div class="who">
-      <p class="who-name">{$me?.profile?.name ?? $me?.name ?? ''}</p>
-      <p class="who-role">{$me?.role ?? ''}</p>
-      <button type="button" class="btn btn-secondary btn-block" onclick={signOut} disabled={leaving}>Sign out</button>
-    </div>
-  </aside>
-  <main class="page">
-    {#if $screen === 'team'}
-      <Team />
-    {:else if $screen === 'activity'}
-      <Activity />
-    {:else if $screen === 'account'}
-      <Account />
-    {:else}
-      <Posts />
-    {/if}
-  </main>
+<div class="shell">
+  <TopBar role={$me?.role ?? ''} {menuLabel} menuExpanded={mode === 'drawer' ? drawerOpen : side === 'open'} menuControls={SIDE_ID}
+    onMenu={toggleMenu} connection={$connection} bind:menuButton />
+  {#if $connection === 'offline'}
+    <p class="offline" role="status">Offline. The CMS server cannot be reached.</p>
+  {/if}
+  <div class="body {mode}">
+    <Sidebar id={SIDE_ID} {sections} current={$screen} {mode} {drawerOpen} badges={$badges} role={$me?.role ?? ''}
+      name={$me?.profile?.name ?? $me?.name ?? ''} {avatar} pref={$themePref} {leaving}
+      onGo={(p) => void go(p)} onClose={closeDrawer} onPref={(p) => themePref.set(p)} onSignOut={signOut} />
+    <main class="page">
+      {#if $screen === 'team'}
+        <Team />
+      {:else if $screen === 'activity'}
+        <Activity />
+      {:else if $screen === 'account'}
+        <Account />
+      {:else if $screen === 'profile'}
+        <Profile />
+      {:else}
+        <Posts />
+      {/if}
+    </main>
+  </div>
 </div>
 {#if askLeave}
   <ConfirmDialog title="Leave?" text={AUTOSAVE_TEXT.leave} confirmLabel="Leave" onConfirm={() => { const p = askLeave; askLeave = null; if (p) void show(p); }} onCancel={() => (askLeave = null)} />
@@ -111,23 +176,18 @@
 {/if}
 
 <style>
-  .app { display: grid; grid-template-columns: 14rem minmax(0, 1fr); min-height: 100vh; }
-  .side {
-    position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 1.5rem;
-    padding: 1.5rem 1rem; background: var(--surface); border-right: 1px solid var(--line-soft);
+  .shell { min-height: 100vh; }
+  .body { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+  .body.drawer { grid-template-columns: minmax(0, 1fr); }
+  .offline {
+    margin: 0; padding: 0.5rem 1rem; font-size: 0.875rem; font-weight: 600; text-align: center; color: var(--t-text);
+    background: var(--t-danger-bg); border-bottom: 1px solid var(--t-hairline);
   }
-  .side .brand { padding: 0 0.6rem; }
-  nav ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.2rem; }
-  .nav-item {
-    width: 100%; text-align: left; padding: 0.55rem 0.75rem; font: inherit; font-weight: 600; color: var(--text-2);
-    background: none; border: 0; border-radius: 8px; cursor: pointer;
-  }
-  .nav-item:hover { background: var(--bg-alt); color: var(--text); }
-  .nav-item[aria-current='page'] { background: var(--soft); color: var(--text); }
-  .who { margin-top: auto; display: grid; gap: 0.15rem; padding: 0 0.6rem; }
-  .who-name { margin: 0; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
-  .who-role { margin: 0 0 0.75rem; font-size: 0.8125rem; color: var(--text-3); text-transform: capitalize; }
   .page { min-width: 0; padding: 2rem 2.5rem 3rem; }
+  @media (prefers-reduced-motion: no-preference) {
+    .page > :global(*) { animation: shell-rise 0.4s ease-out backwards; }
+  }
+  @keyframes shell-rise { from { opacity: 0; transform: translateY(14px); } }
   .page :global(h1) { margin: 0 0 0.35rem; font-size: 1.6rem; line-height: 1.2; }
   .page :global(h1:focus) { outline: none; }
   .page :global(h2) { margin: 0 0 0.75rem; font-size: 1.15rem; line-height: 1.3; }
