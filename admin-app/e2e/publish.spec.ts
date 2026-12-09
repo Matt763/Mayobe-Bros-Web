@@ -66,6 +66,25 @@ async function dev(path: string, body?: unknown): Promise<any> {
   expect(res.status, path).toBe(200);
   return res.json();
 }
+/** Holds (true) or lets go (false) every publish request in the main process, by wrapping net.fetch, which the API
+ * client looks up on each call. */
+async function holdPublish(on: boolean) {
+  await app.evaluate(({ net }, hold) => {
+    const g = globalThis as unknown as { __mbFetch?: typeof net.fetch; __mbRelease?: () => void; __mbHold?: Promise<void> };
+    if (hold) {
+      g.__mbFetch = net.fetch.bind(net);
+      g.__mbHold = new Promise<void>((r) => (g.__mbRelease = r));
+      const orig = g.__mbFetch;
+      net.fetch = (async (url: string, init?: RequestInit) => {
+        if (String(url).includes('/publish')) await g.__mbHold;
+        return orig(url, init);
+      }) as typeof net.fetch;
+    } else {
+      g.__mbRelease?.();
+      if (g.__mbFetch) net.fetch = g.__mbFetch;
+    }
+  }, on);
+}
 const commits = async () => (await dev('/__dev/github/commits')).commits as { headline: string; body: string; additions: { path: string; text?: string; bytes: number }[]; deletions: string[] }[];
 const fileOf = (c: { additions: { path: string; text?: string }[] }, path: string) => c.additions.find((a) => a.path === path)?.text ?? '';
 
@@ -193,7 +212,18 @@ test('a full post with a cover publishes as one commit; the build status follows
   // Tab stays inside the dialog
   for (let i = 0; i < 12; i++) await win.keyboard.press('Tab');
   expect(await win.evaluate(() => !!document.activeElement?.closest('dialog'))).toBe(true);
+  // While the publish is on its way the dialog cannot be dismissed: the request is held in the main process, then Escape
+  // is pressed twice (Chromium lets the second Escape close a dialog whose first cancel was prevented: the close event
+  // must not end it either). The dialog stays, still busy, and the result arrives in it.
+  await holdPublish(true);
   await dialog().getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(dialog().getByRole('button', { name: 'Publishing', exact: true })).toBeDisabled();
+  await win.keyboard.press('Escape');
+  await win.keyboard.press('Escape');
+  await win.waitForTimeout(300);
+  await expect(dialog()).toBeVisible();
+  await expect(dialog().getByRole('button', { name: 'Publishing', exact: true })).toBeDisabled();
+  await holdPublish(false);
 
   await expect(build()).toBeVisible({ timeout: 20_000 });
   await expect(build().getByRole('heading', { name: `Publishing “${TITLE}”` })).toBeFocused();
@@ -277,12 +307,16 @@ test('another conflict: "Start again from the live version" asks, then the draft
   await openPost(SLUG);
   await typeAtEnd('\n\nMy second change.');
   const live = fileOf((await commits())[1], `content/posts/${SLUG}.md`);
-  await dev('/__dev/github/move-head', { files: { [`content/posts/${SLUG}.md`]: live.replace('A line added in the app.', 'A line rewritten on GitHub.') } });
+  await dev('/__dev/github/move-head', { files: { [`content/posts/${SLUG}.md`]: live.replace('A line added in the app.', 'A line rewritten on GitHub.').replace(EXCERPT, EXCERPT.replace('A simple plan', 'A short plan')) } });
   await win.getByRole('button', { name: 'Publish', exact: true }).click();
   await dialog().getByLabel('Reason for publishing with warnings').fill('A second small change.');
   await dialog().getByRole('button', { name: 'Publish', exact: true }).click();
   const view = win.getByTestId('conflict-view');
   await expect(view).toBeVisible({ timeout: 20_000 });
+  // a field differs this time: the Fields table shows, the changed row flagged
+  const fields = view.getByRole('table', { name: 'Fields' });
+  await expect(fields.getByRole('row', { name: /^Excerpt\s*Differs/ })).toBeVisible();
+  await expect(view).toContainText('1 field differs');
 
   await view.getByRole('button', { name: 'Start again from the live version' }).click();
   const ask = win.getByRole('dialog', { name: 'Start again from the live version?' });

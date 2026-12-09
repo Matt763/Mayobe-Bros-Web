@@ -93,10 +93,20 @@
       closeMenu(true);
       return;
     }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    e.preventDefault();
     const items = [...document.querySelectorAll<HTMLElement>('#post-menu button')];
     const i = items.indexOf(document.activeElement as HTMLElement);
+    // Tab keeps the page's order, as if the buttons sat right after More: out of the last one it goes on to what follows
+    // More (focus moves to More first, then the browser's own Tab step runs from there); Shift+Tab out of the first one
+    // lands on More itself.
+    if (e.key === 'Tab') {
+      if (e.shiftKey && i === 0) {
+        e.preventDefault();
+        closeMenu(true);
+      } else if (!e.shiftKey && i === items.length - 1) closeMenu(true);
+      return;
+    }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
     items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
   }
 
@@ -325,7 +335,7 @@
                       {/if}
                       {#if canRemove && r.status !== 'draft' && !r.readOnly}
                         <button type="button" class="icon-btn" id={triggerId(r)} data-more aria-label="More actions for {nameOf(r)}" title="More"
-                          aria-haspopup="true" aria-expanded={menuFor === rowKey(r)} aria-controls={menuFor === rowKey(r) ? 'post-menu' : undefined}
+                          aria-expanded={menuFor === rowKey(r)} aria-controls={menuFor === rowKey(r) ? 'post-menu' : undefined}
                           disabled={busy} onclick={(e) => toggleMenu(r, e)}><Icon name="ellipsis" size={18} /></button>
                       {/if}
                     </div>
@@ -364,7 +374,7 @@
   .pill {
     display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.25rem; padding: 0.35rem 0.85rem; font: inherit; font-size: 0.9rem;
     font-weight: 600; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 10px;
-    cursor: pointer; transition: background-color 0.2s, color 0.2s, border-color 0.2s;
+    cursor: pointer;
   }
   .pill:hover { background: var(--t-accent-soft); }
   .pill[aria-pressed='true'] { background: var(--t-accent-fill); color: var(--t-accent-text); border-color: transparent; }
@@ -387,7 +397,6 @@
   .dens[aria-pressed='true'] { background: var(--t-accent-soft); color: var(--t-nav-active); }
   .none { color: var(--t-text); }
   .list { padding: 0.25rem 0.5rem; }
-  .table td { transition: background-color 0.2s; }
   .table tbody tr:hover td { background: color-mix(in srgb, var(--t-accent-soft) 60%, transparent); }
   .table.compact td { padding-top: 0.35rem; padding-bottom: 0.35rem; }
   .table.compact .slug, .table.compact .reason { display: none; }
@@ -409,7 +418,7 @@
   .acts { display: inline-flex; align-items: center; gap: 0.15rem; margin: -0.3rem 0; } /* the 2rem buttons line up with the title line */
   .icon-btn {
     display: inline-grid; place-items: center; width: 2rem; height: 2rem; border: 0; border-radius: 8px; background: transparent;
-    color: var(--t-text); cursor: pointer; transition: background-color 0.18s;
+    color: var(--t-text); cursor: pointer;
   }
   .icon-btn:hover:not(:disabled), .icon-btn[aria-expanded='true'] { background: var(--t-accent-soft); }
   .icon-btn:disabled { opacity: 0.55; cursor: not-allowed; }
@@ -430,5 +439,4 @@
     .menu { animation: post-menu-in 0.2s ease-out; }
   }
   @keyframes post-menu-in { from { opacity: 0; transform: translateY(-4px); } }
-  @media (prefers-reduced-motion: reduce) { .pill, .table td, .icon-btn { transition: none; } }
 </style>

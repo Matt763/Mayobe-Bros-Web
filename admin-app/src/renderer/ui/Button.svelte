@@ -29,6 +29,8 @@
   .ui-btn.sm { min-height: 2rem; padding: 0.3rem 0.75rem; font-size: 0.875rem; border-radius: 8px; }
   .ui-btn:active:not(:disabled) { transform: translateY(1px); }
   .ui-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  /* busy but kept focusable (a Refresh that is running): looks off, the click is ignored by the caller */
+  .ui-btn[aria-disabled='true'] { opacity: 0.55; cursor: progress; }
   .ui-btn:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .primary { background: var(--t-accent-fill); color: var(--t-accent-text); }
   .primary:hover:not(:disabled) { background: var(--t-accent-hover); }

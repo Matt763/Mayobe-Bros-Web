@@ -101,7 +101,8 @@
 <div class="activity">
   <PageHeader eyebrow="Configuration" title="Activity" subtitle="What people did in the admin app, newest first. Only you see this page.">
     {#snippet actions()}
-      <Button variant="secondary" icon="refresh-cw" onclick={refresh} disabled={loading}>Refresh</Button>
+      <Button variant="secondary" icon="refresh-cw" aria-disabled={loading ? 'true' : undefined} aria-busy={loading ? 'true' : undefined}
+        onclick={() => { if (!loading) refresh(); }}>Refresh</Button>
     {/snippet}
   </PageHeader>
 
@@ -140,7 +141,7 @@
         <ol class="timeline" aria-label="Entries">
           {#each shown as i (i.id)}
             {@const role = i.actorId != null ? roleById.get(i.actorId) : undefined}
-            <li class="entry" style:--rc-l={role ? ROLE_THEMES[role].light.accent : null} style:--rc-d={role ? ROLE_THEMES[role].dark.accent : null}>
+            <li class="entry" style:--rc-l={role ? ROLE_THEMES[role].light.focus : null} style:--rc-d={role ? ROLE_THEMES[role].dark.focus : null}>
               <span class="dot" class:norole={!role}><Icon name={ICON[kindOf(i.action)]} size={16} /></span>
               <div class="what">
                 <p class="line"><span class="act">{actionLabel(i.action)}</span>{#if targetName(i.target, team)}<span class="about">: {targetName(i.target, team)}</span>{/if}</p>
@@ -178,7 +179,7 @@
   .pill {
     display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.25rem; padding: 0.35rem 0.8rem; font: inherit; font-size: 0.9rem;
     font-weight: 600; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 10px;
-    cursor: pointer; transition: background-color 0.2s, color 0.2s;
+    cursor: pointer;
   }
   .pill:hover { background: var(--t-accent-soft); }
   .pill[aria-pressed='true'] { background: var(--t-accent-fill); color: var(--t-accent-text); border-color: transparent; }
@@ -212,5 +213,4 @@
   .detail { overflow-wrap: anywhere; }
   .at { font-size: 0.8125rem; color: var(--t-text-muted); white-space: nowrap; padding-top: 0.15rem; }
   @media (max-width: 52rem) { .entry { grid-template-columns: 2.5rem minmax(0, 1fr); } .at { grid-column: 2; } }
-  @media (prefers-reduced-motion: reduce) { .pill { transition: none; } }
 </style>

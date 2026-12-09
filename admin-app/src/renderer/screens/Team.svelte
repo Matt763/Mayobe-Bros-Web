@@ -259,7 +259,8 @@
 <div class="team">
   <PageHeader eyebrow="Configuration" title="Team" subtitle="Everyone who can sign in to the admin app. Only you see this page.">
     {#snippet actions()}
-      <Button variant="secondary" icon="refresh-cw" onclick={load} disabled={loading}>Refresh</Button>
+      <Button variant="secondary" icon="refresh-cw" aria-disabled={loading ? 'true' : undefined} aria-busy={loading ? 'true' : undefined}
+        onclick={() => { if (!loading) load(); }}>Refresh</Button>
     {/snippet}
   </PageHeader>
 
@@ -267,7 +268,7 @@
     <h2 id="roles-title" class="section-label">Roles and what they may do</h2>
     <ul class="roles">
       {#each ROLES as r, i (r.id)}
-        <li class="rcard role-{r.id}" style:--rc-l={ROLE_THEMES[r.id].light.accent} style:--rc-d={ROLE_THEMES[r.id].dark.accent} style:--i={i}>
+        <li class="rcard role-{r.id}" style:--rc-l={ROLE_THEMES[r.id].light.focus} style:--rc-d={ROLE_THEMES[r.id].dark.focus} style:--i={i}>
           <div class="rtop">
             <span class="rtile"><Icon name={r.icon} size={20} /></span>
             <div class="rname">
@@ -319,8 +320,8 @@
             {#each team as m (m.id)}
               <tr class:sel={m.id === openId}>
                 <td><span class="name">{m.name}</span><br /><span class="muted email">{emailHead(m.email)}<wbr />{emailTail(m.email)}</span></td>
-                <td class="cap nowrap"><span class="role role-{roleOf(m.role)}" style:--rc-l={ROLE_THEMES[roleOf(m.role)].light.accent}
-                  style:--rc-d={ROLE_THEMES[roleOf(m.role)].dark.accent}><Icon name={ROLE_ICON[roleOf(m.role)]} size={15} />{m.role}</span></td>
+                <td class="cap nowrap"><span class="role role-{roleOf(m.role)}" style:--rc-l={ROLE_THEMES[roleOf(m.role)].light.focus}
+                  style:--rc-d={ROLE_THEMES[roleOf(m.role)].dark.focus}><Icon name={ROLE_ICON[roleOf(m.role)]} size={15} />{m.role}</span></td>
                 <td class="nowrap">{m.setupDone ? 'Done' : 'Not yet'}</td>
                 <td>{when(m.lastSeen)}</td>
                 <td class="nowrap">
@@ -458,7 +459,8 @@
     text-transform: uppercase; color: var(--t-text-muted);
   }
   .team h2.section-label::after { content: ''; flex: 1; height: 1px; background: var(--t-hairline); }
-  /* each card in its role's colour (the accent of that role's theme, light or dark): icons and the top line only */
+  /* each card in its role's colour (the focus colour of that role's theme, light or dark: made for 3:1 on every surface;
+     the accents fell under 3:1 on another role's dark page): icons and the top line only */
   .roles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin: 0; padding: 0; list-style: none; }
   .rcard, .role { --rc: var(--rc-l); }
   :global(:root[data-mode='dark']) .rcard, :global(:root[data-mode='dark']) .role { --rc: var(--rc-d); }

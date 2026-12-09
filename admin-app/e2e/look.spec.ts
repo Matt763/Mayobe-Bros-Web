@@ -1,11 +1,13 @@
 // The restyled screens (Plan 1b Task 3), on this spec's OWN dev server: owner, admin and publisher are set up over HTTP
 // (one code email each), then each signs in to the app once.
 //
-// Contrast: on the sign-in screen and on every screen of the owner (Posts, Team, Activity, Account & Security, Author
-// profile, a question dialog, the lock), in light and in dark, the computed colour of the H1 and of every piece of text
+// Contrast: on the sign-in, invite and OTP screens and on every screen of the owner (Posts, Team, Activity, Account &
+// Security, Author profile, a question dialog, the lock) and of admin and publisher (Posts, Account & Security, Author
+// profile), in light and in dark, the computed colour of the H1 and of every piece of text
 // is read with getComputedStyle and checked against the background it sits on, composited the way the browser does
 // (each translucent layer over the next, down to the page colour), at its worst over the brightest mesh pool: 4.5:1
-// (3:1 for large text). The maths is a copy of src/renderer/theme/contrast.ts (the spec runs in the page).
+// (3:1 for large text). Icons, field edges and the focus ring colour are held to 3:1 the same way. The maths is a
+// copy of src/renderer/theme/contrast.ts (the spec runs in the page).
 //
 // Pictures of every screen for owner, admin and publisher, light and dark, at 1440 x 900 and 1000 x 700, go to
 // E2E_SHOTS when it is set.
@@ -16,7 +18,9 @@ import { launch, userDir } from './support/app';
 import { signInApp } from './support/signin';
 import { outboxOf } from './support/mail';
 import { startDevServer, type DevServer } from './support/global-setup';
-import { setupTeam, OWNER_EMAIL } from './support/owner';
+import { setupTeam, phoneCode, OWNER_EMAIL } from './support/owner';
+import { emailOtp } from './support/signin';
+import { codeMails } from './support/mail';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -157,6 +161,51 @@ function lowContrast(win: Page, root: string): Promise<Low[]> {
         if (worst < min) low.push({ text: el.textContent!.trim().slice(0, 60), fg: css(fg), bg: css(worstBg), ratio: +worst.toFixed(2), min });
       }
     }
+
+    // Non-text (WCAG 1.4.11, 3:1): icons (an svg draws with currentColor), field edges, and the focus ring colour
+    // (--t-focus, the outline every focusable thing gets) over what each field and button sits on.
+    const worstOver = (fg: RGBA, under: Element | null): [number, RGBA] => {
+      const ls = under ? layers(under) : [];
+      let w = Infinity;
+      let wb: RGBA = page;
+      for (const base of bases) {
+        let bg = base;
+        for (let i = ls.length - 1; i >= 0; i--) bg = over(ls[i], bg);
+        const q = ratio(fg, bg);
+        if (q < w) [w, wb] = [q, bg];
+      }
+      return [w, wb];
+    };
+    const shown = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return false;
+      for (let n: Element | null = el; n; n = n.parentElement) {
+        const st = getComputedStyle(n);
+        if (st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) < 0.99) return false;
+        if (n.classList.contains('visually-hidden')) return false;
+        if ((n as HTMLButtonElement).disabled || n.getAttribute('aria-disabled') === 'true') return false;
+      }
+      return true;
+    };
+    const focus = parse(rootStyle.getPropertyValue('--t-focus').trim() || '#000');
+    const push = (what: string, el: Element, fg: RGBA, under: Element | null) => {
+      const [q, bg] = worstOver(fg, under);
+      if (q < 3) low.push({ text: `${what}: ${(el.getAttribute('aria-label') || el.textContent || el.tagName).trim().slice(0, 50)}`, fg: css(fg), bg: css(bg), ratio: +q.toFixed(2), min: 3 });
+    };
+    for (const r of roots) {
+      for (const svg of r.querySelectorAll('svg')) {
+        if (!shown(svg) || svg.closest('.qr, [data-qr]')) continue;
+        push('icon', svg.parentElement ?? svg, parse(getComputedStyle(svg).color), svg.parentElement);
+      }
+      for (const f of r.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=hidden]), select, textarea')) {
+        if (!shown(f)) continue;
+        push('field edge', f, parse(getComputedStyle(f).borderTopColor), f.parentElement);
+      }
+      for (const f of r.querySelectorAll('button, a[href], input, select, textarea')) {
+        if (!shown(f)) continue;
+        push('focus ring', f, focus, f.parentElement);
+      }
+    }
     return low;
   }, root);
 }
@@ -181,6 +230,33 @@ async function start(email: string, password: string, who: { secret: string; clo
   await expect(win.getByRole('heading', { name: 'Sign in' })).toBeVisible({ timeout: 20_000 });
   await size(app, 1440, 900);
   await signInApp(win, email, password, who, outbox);
+  return { app, win };
+}
+
+/** Like start(), but measures the authenticator OTP and email OTP screens (brand theme) on the way. */
+async function startMeasured(email: string, password: string, who: { secret: string; clock: { lastStep: number } }) {
+  const app = await launch(userDir(), server.url);
+  apps.push(app);
+  const win = await app.firstWindow();
+  await expect(win.getByRole('heading', { name: 'Sign in' })).toBeVisible({ timeout: 20_000 });
+  await size(app, 1440, 900);
+  const seen = codeMails(email, outbox).length;
+  await win.getByLabel('Email').fill(email);
+  await win.getByLabel('Password', { exact: true }).fill(password);
+  await win.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(win.getByRole('heading', { name: 'Authenticator OTP' })).toBeVisible({ timeout: 20_000 });
+  await checkContrast(win, 'main.screen', 'Authenticator OTP');
+  await shoot(app, win, 'authenticator-otp');
+  await win.getByRole('textbox', { name: 'Authenticator OTP', exact: true }).fill(await phoneCode(who.secret, who.clock));
+  await win.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(win.getByRole('heading', { name: 'Authenticator OTP' })).toHaveCount(0, { timeout: 20_000 });
+  await expect(win.getByRole('heading', { name: 'Email OTP' })).toBeVisible({ timeout: 20_000 }); // a new computer
+  const otp = await emailOtp(win, email, seen, outbox);
+  await checkContrast(win, 'main.screen', 'Email OTP');
+  await shoot(app, win, 'email-otp');
+  await win.getByRole('textbox', { name: 'Email OTP', exact: true }).fill(otp);
+  await win.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible({ timeout: 20_000 });
   return { app, win };
 }
 
@@ -243,6 +319,17 @@ test('owner: every screen passes contrast in light and dark; pictures of each', 
   await shoot(app, win, 'owner-confirm');
   await ask.getByRole('button', { name: 'Cancel' }).click();
   await expect(more).toBeFocused();
+  // More is a disclosure (aria-expanded, no aria-haspopup); Tab out of its last button goes on in the page's order
+  await expect(more).not.toHaveAttribute('aria-haspopup', /.*/);
+  await more.click();
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await expect(win.getByRole('button', { name: /^Unpublish / }).first()).toBeFocused();
+  await win.keyboard.press('Tab');
+  await expect(win.getByRole('button', { name: /^Delete / }).first()).toBeFocused();
+  await win.keyboard.press('Tab');
+  await expect(win.locator('#post-menu')).toHaveCount(0);
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  expect(await win.evaluate(() => !!document.activeElement?.closest('table tbody tr:nth-child(2)'))).toBe(true);
 
   for (const [menu, heading, name] of [
     ['Team', 'Team', 'owner-team'],
@@ -253,6 +340,18 @@ test('owner: every screen passes contrast in light and dark; pictures of each', 
     await openPage(win, menu, heading);
     await checkContrast(win, 'main.page', heading);
     await shoot(app, win, name);
+    if (menu === 'Account & Security') {
+      // the setup step (the same PhoneStep as first-run setup): open it, measure, cancel
+      await win.locator('#na-pw').fill(OWNER_PW);
+      await win.locator('#na-otp').fill(await phoneCode(team.owner.secret, team.owner.clock));
+      await win.locator('section[aria-labelledby="na-title"]').getByRole('button', { name: 'Continue', exact: true }).click();
+      await expect(win.getByRole('heading', { name: 'Set up a new authenticator', level: 2 })).toBeVisible({ timeout: 20_000 });
+      await expect(win.getByRole('img', { name: 'QR code for your authenticator app' })).toBeVisible();
+      await checkContrast(win, 'main.page', 'Set up a new authenticator');
+      await shoot(app, win, 'owner-new-authenticator');
+      await win.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(win.locator('#na-pw')).toBeVisible({ timeout: 20_000 });
+    }
   }
 
   // the lock screen (brand theme over the open page)
@@ -266,13 +365,14 @@ test('owner: every screen passes contrast in light and dark; pictures of each', 
 test('admin and publisher: pictures of their screens, the publisher sees no Unpublish or Delete', async () => {
   test.setTimeout(420_000);
   for (const [who, tag] of [[ADMIN, 'admin'], [PUB, 'publisher']] as const) {
-    const { app, win } = await start(who.email, who.password, team.members[who.email]);
+    const { app, win } = tag === 'admin' ? await startMeasured(who.email, who.password, team.members[who.email]) : await start(who.email, who.password, team.members[who.email]);
     await expect(win.getByRole('table', { name: 'Posts' }).getByRole('row').nth(1)).toBeVisible({ timeout: 20_000 });
     if (tag === 'publisher') await expect(win.getByRole('button', { name: /^More actions for / })).toHaveCount(0);
     await checkContrast(win, 'main.page', `Posts (${tag})`);
     await shoot(app, win, `${tag}-posts`);
     for (const [menu, heading] of [['Account & Security', 'Account & Security'], ['Author profile', 'Author profile']] as const) {
       await openPage(win, menu, heading);
+      await checkContrast(win, 'main.page', `${heading} (${tag})`);
       await shoot(app, win, `${tag}-${heading === 'Author profile' ? 'profile' : 'account'}`);
     }
     await app.close();

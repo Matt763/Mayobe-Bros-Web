@@ -151,11 +151,13 @@ export const STATUS_HINT: Record<PostRow['status'], string> = {
   'live+draft': 'On the site, with a draft of changes not published yet.',
 };
 
-/** Why a row cannot be opened here (results and past-papers pages are made from their own data by the site's tools). */
+/** Why a row cannot be opened here, from the row's own label (content/categories.json): results and past-papers
+ * pages are made from their own data by the site's tools. Any other read-only row says only that it is not edited
+ * here (no reason is guessed). */
 export function readOnlyReason(row: PostRow): string {
-  if (/-results-\d{4}$/.test(row.slug)) return 'Made from the NECTA results data, not edited here.';
-  if (/-past-papers-\d{4}$/.test(row.slug)) return 'Made from the past-papers data, not edited here.';
-  return 'Made by the site’s own tools, not edited here.';
+  if (row.label === 'results') return 'Made from the NECTA results data, not edited here.';
+  if (row.label === 'examination-past-papers') return 'Made from the past-papers data, not edited here.';
+  return 'Not edited here.';
 }
 
 /** The status chip of a row (ui/Chip kinds): a draft, a live post, or a live post with an open draft (changed). */

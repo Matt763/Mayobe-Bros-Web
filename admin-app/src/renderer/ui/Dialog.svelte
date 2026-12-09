@@ -27,6 +27,21 @@
   let done = false;
   const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
+  /** The browser closed the dialog by itself: Chromium lets a second Escape close it even when the first cancel was
+   * prevented (no user activation in between). While canCancel() is false (a publish on its way) it opens again, with
+   * the focus where it was, and nothing is cancelled. */
+  let lastFocus: HTMLElement | null = null;
+  function closed() {
+    if (done) return;
+    if (!canCancel()) {
+      const at = lastFocus;
+      dialog?.showModal();
+      if (at?.isConnected && dialog?.contains(at)) at.focus({ preventScroll: true });
+      return;
+    }
+    close(true);
+  }
+
   /** Closes the dialog and puts focus back; `cancel` also calls onCancel. Used by the wrapping component. */
   export function close(cancel = false): void {
     if (done) return;
@@ -68,7 +83,7 @@
 </script>
 
 <dialog bind:this={dialog} class="ui-dialog {cls}" aria-labelledby={headId} aria-describedby={describedBy}
-  oncancel={(e) => { e.preventDefault(); if (canCancel()) close(true); }} onclose={() => close(true)} onkeydown={onKey}>
+  oncancel={(e) => { e.preventDefault(); lastFocus = document.activeElement as HTMLElement | null; if (canCancel()) close(true); }} onclose={closed} onkeydown={onKey}>
   <h2 id={headId}>{title}</h2>
   {@render children?.()}
   {#if actions}<div class="row">{@render actions()}</div>{/if}

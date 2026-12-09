@@ -69,9 +69,11 @@ describe('status chip and density', () => {
     expect(statusChip(rows[2])).toBe('changed');
   });
   it('says why a row is read-only', () => {
+    // from the row's own label (data from the site), never guessed from the slug
     expect(readOnlyReason(rows[3])).toBe('Made from the NECTA results data, not edited here.');
-    expect(readOnlyReason({ ...rows[3], slug: 'necta-csee-past-papers-2019' })).toBe('Made from the past-papers data, not edited here.');
-    expect(readOnlyReason({ ...rows[3], slug: 'other' })).toMatch(/not edited here\.$/);
+    expect(readOnlyReason({ ...rows[3], label: 'examination-past-papers' })).toBe('Made from the past-papers data, not edited here.');
+    expect(readOnlyReason({ ...rows[3], slug: 'necta-csee-past-papers-2019', label: 'results' })).toBe('Made from the NECTA results data, not edited here.');
+    expect(readOnlyReason({ ...rows[3], label: null })).toBe('Not edited here.');
   });
   it("Mine also holds the person's own published posts", () => {
     const mineLive = asRows([{ slug: 'm', title: 'Mine live', status: 'live', author: 'Ana', readOnly: false }]);

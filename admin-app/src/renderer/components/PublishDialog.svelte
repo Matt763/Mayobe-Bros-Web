@@ -138,7 +138,7 @@
   .item {
     display: grid; gap: 0.1rem; width: 100%; text-align: left; padding: 0.5rem 0.65rem; font: inherit; font-size: 0.875rem;
     color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-left: 3px solid var(--t-warn);
-    border-radius: 10px; cursor: pointer; overflow-wrap: anywhere; transition: background-color 0.18s;
+    border-radius: 10px; cursor: pointer; overflow-wrap: anywhere;
   }
   .item:hover:not(:disabled) { background: var(--t-accent-soft); }
   .item:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
@@ -148,5 +148,4 @@
   .reason { margin-top: 1rem; }
   .reason textarea { width: 100%; }
   .form-error, .status { margin-top: 1rem; }
-  @media (prefers-reduced-motion: reduce) { .item { transition: none; } }
 </style>

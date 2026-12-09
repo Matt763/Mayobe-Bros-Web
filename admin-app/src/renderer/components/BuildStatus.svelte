@@ -134,8 +134,8 @@
   .eta, .note, .hint { margin: 0; color: var(--text-2); }
   .note { font-size: 0.875rem; }
   @media (prefers-reduced-motion: no-preference) {
-    /* three slow beats when a step starts, then still: nothing loops for ever */
-    .now .dot { animation: bs-pulse 1.4s ease-in-out 3; }
+    /* the step that starts pops in once (400 ms, transform and opacity), then stays still */
+    .now .dot { animation: bs-pop 0.4s ease-out; }
   }
-  @keyframes bs-pulse { 50% { opacity: 0.35; } }
+  @keyframes bs-pop { from { opacity: 0.3; transform: scale(0.6); } }
 </style>
