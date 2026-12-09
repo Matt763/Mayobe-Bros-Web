@@ -653,7 +653,13 @@ test('cms publish: a picture of another post is refused (picture field, or an up
   assert.equal(r.status, 422);
   assert.equal(r.json.fields.image, 'That picture belongs to another post.');
   const d2 = await newDraft(env, owner, { slug: 'copy-cover', data: { ...DATA, image: 'assets/posts/copy-cover.webp' }, picture: null });
-  await raw(env, 'PUT', `/v1/drafts/${d2.id}/media/copy-cover.webp`, { token: owner.token, bytes: pic(2) }); // first-post-chart's bytes
+  // the upload itself is refused (picture_in_use, naming the first post that shows it) ...
+  const up = await raw(env, 'PUT', `/v1/drafts/${d2.id}/media/copy-cover.webp`, { token: owner.token, bytes: pic(2) }); // first-post-chart's bytes
+  assert.deepEqual([up.status, up.json?.error, up.json?.slug], [409, 'picture_in_use', 'first-post']);
+  // ... and publish still refuses a copy that got into a draft before that rule (written straight to storage here)
+  await env.MEDIA.put(`drafts/${d2.id}/copy-cover.webp`, pic(2));
+  await env.DB.prepare('INSERT INTO draft_media (draft_id, name, bytes, sha256) VALUES (?, ?, ?, ?)')
+    .bind(d2.id, 'copy-cover.webp', pic(2).length, createHash('sha256').update(pic(2)).digest('hex')).run();
   r = await publish(env, owner, d2.id, { reason: 'Reusing a chart.' });
   assert.equal(r.status, 422);
   assert.equal(r.json.fields.image, 'That picture belongs to another post.');

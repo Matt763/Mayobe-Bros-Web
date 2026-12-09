@@ -19,6 +19,8 @@
   import FieldsForm from '../components/FieldsForm.svelte';
   import QualityPanel from '../components/QualityPanel.svelte';
   import Preview from '../components/Preview.svelte';
+  import PicturePicker from '../components/PicturePicker.svelte';
+  import { insertAt, picturesInBody, removePicture, PICTURE_TEXT } from '../lib/picture';
   import ConfirmDialog from './ConfirmDialog.svelte';
 
   let {
@@ -131,6 +133,64 @@
     return saver ? saver.flush() : true;
   }
 
+  // ---------- pictures ----------
+  let pictureOpen = $state(false);
+  let pictureError = $state('');
+  const fieldPicture = (v: unknown) => /^\/?assets\/posts\/([a-z0-9]+(?:-[a-z0-9]+)*\.webp)$/.exec(typeof v === 'string' ? v : '')?.[1];
+  // every name a new picture may not take: the site's pictures, this draft's files, names in the text and the fields
+  const taken = $derived(new Set<string>([
+    ...site.assetNames,
+    ...media.keys(),
+    ...picturesInBody(body),
+    ...['image', 'heroImage', 'emailImage'].map((k) => fieldPicture(data[k])).filter((x): x is string => !!x),
+  ]));
+  // this draft's own pictures shown in the text (they can be removed here)
+  const inlinePictures = $derived(picturesInBody(body).filter((n) => media.has(n)));
+
+  /** The server draft's id; a new post is saved first (that makes its draft). */
+  async function ensureDraft(): Promise<string | null> {
+    if (draft?.id) return draft.id;
+    if (!saver) return null;
+    touched = true;
+    saver.change(snapshot());
+    await saver.flush();
+    return draft?.id || newId || null;
+  }
+
+  function onMedia(name: string, url: string | null) {
+    const m = new Map(media);
+    if (url) m.set(name, url);
+    else m.delete(name);
+    media = m;
+  }
+
+  function insertPicture(markdown: string) {
+    if (!view) return;
+    const at = view.state.selection.main.head;
+    const e = insertAt(view.state.doc.toString(), at, markdown);
+    const end = e.from + e.insert.length;
+    view.dispatch({ changes: e, selection: { anchor: end }, scrollIntoView: true });
+    pictureOpen = false;
+    view.focus();
+  }
+
+  async function removeInline(name: string) {
+    pictureError = '';
+    const id = await ensureDraft();
+    const r = id ? await safe(() => cms.call('media.delete', { draftId: id, name })) : null;
+    if (!r || (!r.ok && r.status !== 404)) {
+      pictureError = PICTURE_TEXT.removeFailed;
+      return;
+    }
+    onMedia(name, null);
+    const next = removePicture(view ? view.state.doc.toString() : body, name);
+    if (view) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } });
+    else {
+      body = next;
+      changed();
+    }
+  }
+
   function setText(text: string) {
     body = text;
     if (view && view.state.doc.toString() !== text) {
@@ -145,6 +205,12 @@
 
   function applyTool(kind: ToolKind): boolean {
     if (!view) return false;
+    if (kind === 'picture') {
+      // a picture from this computer: the picker (made to the site's rules, uploaded, then put at the cursor)
+      pictureOpen = !pictureOpen;
+      if (pictureOpen) void tick().then(() => document.getElementById('inline-picture')?.querySelector('button')?.focus());
+      return true;
+    }
     const sel = view.state.selection.main;
     const e = toolEdit(kind, view.state.doc.toString(), sel.from, sel.to);
     view.dispatch({ changes: { from: e.from, to: e.to, insert: e.insert }, selection: { anchor: e.anchor, head: e.head }, scrollIntoView: true });
@@ -378,7 +444,7 @@
     <div class="cols">
       <div class="write">
         <FieldsForm bind:data bind:slug {slugLocked} {site} {canPickAuthor} {myName} live={!!draft.liveSlug}
-          fieldErrors={problem?.fields ?? {}} onChange={changed} />
+          fieldErrors={problem?.fields ?? {}} onChange={changed} {taken} {media} {ensureDraft} {onMedia} />
         <div class="body-field">
           <div class="label-row">
             <span class="label" id="body-label">Text</span>
@@ -386,9 +452,28 @@
           </div>
           <div class="toolbar" role="toolbar" aria-label="Insert" aria-controls="body-editor">
             {#each TOOLS as t (t.kind)}
-              <button type="button" aria-label={t.label} title={t.keyHint ? `${t.label} (${t.keyHint})` : t.label} onclick={() => applyTool(t.kind)}>{t.short}</button>
+              <button type="button" aria-label={t.label} title={t.keyHint ? `${t.label} (${t.keyHint})` : t.label} onclick={() => applyTool(t.kind)}
+                aria-expanded={t.kind === 'picture' ? pictureOpen : undefined} aria-controls={t.kind === 'picture' ? 'inline-picture' : undefined}>{t.short}</button>
             {/each}
           </div>
+          <div id="inline-picture" hidden={!pictureOpen}>
+            {#if pictureOpen}
+              <PicturePicker kind="inline" bind:data {slug} {taken} {media} ownName={(typeof data.author === 'string' && data.author) || myName}
+                {ensureDraft} {onMedia} onChange={changed} onInsert={insertPicture} />
+            {/if}
+          </div>
+          {#if inlinePictures.length}
+            <div class="inline-list">
+              <span class="label" id="inline-list-label">Pictures uploaded for the text</span>
+              <ul aria-labelledby="inline-list-label">
+                {#each inlinePictures as n (n)}
+                  <li><img src={media.get(n)} alt="" /><code>{n}</code>
+                    <button type="button" class="btn btn-secondary btn-sm" aria-label="Remove picture {n}" onclick={() => removeInline(n)}>Remove</button></li>
+                {/each}
+              </ul>
+              {#if pictureError}<p class="field-error" role="alert">{pictureError}</p>{/if}
+            </div>
+          {/if}
           <div class="cm" id="body-editor" bind:this={host}></div>
         </div>
       </div>
@@ -422,6 +507,11 @@
     background: var(--surface); border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
   }
   .toolbar button:hover { background: var(--bg-alt); color: var(--text); }
+  .inline-list { display: grid; gap: 0.35rem; }
+  .inline-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+  .inline-list li { display: flex; align-items: center; gap: 0.6rem; font-size: 0.875rem; color: var(--text-2); }
+  .inline-list img { width: 3.5rem; height: 2.25rem; object-fit: cover; border-radius: 4px; border: 1px solid var(--line-soft); }
+  .inline-list code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .cm { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); min-height: 28rem; overflow: hidden; }
   .cm :global(.cm-editor) { min-height: 28rem; color: var(--text); background: var(--bg); font-size: 0.9375rem; }
   .cm :global(.cm-editor.cm-focused) { outline: 2px solid var(--text); outline-offset: 0; }

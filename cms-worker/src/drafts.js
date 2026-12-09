@@ -10,7 +10,7 @@ import { json, error, readJson, readBytes, noContent } from './http.js';
 import { requireSession } from './session.js';
 import { randomToken } from './crypto.js';
 import { audit } from './audit.js';
-import { catalog } from './catalog.js';
+import { catalog, postIndex } from './catalog.js';
 import { gh, ghFetch } from './github.js';
 import { webpInfo } from './webp.js';
 import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
@@ -439,10 +439,37 @@ export async function blobOid(bytes) {
   return hex(await crypto.subtle.digest('SHA-1', all));
 }
 
+// One picture, one post: the same bytes under ANOTHER name, either in assets/posts (matched by blob id) or in
+// another open draft (matched by SHA-256), is refused. Answers {slug, title} of the post or draft that has it (both
+// null for a site picture no post uses, or when the post index cannot be read), or null when the picture is new.
+// The same name with the same bytes is not a reuse (a live post's own cover, or a draft replacing its own file).
+async function pictureInUse(env, c, draftId, name, oid, sha) {
+  const other = await env.DB.prepare(`SELECT d.slug, d.data_json FROM draft_media m JOIN drafts d ON d.id = m.draft_id
+    WHERE m.sha256 = ? AND m.draft_id != ? AND d.status = 'draft' LIMIT 1`).bind(sha, draftId).first();
+  if (other) {
+    let title = null;
+    try {
+      const t = JSON.parse(other.data_json)?.title;
+      if (typeof t === 'string' && t.trim()) title = t.trim();
+    } catch { /* keep null */ }
+    return { slug: other.slug || null, title: title ?? (other.slug || null) };
+  }
+  const copies = [...(c.assetOids ?? new Map())].filter(([n, o]) => o === oid && n !== name).map(([n]) => `assets/posts/${n}`);
+  if (!copies.length) return null;
+  try {
+    const index = await postIndex(env, c);
+    for (const [slug, e] of index) {
+      if (e.p.some((p) => copies.includes(p))) return { slug, title: c.titles.get(slug)?.t ?? slug };
+    }
+  } catch { /* the index could not be read: still refused, without a name */ }
+  return { slug: null, title: null };
+}
+
 // PUT /v1/drafts/:id/media/:name (body image/webp) -> {path: "assets/posts/<name>"}.
 // 422 bad_name; 415 unsupported_type (not image/webp, or not a WebP file); 413 too_large (over 250 KB, refused
 // while reading); 422 too_wide (longest side over 1400 px); 409 picture_exists (a different picture already has
-// this name on the site, or another open draft uses it).
+// this name on the site, or another open draft uses it); 409 picture_in_use {slug, title} (the same picture under
+// another name: see pictureInUse).
 export async function mediaPutRoute(request, m, env) {
   const { user } = await requireSession(env, request);
   const row = await visibleDraft(env, user, m[1]);
@@ -460,10 +487,13 @@ export async function mediaPutRoute(request, m, env) {
   if (taken) return error(409, 'picture_exists');
   const c = await fromSite(() => catalog(env));
   const liveOid = c.assetOids ? c.assetOids.get(name) : (c.assetNames.has(name) ? '' : undefined);
-  if (liveOid !== undefined && liveOid !== (await blobOid(bytes))) return error(409, 'picture_exists');
+  const oid = await blobOid(bytes);
+  if (liveOid !== undefined && liveOid !== oid) return error(409, 'picture_exists');
+  const sha = hex(await crypto.subtle.digest('SHA-256', bytes));
+  const inUse = await pictureInUse(env, c, row.id, name, oid, sha);
+  if (inUse) return json({ error: 'picture_in_use', ...inUse }, 409);
 
   await env.MEDIA.put(`drafts/${row.id}/${name}`, bytes, { httpMetadata: { contentType: 'image/webp' } });
-  const sha = hex(await crypto.subtle.digest('SHA-256', bytes));
   await env.DB.prepare('INSERT OR REPLACE INTO draft_media (draft_id, name, bytes, sha256) VALUES (?, ?, ?, ?)')
     .bind(row.id, name, bytes.byteLength, sha).run();
   await audit(env, user.id, 'media.add', `draft:${row.id}`, { name, bytes: bytes.byteLength, width: info.width, height: info.height });

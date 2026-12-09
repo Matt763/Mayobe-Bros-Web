@@ -1,0 +1,126 @@
+// Pictures made to the site's rules before upload (src/renderer/lib/picture.ts). The pure parts run here; the canvas
+// itself (createImageBitmap, OffscreenCanvas, the WebP encoder) does not exist in Node, so the three real conversions
+// (3000 x 2000 JPEG, a 400 px picture, a noisy 1400 px picture) run in Electron: e2e/picture.spec.ts.
+import { describe, it, expect } from 'vitest';
+import {
+  QUALITIES, fitSize, encodeToFit, pictureName, pictureBlock, insertAt, removePicture, ownCredit, picturesInBody,
+  uploadError, PICTURE_TEXT, MIN_WIDTH, focusOf,
+} from '../src/renderer/lib/picture';
+
+describe('the quality ladder and the size', () => {
+  it('starts at 0.86 and steps down by 0.06 to 0.5', () => {
+    expect(QUALITIES).toEqual([0.86, 0.8, 0.74, 0.68, 0.62, 0.56, 0.5]);
+  });
+  it('fits the longest side into 1400 px and never enlarges', () => {
+    expect(fitSize(3000, 2000, 1400)).toEqual({ width: 1400, height: 933 });
+    expect(fitSize(2000, 3000, 1400)).toEqual({ width: 933, height: 1400 });
+    expect(fitSize(800, 600, 1400)).toEqual({ width: 800, height: 600 });
+    expect(MIN_WIDTH).toBe(600);
+  });
+});
+
+describe('encodeToFit', () => {
+  // a fake encoder: the size is width * height * quality / k bytes
+  const fake = (k: number, calls: Array<[number, number, number]>) => async (w: number, h: number, q: number) => {
+    calls.push([w, h, q]);
+    return new Blob([new Uint8Array(Math.round((w * h * q) / k))], { type: 'image/webp' });
+  };
+  it('takes the first quality that fits', async () => {
+    const calls: Array<[number, number, number]> = [];
+    const r = await encodeToFit(1400, 933, 250_000, fake(4, calls));
+    expect(r.quality).toBe(0.74);
+    expect([r.width, r.height]).toEqual([1400, 933]);
+    expect(r.blob.size).toBeLessThanOrEqual(250_000);
+    expect(calls.map((c) => c[2])).toEqual([0.86, 0.8, 0.74]);
+  });
+  it('shrinks the side by 10% when even 0.5 is too big', async () => {
+    const calls: Array<[number, number, number]> = [];
+    const r = await encodeToFit(1400, 1400, 250_000, fake(2, calls));
+    expect(r.width).toBeLessThan(1400);
+    expect(calls.filter((c) => c[0] === 1400)).toHaveLength(7);
+    expect(calls.find((c) => c[0] !== 1400)).toEqual([1260, 1260, 0.86]);
+    expect(r.blob.size).toBeLessThanOrEqual(250_000);
+  });
+  it('gives up as picture_too_heavy once the long side would go under 600 px', async () => {
+    await expect(encodeToFit(1400, 1400, 10, fake(1, []))).rejects.toThrow('picture_too_heavy');
+  });
+  it('refuses an encoder that does not give WebP (a browser without the encoder answers PNG)', async () => {
+    const png = async () => new Blob([new Uint8Array(10)], { type: 'image/png' });
+    await expect(encodeToFit(800, 600, 250_000, png)).rejects.toThrow('picture_unreadable');
+  });
+});
+
+describe('file names', () => {
+  const taken = new Set(['habari.webp', 'habari-2.webp', 'other.webp']);
+  it('cover: <slug>.webp, then the first free <slug>-N.webp', () => {
+    expect(pictureName('cover', 'new-post', new Set())).toBe('new-post.webp');
+    expect(pictureName('cover', 'habari', taken)).toBe('habari-3.webp');
+  });
+  it('inline: <slug>-2.webp, -3, ...', () => {
+    expect(pictureName('inline', 'new-post', new Set())).toBe('new-post-2.webp');
+    expect(pictureName('inline', 'habari', taken)).toBe('habari-3.webp');
+  });
+  it('hero and email pictures get their own word', () => {
+    expect(pictureName('hero', 'habari', taken)).toBe('habari-hero.webp');
+    expect(pictureName('email', 'habari', new Set(['habari-email.webp']))).toBe('habari-email-2.webp');
+  });
+  it('keeps a file name the draft already owns (replacing its own picture)', () => {
+    expect(pictureName('cover', 'habari', taken, 'habari-2.webp')).toBe('habari-2.webp');
+  });
+  it('no slug, no name', () => {
+    expect(pictureName('cover', '', new Set())).toBeNull();
+    expect(pictureName('cover', 'Bad Slug', new Set())).toBeNull();
+  });
+});
+
+describe('the Markdown of an inline picture', () => {
+  it('is the picture line, then the credit in the site\'s credit style (an italic line)', () => {
+    expect(pictureBlock('A desk with two books', 'habari-2.webp', 'Photo: Asha Juma.')).toBe(
+      '![A desk with two books](assets/posts/habari-2.webp)\n\n*Photo: Asha Juma.*',
+    );
+    expect(pictureBlock('A desk', 'habari-2.webp', '')).toBe('![A desk](assets/posts/habari-2.webp)');
+  });
+  it('keeps brackets, stars and new lines from breaking the line', () => {
+    expect(pictureBlock('A [big] desk\nat night', 'a-2.webp', 'Photo: *me*')).toBe('![A (big) desk at night](assets/posts/a-2.webp)\n\n*Photo: me*');
+  });
+  it('is inserted at the cursor as its own paragraph', () => {
+    const block = '![A](assets/posts/a-2.webp)';
+    expect(insertAt('One.\n\nTwo.', 4, block)).toEqual({ from: 4, to: 4, insert: `\n\n${block}` });
+    expect(insertAt('One.\n\nTwo.', 5, block)).toEqual({ from: 5, to: 5, insert: `\n${block}\n` });
+    expect(insertAt('One.\n\nTwo.', 6, block)).toEqual({ from: 6, to: 6, insert: `${block}\n\n` });
+    expect(insertAt('', 0, block)).toEqual({ from: 0, to: 0, insert: `${block}\n\n` });
+    expect(insertAt('Hello world', 5, block)).toEqual({ from: 5, to: 5, insert: `\n\n${block}\n\n` });
+  });
+  it('is removed with its credit line', () => {
+    const body = 'One.\n\n![A](assets/posts/a-2.webp)\n\n*Photo: X.*\n\nTwo.\n\n![B](assets/posts/a-3.webp)\n\nThree.';
+    expect(removePicture(body, 'a-2.webp')).toBe('One.\n\nTwo.\n\n![B](assets/posts/a-3.webp)\n\nThree.');
+    expect(removePicture(body, 'a-3.webp')).toBe('One.\n\n![A](assets/posts/a-2.webp)\n\n*Photo: X.*\n\nTwo.\n\nThree.');
+    expect(removePicture(body, 'none.webp')).toBe(body);
+  });
+  it('lists the draft pictures a body shows', () => {
+    expect(picturesInBody('![A](assets/posts/a-2.webp)\n![B](/assets/posts/a-3.webp) ![C](https://x.org/c.webp)')).toEqual(['a-2.webp', 'a-3.webp']);
+  });
+});
+
+describe('words', () => {
+  it('the own-picture credit follows the site ("Photo: <name>")', () => {
+    expect(ownCredit('Mclean Mbaga')).toBe('Photo: Mclean Mbaga.');
+  });
+  it('the error texts', () => {
+    expect(PICTURE_TEXT.tooSmall).toBe('Picture is too small. Use one at least 600 px wide.');
+    expect(PICTURE_TEXT.unreadable).toBe('The picture could not be read.');
+    expect(PICTURE_TEXT.altHint).toBe('Describe what the picture shows.');
+    expect(uploadError({ ok: false, status: 409, error: 'picture_in_use', slug: 'old', title: 'Old post' })).toBe('This picture is already used on Old post.');
+    expect(uploadError({ ok: false, status: 409, error: 'picture_in_use', slug: null, title: null })).toBe('This picture is already on the site.');
+    for (const t of Object.values(PICTURE_TEXT)) {
+      const s = typeof t === 'function' ? t('x') : t;
+      expect(s).not.toMatch(/Sorry|Please|!/);
+    }
+  });
+  it('the focus point: a number 0 to 100, 40 when unset', () => {
+    expect(focusOf(undefined)).toBe(40);
+    expect(focusOf('')).toBe(40);
+    expect(focusOf('70')).toBe(70);
+    expect(focusOf(150)).toBe(40);
+  });
+});

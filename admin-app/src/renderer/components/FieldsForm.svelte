@@ -2,10 +2,12 @@
   // The post's front matter (CLAUDE.md "Publishing a post"; spec section 7 item 4): title, slug (from the title,
   // editable until the post is first published), date and updated, category -> label -> section from the site's own
   // categories, tags (3 to 5, existing tags suggested), excerpt and search fields with counters, author (the signed-in
-  // person; owner and admin may pick another team author), editor's pick, cover picture fields and aliases.
+  // person; owner and admin may pick another team author), editor's pick, the cover, hero and email pictures (PicturePicker:
+  // made to the site's rules and uploaded to the draft) and aliases.
   // Every field id is f-<key>, so a check can move the focus to it.
   import type { Site } from '../lib/posts';
   import { slugFromTitle } from '../lib/posts';
+  import PicturePicker from './PicturePicker.svelte';
 
   let {
     data = $bindable(),
@@ -17,6 +19,10 @@
     fieldErrors,
     live,
     onChange,
+    taken,
+    media,
+    ensureDraft,
+    onMedia,
   }: {
     data: Record<string, unknown>;
     slug: string;
@@ -27,6 +33,11 @@
     fieldErrors: Record<string, string>;
     live: boolean;
     onChange: () => void;
+    /** For the picture pickers: every picture name in use, this draft's pictures, the server draft, a file added or removed. */
+    taken: Set<string>;
+    media: Map<string, string>;
+    ensureDraft: () => Promise<string | null>;
+    onMedia: (name: string, url: string | null) => void;
   } = $props();
 
   const s = (k: string) => (typeof data[k] === 'string' ? (data[k] as string) : data[k] == null ? '' : String(data[k]));
@@ -98,6 +109,7 @@
     }
   }
 
+  const ownName = $derived(s('author') || myName);
   const authors = $derived([...new Set([myName, ...site.authors.map((a) => a.name), s('author')].filter(Boolean))]);
   const count = (k: string) => s(k).length;
   const err = (k: string) => fieldErrors[k] ?? '';
@@ -183,8 +195,12 @@
     <p class="hint" id="f-excerpt-hint">What the reader will learn, 120 to 160 characters. No hype.</p>
   </div>
 
+  <div class="wide">
+    <PicturePicker kind="cover" bind:data {slug} {taken} {media} {ownName} {ensureDraft} {onMedia} {onChange} />
+  </div>
+
   <details class="wide more">
-    <summary>Search, author and pictures</summary>
+    <summary>Search, author and more pictures</summary>
     <div class="fields inner">
       <div class="field wide">
         <div class="label-row">
@@ -217,49 +233,16 @@
         <span class="label">Home page</span>
         <label class="check"><input id="f-featured" type="checkbox" checked={data.featured === true} onchange={(e) => set('featured', e.currentTarget.checked)} />Editor's pick</label>
       </div>
-      <div class="field wide">
-        <label for="f-image">Cover picture</label>
-        <input id="f-image" type="text" value={s('image')} oninput={(e) => set('image', e.currentTarget.value)} placeholder="assets/posts/name.webp" aria-describedby="f-image-hint" spellcheck="false" />
-        <p class="hint" id="f-image-hint">A picture in assets/posts. WebP, about 1400 px wide, under 250 KB.</p>
-      </div>
-      <div class="field wide">
-        <label for="f-imageAlt">Cover alt text</label>
-        <input id="f-imageAlt" type="text" value={s('imageAlt')} oninput={(e) => set('imageAlt', e.currentTarget.value)} aria-describedby="f-imageAlt-hint" />
-        <p class="hint" id="f-imageAlt-hint">A literal description of the picture.</p>
-      </div>
-      <div class="field">
-        <label for="f-imageCredit">Picture credit</label>
-        <input id="f-imageCredit" type="text" value={s('imageCredit')} oninput={(e) => set('imageCredit', e.currentTarget.value)} />
-      </div>
-      <div class="field">
-        <label for="f-imageSource">Picture source address</label>
-        <input id="f-imageSource" type="url" value={s('imageSource')} oninput={(e) => set('imageSource', e.currentTarget.value)} spellcheck="false" />
-      </div>
-      <div class="field">
-        <label for="f-imageFocus">Preview focus</label>
-        <input id="f-imageFocus" type="text" inputmode="numeric" value={s('imageFocus')} oninput={(e) => set('imageFocus', e.currentTarget.value)} aria-describedby="f-imageFocus-hint" />
-        <p class="hint" id="f-imageFocus-hint">0 to 100: how far down the cover the link preview looks.</p>
-      </div>
       <div class="field">
         <label for="f-aliases">Old addresses</label>
         <input id="f-aliases" type="text" value={list('aliases').join(', ')} onchange={(e) => set('aliases', e.currentTarget.value.split(',').map((x) => x.trim()).filter(Boolean))} aria-describedby="f-aliases-hint" spellcheck="false" />
         <p class="hint" id="f-aliases-hint">Only after renaming a post. Old slugs, separated by commas.</p>
       </div>
-      <div class="field">
-        <label for="f-heroImage">Hero picture</label>
-        <input id="f-heroImage" type="text" value={s('heroImage')} oninput={(e) => set('heroImage', e.currentTarget.value)} spellcheck="false" />
+      <div class="field wide">
+        <PicturePicker kind="hero" bind:data {slug} {taken} {media} {ownName} {ensureDraft} {onMedia} {onChange} />
       </div>
-      <div class="field">
-        <label for="f-heroImageAlt">Hero alt text</label>
-        <input id="f-heroImageAlt" type="text" value={s('heroImageAlt')} oninput={(e) => set('heroImageAlt', e.currentTarget.value)} />
-      </div>
-      <div class="field">
-        <label for="f-emailImage">Email picture</label>
-        <input id="f-emailImage" type="text" value={s('emailImage')} oninput={(e) => set('emailImage', e.currentTarget.value)} spellcheck="false" />
-      </div>
-      <div class="field">
-        <label for="f-emailImageAlt">Email alt text</label>
-        <input id="f-emailImageAlt" type="text" value={s('emailImageAlt')} oninput={(e) => set('emailImageAlt', e.currentTarget.value)} />
+      <div class="field wide">
+        <PicturePicker kind="email" bind:data {slug} {taken} {media} {ownName} {ensureDraft} {onMedia} {onChange} />
       </div>
     </div>
   </details>

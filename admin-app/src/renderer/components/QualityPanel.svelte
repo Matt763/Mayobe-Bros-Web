@@ -14,7 +14,7 @@
   const FIELD_NAMES: Record<CheckField, string> = {
     title: 'Title', slug: 'Slug', date: 'Date', updated: 'Updated', category: 'Category', label: 'Label', section: 'Section',
     excerpt: 'Excerpt', metaTitle: 'Search title', metaDescription: 'Search description', image: 'Cover picture', imageAlt: 'Cover alt text',
-    imageFocus: 'Preview focus', heroImage: 'Hero picture', heroImageAlt: 'Hero alt text', emailImage: 'Email picture',
+    imageFocus: 'Link preview focus', heroImage: 'Hero picture', heroImageAlt: 'Hero alt text', emailImage: 'Email picture',
     emailImageAlt: 'Email alt text', tags: 'Tags', featured: "Editor's pick", body: 'Text',
   };
 
