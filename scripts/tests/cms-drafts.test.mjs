@@ -425,22 +425,25 @@ test('cms media: the same picture under another name is refused as picture_in_us
   const OLD_MD = FIRST_MD.replace('title: First post about Kiswahili', 'title: Old post').replace('first-post.webp', 'existing.webp');
   const search = [...SEARCH, { s: 'old-post', t: 'Old post', u: '/post/educational/study-tips/old-post/', e: 'x' }];
   const { env } = setup({ 'content/posts/old-post.md': OLD_MD, 'data/search.json': JSON.stringify(search) });
-  const { pub, pub2 } = await team(env);
+  const { owner, pub, pub2 } = await team(env);
   const d = await newDraft(env, pub);
   const put = (id, name, bytes, token = pub.token) => raw(env, 'PUT', `/v1/drafts/${id}/media/${name}`, { token, bytes });
 
   // the bytes of a picture already in assets/posts, under a new name: the post that uses it is named
   const copy = await put(d.id, 'habari-za-leo.webp', EXISTING);
-  assert.deepEqual([copy.status, copy.json], [409, { error: 'picture_in_use', slug: 'old-post', title: 'Old post' }]);
+  assert.deepEqual([copy.status, copy.json], [409, { error: 'picture_in_use', slug: 'old-post', title: 'Old post', place: 'site' }]);
   // under its own name it stays allowed (a live post's own cover sent again)
   assert.equal((await put(d.id, 'existing.webp', EXISTING)).status, 200);
 
-  // another open draft's picture, under another name: that draft is named, whoever owns it
+  // another open draft's picture, under another name: refused; the draft is named only to someone who may see it
   const pic = vp8(1400, 788);
   assert.equal((await put(d.id, 'habari-za-leo-2.webp', pic)).status, 200);
   const other = await call(env, 'POST', '/v1/drafts', { token: pub2.token, body: { slug: 'other-post', data: { title: 'Another one' } } });
   const again = await put(other.json.id, 'other-post.webp', pic, pub2.token);
-  assert.deepEqual([again.status, again.json], [409, { error: 'picture_in_use', slug: 'habari-za-leo', title: 'Habari za leo' }]);
+  assert.deepEqual([again.status, again.json], [409, { error: 'picture_in_use', slug: null, title: null, place: 'draft' }]);
+  const mine = await call(env, 'POST', '/v1/drafts', { token: owner.token, body: { slug: 'owner-post', data: { title: 'Owner one' } } });
+  const seen = await put(mine.json.id, 'owner-post.webp', pic, owner.token);
+  assert.deepEqual([seen.status, seen.json], [409, { error: 'picture_in_use', slug: 'habari-za-leo', title: 'Habari za leo', place: 'draft' }]);
   // the same draft may send the same picture again under the same name (replacing it)
   assert.equal((await put(d.id, 'habari-za-leo-2.webp', pic)).status, 200);
   // once the first draft lets it go, the other draft may use it
@@ -449,12 +452,18 @@ test('cms media: the same picture under another name is refused as picture_in_us
   assert.equal(await env.MEDIA.get(`drafts/${d.id}/habari-za-leo.webp`), null);
 });
 
+test('cms media: draft pictures are found by their SHA-256 through an index (migration 0012)', async () => {
+  const { env } = setup();
+  const { results } = await env.DB.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'draft_media'").all();
+  assert.ok(results.some((r) => /\(\s*sha256\s*\)/.test(r.sql ?? '')), JSON.stringify(results));
+});
+
 test('cms media: a copy of a site picture no post uses is refused without a post name', async () => {
   const { env } = setup();
   const { pub } = await team(env);
   const d = await newDraft(env, pub);
   const r = await raw(env, 'PUT', `/v1/drafts/${d.id}/media/habari-za-leo.webp`, { token: pub.token, bytes: EXISTING });
-  assert.deepEqual([r.status, r.json], [409, { error: 'picture_in_use', slug: null, title: null }]);
+  assert.deepEqual([r.status, r.json], [409, { error: 'picture_in_use', slug: null, title: null, place: 'site' }]);
 });
 
 test('cms drafts: audit rows carry no body text', async () => {

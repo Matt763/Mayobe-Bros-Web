@@ -9,7 +9,7 @@
   // file (a picture already on the site is only unlinked) and clears the fields.
   import { cms, safe } from '../lib/cms';
   import {
-    toWebp, convertError, uploadError, pictureName, pictureBlock, ownCredit, focusOf, dataUrlOf, PICTURE_TEXT, type PictureKind,
+    toWebp, convertError, putFreeName, pictureName, pictureBlock, ownCredit, focusOf, dataUrlOf, PICTURE_TEXT, type PictureKind,
   } from '../lib/picture';
   import { SITE_ORIGIN } from '../lib/preview';
 
@@ -131,8 +131,7 @@
     }
     // a draft file this place already holds is replaced under its own name; anything else gets a free name
     const mine = kind !== 'inline' && isDraftFile ? fileName : null;
-    const name = pictureName(kind, slug, taken, mine);
-    if (!name) {
+    if (!pictureName(kind, slug, taken, mine)) {
       error = PICTURE_TEXT.slugFirst;
       return;
     }
@@ -144,11 +143,12 @@
         return;
       }
       const bytes = new Uint8Array(await pending.blob.arrayBuffer());
-      const r = await safe(() => cms.call('media.put', { draftId, name }, bytes));
-      if (!r.ok) {
-        error = uploadError(r);
+      const sent = await putFreeName(kind, slug, taken, mine, (name) => safe(() => cms.call('media.put', { draftId, name }, bytes)));
+      if (!sent.ok) {
+        error = sent.error;
         return;
       }
+      const name = sent.name;
       onMedia(name, pending.url);
       if (kind === 'inline') {
         onInsert?.(pictureBlock(get('alt'), name, get('credit')));
@@ -158,6 +158,8 @@
       }
       pending = null;
       if (made) made = { ...made, uploaded: true };
+    } catch {
+      error = PICTURE_TEXT.uploadFailed;
     } finally {
       busy = '';
     }
@@ -176,6 +178,9 @@
           return;
         }
         onMedia(fileName, null);
+      } catch {
+        error = PICTURE_TEXT.removeFailed;
+        return;
       } finally {
         busy = '';
       }

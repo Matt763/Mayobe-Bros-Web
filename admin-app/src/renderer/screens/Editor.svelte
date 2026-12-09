@@ -176,8 +176,13 @@
 
   async function removeInline(name: string) {
     pictureError = '';
-    const id = await ensureDraft();
-    const r = id ? await safe(() => cms.call('media.delete', { draftId: id, name })) : null;
+    let r;
+    try {
+      const id = await ensureDraft();
+      r = id ? await safe(() => cms.call('media.delete', { draftId: id, name })) : null;
+    } catch {
+      r = null;
+    }
     if (!r || (!r.ok && r.status !== 404)) {
       pictureError = PICTURE_TEXT.removeFailed;
       return;

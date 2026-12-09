@@ -440,29 +440,32 @@ export async function blobOid(bytes) {
 }
 
 // One picture, one post: the same bytes under ANOTHER name, either in assets/posts (matched by blob id) or in
-// another open draft (matched by SHA-256), is refused. Answers {slug, title} of the post or draft that has it (both
-// null for a site picture no post uses, or when the post index cannot be read), or null when the picture is new.
+// another open draft (matched by SHA-256), is refused. Answers {slug, title} of the post or draft that has it, or null
+// when the picture is new. Both are null for a site picture no post uses, when the post index cannot be read, and for
+// a draft the person may not see (another publisher's draft is private: no title or slug leaks). `place` says
+// where it is: 'site' or 'draft'.
 // The same name with the same bytes is not a reuse (a live post's own cover, or a draft replacing its own file).
-async function pictureInUse(env, c, draftId, name, oid, sha) {
-  const other = await env.DB.prepare(`SELECT d.slug, d.data_json FROM draft_media m JOIN drafts d ON d.id = m.draft_id
+async function pictureInUse(env, user, c, draftId, name, oid, sha) {
+  const other = await env.DB.prepare(`SELECT d.slug, d.data_json, d.author_id FROM draft_media m JOIN drafts d ON d.id = m.draft_id
     WHERE m.sha256 = ? AND m.draft_id != ? AND d.status = 'draft' LIMIT 1`).bind(sha, draftId).first();
   if (other) {
+    if (!canSee(user, other)) return { slug: null, title: null, place: 'draft' };
     let title = null;
     try {
       const t = JSON.parse(other.data_json)?.title;
       if (typeof t === 'string' && t.trim()) title = t.trim();
     } catch { /* keep null */ }
-    return { slug: other.slug || null, title: title ?? (other.slug || null) };
+    return { slug: other.slug || null, title: title ?? (other.slug || null), place: 'draft' };
   }
   const copies = [...(c.assetOids ?? new Map())].filter(([n, o]) => o === oid && n !== name).map(([n]) => `assets/posts/${n}`);
   if (!copies.length) return null;
   try {
     const index = await postIndex(env, c);
     for (const [slug, e] of index) {
-      if (e.p.some((p) => copies.includes(p))) return { slug, title: c.titles.get(slug)?.t ?? slug };
+      if (e.p.some((p) => copies.includes(p))) return { slug, title: c.titles.get(slug)?.t ?? slug, place: 'site' };
     }
   } catch { /* the index could not be read: still refused, without a name */ }
-  return { slug: null, title: null };
+  return { slug: null, title: null, place: 'site' };
 }
 
 // PUT /v1/drafts/:id/media/:name (body image/webp) -> {path: "assets/posts/<name>"}.
@@ -490,7 +493,7 @@ export async function mediaPutRoute(request, m, env) {
   const oid = await blobOid(bytes);
   if (liveOid !== undefined && liveOid !== oid) return error(409, 'picture_exists');
   const sha = hex(await crypto.subtle.digest('SHA-256', bytes));
-  const inUse = await pictureInUse(env, c, row.id, name, oid, sha);
+  const inUse = await pictureInUse(env, user, c, row.id, name, oid, sha);
   if (inUse) return json({ error: 'picture_in_use', ...inUse }, 409);
 
   await env.MEDIA.put(`drafts/${row.id}/${name}`, bytes, { httpMetadata: { contentType: 'image/webp' } });

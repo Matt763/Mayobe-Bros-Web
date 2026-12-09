@@ -104,6 +104,11 @@ test('a 400 px wide picture is refused as picture_too_small', async () => {
   expect(r).toEqual({ ok: false, error: 'picture_too_small' });
 });
 
+test('a tall 800 x 2000 picture would end 560 px wide: refused as picture_too_small', async () => {
+  const r = await convert(800, 2000, 'photo', 'image/jpeg');
+  expect(r).toEqual({ ok: false, error: 'picture_too_small' });
+});
+
 test('a noisy 1400 px picture still ends under 250 KB', async () => {
   test.setTimeout(120_000);
   const r = await convert(1400, 1400, 'noise', 'image/png');

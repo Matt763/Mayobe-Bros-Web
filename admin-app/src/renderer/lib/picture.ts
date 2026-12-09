@@ -30,9 +30,10 @@ export const PICTURE_TEXT = Object.freeze({
   noDraft: 'The draft could not be saved yet. Try again.',
   inUse: (title: string) => `This picture is already used on ${title}.`,
   onSite: 'This picture is already on the site.',
+  otherDraft: 'This picture is already used on another draft.',
   nameTaken: 'A different picture already has this name.',
   notOpen: 'This draft is no longer open.',
-  uploadFailed: 'The picture could not be uploaded. Try again.',
+  uploadFailed: 'The picture could not be uploaded.',
   removeFailed: 'The picture could not be removed. Try again.',
 });
 
@@ -42,14 +43,16 @@ export function fitSize(w: number, h: number, maxSide: number): { width: number;
   return { width: Math.max(1, Math.round(w * s)), height: Math.max(1, Math.round(h * s)) };
 }
 
-/** Encodes at each quality of the ladder until one fits maxBytes; then 10% smaller sides, the ladder again. Throws
- * picture_too_heavy when the long side would go under MIN_WIDTH, picture_unreadable when the encoder gives no WebP. */
+/** Encodes at each quality of the ladder until one fits maxBytes; then 10% smaller sides, the ladder again. The width
+ * of what comes out is never under MIN_WIDTH: a picture that would be narrower (a tall portrait fitted into 1400 px,
+ * or one shrunk that far) throws picture_too_small; picture_unreadable when the encoder gives no WebP. */
 export async function encodeToFit(
   width: number,
   height: number,
   maxBytes: number,
   encode: (w: number, h: number, q: number) => Promise<Blob>,
 ): Promise<Converted> {
+  if (width < MIN_WIDTH) throw new Error('picture_too_small');
   let w = width;
   let h = height;
   for (;;) {
@@ -60,14 +63,14 @@ export async function encodeToFit(
     }
     const nw = Math.round(w * 0.9);
     const nh = Math.round(h * 0.9);
-    if (Math.max(nw, nh) < MIN_WIDTH) throw new Error('picture_too_heavy');
+    if (nw < MIN_WIDTH) throw new Error('picture_too_small');
     w = nw;
     h = nh;
   }
 }
 
-/** The picked file as a site picture. Throws Error('picture_too_small') under MIN_WIDTH px wide,
- * 'picture_unreadable' when it cannot be decoded, 'picture_too_heavy' when nothing fits. */
+/** The picked file as a site picture. Throws Error('picture_too_small') when it is, or would end, under MIN_WIDTH px
+ * wide (also when only a narrower picture fits maxBytes), 'picture_unreadable' when it cannot be decoded. */
 export async function toWebp(file: Blob, { maxSide = MAX_SIDE, maxBytes = MAX_BYTES }: { maxSide?: number; maxBytes?: number } = {}): Promise<Converted> {
   let probe: ImageBitmap;
   try {
@@ -178,10 +181,35 @@ export function convertError(code: string): string {
 
 /** The message for a failed upload (the server's answer to PUT /v1/drafts/:id/media/:name). */
 export function uploadError(r: Extract<CallResult, { ok: false }>): string {
-  if (r.error === 'picture_in_use') return typeof r.title === 'string' && r.title ? PICTURE_TEXT.inUse(r.title) : PICTURE_TEXT.onSite;
+  if (r.error === 'picture_in_use') {
+    if (typeof r.title === 'string' && r.title) return PICTURE_TEXT.inUse(r.title);
+    return r.place === 'draft' ? PICTURE_TEXT.otherDraft : PICTURE_TEXT.onSite;
+  }
   if (r.error === 'picture_exists') return PICTURE_TEXT.nameTaken;
   if (r.error === 'not_open') return PICTURE_TEXT.notOpen;
   return PICTURE_TEXT.uploadFailed;
+}
+
+/** Uploads under the first free name; a name the server says is held by a different picture (picture_exists: another
+ * open draft, or a site picture added since the app looked) is counted as taken and the next free name is tried, up to
+ * 5 more times. Answers the name used, or the message to show. */
+export async function putFreeName(
+  kind: PictureKind,
+  slug: string,
+  taken: Set<string>,
+  own: string | null,
+  put: (name: string) => Promise<CallResult>,
+): Promise<{ ok: true; name: string } | { ok: false; error: string }> {
+  const tried = new Set(taken);
+  let name = pictureName(kind, slug, tried, own);
+  for (let i = 0; i <= 5 && name; i++) {
+    const r = await put(name);
+    if (r.ok) return { ok: true, name };
+    if (r.error !== 'picture_exists') return { ok: false, error: uploadError(r) };
+    tried.add(name);
+    name = pictureName(kind, slug, tried, null);
+  }
+  return { ok: false, error: name ? PICTURE_TEXT.nameTaken : PICTURE_TEXT.slugFirst };
 }
 
 /** A data: URL of a blob (the renderer's policy allows data: pictures, not blob:). */

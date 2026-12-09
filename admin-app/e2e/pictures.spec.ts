@@ -215,6 +215,18 @@ test('the same picture on a second post is refused, naming the post that has it;
   await cover().getByRole('button', { name: 'Upload picture' }).click();
   await expect(cover().getByRole('alert')).toHaveText('This picture is already used on Picture test post.', { timeout: 20_000 });
 
+  // the same slug as the first draft: its name (picture-test-post.webp) is held there, so the next free one is used
+  await win.getByLabel('Title', { exact: true }).fill('Picture test post');
+  await expect(win.getByLabel('Slug')).toHaveValue('picture-test-post');
+  await answerDialog(await makeJpeg('third.jpg', 1400, 900, 120));
+  await cover().getByRole('button', { name: 'Choose another picture' }).click();
+  await expect(win.getByTestId('picture-result-cover')).toContainText('Ready', { timeout: 20_000 });
+  await cover().getByRole('button', { name: 'Upload picture' }).click();
+  await expect(cover().getByLabel('Cover picture file')).toHaveValue('assets/posts/picture-test-post-2.webp', { timeout: 20_000 });
+  await expect(cover().getByRole('alert')).toHaveCount(0);
+  await win.getByLabel('Title', { exact: true }).fill('Second picture post');
+  await expect(win.getByTestId('save-state')).toHaveText('Saved', { timeout: 15_000 });
+
   // back on the first post, Remove deletes the draft file and clears the cover fields
   await win.getByRole('button', { name: 'All posts' }).click();
   await win.getByLabel('Search posts').fill('Picture test post');
