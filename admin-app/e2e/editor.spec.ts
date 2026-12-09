@@ -68,6 +68,8 @@ const frame = () => win.locator('iframe[title="Preview of the article"]');
 const preview = (): FrameLocator => win.frameLocator('iframe[title="Preview of the article"]');
 const checks = () => win.getByRole('region', { name: 'Checks' });
 const saveState = () => win.getByTestId('save-state');
+// the Posts list's filter pills (Plan 1b Task 3: they replaced the "Show" select)
+const showPill = (name: string) => win.getByRole('group', { name: 'Show' }).getByRole('button', { name, exact: true }).click();
 
 async function openDraft(title: string) {
   await win.getByLabel('Search posts').fill(title);
@@ -96,10 +98,10 @@ test('Posts lists the live posts with filters; results and past-papers rows are 
   const list = win.getByRole('table', { name: 'Posts' });
   await expect(list.getByRole('row').nth(1)).toBeVisible({ timeout: 20_000 });
   // newest first, and a live post's author (not in the site's data files) is a dash read as "Not listed"
-  const dates = await list.locator('tbody tr td:nth-child(4)').allTextContents();
+  const dates = await list.locator('tbody tr td:nth-child(5)').allTextContents();
   expect(dates.length).toBeGreaterThan(5);
   expect([...dates].sort().reverse()).toEqual(dates);
-  await expect(list.locator('tbody tr').first().locator('td').nth(4)).toHaveText(/^—\s*Not listed$/);
+  await expect(list.locator('tbody tr').first().locator('td').nth(3)).toHaveText(/^—\s*Not listed$/);
   await win.getByLabel('Search posts').fill('internship');
   await expect(list.getByRole('button', { name: /internship/i }).first()).toBeVisible();
   await win.getByLabel('Search posts').fill('necta-csee-results-2025');
@@ -109,9 +111,9 @@ test('Posts lists the live posts with filters; results and past-papers rows are 
   await win.getByLabel('Search posts').fill('');
   await win.getByLabel('Category').selectOption('educational');
   await expect(win.getByLabel('Label')).toBeEnabled();
-  await win.getByLabel('Show').selectOption('drafts');
+  await showPill('Drafts');
   await expect(win.getByText('No posts match.')).toBeVisible();
-  await win.getByLabel('Show').selectOption('all');
+  await showPill('All');
   await win.getByLabel('Category').selectOption('');
   await shoot('posts');
 });
@@ -121,9 +123,9 @@ test('a new post: the preview follows within 400 ms and the checks list "only N 
   await win.getByRole('button', { name: 'New post' }).click();
   await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
   await win.getByRole('button', { name: 'All posts' }).click();
-  await win.getByLabel('Show').selectOption('drafts');
+  await showPill('Drafts');
   await expect(win.getByText('No posts match.')).toBeVisible();
-  await win.getByLabel('Show').selectOption('all');
+  await showPill('All');
   await win.getByRole('button', { name: 'New post' }).click();
   await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
   // the frame may keep its own origin (scroll place) but never runs scripts

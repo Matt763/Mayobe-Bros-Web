@@ -12,6 +12,7 @@
     toWebp, convertError, putFreeName, pictureName, pictureBlock, ownCredit, focusOf, dataUrlOf, PICTURE_TEXT, type PictureKind,
   } from '../lib/picture';
   import { SITE_ORIGIN } from '../lib/preview';
+  import Button from '../ui/Button.svelte';
 
   let {
     kind,
@@ -214,9 +215,9 @@
         <p class="hint" id="{id(k.path)}-hint">WebP, at most 1400 px and 250 KB. A picture you choose is made to fit.</p>
       {/if}
       <div class="buttons">
-        <button type="button" class="btn btn-secondary btn-sm" onclick={choose} disabled={!!busy}>{shown && kind !== 'inline' ? 'Choose another picture' : 'Choose a picture'}</button>
+        <Button size="sm" icon="plus" onclick={choose} disabled={!!busy}>{shown && kind !== 'inline' ? 'Choose another picture' : 'Choose a picture'}</Button>
         {#if kind !== 'inline' && path}
-          <button type="button" class="btn btn-secondary btn-sm" onclick={remove} disabled={!!busy}>Remove picture</button>
+          <Button size="sm" icon="trash-2" onclick={remove} disabled={!!busy}>Remove picture</Button>
         {/if}
       </div>
     </div>
@@ -263,8 +264,8 @@
 
   {#if pending}
     <div class="buttons">
-      <button type="button" class="btn btn-primary btn-sm" onclick={upload} disabled={!!busy}>{busy === 'uploading' ? 'Uploading' : kind === 'inline' ? 'Upload and insert' : 'Upload picture'}</button>
-      <button type="button" class="btn btn-secondary btn-sm" onclick={cancel} disabled={!!busy}>Cancel</button>
+      <Button size="sm" icon="circle-check" onclick={upload} disabled={!!busy}>{busy === 'uploading' ? 'Uploading' : kind === 'inline' ? 'Upload and insert' : 'Upload picture'}</Button>
+      <Button size="sm" variant="ghost" onclick={cancel} disabled={!!busy}>Cancel</Button>
     </div>
   {/if}
   {#if error}<p class="field-error" role="alert">{error}</p>{/if}

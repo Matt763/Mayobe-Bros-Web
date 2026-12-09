@@ -11,6 +11,22 @@
     TEAM_TEXT, asTeam, asList, inviteMessage, teamMessage, when, type Member, type Session, type Device,
   } from '../lib/team';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import PageHeader from '../ui/PageHeader.svelte';
+  import Button from '../ui/Button.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import type { IconName } from '../ui/icons';
+  import { ROLE_THEMES, type Role } from '../theme/tokens';
+
+  // The role hierarchy (old panel's Team Management cards): what each role may do in this app (the main spec's roles),
+  // each card in its role's colour whatever the signed-in theme.
+  const ROLES: { id: Role; name: string; icon: IconName; text: string; can: string[] }[] = [
+    { id: 'owner', name: 'Owner', icon: 'crown', text: 'Full access. Only one.', can: ['Publish, unpublish and delete posts', 'Invite people and manage their accounts', 'See the activity log'] },
+    { id: 'admin', name: 'Admin', icon: 'shield', text: 'Runs the content with the owner.', can: ['Publish, unpublish and delete posts', 'Write and edit drafts'] },
+    { id: 'publisher', name: 'Publisher', icon: 'pen-line', text: 'Writes for the site.', can: ['Write and edit their own drafts', 'See published posts, not other people’s drafts'] },
+  ];
+  const ROLE_ICON: Record<string, IconName> = { owner: 'crown', admin: 'shield', publisher: 'pen-line' };
+  const roleOf = (r: string): Role => (r === 'owner' || r === 'admin' ? r : 'publisher');
+  const countOf = (r: Role) => team.filter((m) => roleOf(m.role) === r).length;
 
   let team = $state<Member[]>([]);
   let loadError = $state('');
@@ -241,17 +257,41 @@
 </script>
 
 <div class="team">
-  <header class="head">
-    <h1 tabindex="-1">Team</h1>
-    <p class="lead">Everyone who can sign in to the admin app. Only you see this page.</p>
-  </header>
+  <PageHeader eyebrow="Configuration" title="Team" subtitle="Everyone who can sign in to the admin app. Only you see this page.">
+    {#snippet actions()}
+      <Button variant="secondary" icon="refresh-cw" onclick={load} disabled={loading}>Refresh</Button>
+    {/snippet}
+  </PageHeader>
+
+  <section aria-labelledby="roles-title">
+    <h2 id="roles-title" class="section-label">Roles and what they may do</h2>
+    <ul class="roles">
+      {#each ROLES as r, i (r.id)}
+        <li class="rcard role-{r.id}" style:--rc-l={ROLE_THEMES[r.id].light.accent} style:--rc-d={ROLE_THEMES[r.id].dark.accent} style:--i={i}>
+          <div class="rtop">
+            <span class="rtile"><Icon name={r.icon} size={20} /></span>
+            <div class="rname">
+              <h3>{r.name}</h3>
+              {#if !loading && !loadError}
+                <p class="rcount" title="Counted from the people listed below">{countOf(r.id) === 1 ? '1 person' : `${countOf(r.id)} people`}</p>
+              {/if}
+            </div>
+          </div>
+          <p class="rtext">{r.text}</p>
+          <ul class="can" aria-label="{r.name} may">
+            {#each r.can as c (c)}<li><Icon name="check" size={15} />{c}</li>{/each}
+          </ul>
+        </li>
+      {/each}
+    </ul>
+  </section>
 
   {#if shown}
     <section class="card code-card" aria-labelledby="code-title">
       <h2 id="code-title" tabindex="-1">{shown.invite ? 'Invitation key' : 'New invitation key'} for {shown.who}</h2>
       <p class="code" data-testid="invite-code">{shown.code}</p>
       <div class="actions tight">
-        <button type="button" class="btn btn-primary" onclick={copy}>Copy</button>
+        <button type="button" class="btn btn-secondary" onclick={copy}>Copy</button>
         <p class="status" role="status">{copyStatus}</p>
       </div>
       <p class="note">{TEAM_TEXT.codeOnce}</p>
@@ -279,7 +319,8 @@
             {#each team as m (m.id)}
               <tr class:sel={m.id === openId}>
                 <td><span class="name">{m.name}</span><br /><span class="muted email">{emailHead(m.email)}<wbr />{emailTail(m.email)}</span></td>
-                <td class="cap nowrap">{m.role}</td>
+                <td class="cap nowrap"><span class="role role-{roleOf(m.role)}" style:--rc-l={ROLE_THEMES[roleOf(m.role)].light.accent}
+                  style:--rc-d={ROLE_THEMES[roleOf(m.role)].dark.accent}><Icon name={ROLE_ICON[roleOf(m.role)]} size={15} />{m.role}</span></td>
                 <td class="nowrap">{m.setupDone ? 'Done' : 'Not yet'}</td>
                 <td>{when(m.lastSeen)}</td>
                 <td class="nowrap">
@@ -411,7 +452,42 @@
 
 <style>
   .team { display: grid; gap: 1.5rem; max-width: 76rem; }
-  .head .lead { margin: 0; }
+  .team > :global(.ph) { margin-bottom: 0; }
+  .team h2.section-label { /* beats the Shell's .page h2 */
+    display: flex; align-items: center; gap: 0.75rem; margin: 0 0 0.75rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.1em;
+    text-transform: uppercase; color: var(--t-text-muted);
+  }
+  .team h2.section-label::after { content: ''; flex: 1; height: 1px; background: var(--t-hairline); }
+  /* each card in its role's colour (the accent of that role's theme, light or dark): icons and the top line only */
+  .roles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin: 0; padding: 0; list-style: none; }
+  .rcard, .role { --rc: var(--rc-l); }
+  :global(:root[data-mode='dark']) .rcard, :global(:root[data-mode='dark']) .role { --rc: var(--rc-d); }
+  .rcard {
+    position: relative; overflow: hidden; display: grid; align-content: start; gap: 0.6rem; padding: 1.15rem 1.2rem 1.1rem; min-width: 0;
+    border-radius: var(--radius); background: var(--t-surface); backdrop-filter: var(--t-glass-blur);
+    border: 1px solid var(--t-glass-edge); box-shadow: var(--t-glass-shadow);
+  }
+  .rcard::before { content: ''; position: absolute; inset: 0 0 auto; height: 3px; background: var(--rc); }
+  @media (prefers-reduced-transparency: reduce) { .rcard { background: var(--t-surface-strong); backdrop-filter: none; } }
+  @media (prefers-reduced-motion: no-preference) {
+    .rcard { animation: team-card-in 0.4s ease-out backwards; animation-delay: calc(var(--i) * 50ms); }
+  }
+  @keyframes team-card-in { from { opacity: 0; transform: translateY(14px); } }
+  .rtop { display: flex; align-items: center; gap: 0.75rem; }
+  .rtile {
+    display: grid; place-items: center; width: 2.6rem; height: 2.6rem; flex: none; border-radius: 12px; color: var(--rc);
+    background: color-mix(in srgb, var(--rc) 12%, transparent); border: 1px solid color-mix(in srgb, var(--rc) 45%, transparent);
+  }
+  .rname { min-width: 0; }
+  .rname h3 { margin: 0; font-size: 1.05rem; line-height: 1.25; }
+  .rcount { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); font-variant-numeric: tabular-nums; }
+  .rtext { margin: 0; color: var(--t-text-muted); font-size: 0.9rem; }
+  .can { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.35rem; font-size: 0.875rem; color: var(--t-text); }
+  .can li { display: flex; align-items: flex-start; gap: 0.45rem; }
+  .can :global(.icon) { margin-top: 0.15rem; color: var(--rc); }
+  .role { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; color: var(--t-text); }
+  .role :global(.icon) { color: var(--rc); }
+  @media (max-width: 62rem) { .roles { grid-template-columns: 1fr; } }
   .grid { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 1.5rem; align-items: start; }
   .name { font-weight: 700; color: var(--text); }
   .cap { text-transform: capitalize; }

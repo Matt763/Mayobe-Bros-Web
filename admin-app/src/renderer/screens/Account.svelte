@@ -16,6 +16,7 @@
   import PhoneStep from './setup/PhoneStep.svelte';
   import PasswordField from '../components/PasswordField.svelte';
   import Icon from '../ui/Icon.svelte';
+  import PageHeader from '../ui/PageHeader.svelte';
 
   let sessions = $state<Session[]>([]);
   let devices = $state<Device[]>([]);
@@ -255,22 +256,25 @@
   onMount(loadLists);
 </script>
 
-{#if fresh}
-  <div class="codes card">
-    <RecoveryStep codes={fresh} onDone={codesSaved} />
-  </div>
-{:else if naSetup}
-  <div class="codes card">
-    <PhoneStep title="Set up a new authenticator" initial={naSetup} onDone={newDone} onExpired={newExpired} />
-    <div class="actions"><button type="button" class="link-btn" onclick={cancelNew}>Cancel</button></div>
+{#if fresh || naSetup}
+  <!-- the page keeps its H1 here too, so choosing Account again from the menu lands focus on it (never on <body>) -->
+  <div class="account">
+    <PageHeader eyebrow="Account" title="Account & Security" subtitle={$me?.email} />
+    {#if fresh}
+      <div class="codes card">
+        <RecoveryStep codes={fresh} onDone={codesSaved} />
+      </div>
+    {:else if naSetup}
+      <div class="codes card">
+        <PhoneStep title="Set up a new authenticator" initial={naSetup} onDone={newDone} onExpired={newExpired} />
+        <div class="actions"><button type="button" class="link-btn" onclick={cancelNew}>Cancel</button></div>
+      </div>
+    {/if}
   </div>
 {:else}
   <div class="account">
-    <header>
-      <h1 tabindex="-1">Account &amp; Security</h1>
-      <p class="lead">{$me?.email}</p>
-      <p class="muted intro">Signing in takes your password and a one-time password (OTP): the authenticator OTP from your phone, an email OTP on a new computer, and backup OTPs as spares.</p>
-    </header>
+    <PageHeader eyebrow="Account" title="Account & Security" subtitle={$me?.email} />
+    <p class="muted intro">Signing in takes your password and a one-time password (OTP): the authenticator OTP from your phone, an email OTP on a new computer, and backup OTPs as spares.</p>
 
     {#if $backupSignIn}
       <div class="callout" role="status">
@@ -397,7 +401,8 @@
 
 <style>
   .account { display: grid; gap: 1.5rem; max-width: 76rem; }
-  header .lead { margin: 0; }
+  .account > :global(.ph) { margin-bottom: 0; }
+  .intro { margin: -0.75rem 0 0; max-width: 60rem; }
   .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; align-items: start; }
   .items { margin: 0.5rem 0 0; padding: 0; list-style: none; display: grid; gap: 0.6rem; }
   .items li { display: grid; gap: 0.2rem; padding: 0.65rem 0.8rem; border: 1px solid var(--line-soft); border-radius: 8px; justify-items: start; }

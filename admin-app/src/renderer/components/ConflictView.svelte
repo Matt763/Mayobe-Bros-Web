@@ -7,6 +7,8 @@
   // draft out again at its slug (the server checks it as a new post).
   import { onMount } from 'svelte';
   import ConfirmDialog from '../screens/ConfirmDialog.svelte';
+  import Button from '../ui/Button.svelte';
+  import Icon from '../ui/Icon.svelte';
   import { PUBLISH_TEXT, lineDiff, sideBySide, fieldRows, type Conflict } from '../lib/publish';
 
   let { conflict, title = '', busy = false, onUseMine, onAsNew, onStartAgain, onBack }: {
@@ -43,31 +45,36 @@
 {/if}
 
 <section class="conflict" aria-labelledby="cv-title" data-testid="conflict-view">
-  <h2 id="cv-title" tabindex="-1" bind:this={heading}>{PUBLISH_TEXT.conflictTitle}</h2>
+  <div class="cv-head"><span class="cv-icon"><Icon name="circle-alert" size={20} /></span><h2 id="cv-title" tabindex="-1" bind:this={heading}>{PUBLISH_TEXT.conflictTitle}</h2></div>
   {#if live}
     <p class="lead">{PUBLISH_TEXT.conflictText}</p>
-    <p class="sum">{changedFields} {changedFields === 1 ? 'field differs' : 'fields differ'}, {changedLines} {changedLines === 1 ? 'line of text differs' : 'lines of text differ'}.</p>
+    <p class="sum">
+      {changedFields === 0 ? 'No field differs' : `${changedFields} ${changedFields === 1 ? 'field differs' : 'fields differ'}`},
+      {changedLines} {changedLines === 1 ? 'line of text differs' : 'lines of text differ'}.
+    </p>
     <div class="row actions">
-      <button type="button" class="btn btn-primary" onclick={onUseMine} disabled={busy}>{PUBLISH_TEXT.useMine}</button>
-      <button type="button" class="btn btn-secondary" onclick={() => (asking = true)} disabled={busy}>{PUBLISH_TEXT.startAgainButton}</button>
-      <button type="button" class="btn btn-secondary" onclick={onBack} disabled={busy}>Back to the draft</button>
+      <Button variant="primary" onclick={onUseMine} disabled={busy}>{PUBLISH_TEXT.useMine}</Button>
+      <Button variant="secondary" icon="refresh-cw" onclick={() => (asking = true)} disabled={busy}>{PUBLISH_TEXT.startAgainButton}</Button>
+      <Button variant="ghost" onclick={onBack} disabled={busy}>Back to the draft</Button>
     </div>
 
-    <h3 id="cv-fields">Fields</h3>
-    <div class="scroll">
-      <table class="table" aria-labelledby="cv-fields">
-        <thead><tr><th scope="col">Field</th><th scope="col">Live version</th><th scope="col">Your draft</th></tr></thead>
-        <tbody>
-          {#each fields as f (f.key)}
-            <tr class:changed={f.changed}>
-              <th scope="row">{f.label}{#if f.changed}<span class="flag">Differs</span>{/if}</th>
-              <td>{#if f.live}{f.live}{:else}<span class="empty">Empty</span>{/if}</td>
-              <td>{#if f.draft}{f.draft}{:else}<span class="empty">Empty</span>{/if}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+    {#if changedFields > 0}
+      <h3 id="cv-fields">Fields</h3>
+      <div class="scroll">
+        <table class="table" aria-labelledby="cv-fields">
+          <thead><tr><th scope="col">Field</th><th scope="col">Live version</th><th scope="col">Your draft</th></tr></thead>
+          <tbody>
+            {#each fields as f (f.key)}
+              <tr class:changed={f.changed}>
+                <th scope="row">{f.label}{#if f.changed}<span class="flag">Differs</span>{/if}</th>
+                <td>{#if f.live}{f.live}{:else}<span class="empty">Empty</span>{/if}</td>
+                <td>{#if f.draft}{f.draft}{:else}<span class="empty">Empty</span>{/if}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {/if}
 
     <h3 id="cv-text">Text, line by line</h3>
     <p class="hint">A line marked − is only in the live version; a line marked + is only in your draft.</p>
@@ -93,14 +100,20 @@
   {:else}
     <p class="lead">{PUBLISH_TEXT.conflictGone}</p>
     <div class="row actions">
-      <button type="button" class="btn btn-primary" onclick={() => (askingNew = true)} disabled={busy}>{PUBLISH_TEXT.asNewButton}</button>
-      <button type="button" class="btn btn-secondary" onclick={onBack} disabled={busy}>Back to the draft</button>
+      <Button variant="primary" onclick={() => (askingNew = true)} disabled={busy}>{PUBLISH_TEXT.asNewButton}</Button>
+      <Button variant="ghost" onclick={onBack} disabled={busy}>Back to the draft</Button>
     </div>
   {/if}
 </section>
 
 <style>
-  .conflict { display: grid; gap: 0.6rem; margin-bottom: 1.5rem; padding: 1.25rem; background: var(--surface); border: 1px solid var(--err); border-radius: var(--radius); }
+  .conflict {
+    display: grid; gap: 0.6rem; margin-bottom: 1.5rem; padding: 1.25rem 1.4rem; border-radius: var(--radius);
+    background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-left: 4px solid var(--t-danger); box-shadow: var(--t-glass-shadow);
+  }
+  .cv-head { display: flex; align-items: center; gap: 0.6rem; }
+  .cv-icon { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; flex: none; border-radius: 10px; color: var(--t-danger); background: var(--t-danger-bg); }
+  .table th[scope="row"] { text-transform: none; letter-spacing: 0; font-size: 0.875rem; color: var(--t-text); }
   h2 { margin: 0; font-size: 1.25rem; }
   h3 { margin: 0.75rem 0 0; font-size: 1rem; }
   .lead, .sum, .hint { margin: 0; color: var(--text-2); }

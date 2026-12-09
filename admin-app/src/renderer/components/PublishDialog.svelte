@@ -1,11 +1,12 @@
 <script lang="ts">
-  // The publish question (native <dialog>, shown with showModal: the page behind is inert). It lists the build's
-  // errors (they block; each one is a button that closes the dialog and moves to its field, as in the Checks panel)
-  // and its warnings; with warnings a written reason of 10+ characters is needed, which goes with the publish request
-  // into the commit and the activity log. Focus starts on the first thing to do and stays inside (Tab wraps); Escape,
-  // Cancel and a lock of the app cancel, except while the publish is on its way.
-  import { onMount, tick } from 'svelte';
-  import { locked } from '../lib/stores';
+  // The publish question, on the app's Dialog (native <dialog>, the page behind is inert). It lists the build's errors
+  // (they block; each one is a button that closes the dialog and moves to its field, as in the Checks panel) and its
+  // warnings; with warnings a written reason of 10+ characters is needed, which goes with the publish request into the
+  // commit and the activity log. Focus starts on the first thing to do and stays inside (Tab wraps); Escape, Cancel and
+  // a lock of the app cancel, except while the publish is on its way.
+  import { tick } from 'svelte';
+  import Dialog from '../ui/Dialog.svelte';
+  import Button from '../ui/Button.svelte';
   import { FIELD_NAMES, type CheckField, type CheckItem as Item } from '../lib/checks';
   import { PUBLISH_TEXT, REASON_MIN, reasonLength } from '../lib/publish';
 
@@ -32,11 +33,9 @@
     onPick: (field: CheckField, line?: number) => void;
   } = $props();
 
-  let dialog: HTMLDialogElement | undefined = $state();
+  let dlg: Dialog | undefined = $state();
   let reasonEl: HTMLTextAreaElement | undefined = $state();
   let tried = $state(false);
-  let done = false;
-  const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
   const n = $derived(reasonLength(reason));
   const needReason = $derived(warnings.length > 0);
@@ -49,17 +48,15 @@
         : PUBLISH_TEXT.noErrors,
   );
 
-  function close(ok: boolean) {
-    if (done) return;
-    done = true;
-    if (dialog?.open) dialog.close();
-    if (!ok && before?.isConnected) before.focus({ preventScroll: true });
+  /** The first thing to do: the reason when one is needed, else the first error, else Publish. */
+  function first(): HTMLElement | undefined {
+    if (needReason && !errors.length) return reasonEl;
+    return document.querySelector<HTMLElement>(errors.length ? '.publish-dlg .item' : '.publish-dlg [data-publish]') ?? undefined;
   }
 
   function cancel() {
     if (busy) return;
-    close(false);
-    onCancel();
+    dlg?.close(true); // calls onCancel
   }
 
   async function publish() {
@@ -75,44 +72,14 @@
 
   function pick(it: Item) {
     if (busy) return;
-    close(true);
+    dlg?.close(false);
     onCancel();
     onPick(it.field, it.line);
   }
-
-  function onKey(e: KeyboardEvent) {
-    if (e.key !== 'Tab' || !dialog) return;
-    const f = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), textarea:not([disabled]), a[href]')];
-    if (!f.length) return;
-    const first = f[0];
-    const last = f[f.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  }
-
-  onMount(() => {
-    dialog?.showModal();
-    // the first thing to do: the reason when one is needed, else the first error, else Publish
-    const target = needReason && !errors.length ? reasonEl : dialog?.querySelector<HTMLElement>(errors.length ? '.item' : '[data-publish]');
-    target?.focus();
-    const off = locked.subscribe((v) => {
-      if (v && !busy) cancel();
-    });
-    return () => {
-      off();
-      if (dialog?.open) dialog.close();
-    };
-  });
 </script>
 
-<dialog bind:this={dialog} class="publish" aria-labelledby="pd-title" aria-describedby="pd-sum"
-  oncancel={(e) => { e.preventDefault(); cancel(); }} onkeydown={onKey}>
-  <h2 id="pd-title">{PUBLISH_TEXT.dialogTitle(title || 'Untitled post')}</h2>
+<Dialog bind:this={dlg} class="publish-dlg" title={PUBLISH_TEXT.dialogTitle(title || 'Untitled post')} titleId="pd-title" describedBy="pd-sum"
+  {onCancel} canCancel={() => !busy} initial={first}>
   <p id="pd-sum" class="sum">{summary}</p>
 
   {#if errors.length}
@@ -154,36 +121,32 @@
     <p class={busy ? 'status' : 'form-error'} role={busy ? 'status' : 'alert'} data-testid="publish-message">{message}</p>
   {/if}
 
-  <div class="row">
-    <button type="button" class="btn btn-secondary" onclick={cancel} disabled={busy}>Cancel</button>
-    <button type="button" class="btn btn-primary" data-publish onclick={publish} disabled={busy || errors.length > 0}
-      aria-describedby={errors.length ? 'pd-sum' : undefined}>{busy ? 'Publishing' : PUBLISH_TEXT.publish}</button>
-  </div>
-</dialog>
+  {#snippet actions()}
+    <Button variant="secondary" onclick={cancel} disabled={busy}>Cancel</Button>
+    <Button variant="primary" icon="circle-check" data-publish onclick={publish} disabled={busy || errors.length > 0}
+      aria-describedby={errors.length ? 'pd-sum' : undefined}>{busy ? 'Publishing' : PUBLISH_TEXT.publish}</Button>
+  {/snippet}
+</Dialog>
 
 <style>
-  .publish {
-    width: min(40rem, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); overflow: auto; padding: 1.75rem; color: var(--text);
-    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 18px 50px rgb(4 12 32 / 0.35);
-  }
-  .publish::backdrop { background: rgb(4 10 24 / 0.55); }
-  h2 { margin: 0 0 0.35rem; font-size: 1.25rem; line-height: 1.3; overflow-wrap: anywhere; }
-  h3 { margin: 1rem 0 0.4rem; font-size: 0.875rem; font-weight: 700; color: var(--text-3); }
-  .err-h { color: var(--err); }
-  .sum { margin: 0; color: var(--text-2); }
-  .lead { margin: 0 0 0.5rem; font-size: 0.875rem; color: var(--text-2); }
+  :global(dialog.ui-dialog.publish-dlg) { width: min(40rem, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); overflow: auto; }
+  h3 { margin: 1rem 0 0.4rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--t-text-muted); }
+  .err-h { color: var(--t-danger); }
+  .sum { margin: 0; color: var(--t-text); }
+  .lead { margin: 0 0 0.5rem; font-size: 0.875rem; color: var(--t-text); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; max-height: 16rem; overflow: auto; }
   .item {
-    display: grid; gap: 0.1rem; width: 100%; text-align: left; padding: 0.45rem 0.6rem; font: inherit; font-size: 0.875rem;
-    color: var(--text-2); background: var(--surface); border: 1px solid var(--line-soft); border-left: 3px solid var(--line);
-    border-radius: 8px; cursor: pointer; overflow-wrap: anywhere;
+    display: grid; gap: 0.1rem; width: 100%; text-align: left; padding: 0.5rem 0.65rem; font: inherit; font-size: 0.875rem;
+    color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-left: 3px solid var(--t-warn);
+    border-radius: 10px; cursor: pointer; overflow-wrap: anywhere; transition: background-color 0.18s;
   }
-  .item:hover:not(:disabled) { background: var(--bg-alt); }
-  .item.err { border-left-color: var(--err); }
-  .where { font-size: 0.75rem; font-weight: 700; color: var(--text-3); }
-  .err .where { color: var(--err); }
+  .item:hover:not(:disabled) { background: var(--t-accent-soft); }
+  .item:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+  .item.err { border-left-color: var(--t-danger); }
+  .where { font-size: 0.75rem; font-weight: 700; color: var(--t-text-muted); }
+  .err .where { color: var(--t-danger); }
   .reason { margin-top: 1rem; }
   .reason textarea { width: 100%; }
-  .row { display: flex; justify-content: flex-end; gap: 0.75rem; margin-top: 1.25rem; }
   .form-error, .status { margin-top: 1rem; }
+  @media (prefers-reduced-motion: reduce) { .item { transition: none; } }
 </style>

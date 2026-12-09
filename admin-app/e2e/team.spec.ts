@@ -228,7 +228,8 @@ test('Activity: newest first, filtered by person and action', async () => {
   const win = ownerWin;
   await nav(win, 'Activity').click();
   await expect(win.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
-  const rows = win.locator('table tbody tr');
+  // a timeline since Plan 1b Task 3 (it was a table)
+  const rows = win.getByRole('list', { name: 'Entries' }).getByRole('listitem');
   await expect(rows.first()).toContainText('Switched an account on or off');
   await win.getByLabel('Action').selectOption({ label: 'Invited a person' });
   await expect(rows).toHaveCount(1);

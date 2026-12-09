@@ -147,7 +147,7 @@ test('a full post with a cover publishes as one commit; the build status follows
   win = await app.firstWindow();
   await signIn();
   // the owner may unpublish and delete
-  await expect(win.getByRole('button', { name: /^Unpublish / }).first()).toBeVisible({ timeout: 20_000 });
+  await expect(win.getByRole('button', { name: /^More actions for / }).first()).toBeVisible({ timeout: 20_000 });
 
   await win.getByRole('button', { name: 'New post' }).click();
   await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
@@ -255,7 +255,9 @@ test('the live file changed after the edit began: the conflict view, then "Use m
   const diff = view.getByRole('table', { name: 'Text, line by line' });
   await expect(diff.getByRole('cell', { name: 'Only in the live version: A line Claude added on GitHub.' })).toBeVisible();
   await expect(diff.getByRole('cell', { name: 'Only in your draft: A line added in the app.' })).toBeVisible();
-  await expect(view.getByRole('table', { name: 'Fields' })).toContainText('Title');
+  // only the text changed: the Fields table shows only when a field differs (Plan 1b Task 3, Task 18 minor M2)
+  await expect(view.getByRole('table', { name: 'Fields' })).toHaveCount(0);
+  await expect(view).toContainText('No field differs');
   expect((await commits()).length).toBe(1);
   await shoot('conflict-view');
 
@@ -298,6 +300,7 @@ test('another conflict: "Start again from the live version" asks, then the draft
 test('Unpublish writes draft: true; Delete removes the post file; both ask first, naming the post', async () => {
   test.setTimeout(180_000);
   await win.getByLabel('Search posts').fill(SLUG);
+  await win.getByRole('button', { name: `More actions for ${SLUG}` }).click();
   await win.getByRole('button', { name: `Unpublish ${SLUG}` }).click();
   const ask = win.getByRole('dialog', { name: `Unpublish “${SLUG}”?` });
   await expect(ask).toContainText('It goes back to a draft and leaves the site.');
@@ -312,11 +315,13 @@ test('Unpublish writes draft: true; Delete removes the post file; both ask first
 
   const other = 'AFCON 2027 in Tanzania: Dates, Venues and What Is Confirmed';
   await win.getByLabel('Search posts').fill('AFCON 2027');
+  await win.getByRole('button', { name: `More actions for ${other}` }).click();
   await win.getByRole('button', { name: `Delete ${other}` }).click();
   const del = win.getByRole('dialog', { name: `Delete “${other}”?` });
   await expect(del).toContainText('This removes the post file from the site.');
   await del.getByRole('button', { name: 'Cancel' }).click();
   expect((await commits()).length).toBe(3);
+  await win.getByRole('button', { name: `More actions for ${other}` }).click();
   await win.getByRole('button', { name: `Delete ${other}` }).click();
   await del.getByRole('button', { name: 'Delete' }).click();
   await expect(build().getByRole('heading', { name: `Deleting “${other}”` })).toBeVisible({ timeout: 20_000 });

@@ -5,10 +5,14 @@
   import { onMount, type Snippet } from 'svelte';
   import { locked } from '../lib/stores';
 
-  let { title, describedBy, onCancel, initial, children, actions, class: cls = '' }: {
+  let { title, titleId, describedBy, onCancel, canCancel = () => true, initial, children, actions, class: cls = '' }: {
     title: string;
+    /** The heading's id when the caller needs a fixed one (otherwise one is made). */
+    titleId?: string;
     describedBy?: string;
     onCancel: () => void;
+    /** False while something must not be stopped (a publish on its way): Escape and a lock then do nothing. */
+    canCancel?: () => boolean;
     /** The element to focus first (for a question: Cancel). */
     initial?: () => HTMLElement | undefined;
     children?: Snippet;
@@ -17,6 +21,8 @@
   } = $props();
 
   const uid = `dlg-${Math.random().toString(36).slice(2, 8)}`;
+  // svelte-ignore state_referenced_locally
+  const headId = titleId ?? `${uid}-title`;
   let dialog: HTMLDialogElement | undefined = $state();
   let done = false;
   const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -52,7 +58,7 @@
     (initial?.() ?? dialog?.querySelector<HTMLElement>(FOCUSABLE))?.focus();
     // the lock overlay must never sit under a modal: a lock cancels it
     const off = locked.subscribe((v) => {
-      if (v) close(true);
+      if (v && canCancel()) close(true);
     });
     return () => {
       off();
@@ -61,9 +67,9 @@
   });
 </script>
 
-<dialog bind:this={dialog} class="ui-dialog {cls}" aria-labelledby="{uid}-title" aria-describedby={describedBy}
-  oncancel={(e) => { e.preventDefault(); close(true); }} onclose={() => close(true)} onkeydown={onKey}>
-  <h2 id="{uid}-title">{title}</h2>
+<dialog bind:this={dialog} class="ui-dialog {cls}" aria-labelledby={headId} aria-describedby={describedBy}
+  oncancel={(e) => { e.preventDefault(); if (canCancel()) close(true); }} onclose={() => close(true)} onkeydown={onKey}>
+  <h2 id={headId}>{title}</h2>
   {@render children?.()}
   {#if actions}<div class="row">{@render actions()}</div>{/if}
 </dialog>

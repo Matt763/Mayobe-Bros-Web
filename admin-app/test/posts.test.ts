@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { asRows, filterPosts, newestFirst, cleanData, slugFromTitle, today, asDraft, asSite } from '../src/renderer/lib/posts';
+import {
+  asRows, filterPosts, newestFirst, cleanData, slugFromTitle, today, asDraft, asSite, statusChip, loadDensity, saveDensity, DENSITY_KEY, readOnlyReason,
+} from '../src/renderer/lib/posts';
 
 const rows = asRows([
   { slug: 'a', title: 'Alpha guide', status: 'live', category: 'educational', label: 'study-tips', date: '2026-01-01', author: null, readOnly: false },
@@ -8,7 +10,7 @@ const rows = asRows([
   { slug: 'necta-csee-results-2025', title: 'NECTA', status: 'live', category: 'educational', label: 'results', readOnly: true },
   { nope: 1 },
 ]);
-const f = { show: 'all' as const, q: '', category: '', label: '' };
+const f = { show: 'all' as const, q: '', category: '', label: '', density: 'comfortable' as const };
 
 describe('posts list', () => {
   it('reads rows and drops bad ones', () => {
@@ -57,5 +59,40 @@ describe('editor data', () => {
     expect(asDraft({ id: 'x', rev: 1, data: {}, body: '', liveSlug: null, media: [{ name: 'a.webp', bytes: 3 }] })?.media).toHaveLength(1);
     expect(asDraft({ id: 'x' })).toBeNull();
     expect(asSite({ categories: [], assetNames: ['a.webp', 3] })?.assetNames).toEqual(['a.webp']);
+  });
+});
+
+describe('status chip and density', () => {
+  it('maps each row status to a chip kind', () => {
+    expect(statusChip(rows[1])).toBe('draft');
+    expect(statusChip(rows[0])).toBe('live');
+    expect(statusChip(rows[2])).toBe('changed');
+  });
+  it('says why a row is read-only', () => {
+    expect(readOnlyReason(rows[3])).toBe('Made from the NECTA results data, not edited here.');
+    expect(readOnlyReason({ ...rows[3], slug: 'necta-csee-past-papers-2019' })).toBe('Made from the past-papers data, not edited here.');
+    expect(readOnlyReason({ ...rows[3], slug: 'other' })).toMatch(/not edited here\.$/);
+  });
+  it("Mine also holds the person's own published posts", () => {
+    const mineLive = asRows([{ slug: 'm', title: 'Mine live', status: 'live', author: 'Ana', readOnly: false }]);
+    expect(filterPosts([...rows, ...mineLive], { ...f, show: 'mine' }, 'Ana').map((r) => r.slug)).toEqual(['b', 'm']);
+  });
+  it('reads and saves the list density at mb-admin-density', () => {
+    const store = new Map<string, string>();
+    const s = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+    expect(DENSITY_KEY).toBe('mb-admin-density');
+    expect(loadDensity(s)).toBe('comfortable');
+    saveDensity(s, 'compact');
+    expect(store.get('mb-admin-density')).toBe('compact');
+    expect(loadDensity(s)).toBe('compact');
+    store.set('mb-admin-density', 'tiny');
+    expect(loadDensity(s)).toBe('comfortable');
+    expect(loadDensity(undefined)).toBe('comfortable');
+    const broken = {
+      getItem: (): string | null => { throw new Error('no storage'); },
+      setItem: (): void => { throw new Error('no storage'); },
+    };
+    expect(loadDensity(broken)).toBe('comfortable');
+    expect(() => saveDensity(broken, 'compact')).not.toThrow();
   });
 });

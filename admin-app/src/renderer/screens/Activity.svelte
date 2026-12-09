@@ -1,6 +1,8 @@
 <script lang="ts">
-  // The owner's activity log: newest first, 50 at a time ("Load more" asks for the next page). The server has no
-  // filter, so the person and action filters apply to the entries loaded so far (the page says so).
+  // The owner's activity log (old panel's Live Activity look, without a "Live" claim: it is read when the page opens and
+  // with Refresh): newest first, 50 at a time ("Load more" asks for the next page), as a timeline whose dots carry the
+  // person's role colour. The server has no filter, so the kind pills and the person and action filters apply to the
+  // entries loaded so far (the page says so).
   import { onMount } from 'svelte';
   import { cms, safe } from '../lib/cms';
   import { syncState } from '../lib/stores';
@@ -8,6 +10,11 @@
     TEAM_TEXT, actionLabel, asAudit, asTeam, auditFacets, detailText, filterAudit, targetName, teamMessage, when,
     type AuditItem, type Member,
   } from '../lib/team';
+  import PageHeader from '../ui/PageHeader.svelte';
+  import Button from '../ui/Button.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import type { IconName } from '../ui/icons';
+  import { ROLE_THEMES, type Role } from '../theme/tokens';
 
   const PAGE = 50;
   let items = $state<AuditItem[]>([]);
@@ -15,13 +22,40 @@
   let team = $state<Member[]>([]);
   let person = $state('');
   let action = $state('');
+  let kind = $state<Kind>('all');
   let loading = $state(true);
   let more = $state(false);
   let error = $state('');
   let announce = $state('');
 
+  // ---------- kinds (by the action's first word) ----------
+  type Kind = 'all' | 'content' | 'signin' | 'team' | 'profile' | 'other';
+  const KINDS: { id: Kind; label: string; icon: IconName }[] = [
+    { id: 'all', label: 'All', icon: 'activity' },
+    { id: 'content', label: 'Posts', icon: 'file-text' },
+    { id: 'signin', label: 'Sign-in and security', icon: 'key-round' },
+    { id: 'team', label: 'Team', icon: 'users' },
+    { id: 'profile', label: 'Profiles', icon: 'circle-user' },
+    { id: 'other', label: 'Other', icon: 'info' },
+  ];
+  function kindOf(a: string): Exclude<Kind, 'all'> {
+    const head = a.split('.')[0];
+    if (head === 'post' || head === 'draft' || head === 'media') return 'content';
+    if (['auth', 'device', 'totp', 'recovery', 'notice'].includes(head)) return 'signin';
+    if (head === 'team' || head === 'invite') return 'team';
+    if (head === 'profile' || head === 'photo') return 'profile';
+    return 'other';
+  }
+  const ICON: Record<Exclude<Kind, 'all'>, IconName> = { content: 'file-text', signin: 'key-round', team: 'users', profile: 'circle-user', other: 'info' };
+
+  const roleById = $derived(new Map(team.map((m) => [m.id, (m.role === 'owner' || m.role === 'admin' ? m.role : 'publisher') as Role])));
+  const ROLE_WORD: Record<Role, string> = { owner: 'Owner', admin: 'Admin', publisher: 'Publisher' };
+
   const facets = $derived(auditFacets(items));
-  const shown = $derived(filterAudit(items, { person, action }));
+  const shown = $derived(filterAudit(items, { person, action }).filter((i) => kind === 'all' || kindOf(i.action) === kind));
+  const counts = $derived(
+    items.reduce<Record<string, number>>((n, i) => ((n[kindOf(i.action)] = (n[kindOf(i.action)] ?? 0) + 1), n), {}),
+  );
 
   async function page(before: number | null) {
     const params: Record<string, string> = { limit: String(PAGE) };
@@ -50,22 +84,37 @@
     more = false;
   }
 
-  onMount(async () => {
+  /** Reads the log again from the newest entry (the filters stay). */
+  async function refresh() {
+    loading = true;
     const t = await safe(() => cms.call('team.list'));
     if (t.ok) team = asTeam(t.data) ?? [];
+    items = [];
+    next = null;
     await page(null);
     loading = false;
-  });
+  }
+
+  onMount(refresh);
 </script>
 
 <div class="activity">
-  <header>
-    <h1 tabindex="-1">Activity</h1>
-    <p class="lead">What people did in the admin app, newest first. Only you see this page.</p>
-  </header>
+  <PageHeader eyebrow="Configuration" title="Activity" subtitle="What people did in the admin app, newest first. Only you see this page.">
+    {#snippet actions()}
+      <Button variant="secondary" icon="refresh-cw" onclick={refresh} disabled={loading}>Refresh</Button>
+    {/snippet}
+  </PageHeader>
 
-  <section class="card" aria-labelledby="log-title">
+  <section class="card log" aria-labelledby="log-title">
     <h2 id="log-title" class="visually-hidden">Entries</h2>
+    <div class="pills" role="group" aria-label="Kind">
+      {#each KINDS as k (k.id)}
+        <button type="button" class="pill" aria-pressed={kind === k.id} onclick={() => (kind = k.id)}>
+          <Icon name={k.icon} size={15} />{k.label}
+          {#if !loading}<span class="n" title="Entries of this kind among those loaded">{k.id === 'all' ? items.length : counts[k.id] ?? 0}</span>{/if}
+        </button>
+      {/each}
+    </div>
     <div class="filters">
       <div class="field">
         <label for="af-person">Person</label>
@@ -88,29 +137,30 @@
       <p class="muted" role="status">Loading…</p>
     {:else}
       {#if shown.length}
-        <table class="table">
-          <thead>
-            <tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">What</th><th scope="col">About</th><th scope="col">Details</th></tr>
-          </thead>
-          <tbody>
-            {#each shown as i (i.id)}
-              <tr>
-                <td class="nowrap">{when(i.at)}</td>
-                <td>{i.actorName ?? (i.actorId == null ? 'No one signed in' : `Person ${i.actorId}`)}</td>
-                <td>{actionLabel(i.action)}</td>
-                <td>{targetName(i.target, team)}</td>
-                <td class="detail">{detailText(i.detail)}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+        <ol class="timeline" aria-label="Entries">
+          {#each shown as i (i.id)}
+            {@const role = i.actorId != null ? roleById.get(i.actorId) : undefined}
+            <li class="entry" style:--rc-l={role ? ROLE_THEMES[role].light.accent : null} style:--rc-d={role ? ROLE_THEMES[role].dark.accent : null}>
+              <span class="dot" class:norole={!role}><Icon name={ICON[kindOf(i.action)]} size={16} /></span>
+              <div class="what">
+                <p class="line"><span class="act">{actionLabel(i.action)}</span>{#if targetName(i.target, team)}<span class="about">: {targetName(i.target, team)}</span>{/if}</p>
+                <p class="meta">
+                  <span class="who">{i.actorName ?? (i.actorId == null ? 'No one signed in' : `Person ${i.actorId}`)}</span>
+                  {#if role}<span class="rtag">{ROLE_WORD[role]}</span>{/if}
+                  {#if detailText(i.detail)}<span class="detail">{detailText(i.detail)}</span>{/if}
+                </p>
+              </div>
+              <time class="at" datetime={new Date(i.at).toISOString()}>{when(i.at)}</time>
+            </li>
+          {/each}
+        </ol>
       {:else if !error}
         <p class="muted">{TEAM_TEXT.noEntries}</p>
       {/if}
       {#if error}<p class="form-error" role="alert">{error}</p>{/if}
       <div class="actions">
         {#if next != null}
-          <button type="button" class="btn btn-secondary" disabled={more} onclick={loadMore}>{more ? 'Loading…' : 'Load more'}</button>
+          <Button variant="secondary" disabled={more} onclick={loadMore}>{more ? 'Loading…' : 'Load more'}</Button>
         {:else if items.length}
           <p class="muted">That is everything.</p>
         {/if}
@@ -122,10 +172,45 @@
 
 <style>
   .activity { display: grid; gap: 1.5rem; max-width: 76rem; }
-  header .lead { margin: 0; }
+  .activity > :global(.ph) { margin-bottom: 0; }
+  .log { padding: 1.25rem 1.25rem 1rem; }
+  .pills { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 1rem; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.25rem; padding: 0.35rem 0.8rem; font: inherit; font-size: 0.9rem;
+    font-weight: 600; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 10px;
+    cursor: pointer; transition: background-color 0.2s, color 0.2s;
+  }
+  .pill:hover { background: var(--t-accent-soft); }
+  .pill[aria-pressed='true'] { background: var(--t-accent-fill); color: var(--t-accent-text); border-color: transparent; }
+  .n { font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
   .filters { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem 1rem; margin-bottom: 1rem; }
-  .filters .field { margin: 0; min-width: 14rem; }
+  .filters .field { margin: 0; flex: 0 1 20rem; min-width: 14rem; }
   .filters .hint { flex-basis: 100%; }
-  .nowrap { white-space: nowrap; }
-  .detail { font-size: 0.875rem; color: var(--text-3); }
+  .timeline { position: relative; margin: 0; padding: 0; list-style: none; }
+  .entry {
+    --rc: var(--rc-l, var(--t-text-muted));
+    position: relative; display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) auto; gap: 0.25rem 0.9rem; align-items: start;
+    padding: 0.8rem 0.25rem; border-bottom: 1px solid var(--t-hairline);
+  }
+  :global(:root[data-mode='dark']) .entry { --rc: var(--rc-d, var(--t-text-muted)); }
+  .entry:last-child { border-bottom: 0; }
+  /* the line that joins the dots */
+  .entry::before { content: ''; position: absolute; left: calc(0.25rem + 1.25rem - 1px); top: 3.1rem; bottom: -0.8rem; width: 2px; background: var(--t-hairline); }
+  .entry:last-child::before { display: none; }
+  .dot {
+    position: relative; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 12px; color: var(--rc);
+    background: color-mix(in srgb, var(--rc) 12%, var(--t-surface-strong)); border: 1px solid color-mix(in srgb, var(--rc) 45%, transparent);
+  }
+  .line { margin: 0.1rem 0 0.2rem; color: var(--t-text); font-weight: 600; overflow-wrap: anywhere; }
+  .about { font-weight: 500; }
+  .meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; font-size: 0.8125rem; color: var(--t-text-muted); }
+  .who { color: var(--t-text); font-weight: 600; overflow-wrap: anywhere; }
+  .rtag {
+    padding: 0 0.45rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; color: var(--t-text);
+    border: 1px solid color-mix(in srgb, var(--rc) 60%, transparent);
+  }
+  .detail { overflow-wrap: anywhere; }
+  .at { font-size: 0.8125rem; color: var(--t-text-muted); white-space: nowrap; padding-top: 0.15rem; }
+  @media (max-width: 52rem) { .entry { grid-template-columns: 2.5rem minmax(0, 1fr); } .at { grid-column: 2; } }
+  @media (prefers-reduced-motion: reduce) { .pill { transition: none; } }
 </style>

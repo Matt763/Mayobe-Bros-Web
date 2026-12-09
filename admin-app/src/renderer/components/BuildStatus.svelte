@@ -5,6 +5,7 @@
   // starts another 15). Each step says its state in words; the step under way is announced once in a live region.
   import { onMount, onDestroy } from 'svelte';
   import { cms, safe } from '../lib/cms';
+  import Button from '../ui/Button.svelte';
   import { STEPS, PUBLISH_TEXT, POLL_MS, GIVE_UP_MS, stepStates, stageLine, etaText, asStatus, type Stage, type StepState } from '../lib/publish';
 
   let {
@@ -103,7 +104,7 @@
   {#if readError && !finished && !gaveUp}<p class="hint">{PUBLISH_TEXT.checkFailed}</p>{/if}
   {#if stage === 'failed' && failedStep}<p class="hint">{PUBLISH_TEXT.failedStep(failedStep)}</p>{/if}
   {#if gaveUp && !finished}
-    <button type="button" class="btn btn-secondary" onclick={checkAgain}>{PUBLISH_TEXT.checkAgain}</button>
+    <div><Button variant="secondary" icon="refresh-cw" onclick={checkAgain}>{PUBLISH_TEXT.checkAgain}</Button></div>
   {/if}
   {#if stage === 'live'}
     {#if viewUrl}
@@ -117,22 +118,24 @@
   .build { display: grid; gap: 0.6rem; max-width: 40rem; }
   h2 { margin: 0; font-size: 1.25rem; overflow-wrap: anywhere; }
   .steps { list-style: none; margin: 0.25rem 0; padding: 0; display: grid; gap: 0.45rem; }
-  .steps li { display: grid; grid-template-columns: 1rem 1fr auto; align-items: center; gap: 0.6rem; color: var(--text-3); }
-  .dot { width: 0.75rem; height: 0.75rem; border-radius: 50%; border: 2px solid var(--line); }
+  .steps li { display: grid; grid-template-columns: 1rem 1fr auto; align-items: center; gap: 0.6rem; padding: 0.5rem 0.7rem; border-radius: 10px; color: var(--t-text-muted); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); }
+  .steps li.now { border-color: color-mix(in srgb, var(--t-accent) 55%, transparent); color: var(--t-text); }
+  .dot { width: 0.85rem; height: 0.85rem; border-radius: 50%; border: 2px solid var(--t-border); }
   .name { font-weight: 600; }
   .word { font-size: 0.8125rem; font-weight: 700; }
   .done { color: var(--text-2); }
   .done .dot { background: var(--ok); border-color: var(--ok); }
   .done .word { color: var(--ok); }
   .now { color: var(--text); }
-  .now .dot { border-color: var(--link); background: var(--soft); }
+  .now .dot { border-color: var(--t-accent); background: var(--t-accent-soft); }
   .failed { color: var(--err); }
   .failed .dot { background: var(--err); border-color: var(--err); }
   .line { margin: 0; font-weight: 700; color: var(--text); }
   .eta, .note, .hint { margin: 0; color: var(--text-2); }
   .note { font-size: 0.875rem; }
   @media (prefers-reduced-motion: no-preference) {
-    .now .dot { animation: bs-pulse 1.4s ease-in-out infinite; }
+    /* three slow beats when a step starts, then still: nothing loops for ever */
+    .now .dot { animation: bs-pulse 1.4s ease-in-out 3; }
   }
   @keyframes bs-pulse { 50% { opacity: 0.35; } }
 </style>

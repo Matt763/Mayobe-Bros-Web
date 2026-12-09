@@ -4,6 +4,7 @@
   import { me, reloadMe } from '../lib/stores';
   import { toast } from '../ui/toast';
   import ProfileStep from './setup/ProfileStep.svelte';
+  import PageHeader from '../ui/PageHeader.svelte';
 
   async function saved() {
     await reloadMe();
@@ -12,7 +13,7 @@
 </script>
 
 <div class="profile-page">
-  <h1 tabindex="-1">Author profile</h1>
+  <PageHeader eyebrow="Account" title="Author profile" subtitle="How readers see you on every article and on your author page." />
   {#if $me}
     {#key $me.id}
       <section class="card" aria-labelledby="step-title">
@@ -24,5 +25,5 @@
 
 <style>
   .profile-page { display: grid; gap: 1.5rem; max-width: 76rem; }
-  .profile-page h1 { margin: 0; }
+  .profile-page > :global(.ph) { margin-bottom: 0; }
 </style>

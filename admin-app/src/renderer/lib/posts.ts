@@ -118,20 +118,24 @@ export function newestFirst(rows: PostRow[]): PostRow[] {
 }
 
 export type Show = 'all' | 'published' | 'drafts' | 'mine';
+export type Density = 'comfortable' | 'compact';
 export interface ListFilter {
   show: Show;
   q: string;
   category: string;
   label: string;
+  /** How tall the rows are (saved on this computer at DENSITY_KEY); it never hides a row. */
+  density: Density;
 }
 
-/** The rows the list shows for this filter; `myName` is the signed-in person's author name. */
+/** The rows the list shows for this filter; `myName` is the signed-in person's author name. "Mine" is every row
+ * whose author is this person (their drafts and their published posts). */
 export function filterPosts(rows: PostRow[], f: ListFilter, myName: string): PostRow[] {
   const q = f.q.trim().toLowerCase();
   return rows.filter((r) => {
     if (f.show === 'published' && r.status === 'draft') return false;
     if (f.show === 'drafts' && r.status === 'live') return false;
-    if (f.show === 'mine' && (r.status === 'live' || r.author !== myName)) return false;
+    if (f.show === 'mine' && (!myName || r.author !== myName)) return false;
     if (f.category && r.category !== f.category) return false;
     if (f.label && r.label !== f.label) return false;
     if (q && !r.title.toLowerCase().includes(q) && !r.slug.includes(q)) return false;
@@ -139,7 +143,46 @@ export function filterPosts(rows: PostRow[], f: ListFilter, myName: string): Pos
   });
 }
 
-export const STATUS_TEXT: Record<PostRow['status'], string> = { draft: 'Draft', live: 'Published', 'live+draft': 'Published, with a draft' };
+export const STATUS_TEXT: Record<PostRow['status'], string> = { draft: 'Draft', live: 'Published', 'live+draft': 'Changed' };
+/** The longer reading of a status (the chip's tooltip). */
+export const STATUS_HINT: Record<PostRow['status'], string> = {
+  draft: 'Not on the site yet.',
+  live: 'On the site.',
+  'live+draft': 'On the site, with a draft of changes not published yet.',
+};
+
+/** Why a row cannot be opened here (results and past-papers pages are made from their own data by the site's tools). */
+export function readOnlyReason(row: PostRow): string {
+  if (/-results-\d{4}$/.test(row.slug)) return 'Made from the NECTA results data, not edited here.';
+  if (/-past-papers-\d{4}$/.test(row.slug)) return 'Made from the past-papers data, not edited here.';
+  return 'Made by the site’s own tools, not edited here.';
+}
+
+/** The status chip of a row (ui/Chip kinds): a draft, a live post, or a live post with an open draft (changed). */
+export function statusChip(row: PostRow): 'draft' | 'live' | 'changed' {
+  return row.status === 'live' ? 'live' : row.status === 'live+draft' ? 'changed' : 'draft';
+}
+
+export const DENSITY_KEY = 'mb-admin-density';
+type KeyStore = { getItem(k: string): string | null; setItem(k: string, v: string): void };
+
+/** The saved list density; comfortable when none is saved or storage cannot be read. */
+export function loadDensity(s: KeyStore | undefined): Density {
+  try {
+    return s?.getItem(DENSITY_KEY) === 'compact' ? 'compact' : 'comfortable';
+  } catch {
+    return 'comfortable';
+  }
+}
+
+/** Saves the list density (a storage that refuses is ignored: the choice then lasts until the app closes). */
+export function saveDensity(s: KeyStore | undefined, d: Density): void {
+  try {
+    s?.setItem(DENSITY_KEY, d);
+  } catch {
+    /* nothing to do */
+  }
+}
 
 /** A post slug from a title: the site's own slug rule (scripts/lib/markdown.mjs), at most 80 characters, cut at a hyphen. */
 export function slugFromTitle(title: string): string {

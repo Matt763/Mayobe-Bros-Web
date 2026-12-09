@@ -8,6 +8,7 @@
   import { MESSAGES, unlockMessage } from '../lib/forms';
   import { describedBy } from '../lib/focus';
   import PasswordField from '../components/PasswordField.svelte';
+  import Icon from '../ui/Icon.svelte';
   import { locked, me, reloadMe, signedOut, syncState } from '../lib/stores';
   import { get } from 'svelte/store';
 
@@ -64,8 +65,11 @@
 </script>
 
 <div class="lock" role="dialog" aria-modal="true" aria-labelledby="lock-title" aria-describedby="lock-text">
-  <section class="panel">
+  <div class="auth-head">
+    <span class="auth-badge"><Icon name="lock-keyhole" size={28} /></span>
     <p class="brand">Mayobe Bros Admin</p>
+  </div>
+  <section class="panel">
     <h1 id="lock-title">Locked</h1>
     <p class="lead" id="lock-text">This session is locked. Enter your password to go on where you were.</p>
     <form novalidate onsubmit={unlock} aria-describedby={error ? 'lock-error' : undefined}>
@@ -93,8 +97,17 @@
     z-index: 100;
     display: grid;
     place-items: center;
+    align-content: center;
+    gap: 1.5rem;
+    overflow: auto;
     padding: 2rem;
-    background: var(--bg-alt);
+    /* the page colour and its mesh, so the screen behind never shows through */
+    background-color: var(--t-page);
+    background-image:
+      radial-gradient(ellipse at 12% 18%, var(--t-mesh-1), transparent 60%),
+      radial-gradient(ellipse at 88% 16%, var(--t-mesh-2), transparent 60%),
+      radial-gradient(ellipse at 48% 92%, var(--t-mesh-3), transparent 60%);
   }
+  .panel > .actions { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--t-hairline); }
   .gap { height: 0.5rem; }
 </style>

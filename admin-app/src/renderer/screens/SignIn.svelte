@@ -10,6 +10,7 @@
   import { route, syncState, notice, backupSignIn, openPage } from '../lib/stores';
   import PasswordField from '../components/PasswordField.svelte';
   import OtpStep, { type Start } from './OtpStep.svelte';
+  import Icon from '../ui/Icon.svelte';
   import type { OtpStep as Step } from '../../shared/ipc';
 
   let mode = $state<'signin' | 'invite'>('signin');
@@ -146,8 +147,12 @@
 </script>
 
 <main class="screen">
-  <section class="panel" aria-labelledby={otp ? 'otp-title' : 'si-title'}>
+  <div class="auth-head">
+    <span class="auth-badge"><Icon name={otp ? 'shield-check' : 'lock-keyhole'} size={28} /></span>
     <p class="brand">Mayobe Bros Admin</p>
+    <p class="auth-sub">Staff sign-in for mayobebros.com</p>
+  </div>
+  <section class="panel" aria-labelledby={otp ? 'otp-title' : 'si-title'}>
     {#if otp}
       <OtpStep kind={otp.kind} start={otp.start} onSignedIn={signedIn} onBack={back} />
     {:else if mode === 'signin'}
@@ -200,4 +205,6 @@
 
 <style>
   .forgot { margin-top: 1rem; }
+  .panel > h1 { margin-bottom: 1.25rem; }
+  .panel > .actions { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--t-hairline); }
 </style>

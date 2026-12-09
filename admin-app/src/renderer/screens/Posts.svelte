@@ -1,17 +1,26 @@
 <script lang="ts">
-  // Posts: every live post and every draft this person may see (GET /v1/posts), with filters (published, drafts,
-  // mine), a search, and category and label filters. Results and past-papers posts are read-only rows. A row opens the
-  // editor (its open draft, or a new draft of the live post); "New post" opens an empty editor, and the server
-  // draft is made only at the first change (a new post left untouched leaves nothing behind).
-  // Owner and admin also get Unpublish and Delete on published rows (a question naming the post first), then the
-  // site's build (BuildStatus) until the change is live.
+  // Posts: every live post and every draft this person may see (GET /v1/posts), with filter pills (all, published,
+  // drafts, mine), a search, and category and label filters. Results and past-papers posts are read-only rows (a lock
+  // and the reason). A row opens the editor (its open draft, or a new draft of the live post); "New post" opens an empty
+  // editor, and the server draft is made only at the first change (a new post left untouched leaves nothing behind).
+  // Owner and admin also get Unpublish and Delete on published rows, in the row's More menu (a question naming the post
+  // first), then the site's build (BuildStatus) until the change is live. Row height (comfortable or compact) is
+  // remembered on this computer (mb-admin-density).
   import { onMount, tick } from 'svelte';
   import { cms, safe } from '../lib/cms';
   import { me } from '../lib/stores';
-  import { asRows, asSite, asDraft, filterPosts, newestFirst, today, STATUS_TEXT, type PostRow, type Site, type Show } from '../lib/posts';
+  import {
+    asRows, asSite, asDraft, filterPosts, newestFirst, today, statusChip, readOnlyReason, loadDensity, saveDensity,
+    STATUS_TEXT, STATUS_HINT, type PostRow, type Site, type Show, type Density,
+  } from '../lib/posts';
   import Editor from './Editor.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import BuildStatus from '../components/BuildStatus.svelte';
+  import PageHeader from '../ui/PageHeader.svelte';
+  import Button from '../ui/Button.svelte';
+  import Chip from '../ui/Chip.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import type { IconName } from '../ui/icons';
   import { PUBLISH_TEXT, asPublished, removeProblem } from '../lib/publish';
 
   const PAGE = 50;
@@ -30,9 +39,86 @@
   let category = $state('');
   let label = $state('');
   let limit = $state(PAGE);
+  let density = $state<Density>(loadDensity(typeof localStorage === 'undefined' ? undefined : localStorage));
+
+  const SHOWS: { id: Show; label: string; icon: IconName }[] = [
+    { id: 'all', label: 'All', icon: 'file-text' },
+    { id: 'published', label: 'Published', icon: 'circle-check' },
+    { id: 'drafts', label: 'Drafts', icon: 'file-pen' },
+    { id: 'mine', label: 'Mine', icon: 'circle-user' },
+  ];
 
   const myName = $derived($me?.profile?.name ?? $me?.name ?? '');
   const canRemove = $derived($me?.role === 'owner' || $me?.role === 'admin');
+
+  function setDensity(d: Density) {
+    density = d;
+    saveDensity(typeof localStorage === 'undefined' ? undefined : localStorage, d);
+  }
+
+  function setShow(s: Show) {
+    show = s;
+    limit = PAGE;
+  }
+
+  // ---------- the row's More menu ----------
+  let menuFor = $state<string | null>(null);
+  let menuPos = $state({ top: 0, right: 0 });
+  const rowKey = (r: PostRow) => r.slug + (r.draftId ?? '');
+  const triggerId = (r: PostRow) => `more-${rowKey(r).replace(/[^a-z0-9-]/gi, '-')}`;
+
+  async function toggleMenu(r: PostRow, e: MouseEvent) {
+    const key = rowKey(r);
+    if (menuFor === key) return closeMenu(true);
+    const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    menuPos = { top: Math.round(b.bottom + 4), right: Math.round(window.innerWidth - b.right) };
+    menuFor = key;
+    await tick();
+    document.querySelector<HTMLElement>('#post-menu button')?.focus();
+  }
+
+  function closeMenu(focusTrigger = false) {
+    const key = menuFor;
+    menuFor = null;
+    if (focusTrigger && key) {
+      const r = rows.find((x) => rowKey(x) === key);
+      if (r) document.getElementById(triggerId(r))?.focus();
+    }
+  }
+
+  function menuKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu(true);
+      return;
+    }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const items = [...document.querySelectorAll<HTMLElement>('#post-menu button')];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+  }
+
+  function onWindowPointer(e: PointerEvent) {
+    if (!menuFor) return;
+    const t = e.target as HTMLElement;
+    if (t.closest('#post-menu') || t.closest('[data-more]')) return;
+    closeMenu();
+  }
+
+  function menuFocusOut(e: FocusEvent) {
+    const next = e.relatedTarget as HTMLElement | null;
+    if (next && (next.closest('#post-menu') || next.closest('[data-more]'))) return;
+    if (next) closeMenu();
+  }
+
+  /** From the menu: focus goes back to the row's More button first, so the question returns there when it closes. */
+  async function askFromMenu(kind: Kind, r: PostRow) {
+    closeMenu(true);
+    await tick();
+    asking = { kind, row: r };
+  }
 
   // ---------- unpublish and delete ----------
   type Kind = 'unpublish' | 'delete';
@@ -62,7 +148,7 @@
     await focusHeading();
   }
   const labels = $derived(site?.categories.find((c) => c.slug === category)?.labels ?? []);
-  const shown = $derived(filterPosts(rows, { show, q, category, label }, myName));
+  const shown = $derived(filterPosts(rows, { show, q, category, label, density }, myName));
   const catName = (slug: string | null) => site?.categories.find((c) => c.slug === slug)?.name ?? slug ?? '';
   const labelName = (cat: string | null, slug: string | null) =>
     site?.categories.find((c) => c.slug === cat)?.labels?.find((l) => l.slug === slug)?.name ?? slug ?? '';
@@ -125,7 +211,12 @@
     await load();
     await focusHeading();
   }
+
+  const menuRow = $derived(menuFor ? rows.find((r) => rowKey(r) === menuFor) ?? null : null);
+  const nameOf = (r: PostRow) => r.title || r.slug;
 </script>
+
+<svelte:window onpointerdown={onWindowPointer} onresize={() => closeMenu()} onscroll={() => closeMenu()} />
 
 {#if asking}
   <ConfirmDialog title={asking.kind === 'unpublish' ? PUBLISH_TEXT.unpublishTitle(asking.row.title || asking.row.slug) : PUBLISH_TEXT.deleteTitle(asking.row.title || asking.row.slug)}
@@ -136,49 +227,43 @@
 
 {#if removed}
   <div class="content">
-    <div class="head">
-      <h1 tabindex="-1">Posts</h1>
-      <button type="button" class="btn btn-secondary" onclick={backFromBuild}>All posts</button>
-    </div>
+    <PageHeader eyebrow="Content" title="Posts">
+      {#snippet actions()}<Button variant="secondary" onclick={backFromBuild}>All posts</Button>{/snippet}
+    </PageHeader>
     <BuildStatus commit={removed.commit} title={removed.title} kind={removed.kind} />
   </div>
 {:else if (openId || fresh) && site}
   <Editor draftId={openId} fresh={fresh ?? {}} {site} posts={rows} onClose={closeEditor} />
 {:else}
   <div class="content" id="posts">
-    <div class="head">
-      <div>
-        <h1 tabindex="-1">Posts</h1>
-        <p class="lead">Every published post and every draft you may open.</p>
-      </div>
-      <button type="button" class="btn btn-primary" onclick={newPost} disabled={busy || !site}>New post</button>
-    </div>
+    <PageHeader eyebrow="Content" title="Posts" subtitle="Every published post and every draft you may open.">
+      {#snippet actions()}
+        <Button variant="primary" icon="plus" onclick={newPost} disabled={busy || !site}>New post</Button>
+      {/snippet}
+    </PageHeader>
 
     {#if actionError}<p class="form-error" role="alert">{actionError}</p>{/if}
 
-    <div class="filters" role="search" aria-label="Filter posts">
-      <div class="field">
-        <label for="pf-q">Search posts</label>
-        <input id="pf-q" type="text" bind:value={q} oninput={() => (limit = PAGE)} autocomplete="off" />
+    <div class="tools card" role="search" aria-label="Filter posts">
+      <div class="pills" role="group" aria-label="Show">
+        {#each SHOWS as s (s.id)}
+          <button type="button" class="pill" aria-pressed={show === s.id} onclick={() => setShow(s.id)}>
+            <Icon name={s.icon} size={15} />{s.label}
+          </button>
+        {/each}
       </div>
-      <div class="field">
-        <label for="pf-show">Show</label>
-        <select id="pf-show" bind:value={show} onchange={() => (limit = PAGE)}>
-          <option value="all">All</option>
-          <option value="published">Published</option>
-          <option value="drafts">Drafts</option>
-          <option value="mine">Mine</option>
-        </select>
+      <div class="search">
+        <label for="pf-q" class="visually-hidden">Search posts</label>
+        <Icon name="search" size={16} class="search-icon" />
+        <input id="pf-q" type="search" placeholder="Search by title or slug" bind:value={q} oninput={() => (limit = PAGE)} autocomplete="off" />
       </div>
-      <div class="field">
-        <label for="pf-cat">Category</label>
+      <div class="selects">
+        <label for="pf-cat" class="visually-hidden">Category</label>
         <select id="pf-cat" bind:value={category} onchange={() => { label = ''; limit = PAGE; }}>
           <option value="">All categories</option>
           {#each site?.categories ?? [] as c (c.slug)}<option value={c.slug}>{c.name}</option>{/each}
         </select>
-      </div>
-      <div class="field">
-        <label for="pf-label">Label</label>
+        <label for="pf-label" class="visually-hidden">Label</label>
         <select id="pf-label" bind:value={label} disabled={!labels.length} onchange={() => (limit = PAGE)}>
           <option value="">All labels</option>
           {#each labels as l (l.slug)}<option value={l.slug}>{l.name}</option>{/each}
@@ -190,70 +275,160 @@
       <p class="muted" role="status">Loading posts</p>
     {:else if loadError}
       <p class="form-error" role="alert">{loadError}</p>
-      <button type="button" class="btn btn-secondary" onclick={load}>Try again</button>
+      <div class="again"><Button variant="secondary" icon="refresh-cw" onclick={load}>Try again</Button></div>
     {:else}
-      <p class="muted" role="status">{shown.length === 1 ? '1 post' : `${shown.length} posts`}</p>
+      <div class="listbar">
+        <p class="muted count" role="status">{shown.length === 1 ? '1 post' : `${shown.length} posts`}</p>
+        <div class="density" role="group" aria-label="Row height">
+          <button type="button" class="dens" aria-pressed={density === 'comfortable'} aria-label="Comfortable rows" title="Comfortable rows"
+            onclick={() => setDensity('comfortable')}><Icon name="rows-2" size={16} /></button>
+          <button type="button" class="dens" aria-pressed={density === 'compact'} aria-label="Compact rows" title="Compact rows"
+            onclick={() => setDensity('compact')}><Icon name="rows-3" size={16} /></button>
+        </div>
+      </div>
       {#if shown.length === 0}
-        <p>No posts match.</p>
+        <p class="none">No posts match.</p>
       {:else}
         <div class="card list">
-          <table class="table" aria-label="Posts">
+          <table class="table" class:compact={density === 'compact'} aria-label="Posts">
             <thead>
-              <tr><th scope="col">Title</th><th scope="col">Status</th><th scope="col">Category</th><th scope="col">Date</th><th scope="col">Author</th>{#if canRemove}<th scope="col"><span class="visually-hidden">Actions</span></th>{/if}</tr>
+              <tr>
+                <th scope="col">Title</th><th scope="col">Status</th><th scope="col">Category</th><th scope="col">Author</th><th scope="col">Date</th>
+                <th scope="col" class="acts-h"><span class="visually-hidden">Actions</span></th>
+              </tr>
             </thead>
             <tbody>
-              {#each shown.slice(0, limit) as r (r.slug + (r.draftId ?? ''))}
-                <tr>
-                  <td>
+              {#each shown.slice(0, limit) as r (rowKey(r))}
+                <tr class:ro-row={r.readOnly}>
+                  <td class="t-cell">
                     {#if r.readOnly}
-                      <span class="title">{r.title || r.slug}</span>
-                      <span class="tag ro">Read only</span>
+                      <span class="title">{nameOf(r)}</span>
+                      <span class="ro"><Icon name="lock-keyhole" size={13} />Read only</span>
+                      <span class="reason">{readOnlyReason(r)}</span>
                     {:else}
-                      <button type="button" class="link-btn title" onclick={() => open(r)} disabled={busy}>{r.title || r.slug || 'Untitled post'}</button>
+                      <button type="button" class="title t-btn" onclick={() => open(r)} disabled={busy}>{r.title || r.slug || 'Untitled post'}</button>
                     {/if}
                     <span class="slug">{r.slug}</span>
                   </td>
-                  <td><span class="tag" class:draft={r.status !== 'live'}>{STATUS_TEXT[r.status]}</span></td>
+                  <td><span title={STATUS_HINT[r.status]}><Chip kind={statusChip(r)} text={STATUS_TEXT[r.status]} /></span></td>
                   <td>{catName(r.category)}{#if r.label}<span class="sub">{labelName(r.category, r.label)}</span>{/if}</td>
+                  <td class="who">{#if r.author}{r.author}{:else}<span aria-hidden="true">—</span><span class="visually-hidden"> Not listed</span>{/if}</td>
                   <td class="nowrap">{r.date ?? ''}</td>
-                  <td>{#if r.author}{r.author}{:else}<span aria-hidden="true">—</span><span class="visually-hidden"> Not listed</span>{/if}</td>
-                  {#if canRemove}
-                    <td class="actions">
-                      {#if r.status !== 'draft' && !r.readOnly}
-                        <button type="button" class="btn btn-secondary btn-sm" disabled={busy} aria-label="Unpublish {r.title || r.slug}"
-                          onclick={() => (asking = { kind: 'unpublish', row: r })}>Unpublish</button>
-                        <button type="button" class="btn btn-secondary btn-sm danger" disabled={busy} aria-label="Delete {r.title || r.slug}"
-                          onclick={() => (asking = { kind: 'delete', row: r })}>Delete</button>
+                  <td class="act-cell">
+                    <div class="acts">
+                      {#if !r.readOnly}
+                        <Button variant="ghost" size="sm" icon="pen-line" disabled={busy} aria-label="Edit {nameOf(r)}" onclick={() => open(r)}>Edit</Button>
                       {/if}
-                    </td>
-                  {/if}
+                      {#if r.status !== 'draft' && r.url}
+                        <a class="icon-btn" href={r.url} target="_blank" rel="noopener noreferrer" aria-label="View {nameOf(r)} on the site" title="View live">
+                          <Icon name="external-link" size={16} /></a>
+                      {/if}
+                      {#if canRemove && r.status !== 'draft' && !r.readOnly}
+                        <button type="button" class="icon-btn" id={triggerId(r)} data-more aria-label="More actions for {nameOf(r)}" title="More"
+                          aria-haspopup="true" aria-expanded={menuFor === rowKey(r)} aria-controls={menuFor === rowKey(r) ? 'post-menu' : undefined}
+                          disabled={busy} onclick={(e) => toggleMenu(r, e)}><Icon name="ellipsis" size={18} /></button>
+                      {/if}
+                    </div>
+                  </td>
                 </tr>
               {/each}
             </tbody>
           </table>
         </div>
         {#if shown.length > limit}
-          <button type="button" class="btn btn-secondary more" onclick={() => (limit += PAGE)}>Show more</button>
+          <div class="more"><Button variant="secondary" onclick={() => (limit += PAGE)}>Show more</Button></div>
         {/if}
       {/if}
     {/if}
   </div>
 {/if}
 
+{#if menuRow}
+  <!-- a disclosure of two buttons (not an ARIA menu): Tab, the arrows and Escape all work -->
+  <div id="post-menu" class="menu" style:top="{menuPos.top}px" style:right="{menuPos.right}px" role="group"
+    aria-label="More actions for {nameOf(menuRow)}">
+    <button type="button" class="mi" onkeydown={menuKey} onfocusout={menuFocusOut} aria-label="Unpublish {menuRow.title || menuRow.slug}" onclick={() => askFromMenu('unpublish', menuRow!)}>
+      <Icon name="eye-off" size={16} />Unpublish</button>
+    <button type="button" class="mi danger" onkeydown={menuKey} onfocusout={menuFocusOut} aria-label="Delete {menuRow.title || menuRow.slug}" onclick={() => askFromMenu('delete', menuRow!)}>
+      <Icon name="trash-2" size={16} />Delete</button>
+  </div>
+{/if}
+
 <style>
-  .content { max-width: 72rem; }
-  .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
-  .head .lead { margin-bottom: 1rem; }
-  .filters { display: grid; grid-template-columns: minmax(12rem, 2fr) repeat(3, minmax(9rem, 1fr)); gap: 0 1rem; align-items: end; }
-  .filters select { width: 100%; }
-  .list { padding: 0; overflow: hidden; }
-  .title { font-weight: 600; text-align: left; color: var(--text); }
-  button.title { color: var(--link); }
-  .slug, .sub { display: block; font-size: 0.8125rem; color: var(--text-3); overflow-wrap: anywhere; }
-  .tag.draft { background: var(--soft); color: var(--text); }
-  .tag.ro { margin-left: 0.4rem; }
-  .more { margin-top: 1rem; }
-  .actions { white-space: nowrap; text-align: right; }
-  .actions .btn + .btn { margin-left: 0.35rem; }
-  .danger { color: var(--err); }
+  .content { max-width: 75rem; }
+  .tools {
+    display: grid; grid-template-columns: auto minmax(12rem, 1fr) auto; align-items: center; gap: 0.75rem 1rem;
+    padding: 0.9rem 1rem; margin-bottom: 1rem;
+  }
+  .pills { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.25rem; padding: 0.35rem 0.85rem; font: inherit; font-size: 0.9rem;
+    font-weight: 600; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 10px;
+    cursor: pointer; transition: background-color 0.2s, color 0.2s, border-color 0.2s;
+  }
+  .pill:hover { background: var(--t-accent-soft); }
+  .pill[aria-pressed='true'] { background: var(--t-accent-fill); color: var(--t-accent-text); border-color: transparent; }
+  .search { position: relative; min-width: 0; }
+  .search :global(.search-icon) { position: absolute; left: 0.75rem; top: 50%; transform: translateY(-50%); color: var(--t-text-muted); pointer-events: none; }
+  .search input { padding-left: 2.25rem; }
+  .selects { display: flex; gap: 0.5rem; }
+  .selects select { min-width: 10rem; max-width: 14rem; }
+  @media (max-width: 1240px) {
+    .tools { grid-template-columns: minmax(0, 1fr) auto; }
+    .pills { grid-column: 1 / -1; }
+  }
+  .listbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.6rem; }
+  .count { margin: 0; }
+  .density { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--t-border); border-radius: 10px; background: var(--t-surface-strong); }
+  .dens {
+    display: grid; place-items: center; width: 2rem; height: 1.85rem; border: 0; border-radius: 7px; background: transparent;
+    color: var(--t-text-muted); cursor: pointer;
+  }
+  .dens[aria-pressed='true'] { background: var(--t-accent-soft); color: var(--t-nav-active); }
+  .none { color: var(--t-text); }
+  .list { padding: 0.25rem 0.5rem; }
+  .table td { transition: background-color 0.2s; }
+  .table tbody tr:hover td { background: color-mix(in srgb, var(--t-accent-soft) 60%, transparent); }
+  .table.compact td { padding-top: 0.35rem; padding-bottom: 0.35rem; }
+  .table.compact .slug, .table.compact .reason { display: none; }
+  .t-cell { min-width: 14rem; }
+  .title { font-weight: 600; text-align: left; color: var(--t-text); overflow-wrap: anywhere; }
+  .t-btn { padding: 0; font: inherit; font-weight: 600; background: none; border: 0; cursor: pointer; }
+  .t-btn:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+  .t-btn:disabled { cursor: default; }
+  .slug, .sub, .reason { display: block; font-size: 0.8125rem; color: var(--t-text-muted); overflow-wrap: anywhere; }
+  .ro {
+    display: inline-flex; align-items: center; gap: 0.25rem; margin-left: 0.4rem; padding: 0.05rem 0.45rem; border-radius: 999px;
+    font-size: 0.75rem; font-weight: 700; color: var(--t-text-muted); background: var(--t-surface-strong); border: 1px solid var(--t-hairline);
+    vertical-align: 0.1em; white-space: nowrap;
+  }
+  .who { overflow-wrap: anywhere; max-width: 12rem; }
+  .acts-h { width: 1%; }
+  /* not .actions: the global rule of that name is a flex row with a top margin, which broke the table cell */
+  .act-cell { white-space: nowrap; text-align: right; }
+  .acts { display: inline-flex; align-items: center; gap: 0.15rem; margin: -0.3rem 0; } /* the 2rem buttons line up with the title line */
+  .icon-btn {
+    display: inline-grid; place-items: center; width: 2rem; height: 2rem; border: 0; border-radius: 8px; background: transparent;
+    color: var(--t-text); cursor: pointer; transition: background-color 0.18s;
+  }
+  .icon-btn:hover:not(:disabled), .icon-btn[aria-expanded='true'] { background: var(--t-accent-soft); }
+  .icon-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .icon-btn:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 1px; }
+  .more, .again { margin-top: 1rem; }
+  .menu {
+    position: fixed; z-index: 60; display: grid; min-width: 11rem; padding: 0.35rem; border-radius: 12px;
+    background: var(--t-surface-strong); border: 1px solid var(--t-border); box-shadow: var(--t-shadow-lg);
+  }
+  .menu:focus { outline: none; }
+  .mi {
+    display: flex; align-items: center; gap: 0.55rem; width: 100%; padding: 0.5rem 0.7rem; font: inherit; font-weight: 600; text-align: left;
+    color: var(--t-text); background: none; border: 0; border-radius: 8px; cursor: pointer;
+  }
+  .mi:hover, .mi:focus-visible { background: var(--t-accent-soft); }
+  .mi.danger { color: var(--t-danger); }
+  @media (prefers-reduced-motion: no-preference) {
+    .menu { animation: post-menu-in 0.2s ease-out; }
+  }
+  @keyframes post-menu-in { from { opacity: 0; transform: translateY(-4px); } }
+  @media (prefers-reduced-motion: reduce) { .pill, .table td, .icon-btn { transition: none; } }
 </style>

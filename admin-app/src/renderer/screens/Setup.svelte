@@ -126,12 +126,22 @@
   .intro h1 { font-size: 1.6rem; }
   .intro .lead { font-size: 0.9375rem; }
   .progress { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.25rem; }
-  .progress li { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0.65rem; border-radius: 8px; color: var(--text-3); font-weight: 500; }
-  .progress li.now { background: var(--soft); color: var(--text); font-weight: 700; }
-  .progress li.done { color: var(--text-2); }
+  .progress li {
+    position: relative; display: flex; align-items: center; gap: 0.6rem; padding: 0.55rem 0.75rem; border-radius: 10px;
+    color: var(--t-text-muted); font-weight: 500;
+  }
+  .progress li.now { background: var(--t-nav-active-bg); color: var(--t-nav-active); font-weight: 700; }
+  .progress li.now::before { content: ''; position: absolute; left: 0; top: 0.45rem; bottom: 0.45rem; width: 3px; border-radius: 2px; background: var(--t-accent); }
+  .progress li.done { color: var(--t-text); }
   .mark { display: inline-grid; place-items: center; width: 1.35rem; height: 1.35rem; border-radius: 50%; border: 2px solid currentColor; font-size: 0.75rem; font-weight: 800; }
-  .done .mark { background: var(--ok); border-color: var(--ok); color: var(--surface); }
-  .step { padding: 2rem; background: var(--surface); border: 1px solid var(--line-soft); border-radius: var(--radius); min-width: 0; }
+  .done .mark { background: var(--t-ok); border-color: var(--t-ok); color: var(--t-surface-strong); }
+  .step {
+    padding: 2rem; min-width: 0; border-radius: var(--radius-lg);
+    background: var(--t-surface); backdrop-filter: var(--t-glass-blur); border: 1px solid var(--t-glass-edge); box-shadow: var(--t-glass-shadow);
+  }
+  @media (prefers-reduced-transparency: reduce) { .step { background: var(--t-surface-strong); backdrop-filter: none; } }
+  @media (prefers-reduced-motion: no-preference) { .step { animation: setup-rise 0.4s ease-out backwards; } }
+  @keyframes setup-rise { from { opacity: 0; transform: translateY(14px); } }
   .step :global(h2) { margin: 0 0 0.5rem; font-size: 1.35rem; line-height: 1.25; }
   .step :global(h2:focus) { outline: none; }
   @media (max-width: 56rem) { .frame { grid-template-columns: 1fr; gap: 1.5rem; } }

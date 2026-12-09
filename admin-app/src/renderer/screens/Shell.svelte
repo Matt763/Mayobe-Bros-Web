@@ -199,10 +199,19 @@
   .page :global(h1) { margin: 0 0 0.35rem; font-size: 1.6rem; line-height: 1.2; }
   .page :global(h1:focus) { outline: none; }
   .page :global(h2) { margin: 0 0 0.75rem; font-size: 1.15rem; line-height: 1.3; }
-  .page :global(.card) { padding: 1.5rem; background: var(--surface); border: 1px solid var(--line-soft); border-radius: var(--radius); min-width: 0; }
+  /* cards are glass over the mesh (opaque when transparency is reduced) */
+  .page :global(.card) {
+    padding: 1.5rem; min-width: 0; border-radius: var(--radius);
+    background: var(--t-surface); backdrop-filter: var(--t-glass-blur); border: 1px solid var(--t-glass-edge); box-shadow: var(--t-glass-shadow);
+  }
+  @media (prefers-reduced-transparency: reduce) { .page :global(.card) { background: var(--t-surface-strong); backdrop-filter: none; } }
   .page :global(.table) { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
-  .page :global(.table th) { text-align: left; font-size: 0.8125rem; font-weight: 700; color: var(--text-3); padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); }
-  .page :global(.table td) { padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--line-soft); vertical-align: top; color: var(--text-2); overflow-wrap: break-word; }
+  .page :global(.table th) {
+    text-align: left; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--t-text-muted);
+    padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--t-hairline);
+  }
+  .page :global(.table td) { padding: 0.7rem 0.75rem; border-bottom: 1px solid var(--t-hairline); vertical-align: top; color: var(--t-text); overflow-wrap: break-word; }
+  .page :global(.table tbody tr:last-child td) { border-bottom: 0; }
   .page :global(.muted) { color: var(--text-3); font-size: 0.875rem; }
   .page :global(.tag) { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.8125rem; font-weight: 600; background: var(--bg-alt); color: var(--text-2); border: 1px solid var(--line-soft); }
   .page :global(.tag.on) { color: var(--ok); }
