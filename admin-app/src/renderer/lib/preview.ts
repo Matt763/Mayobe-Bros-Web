@@ -13,6 +13,9 @@ export const PREVIEW_SANDBOX = 'allow-same-origin';
 export const PREVIEW_CSP = `default-src 'none'; img-src data: ${SITE_ORIGIN}; style-src 'unsafe-inline'; media-src ${SITE_ORIGIN}`;
 
 export type PreviewWidth = 'desktop' | 'phone';
+/** What the preview keeps when it moves between "Side by side" and "Drawer": width, colours, scroll place, and
+ * whether the new place should take the focus back to its place button. */
+export type PreviewView = { width: PreviewWidth; dark: boolean; y: number; focusPlace: boolean };
 export interface PreviewOptions {
   /** Draft pictures by file name (assets/posts/<name>) as data: URLs. */
   media: Map<string, string>;

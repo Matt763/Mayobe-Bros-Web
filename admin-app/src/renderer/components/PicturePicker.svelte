@@ -12,6 +12,8 @@
     toWebp, convertError, putFreeName, pictureName, pictureBlock, ownCredit, focusOf, dataUrlOf, PICTURE_TEXT, type PictureKind,
   } from '../lib/picture';
   import { SITE_ORIGIN } from '../lib/preview';
+  import { photoFromFile } from '../lib/drop';
+  import type { PhotoPick } from '../../shared/ipc';
   import Button from '../ui/Button.svelte';
 
   let {
@@ -98,6 +100,19 @@
       error = PICTURE_TEXT.unreadable;
       return;
     }
+    await take(pick);
+  }
+
+  /** A picture dropped or pasted onto the cover (spec 5.9): its bytes only (lib/drop.ts, the open dialog's own checks),
+   * then the same making, words and upload as a chosen one. Null (text, a link) is refused like any other kind. */
+  export async function takeFile(file: File | null) {
+    if (busy) return;
+    error = '';
+    made = null;
+    await take(file ? await photoFromFile(file) : { error: 'not_image' });
+  }
+
+  async function take(pick: PhotoPick) {
     if (!pick) return;
     if ('error' in pick) {
       error = pick.error === 'too_big' ? PICTURE_TEXT.fileTooBig : pick.error === 'too_large_px' ? PICTURE_TEXT.tooManyPx : PICTURE_TEXT.notImage;

@@ -204,6 +204,22 @@ test('keyboard only: Ctrl+B and the toolbar bold a word; Hide panel keeps the fi
   await expect(body()).toBeFocused();
   await expect(preview().locator('.article-content strong').last()).toHaveText('loud', { timeout: 400 });
 
+  // Ctrl+K in the text is the link and goes no further (the app-wide Ctrl+K of Task 5 never sees it); pressed
+  // elsewhere it reaches the window untouched
+  await win.evaluate(() => {
+    (window as unknown as { seenK: string[] }).seenK = [];
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'k' && e.ctrlKey) (window as unknown as { seenK: string[] }).seenK.push(e.defaultPrevented ? 'handled' : 'free');
+    });
+  });
+  await win.keyboard.press('End');
+  await win.keyboard.press('Control+k');
+  await expect(body()).toContainText('[link text](https://)');
+  expect(await win.evaluate(() => (window as unknown as { seenK: string[] }).seenK)).toEqual([]);
+  await win.getByLabel('Title', { exact: true }).focus();
+  await win.keyboard.press('Control+k');
+  expect(await win.evaluate(() => (window as unknown as { seenK: string[] }).seenK)).toEqual(['free']);
+
   // Hide panel, then Ctrl+\ brings it back with every field as it was
   await win.getByLabel('Excerpt').fill('Kept while the settings panel is folded away, word for word.');
   await win.getByRole('button', { name: 'Hide panel' }).click();
@@ -216,15 +232,32 @@ test('keyboard only: Ctrl+B and the toolbar bold a word; Hide panel keeps the fi
   await win.getByRole('button', { name: 'Hide panel' }).click();
   await win.getByRole('button', { name: 'Show panel' }).click();
   await expect(win.getByLabel('Excerpt')).toHaveValue('Kept while the settings panel is folded away, word for word.');
+  // Ctrl+\ from inside the panel: the focus goes to the Show panel button, not to the page
+  await win.getByLabel('Excerpt').focus();
+  await win.keyboard.press('Control+Backslash');
+  await expect(win.locator('#side-panel')).toBeHidden();
+  await expect(win.getByRole('button', { name: 'Show panel' })).toBeFocused();
+  // the state is remembered on this computer
+  expect(await win.evaluate(() => localStorage.getItem('mb-admin-editor-panel'))).toBe('closed');
+  await win.keyboard.press('Control+Backslash');
+  await expect(win.locator('#side-panel')).toBeVisible();
+  expect(await win.evaluate(() => localStorage.getItem('mb-admin-editor-panel'))).toBe('open');
 
   // "N of M checks passed" opens the Checks card
   await win.getByRole('button', { name: /^\d+ of \d+ checks passed$/ }).click();
   await expect(win.getByRole('heading', { name: 'Checks', level: 2 })).toBeFocused();
 
-  // the drawer: over the editor, the same sandbox, Escape closes it and gives the focus back to Preview
+  // the drawer: over the editor, the same sandbox, Escape closes it and gives the focus back to Preview. The width,
+  // the colours and the scroll place come along, and the focus stays on the place buttons
+  await win.getByRole('group', { name: 'Preview width' }).getByRole('button', { name: 'Phone' }).click();
+  await frame().evaluate((f) => (f as HTMLIFrameElement).contentWindow!.scrollTo({ top: 300, behavior: 'instant' }));
   await win.getByRole('group', { name: 'Preview place' }).getByRole('button', { name: 'Drawer' }).click();
   const drawer = win.getByRole('dialog', { name: 'Preview' });
   await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole('button', { name: 'Drawer' })).toBeFocused();
+  await expect(drawer.locator('iframe[title="Preview of the article"]')).toHaveAttribute('data-width', 'phone');
+  await expect.poll(() => drawer.locator('iframe').evaluate((f) => (f as HTMLIFrameElement).contentWindow!.scrollY)).toBe(300);
+  await drawer.getByRole('group', { name: 'Preview width' }).getByRole('button', { name: 'Desktop' }).click();
   await expect(drawer.locator('iframe[title="Preview of the article"]')).toHaveAttribute('sandbox', 'allow-same-origin');
   expect(await frame().getAttribute('sandbox')).not.toContain('allow-scripts');
   await expect(preview().locator('h1.hero-title')).toHaveText('Habari za leo');
@@ -239,6 +272,7 @@ test('keyboard only: Ctrl+B and the toolbar bold a word; Hide panel keeps the fi
   await drawer.getByRole('button', { name: 'Side by side' }).click();
   await expect(drawer).toHaveCount(0);
   await expect(frame()).toBeVisible();
+  await expect(win.getByRole('group', { name: 'Preview place' }).getByRole('button', { name: 'Side by side' })).toBeFocused();
   expect(await frame().getAttribute('sandbox')).not.toContain('allow-scripts');
   await expect(saveState()).toHaveText('Saved', { timeout: 10_000 });
 });
@@ -255,9 +289,6 @@ test('text typed just before the app closes comes back after a restart (Review F
   await backIn();
   await openDraft('Habari za leo');
   await expect(win.getByText('Restored text that was not saved yet.')).toBeVisible();
-  // CodeMirror draws only the lines near the screen; the long text's end sits below the cover and title now
-  await body().click();
-  await win.keyboard.press('Control+End');
   await expect(body()).toContainText('Typed just before closing.');
   await expect(saveState()).toHaveText('Saved', { timeout: 10_000 });
 });
@@ -274,8 +305,6 @@ test('the session ends on the server while typing: the text stays, sign in again
   await signIn();
   await openDraft('Habari za leo');
   await expect(win.getByText('Restored text that was not saved yet.')).toBeVisible();
-  await body().click(); // the end of the long text is drawn once it is near the screen
-  await win.keyboard.press('Control+End');
   await expect(body()).toContainText('Typed after the session ended.');
   await expect(saveState()).toHaveText('Saved', { timeout: 10_000 });
 });

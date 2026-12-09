@@ -4,51 +4,67 @@
   // only: the window refuses any other frame navigation). Drawn at once when the editor hands over new text (the
   // editor waits 200 ms after the last keystroke: the only pause). Width and light or dark can be switched, and where
   // it sits (redesign spec 5.9): "Side by side" (a column beside the text) or "Drawer" (over the dimmed editor).
-  import { onMount, untrack } from 'svelte';
-  import { renderPreview, PREVIEW_SANDBOX, type PreviewWidth } from '../lib/preview';
+  import { onMount, tick, untrack } from 'svelte';
+  import { renderPreview, PREVIEW_SANDBOX, type PreviewView } from '../lib/preview';
   import Icon from '../ui/Icon.svelte';
 
-  let { data, body, media, mode = $bindable('side'), onClose }: {
+  let { data, body, media, mode = $bindable('side'), view = $bindable(), onClose }: {
     data: Record<string, unknown>;
     body: string;
     media: Map<string, string>;
     mode?: 'side' | 'drawer';
+    /** Width, colours and scroll place, kept by the editor so a switch of place (a new frame) keeps them. */
+    view: PreviewView;
     onClose: () => void;
   } = $props();
 
   const scheme = window.matchMedia('(prefers-color-scheme: dark)');
-  let width = $state<PreviewWidth>('desktop');
-  let dark = $state(scheme.matches);
   let html = $state('');
   let frame: HTMLIFrameElement | undefined = $state();
-  let keepY = 0;
+  let place: HTMLDivElement | undefined = $state();
 
   $effect(() => {
-    const next = renderPreview(data, body, { media, dark, width });
+    const next = renderPreview(data, body, { media, dark: view.dark, width: view.width });
     untrack(() => {
-      if (next === html) return;
-      // remember where the reader of the preview was; put back when the new page has loaded
-      try {
-        keepY = frame?.contentWindow?.scrollY ?? keepY;
-      } catch {
-        /* no access: start at the top */
-      }
-      html = next;
+      if (next !== html) html = next; // view.y follows the reader's scrolling (follow below) and is put back on load
     });
   });
 
-  function restore() {
+  // the frame's own scroll place (same origin, scripts never run inside): followed while the reader scrolls
+  function follow() {
     try {
-      if (keepY) frame?.contentWindow?.scrollTo({ top: keepY, behavior: 'instant' }); // the site's CSS scrolls smoothly
+      view.y = frame?.contentWindow?.scrollY ?? view.y;
     } catch {
       /* no access */
     }
   }
 
+  function restore() {
+    try {
+      const w = frame?.contentWindow;
+      if (view.y) w?.scrollTo({ top: view.y, behavior: 'instant' }); // the site's CSS scrolls smoothly
+      w?.addEventListener('scroll', follow, { passive: true });
+    } catch {
+      /* no access */
+    }
+  }
+
+  // a switch of place: the new preview takes the focus back to its own "Side by side" / "Drawer" button (after the
+  // drawer's showModal, which would move it to the first button)
+  function setPlace(m: 'side' | 'drawer') {
+    if (m === mode) return;
+    view.focusPlace = true;
+    mode = m;
+  }
+
   onMount(() => {
-    const follow = () => (dark = scheme.matches);
-    scheme.addEventListener('change', follow);
-    return () => scheme.removeEventListener('change', follow);
+    const followScheme = () => (view.dark = scheme.matches);
+    scheme.addEventListener('change', followScheme);
+    if (view.focusPlace) {
+      view.focusPlace = false;
+      void tick().then(() => requestAnimationFrame(() => place?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()));
+    }
+    return () => scheme.removeEventListener('change', followScheme);
   });
 </script>
 
@@ -57,22 +73,22 @@
     <h2 id="pv-title">Preview</h2>
     <button type="button" class="close" aria-label="Close the preview" title="Close the preview{mode === 'drawer' ? ' (Esc)' : ''}" onclick={onClose}><Icon name="x" size={18} /></button>
     <div class="toggles">
-      <div class="seg" role="group" aria-label="Preview place">
-        <button type="button" aria-pressed={mode === 'side'} onclick={() => (mode = 'side')}><Icon name="columns-2" size={15} />Side by side</button>
-        <button type="button" aria-pressed={mode === 'drawer'} onclick={() => (mode = 'drawer')}><Icon name="panel-right" size={15} />Drawer</button>
+      <div class="seg" role="group" aria-label="Preview place" bind:this={place}>
+        <button type="button" aria-pressed={mode === 'side'} onclick={() => setPlace('side')}><Icon name="columns-2" size={15} />Side by side</button>
+        <button type="button" aria-pressed={mode === 'drawer'} onclick={() => setPlace('drawer')}><Icon name="panel-right" size={15} />Drawer</button>
       </div>
       <div class="seg" role="group" aria-label="Preview width">
-        <button type="button" aria-pressed={width === 'desktop'} onclick={() => (width = 'desktop')}>Desktop</button>
-        <button type="button" aria-pressed={width === 'phone'} onclick={() => (width = 'phone')}>Phone</button>
+        <button type="button" aria-pressed={view.width === 'desktop'} onclick={() => (view.width = 'desktop')}>Desktop</button>
+        <button type="button" aria-pressed={view.width === 'phone'} onclick={() => (view.width = 'phone')}>Phone</button>
       </div>
       <div class="seg" role="group" aria-label="Preview colours">
-        <button type="button" aria-pressed={!dark} onclick={() => (dark = false)}>Light</button>
-        <button type="button" aria-pressed={dark} onclick={() => (dark = true)}>Dark</button>
+        <button type="button" aria-pressed={!view.dark} onclick={() => (view.dark = false)}>Light</button>
+        <button type="button" aria-pressed={view.dark} onclick={() => (view.dark = true)}>Dark</button>
       </div>
     </div>
   </div>
-  <div class="stage" class:phone={width === 'phone'}>
-    <iframe bind:this={frame} title="Preview of the article" sandbox={PREVIEW_SANDBOX} srcdoc={html} onload={restore} data-width={width} referrerpolicy="no-referrer"></iframe>
+  <div class="stage" class:phone={view.width === 'phone'}>
+    <iframe bind:this={frame} title="Preview of the article" sandbox={PREVIEW_SANDBOX} srcdoc={html} onload={restore} data-width={view.width} referrerpolicy="no-referrer"></iframe>
   </div>
 </section>
 

@@ -3,8 +3,8 @@
 // readability() splits and scores them, paragraphs (the text's <p> blocks), reading time at 200 words a minute, and
 // "N of M checks passed" against the build's total (lib/checks.ts CHECK_TOTAL).
 import { bodyFacts } from '@site/validate.mjs';
-import { readability } from '@site/lint.mjs';
-import { CHECK_TOTAL, type CheckResult } from './checks';
+import { readability, sentencesOf } from '@site/lint.mjs';
+import { CHECK_TOTAL, RULES, ruleOf, type CheckResult } from './checks';
 
 export interface TextStats {
   words: number;
@@ -23,8 +23,8 @@ function facts(body: string): { text: string; html: string; words: number } {
 
 export function textStats(body: string): TextStats {
   const f = facts(body);
-  // readability()'s own split: a sentence ends at . ! or ? and holds a letter
-  const sentences = f.text ? f.text.split(/(?<=[.!?])\s+/).filter((s) => /[a-z]/i.test(s)).length : 0;
+  // readability()'s own split (lint.mjs sentencesOf)
+  const sentences = f.text ? (sentencesOf(f.text) as string[]).length : 0;
   const paragraphs = (f.html.match(/<p>[\s\S]*?<\/p>/g) ?? []).filter((p) => p.replace(/<[^>]+>/g, '').trim()).length;
   return { words: f.words, sentences, paragraphs, minutes: Math.max(1, Math.ceil(f.words / WORDS_PER_MINUTE)) };
 }
@@ -37,8 +37,12 @@ export function readingGrade(body: string): number | null {
   return r.grade;
 }
 
-/** Every error and warning is one failed check (one rule that names several pictures counts once). */
+/** Rules, not messages: each failed rule (lib/checks.ts RULES) counts once however many messages it gave. A rule
+ * outside the ordinary count (results and past-papers posts) or a message no rule knows adds a check of its own. */
 export function checksPassed(r: CheckResult): { passed: number; total: number } {
-  const rules = new Set([...r.errors, ...r.warnings].map((m) => m.replace(/^(image with missing\/short alt text|alt text is long).*$/, '$1')));
-  return { passed: Math.max(0, CHECK_TOTAL - rules.size), total: CHECK_TOTAL };
+  const failed = new Set([...r.errors, ...r.warnings].map(ruleOf));
+  const counted = new Set(RULES.filter((x) => x.counted !== false).map((x) => x.id));
+  const extra = [...failed].filter((id) => !counted.has(id)).length;
+  const total = CHECK_TOTAL + extra;
+  return { passed: Math.max(0, total - failed.size), total };
 }

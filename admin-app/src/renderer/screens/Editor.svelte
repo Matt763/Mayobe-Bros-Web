@@ -17,10 +17,12 @@
   import { tags as t } from '@lezer/highlight';
   import { cms, safe } from '../lib/cms';
   import { me, editorFlush, locked } from '../lib/stores';
-  import { asDraft, cleanData, slugFromTitle, type Draft, type PostRow, type Site } from '../lib/posts';
-  import { autosave, readStored, restorePlan, AUTOSAVE_TEXT, NEW_DRAFT, type Autosave, type Snapshot } from '../lib/autosave';
+  import { asDraft, cleanData, slugFromTitle, loadPanelOpen, savePanelOpen, type Draft, type PostRow, type Site } from '../lib/posts';
+  import type { PreviewView } from '../lib/preview';
+  import CountNote from '../ui/CountNote.svelte';
+  import { autosave, readStored, restorePlan, firstChange, AUTOSAVE_TEXT, NEW_DRAFT, type Autosave, type Snapshot } from '../lib/autosave';
   import { runChecks, locate, FIELD_NAMES, type CheckField, type CheckItem } from '../lib/checks';
-  import { TOOLS, toolEdit, type ToolKind, type Command } from '../lib/toolbar';
+  import { toolEdit, toolKeymap, type ToolKind, type Command } from '../lib/toolbar';
   import { textStats, readingGrade, checksPassed } from '../lib/textstats';
   import FieldsForm from '../components/FieldsForm.svelte';
   import EditorTop from '../components/editor/EditorTop.svelte';
@@ -78,9 +80,12 @@
   // ---------- layout ----------
   // svelte-ignore state_referenced_locally
   const openedNew = draftId === null; // "New post" for the whole visit; an existing draft or live post is "Edit post"
-  let panelOpen = $state(true);
+  const prefs = typeof localStorage === 'undefined' ? undefined : localStorage;
+  let panelOpen = $state(loadPanelOpen(prefs)); // remembered on this computer (mb-admin-editor-panel)
   let previewOpen = $state(false);
   let previewMode = $state<'side' | 'drawer'>('side');
+  let previewView = $state<PreviewView>({ width: 'desktop', dark: window.matchMedia('(prefers-color-scheme: dark)').matches, y: 0, focusPlace: false });
+  let fields: FieldsForm | undefined = $state();
   let focusMode = $state(false);
   let previewButton: HTMLButtonElement | undefined = $state();
   let drawer: HTMLDialogElement | undefined = $state();
@@ -304,7 +309,8 @@
 
   function makeView(text: string) {
     if (!host) return;
-    const toolKeys = TOOLS.filter((t) => t.key).map((t) => ({ key: t.key!, run: () => applyTool(t.kind), preventDefault: true }));
+    // handled in the text and stopped there (Ctrl+K is the link in the text; lib/toolbar.ts toolKeymap)
+    const toolKeys = toolKeymap(applyTool);
     view = new EditorView({
       parent: host,
       state: EditorState.create({
@@ -379,6 +385,9 @@
       notice = AUTOSAVE_TEXT.restored;
       touched = true; // changes not on the server yet: a live post's button says Update
       a.change(snapshot());
+      // show the restored text: the cursor where it first differs from the server copy, brought into view
+      const at = firstChange(d.body, from.body);
+      if (view && at !== null) view.dispatch({ selection: { anchor: Math.min(at, view.state.doc.length) }, effects: EditorView.scrollIntoView(Math.min(at, view.state.doc.length), { y: 'center' }) });
     } else if (plan === 'conflict') {
       touched = true;
       a.startConflict(d.rev, snapshot());
@@ -603,20 +612,38 @@
   }
 
   // ---------- panel, preview, focus mode ----------
+  function setPanel(open: boolean) {
+    panelOpen = open;
+    savePanelOpen(prefs, open);
+  }
+
   async function showPanel() {
     if (panelOpen && !focusMode) return;
     focusMode = false;
-    panelOpen = true;
+    setPanel(true);
     await tick();
   }
 
-  function togglePanel() {
+  async function togglePanel() {
     if (focusMode) {
       focusMode = false;
-      panelOpen = true;
+      setPanel(true);
       return;
     }
-    panelOpen = !panelOpen;
+    // hiding the panel that holds the focus: the focus goes to the Show panel button, never to the page
+    const inside = !!document.activeElement?.closest('#side-panel');
+    setPanel(!panelOpen);
+    if (!panelOpen && inside) {
+      await tick();
+      document.querySelector<HTMLButtonElement>('button[aria-controls="side-panel"]')?.focus({ preventScroll: true });
+    }
+  }
+
+  // a picture dropped (or pasted) onto the cover: the cover picker in the panel takes its bytes (lib/drop.ts)
+  async function dropCover(file: File | null) {
+    await showPanel();
+    await openCover();
+    await fields?.takeCover(file);
   }
 
   async function openChecks() {
@@ -753,13 +780,14 @@
           saveText={isNew && !touched ? '' : (STATUS_LABEL[saveStatus] ?? '')} saveWarn={saveStatus === 'offline' || saveStatus === 'conflict' || saveStatus === 'error'}
           onChecks={openChecks} />
         <div class="paper">
-          <CoverBlock {data} {media} onOpen={openCover} />
+          <CoverBlock {data} {media} onOpen={openCover} onDrop={dropCover} />
           <div class="title-field">
             <label class="visually-hidden" for="f-title">Title</label>
             <textarea id="f-title" class="title-input" rows="1" placeholder="Post title" value={title} oninput={(e) => setTitle(e.currentTarget.value.replace(/\n/g, ' '))}
               onkeydown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
               aria-describedby="f-title-count"></textarea>
             <p class="count" class:over={title.length > 70} id="f-title-count" title="Clear and specific, under 70 characters">{title.length}/70 characters</p>
+            <CountNote label="Title" n={title.length} range={{ max: 70 }} />
           </div>
           <div class="address">
             <label for="f-slug">Slug</label>
@@ -803,12 +831,12 @@
 
       {#if previewOpen && previewMode === 'side' && !focusMode}
         <div class="pv-col glass">
-          <Preview data={settled.data} body={settled.body} {media} bind:mode={previewMode} onClose={closePreview} />
+          <Preview data={settled.data} body={settled.body} {media} bind:mode={previewMode} bind:view={previewView} onClose={closePreview} />
         </div>
       {/if}
 
       <SidePanel open={panelOpen && !focusMode}>
-        <FieldsForm bind:data {slug} {site} {canPickAuthor} {myName} live={!!draft.liveSlug} onChange={changed} {taken} {media} {ensureDraft} {onMedia}>
+        <FieldsForm bind:this={fields} bind:data {slug} {site} {canPickAuthor} {myName} live={!!draft.liveSlug} onChange={changed} {taken} {media} {ensureDraft} {onMedia}>
           {#snippet checks()}
             <QualityPanel errors={checksResult.errors} warnings={checksResult.warnings} body={settled.body} onPick={pick} />
           {/snippet}
@@ -820,7 +848,7 @@
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
       <dialog class="pv-drawer" bind:this={drawer} aria-labelledby="pv-title" onclose={() => { if (previewOpen && previewMode === 'drawer') void closePreview(); }} onclick={drawerClick}>
         <div class="pv-sheet">
-          <Preview data={settled.data} body={settled.body} {media} bind:mode={previewMode} onClose={closePreview} />
+          <Preview data={settled.data} body={settled.body} {media} bind:mode={previewMode} bind:view={previewView} onClose={closePreview} />
         </div>
       </dialog>
     {/if}

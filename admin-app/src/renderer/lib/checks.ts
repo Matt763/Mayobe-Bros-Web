@@ -9,17 +9,79 @@ import { lintPost } from '@site/lint.mjs';
 export const REQUIRED_SECTIONS = ['Common questions', 'What to do next', 'Sources and further reading'] as const;
 
 /**
- * How many checks runChecks makes on an ordinary post (the "M" of "N of M checks passed"), counted rule by rule:
- * checkPost (scripts/lib/validate.mjs) 21: draft/featured flags, slug form, slug unique, title, date, category,
- * known category, known label, section, valid date, valid updated, date not in the future, excerpt there, excerpt
- * length, cover there, cover file, hero picture, hero alt, email picture, email alt, imageFocus;
- * lintPost (scripts/lib/lint.mjs) 18: too few words, too many words, reading grade, sentence length, AI phrases,
- * em dashes, sources section, external links, absolute links, picture alt missing, alt too long, cover alt,
- * percentages, story claims, income wording, old version, H2 headings, long paragraphs;
- * the writing guide 5: "Common questions", "What to do next", excerpt 120 to 160, 3 to 5 tags, 1,200 to 2,200 words.
- * Change it with those files.
+ * One entry per check runChecks makes: every fail()/warn() of checkPost (scripts/lib/validate.mjs, plus its date and
+ * updated date checks), every w.push() of lintPost (scripts/lib/lint.mjs) and every writing-guide check below (its
+ * "Sources and further reading" check gives lintPost's own message, so it is lintPost's rule). `match` knows every
+ * message the rule can give; one rule may give several messages (one per bad flag, picture or section) and still
+ * fails once. `counted: false`: only for results and past-papers posts (app:), outside the count unless they fail.
+ * test/checkrules.test.ts fails when a check is added to those files without an entry here.
  */
-export const CHECK_TOTAL = 44;
+export const RULES: readonly { id: string; match: RegExp; counted?: false }[] = Object.freeze([
+  // checkPost
+  { id: 'flags', match: /^"(?:draft|featured)" must be true or false/ },
+  { id: 'slug-form', match: /^slug ".*" must be lowercase/ },
+  { id: 'slug-unique', match: /^slug ".*" is already used by / },
+  { id: 'title', match: /^missing "title"/ },
+  { id: 'date', match: /^missing "date"/ },
+  { id: 'category', match: /^missing "category"/ },
+  { id: 'category-known', match: /^unknown category / },
+  { id: 'label-known', match: /^unknown label / },
+  { id: 'section-label', match: /^"section" needs a "label"/ },
+  { id: 'section-known', match: /^unknown section / },
+  { id: 'date-valid', match: /^"date: .*" is not a valid date/ },
+  { id: 'updated-valid', match: /^"updated: .*" is not a valid date/ },
+  { id: 'date-future', match: /^date .* is in the future/ },
+  { id: 'excerpt', match: /^no "excerpt"/ },
+  { id: 'excerpt-long', match: /^excerpt is \d+ characters; search engines cut it/ },
+  { id: 'image', match: /^no "image"/ },
+  { id: 'image-file', match: /^image file not found: / },
+  { id: 'hero-place', match: /^heroImage must be a picture in assets\// },
+  { id: 'hero-file', match: /^heroImage file not found: / },
+  { id: 'hero-alt', match: /^heroImage has no "heroImageAlt"/ },
+  { id: 'email-place', match: /^emailImage must be a picture in assets\// },
+  { id: 'email-file', match: /^emailImage file not found: / },
+  { id: 'email-alt', match: /^emailImage has no "emailImageAlt"/ },
+  { id: 'focus', match: /^"imageFocus: .*" must be a number/ },
+  { id: 'app-papers', match: /^"app: papers" is only for /, counted: false },
+  { id: 'app-papers-data', match: /^no papers for .* in content\/papers-manifest\.json/, counted: false },
+  { id: 'app-papers-body', match: /^a past papers post has no body text/, counted: false },
+  { id: 'app-unknown', match: /^unknown "app: /, counted: false },
+  { id: 'app-results', match: /^"app: results" is only for /, counted: false },
+  { id: 'app-results-body', match: /^a results search post has no body text/, counted: false },
+  // lintPost
+  { id: 'words-few', match: /^only \d+ words; aim for 1,200/ },
+  { id: 'words-many', match: /^\d+ words is very long/ },
+  { id: 'grade', match: /^reading grade .* is high/ },
+  { id: 'sentence-length', match: /^sentences average / },
+  { id: 'ai-phrases', match: /^AI-sounding phrases found: / },
+  { id: 'em-dashes', match: /^\d+ em dashes; / },
+  { id: 'sources', match: /^no "Sources and further reading" section/ },
+  { id: 'external-links', match: /^no external source links/ },
+  { id: 'absolute-links', match: /^absolute links to mayobebros\.com posts/ },
+  { id: 'alt-missing', match: /^image with missing\/short alt text: / },
+  { id: 'alt-long', match: /^alt text is long / },
+  { id: 'cover-alt', match: /^missing "imageAlt" for the featured image/ },
+  { id: 'percentages', match: /^\d+ percentages: / },
+  { id: 'story-claims', match: /^contains story\/study claims/ },
+  { id: 'income', match: /^income\/guarantee wording: / },
+  { id: 'old-version', match: /^mentions an "old version"/ },
+  { id: 'h2', match: /^no H2 headings/ },
+  { id: 'long-paragraphs', match: /^\d+ very long paragraphs/ },
+  // the writing guide
+  { id: 'guide-questions', match: /^no "Common questions" section/ },
+  { id: 'guide-next', match: /^no "What to do next" section/ },
+  { id: 'guide-excerpt', match: /^excerpt is \d+ characters; aim for 120 to 160/ },
+  { id: 'guide-tags', match: /^\d+ tags?; use 3 to 5/ },
+  { id: 'guide-words', match: /^\d+ words; the writing guide asks for 1,200 to 2,200/ },
+]);
+
+/** The "M" of "N of M checks passed": the rules that apply to an ordinary post. */
+export const CHECK_TOTAL = RULES.filter((r) => r.counted !== false).length;
+
+/** The rule a message comes from; a message no rule knows is its own check (its text). */
+export function ruleOf(message: string): string {
+  return RULES.find((r) => r.match.test(message))?.id ?? `?${message}`;
+}
 
 export interface CheckSite {
   /** The draft's slug (the post file is <slug>.md). */

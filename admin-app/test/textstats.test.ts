@@ -1,9 +1,8 @@
 // The editor's stats strip: words counted like the build's lint (scripts/lib/validate.mjs bodyFacts), sentences,
-// paragraphs, reading time, and "N of M checks passed" against the build's total.
+// paragraphs, reading time.
 import { describe, it, expect } from 'vitest';
 import { lintable } from '@site/validate.mjs';
-import { textStats, readingGrade, checksPassed } from '../src/renderer/lib/textstats';
-import { CHECK_TOTAL } from '../src/renderer/lib/checks';
+import { textStats, readingGrade } from '../src/renderer/lib/textstats';
 
 describe('textStats', () => {
   it('an empty text is all zero, read in 1 minute', () => {
@@ -29,21 +28,4 @@ describe('textStats', () => {
   });
 });
 
-describe('checksPassed', () => {
-  it("every error and warning is a failed check out of the build's total", () => {
-    expect(checksPassed({ errors: [], warnings: [] })).toEqual({ passed: CHECK_TOTAL, total: CHECK_TOTAL });
-    expect(
-      checksPassed({
-        errors: ['missing "title"'],
-        warnings: ['only 3 words; aim for 1,200 or more useful words', 'no H2 headings; add sections so readers can scan'],
-      }),
-    ).toEqual({ passed: CHECK_TOTAL - 3, total: CHECK_TOTAL });
-  });
-
-  it('one rule with several pictures counts once; never below zero', () => {
-    const alt = ['image with missing/short alt text: a.webp', 'image with missing/short alt text: b.webp'];
-    expect(checksPassed({ errors: [], warnings: alt }).passed).toBe(CHECK_TOTAL - 1);
-    const many = Array.from({ length: CHECK_TOTAL + 5 }, (_, i) => `rule ${i}`);
-    expect(checksPassed({ errors: many, warnings: [] }).passed).toBe(0);
-  });
-});
+// checksPassed (rules failed out of rules counted): test/checkrules.test.ts

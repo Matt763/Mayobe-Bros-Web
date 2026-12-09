@@ -1,7 +1,7 @@
 // Autosave: 3 s after the last change, the text kept on this computer until the server confirms (Review Focus 3).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { get } from 'svelte/store';
-import { autosave, storageKey, NEW_DRAFT, readStored, clearAllDrafts, hasUnsaved, restorePlan, AUTOSAVE_TEXT, type KeyValueStore, type Stored } from '../src/renderer/lib/autosave';
+import { autosave, storageKey, NEW_DRAFT, readStored, clearAllDrafts, hasUnsaved, restorePlan, firstChange, AUTOSAVE_TEXT, type KeyValueStore, type Stored } from '../src/renderer/lib/autosave';
 import type { CallResult } from '../src/shared/ipc';
 
 class MemStore implements KeyValueStore {
@@ -193,5 +193,15 @@ describe('restorePlan: what to do with stored text when a draft opens', () => {
     expect(restorePlan(stored({}), server, 7)).toBe('restore');
     expect(restorePlan(stored({ rev: 2 }), server, 7)).toBe('conflict');
     expect(AUTOSAVE_TEXT.restored).toBe('Restored text that was not saved yet.');
+  });
+});
+
+describe('firstChange: where restored text first differs from the server copy (the editor shows that place)', () => {
+  it('the first differing position, or null when equal', () => {
+    expect(firstChange('abc', 'abc')).toBeNull();
+    expect(firstChange('abc', 'abX')).toBe(2);
+    expect(firstChange('long text', 'long text, then more')).toBe(9);
+    expect(firstChange('', 'new')).toBe(0);
+    expect(firstChange('cut here', 'cut')).toBe(3);
   });
 });

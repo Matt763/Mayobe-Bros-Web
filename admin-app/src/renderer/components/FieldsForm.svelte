@@ -8,6 +8,7 @@
   import type { Snippet } from 'svelte';
   import type { Site } from '../lib/posts';
   import PicturePicker from './PicturePicker.svelte';
+  import CountNote from '../ui/CountNote.svelte';
   import Chip from '../ui/Chip.svelte';
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/icons';
@@ -45,6 +46,12 @@
     /** The Share pack card's content (Plan 1b Task 8); no card without it. */
     share?: Snippet;
   } = $props();
+
+  // the cover picker, for a picture dropped or pasted onto the cover block above the text
+  let coverPicker: PicturePicker | undefined = $state();
+  export async function takeCover(file: File | null) {
+    await coverPicker?.takeFile(file);
+  }
 
   const s = (k: string) => (typeof data[k] === 'string' ? (data[k] as string) : data[k] == null ? '' : String(data[k]));
   const list = (k: string): string[] => (Array.isArray(data[k]) ? (data[k] as unknown[]).map(String) : s(k) ? s(k).split(',').map((x) => x.trim()).filter(Boolean) : []);
@@ -179,7 +186,8 @@
   <div class="field">
     <div class="label-row">
       <label class="label" for="f-tags">Tags</label>
-      <span class="count" class:over={tags.length < 3 || tags.length > 5} aria-hidden="true">{tags.length} of 3 to 5</span>
+      <span class="count" class:over={tags.length < 3 || tags.length > 5} id="f-tags-count">{tags.length} of 3 to 5</span>
+      <CountNote label="Tags" n={tags.length} range={{ min: 3, max: 5, unit: ['tag', 'tags'], emptyIsUnder: true }} />
     </div>
     {#if tags.length}
       <ul class="chips" aria-label="Tags of this post">
@@ -188,7 +196,7 @@
         {/each}
       </ul>
     {/if}
-    <input id="f-tags" type="text" bind:value={tagText} onkeydown={tagKey} onblur={() => addTag(tagText)} list="f-tags-list" autocomplete="off" aria-describedby="f-tags-hint" />
+    <input id="f-tags" type="text" bind:value={tagText} onkeydown={tagKey} onblur={() => addTag(tagText)} list="f-tags-list" autocomplete="off" aria-describedby="f-tags-count f-tags-hint" />
     <datalist id="f-tags-list">{#each site.tags as t (t)}<option value={t}></option>{/each}</datalist>
     <p class="hint" id="f-tags-hint">Press Enter to add. Reuse the site's spelling; existing tags are suggested.</p>
   </div>
@@ -196,7 +204,7 @@
 
 <section class="pcard glass">
   {@render head('pc-featured', 'image', 'Featured image')}
-  <PicturePicker kind="cover" bind:data {slug} {taken} {media} {ownName} {ensureDraft} {onMedia} {onChange} />
+  <PicturePicker bind:this={coverPicker} kind="cover" bind:data {slug} {taken} {media} {ownName} {ensureDraft} {onMedia} {onChange} />
 </section>
 
 <section class="pcard glass">
@@ -210,25 +218,28 @@
   <div class="field">
     <div class="label-row">
       <label class="label" for="f-excerpt">Excerpt</label>
-      <span class="count" class:over={count('excerpt') > 0 && (count('excerpt') < 120 || count('excerpt') > 160)} aria-hidden="true">{count('excerpt')} of 120 to 160</span>
+      <span class="count" class:over={count('excerpt') > 0 && (count('excerpt') < 120 || count('excerpt') > 160)} id="f-excerpt-count">{count('excerpt')} of 120 to 160</span>
+      <CountNote label="Excerpt" n={count('excerpt')} range={{ min: 120, max: 160 }} />
     </div>
-    <textarea id="f-excerpt" rows="4" value={s('excerpt')} oninput={(e) => set('excerpt', e.currentTarget.value.replace(/\n/g, ' '))} aria-describedby="f-excerpt-hint"></textarea>
+    <textarea id="f-excerpt" rows="4" value={s('excerpt')} oninput={(e) => set('excerpt', e.currentTarget.value.replace(/\n/g, ' '))} aria-describedby="f-excerpt-count f-excerpt-hint"></textarea>
     <p class="hint" id="f-excerpt-hint">What the reader will learn, 120 to 160 characters. No hype.</p>
   </div>
   <div class="field">
     <div class="label-row">
       <label class="label" for="f-metaTitle">Search title</label>
-      <span class="count" class:over={count('metaTitle') > 60} aria-hidden="true">{count('metaTitle')} of 60</span>
+      <span class="count" class:over={count('metaTitle') > 60} id="f-metaTitle-count">{count('metaTitle')} of 60</span>
+      <CountNote label="Search title" n={count('metaTitle')} range={{ max: 60 }} />
     </div>
-    <input id="f-metaTitle" type="text" value={s('metaTitle')} oninput={(e) => set('metaTitle', e.currentTarget.value)} aria-describedby="f-metaTitle-hint" />
+    <input id="f-metaTitle" type="text" value={s('metaTitle')} oninput={(e) => set('metaTitle', e.currentTarget.value)} aria-describedby="f-metaTitle-count f-metaTitle-hint" />
     <p class="hint" id="f-metaTitle-hint">Optional. A shorter title for search results.</p>
   </div>
   <div class="field">
     <div class="label-row">
       <label class="label" for="f-metaDescription">Search description</label>
-      <span class="count" class:over={count('metaDescription') > 0 && (count('metaDescription') < 70 || count('metaDescription') > 160)} aria-hidden="true">{count('metaDescription')} of 70 to 160</span>
+      <span class="count" class:over={count('metaDescription') > 0 && (count('metaDescription') < 70 || count('metaDescription') > 160)} id="f-metaDescription-count">{count('metaDescription')} of 70 to 160</span>
+      <CountNote label="Search description" n={count('metaDescription')} range={{ min: 70, max: 160 }} />
     </div>
-    <textarea id="f-metaDescription" rows="3" value={s('metaDescription')} oninput={(e) => set('metaDescription', e.currentTarget.value.replace(/\n/g, ' '))} aria-describedby="f-metaDescription-hint"></textarea>
+    <textarea id="f-metaDescription" rows="3" value={s('metaDescription')} oninput={(e) => set('metaDescription', e.currentTarget.value.replace(/\n/g, ' '))} aria-describedby="f-metaDescription-count f-metaDescription-hint"></textarea>
     <p class="hint" id="f-metaDescription-hint">Optional. 70 to 160 characters, unique to this post.</p>
   </div>
 </section>

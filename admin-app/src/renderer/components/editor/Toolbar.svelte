@@ -5,7 +5,7 @@
   // One toolbar stop for Tab; the arrow keys, Home and End move between the buttons (APG toolbar). Each button has
   // its name and, in its tooltip, its shortcut. The shortcut line closes it.
   import Icon from '../../ui/Icon.svelte';
-  import { TOOLS, COMMANDS, tooltip, type ToolKind, type Command } from '../../lib/toolbar';
+  import { TOOLS, COMMANDS, tooltip, shortcutLine, type ToolKind, type Command } from '../../lib/toolbar';
 
   let { onTool, onCommand, pictureOpen, focusMode }: {
     onTool: (kind: ToolKind) => void;
@@ -75,7 +75,7 @@
       {/if}
     {/each}
   </div>
-  <p class="keys" id="body-hint">Markdown. Ctrl+B bold, Ctrl+I italic, Ctrl+K link, Ctrl+Alt+2 heading, Ctrl+F find, Ctrl+\ panel.</p>
+  <p class="keys" id="body-hint">{shortcutLine()}</p>
 </div>
 
 <style>

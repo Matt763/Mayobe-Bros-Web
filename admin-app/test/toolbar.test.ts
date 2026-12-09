@@ -1,7 +1,7 @@
 // The toolbar inserts the site's own syntax at the cursor, and the site's Markdown code reads it back.
 import { describe, it, expect } from 'vitest';
 import { markdown } from '@site/markdown.mjs';
-import { toolEdit, TOOLS, COMMANDS, type ToolKind } from '../src/renderer/lib/toolbar';
+import { toolEdit, TOOLS, COMMANDS, PANEL_KEY, toolKeymap, shortcutLine, type ToolKind } from '../src/renderer/lib/toolbar';
 
 const apply = (doc: string, e: ReturnType<typeof toolEdit>) => doc.slice(0, e.from) + e.insert + doc.slice(e.to);
 
@@ -116,5 +116,30 @@ describe('toolbar', () => {
   it('inserts exactly the documented lines', () => {
     expect(toolEdit('youtube', '', 0, 0).insert).toBe('::youtube[Caption](https://youtu.be/VIDEOID){poster=assets/posts/clip.webp}\n');
     expect(toolEdit('carousel', '', 0, 0).insert).toBe(':::carousel[Name of the set]\n#### Group title\n\n| Column | Column |\n| --- | --- |\n| Text | Text |\n:::\n');
+  });
+});
+
+describe('shortcuts', () => {
+  it('a tool shortcut in the text is handled there and goes no further (Ctrl+K is the link here, the palette elsewhere)', () => {
+    const ran: string[] = [];
+    const keys = toolKeymap((k) => { ran.push(k); return true; });
+    expect(keys.map((b) => b.key)).toEqual(TOOLS.filter((t) => t.key).map((t) => t.key));
+    for (const b of keys) {
+      expect(b.preventDefault, b.key).toBe(true);
+      expect(b.stopPropagation, b.key).toBe(true);
+    }
+    keys.find((b) => b.key === 'Mod-k')!.run!({} as never);
+    expect(ran).toEqual(['link']);
+  });
+
+  it('the shortcut line under the toolbar is made from the shortcut tables, never typed by hand', () => {
+    const line = shortcutLine();
+    expect(line.startsWith('Markdown. ')).toBe(true);
+    const named = [...TOOLS, ...COMMANDS, PANEL_KEY].filter((t) => line.includes(`${t.keyHint} `));
+    expect(named.length).toBeGreaterThanOrEqual(6);
+    for (const part of line.slice('Markdown. '.length, -1).split(', ')) {
+      const hit = [...TOOLS, ...COMMANDS, PANEL_KEY].find((t) => part === `${t.keyHint} ${t.label.toLowerCase()}`);
+      expect(hit, part).toBeTruthy();
+    }
   });
 });

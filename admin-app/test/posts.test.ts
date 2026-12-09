@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  asRows, filterPosts, newestFirst, cleanData, slugFromTitle, today, asDraft, asSite, statusChip, loadDensity, saveDensity, DENSITY_KEY, readOnlyReason,
+  asRows, filterPosts, newestFirst, cleanData, slugFromTitle, today, asDraft, asSite, statusChip, loadDensity, saveDensity, DENSITY_KEY, loadPanelOpen, savePanelOpen, EDITOR_PANEL_KEY, readOnlyReason,
 } from '../src/renderer/lib/posts';
 
 const rows = asRows([
@@ -96,5 +96,21 @@ describe('status chip and density', () => {
     };
     expect(loadDensity(broken)).toBe('comfortable');
     expect(() => saveDensity(broken, 'compact')).not.toThrow();
+  });
+  it('remembers whether the editor\'s side panel is open at mb-admin-editor-panel (open unless closed was saved)', () => {
+    const store = new Map<string, string>();
+    const s = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+    expect(EDITOR_PANEL_KEY).toBe('mb-admin-editor-panel');
+    expect(loadPanelOpen(s)).toBe(true);
+    savePanelOpen(s, false);
+    expect(store.get('mb-admin-editor-panel')).toBe('closed');
+    expect(loadPanelOpen(s)).toBe(false);
+    savePanelOpen(s, true);
+    expect(store.get('mb-admin-editor-panel')).toBe('open');
+    expect(loadPanelOpen(s)).toBe(true);
+    expect(loadPanelOpen(undefined)).toBe(true);
+    const broken = { getItem: (): string | null => { throw new Error('no storage'); }, setItem: (): void => { throw new Error('no storage'); } };
+    expect(loadPanelOpen(broken)).toBe(true);
+    expect(() => savePanelOpen(broken, false)).not.toThrow();
   });
 });

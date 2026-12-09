@@ -1,12 +1,40 @@
 <script lang="ts">
-  // The cover on top of the canvas (old panel). Pressing it opens the cover's picture picker in the Featured image card
+  // The cover on top of the canvas (old panel), at most 12rem tall. Pressing it opens the cover's picture picker in the Featured image card;
+  // a JPEG, PNG or WebP dropped or pasted onto it goes to that picker (its bytes only, lib/drop.ts)
   // (choose, alt text, credit, link-preview focus); pointing at it or focusing it shows the 1200 x 630 crop the link
   // preview takes (imageFocus: 0 top, 100 bottom; the site's default 40).
   import Icon from '../../ui/Icon.svelte';
   import { focusOf } from '../../lib/picture';
   import { SITE_ORIGIN } from '../../lib/preview';
+  import { fileOf, isFileDrag } from '../../lib/drop';
 
-  let { data, media, onOpen }: { data: Record<string, unknown>; media: Map<string, string>; onOpen: () => void } = $props();
+  let { data, media, onOpen, onDrop }: {
+    data: Record<string, unknown>;
+    media: Map<string, string>;
+    onOpen: () => void;
+    /** A file dropped or pasted onto the cover (null when what came was not a file); the cover picker takes it. */
+    onDrop: (file: File | null) => void;
+  } = $props();
+
+  // dragging a file over the cover shows where it will land; dragging text or a link changes nothing
+  let dragging = $state(false);
+  function over(e: DragEvent) {
+    if (!isFileDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    dragging = true;
+  }
+  function drop(e: DragEvent) {
+    e.preventDefault();
+    dragging = false;
+    onDrop(fileOf(e.dataTransfer));
+  }
+  function paste(e: ClipboardEvent) {
+    const file = fileOf(e.clipboardData);
+    if (!file) return; // pasted text is not for the cover
+    e.preventDefault();
+    onDrop(file);
+  }
 
   const path = $derived(typeof data.image === 'string' ? data.image : '');
   const fileName = $derived(/^\/?assets\/posts\/([a-z0-9]+(?:-[a-z0-9]+)*\.webp)$/.exec(path)?.[1] ?? null);
@@ -34,9 +62,13 @@
   }
 </script>
 
-<button type="button" class="cover" class:empty={!url} onclick={onOpen} aria-label={url ? 'Change the cover picture' : 'Add a cover picture'}>
+<button type="button" class="cover" class:empty={!url} class:dragging onclick={onOpen} aria-label={url ? 'Change the cover picture' : 'Add a cover picture'}
+  title="Choose, drop or paste a JPEG, PNG or WebP picture"
+  ondragenter={over} ondragover={over} ondragleave={() => (dragging = false)} ondrop={drop} onpaste={paste}>
+  {#if dragging}<span class="drop-tag" aria-hidden="true">Drop the picture here</span>{/if}
   {#if url}
-    <span class="frame" style:aspect-ratio={natural ? String(natural) : '16 / 9'} style:max-width="calc(22rem * {natural || 16 / 9})">
+    <!-- at most 12rem tall (the old panel's cover), in the picture's own shape: never stretched -->
+    <span class="frame" style:aspect-ratio={natural ? String(natural) : '16 / 9'} style:max-width="calc(12rem * {natural || 16 / 9})">
       <img src={url} alt="" onload={loaded} />
       {#if crop}
         <span class="crop" aria-hidden="true" style:left="{crop.left}%" style:top="{crop.top}%" style:width="{crop.width}%" style:height="{crop.height}%">
@@ -51,8 +83,13 @@
 
 <style>
   .cover {
-    display: block; width: 100%; padding: 0; font: inherit; color: var(--t-text-muted); background: transparent;
+    position: relative; display: block; width: 100%; padding: 0; font: inherit; color: var(--t-text-muted); background: transparent;
     border: 0; border-radius: 14px; cursor: pointer; overflow: hidden;
+  }
+  .cover.dragging { outline: 2px dashed var(--t-focus); outline-offset: 3px; }
+  .drop-tag {
+    position: absolute; inset: auto 0 0.6rem; z-index: 1; width: max-content; margin: 0 auto; padding: 0.3rem 0.75rem; font-size: 0.875rem;
+    font-weight: 700; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: 8px;
   }
   .cover:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 3px; }
   .frame { position: relative; display: block; width: 100%; margin: 0 auto; overflow: hidden; border-radius: 14px; background: var(--t-surface-strong); }
@@ -68,7 +105,7 @@
   .cover:hover .crop, .cover:focus-visible .crop { opacity: 1; }
   @media (prefers-reduced-motion: no-preference) { .crop { transition: opacity 0.2s ease-out; } }
   .blank {
-    display: grid; place-items: center; align-content: center; gap: 0.4rem; height: 9rem; font-weight: 600;
+    display: grid; place-items: center; align-content: center; gap: 0.4rem; height: 7rem; font-weight: 600;
     border: 2px dashed var(--t-border); border-radius: 14px;
   }
   .cover.empty:hover .blank { background: var(--t-accent-soft); color: var(--t-text); }

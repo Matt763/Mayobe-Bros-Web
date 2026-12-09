@@ -17,8 +17,11 @@ function countSyllables(word) {
   return Math.max(1, m ? m.length : 1);
 }
 
+/** The sentences of plain text: each ends at . ! or ? and holds a letter (also the admin app's stats strip). */
+export const sentencesOf = (text) => text.split(/(?<=[.!?])\s+/).filter((s) => /[a-z]/i.test(s));
+
 export function readability(text) {
-  const sentences = text.split(/(?<=[.!?])\s+/).filter((s) => /[a-z]/i.test(s));
+  const sentences = sentencesOf(text);
   const words = text.match(/[A-Za-z][A-Za-z'’-]*/g) || [];
   if (!sentences.length || !words.length) return { grade: 0, avgSentence: 0 };
   const syl = words.reduce((a, w) => a + countSyllables(w), 0);

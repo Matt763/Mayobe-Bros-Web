@@ -7,13 +7,11 @@ import { open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CHANNELS, type AppState, type CallResult, type PickResult, type PhotoPick, type PhotoType, type SaveResult } from '../shared/ipc';
+import { CHANNELS, type AppState, type CallResult, type PickResult, type PhotoPick, type SaveResult } from '../shared/ipc';
+import { MAX_PHOTO_PICK, PHOTO_EXT, isWebp, checkPhoto } from '../shared/photo';
+export { MAX_PHOTO_PICK, MAX_PHOTO_SIDE, MAX_PHOTO_PIXELS, imageSize } from '../shared/photo';
 
 export const MAX_PICK = 300 * 1024;
-export const MAX_PHOTO_PICK = 10 * 1024 * 1024;
-/** A picked photo may be at most this many pixels a side and in all (a small file can claim a huge picture). */
-export const MAX_PHOTO_SIDE = 8000;
-export const MAX_PHOTO_PIXELS = 40_000_000;
 export const MAX_SAVE_TEXT = 4096;
 /** The most the renderer may put on the clipboard at once (an invite code is 10 characters). */
 export const MAX_COPY_TEXT = 200;
@@ -151,9 +149,6 @@ export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copy
   }));
 }
 
-const isWebp = (b: Uint8Array) =>
-  b.length >= 12 && String.fromCharCode(...b.subarray(0, 4)) === 'RIFF' && String.fromCharCode(...b.subarray(8, 12)) === 'WEBP';
-
 /** Asks for one .webp file and reads it (at most MAX_PICK bytes). Null when the reader cancels. */
 export type DialogLike = { showOpenDialog: Dialog['showOpenDialog'] } | { showOpenDialog: (...a: never[]) => Promise<{ canceled: boolean; filePaths: string[] }> };
 
@@ -209,15 +204,6 @@ async function readUpTo(path: string, max: number): Promise<Uint8Array | null | 
   }
 }
 
-const PHOTO_EXT: Record<string, PhotoType> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
-
-function sniff(b: Uint8Array): PhotoType | null {
-  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
-  if (b.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((v, i) => b[i] === v)) return 'image/png';
-  if (isWebp(b)) return 'image/webp';
-  return null;
-}
-
 /** Asks for one JPEG, PNG or WebP (at most MAX_PHOTO_PICK bytes) for the author photo. The contents must match the
  * extension. Null when the reader cancels. */
 export async function pickPhotoFile(dialog: OpenDialogLike, win: BrowserWindow | undefined): Promise<PhotoPick> {
@@ -230,69 +216,12 @@ export async function pickPhotoFile(dialog: OpenDialogLike, win: BrowserWindow |
   const res = await (win ? show(win, options) : show(options));
   if (res.canceled || res.filePaths.length !== 1) return null;
   const path = res.filePaths[0];
-  const want = PHOTO_EXT[extname(path).toLowerCase()];
-  if (!want) return { error: 'not_image' };
+  if (!PHOTO_EXT[extname(path).toLowerCase()]) return { error: 'not_image' }; // nothing else is read
   const bytes = await readUpTo(path, MAX_PHOTO_PICK);
   if (bytes === 'not_file') return { error: 'not_image' };
-  if (bytes === null) return { error: 'too_big' };
-  if (sniff(bytes) !== want) return { error: 'not_image' };
-  const size = imageSize(bytes, want);
-  if (!size || size.width < 1 || size.height < 1) return { error: 'not_image' };
-  if (size.width > MAX_PHOTO_SIDE || size.height > MAX_PHOTO_SIDE || size.width * size.height > MAX_PHOTO_PIXELS) return { error: 'too_large_px' };
-  return { name: basename(path), type: want, bytes };
+  return checkPhoto(basename(path), bytes); // null (past the limit) is too_big
 }
 
-const u16be = (b: Uint8Array, i: number) => (b[i] << 8) | b[i + 1];
-const u32be = (b: Uint8Array, i: number) => ((b[i] << 24) >>> 0) + (b[i + 1] << 16) + (b[i + 2] << 8) + b[i + 3];
-const u16le = (b: Uint8Array, i: number) => b[i] | (b[i + 1] << 8);
-const u24le = (b: Uint8Array, i: number) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
-const u32le = (b: Uint8Array, i: number) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
-const tag = (b: Uint8Array, i: number) => String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
-
-/** The picture's size read from its header only (nothing is decoded), or null when the header cannot be read. */
-export function imageSize(b: Uint8Array, type: PhotoType): { width: number; height: number } | null {
-  if (type === 'image/png') {
-    // signature, then the first chunk must be IHDR: length 13, width and height big-endian
-    if (b.length < 24 || u32be(b, 8) !== 13 || tag(b, 12) !== 'IHDR') return null;
-    return { width: u32be(b, 16), height: u32be(b, 20) };
-  }
-  if (type === 'image/jpeg') {
-    // walk the marker segments up to a start-of-frame (SOF0 baseline, SOF1 extended, SOF2 progressive, and the
-    // other SOFn); each step moves forward by a checked length, so a broken file ends the walk, never loops
-    let i = 2;
-    while (i + 4 <= b.length) {
-      if (b[i] !== 0xff) return null;
-      const m = b[i + 1];
-      if (m === 0xff) { i += 1; continue; } // fill byte
-      if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; } // markers without a length
-      if (m === 0xd9 || m === 0xda) return null; // end of image or scan data before any frame header
-      const len = u16be(b, i + 2);
-      if (len < 2) return null;
-      const isSof = m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc;
-      if (isSof) {
-        if (len < 7 || i + 9 > b.length) return null;
-        return { width: u16be(b, i + 7), height: u16be(b, i + 5) };
-      }
-      i += 2 + len;
-    }
-    return null;
-  }
-  // WebP: RIFF....WEBP then the first chunk
-  if (b.length < 25 || tag(b, 0) !== 'RIFF' || tag(b, 8) !== 'WEBP') return null;
-  const chunk = tag(b, 12);
-  const d = 20; // chunk data
-  if (chunk === 'VP8X') return b.length < d + 10 ? null : { width: u24le(b, d + 4) + 1, height: u24le(b, d + 7) + 1 };
-  if (chunk === 'VP8L') {
-    if (b[d] !== 0x2f) return null;
-    const bits = u32le(b, d + 1);
-    return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
-  }
-  if (chunk === 'VP8 ') {
-    if (b.length < d + 10 || b[d + 3] !== 0x9d || b[d + 4] !== 0x01 || b[d + 5] !== 0x2a) return null;
-    return { width: u16le(b, d + 6) & 0x3fff, height: u16le(b, d + 8) & 0x3fff };
-  }
-  return null;
-}
 
 /** A plain .txt file name from what the renderer suggested (never a path). */
 export function textFileName(suggested: string): string {

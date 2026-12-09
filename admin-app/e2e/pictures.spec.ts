@@ -3,7 +3,7 @@
 // JPEG written to a file), picked through the native dialog (stubbed to answer that file), made to the site's rules by
 // the app, uploaded to the draft and shown in the preview. Screenshots (light and dark) go to E2E_SHOTS when set.
 import { test, expect, type Page, type ElectronApplication } from '@playwright/test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, userDir } from './support/app';
 import { signInApp } from './support/signin';
@@ -223,5 +223,46 @@ test('the same picture on a second post is refused, naming the post that has it;
   await expect(cover().getByLabel('Cover picture file')).toHaveValue('');
   await expect(cover().getByLabel('Alt text')).toHaveValue('');
   await expect(cover().getByLabel('Credit')).toHaveValue('');
+  await expect(win.getByTestId('save-state')).toHaveText('Saved', { timeout: 15_000 });
+});
+
+/** Drops a file onto `selector` with a real DataTransfer (dragenter, dragover, drop), as a pointer drag from the desktop
+ * does. The bytes are made in the page, so no path reaches the renderer. */
+async function dropOn(selector: string, file: { name: string; type: string; b64: string }) {
+  const dt = await win.evaluateHandle(({ name, type, b64 }) => {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const d = new DataTransfer();
+    d.items.add(new File([bytes], name, { type }));
+    return d;
+  }, file);
+  for (const type of ['dragenter', 'dragover', 'drop']) await win.dispatchEvent(selector, type, { dataTransfer: dt });
+}
+
+test('a picture dropped onto the cover goes through the same picker: a text file is refused in plain words, a JPEG becomes the cover and the draft saves', async () => {
+  test.setTimeout(150_000);
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await win.getByRole('button', { name: 'New post' }).click();
+  await expect(win.getByRole('heading', { name: 'New post', level: 1 })).toBeVisible();
+  await win.getByLabel('Title', { exact: true }).fill('Dropped cover post');
+  const coverBlock = 'button.cover';
+  await expect(win.locator(coverBlock)).toHaveAccessibleName('Add a cover picture');
+
+  // anything but a JPEG, PNG or WebP: said in plain words in the cover picker
+  await dropOn(coverBlock, { name: 'notes.txt', type: 'text/plain', b64: Buffer.from('not a picture').toString('base64') });
+  await expect(cover().getByRole('alert')).toHaveText('Picture must be a JPEG, PNG or WebP file.');
+
+  // a real JPEG: made to the site's rules, then uploaded like a picked one
+  const path = await makeJpeg('dropped.jpg', 2000, 1200, 300);
+  await dropOn(coverBlock, { name: 'dropped.jpg', type: 'image/jpeg', b64: readFileSync(path).toString('base64') });
+  await expect(win.getByTestId('picture-result-cover')).toContainText('1400 x 840 px', { timeout: 20_000 });
+  await expect(cover().getByRole('alert')).toHaveCount(0);
+  await cover().getByLabel('Alt text').fill('A purple sky over green hills');
+  await cover().getByLabel('I made this picture').check();
+  await cover().getByRole('button', { name: 'Upload picture' }).click();
+  await expect(cover().getByLabel('Cover picture file')).toHaveValue('assets/posts/dropped-cover-post.webp', { timeout: 20_000 });
+  await expect(win.locator(coverBlock)).toHaveAccessibleName('Change the cover picture');
+  await expect(win.locator(`${coverBlock} img`)).toHaveAttribute('src', /^data:image\/webp;base64,/);
   await expect(win.getByTestId('save-state')).toHaveText('Saved', { timeout: 15_000 });
 });

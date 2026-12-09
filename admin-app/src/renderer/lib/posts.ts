@@ -186,6 +186,26 @@ export function saveDensity(s: KeyStore | undefined, d: Density): void {
   }
 }
 
+export const EDITOR_PANEL_KEY = 'mb-admin-editor-panel';
+
+/** Whether the editor's side panel was left open; open when nothing is saved or storage cannot be read. */
+export function loadPanelOpen(s: KeyStore | undefined): boolean {
+  try {
+    return s?.getItem(EDITOR_PANEL_KEY) !== 'closed';
+  } catch {
+    return true;
+  }
+}
+
+/** Saves the side panel's state (a storage that refuses is ignored). */
+export function savePanelOpen(s: KeyStore | undefined, open: boolean): void {
+  try {
+    s?.setItem(EDITOR_PANEL_KEY, open ? 'open' : 'closed');
+  } catch {
+    /* nothing to do */
+  }
+}
+
 /** A post slug from a title: the site's own slug rule (scripts/lib/markdown.mjs), at most 80 characters, cut at a hyphen. */
 export function slugFromTitle(title: string): string {
   let s = slugify(title) as string;

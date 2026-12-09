@@ -60,6 +60,26 @@ export const COMMANDS: readonly Command[] = Object.freeze([
 /** The tooltip of a button: its name and its shortcut. */
 export const tooltip = (t: { label: string; keyHint?: string }): string => (t.keyHint ? `${t.label} (${t.keyHint})` : t.label);
 
+/** Shows or hides the settings panel (Editor.svelte, on the window). */
+export const PANEL_KEY = Object.freeze({ label: 'Panel', keyHint: 'Ctrl+\\' });
+
+/** The tools' shortcuts for the text (CodeMirror keymap, ahead of basicSetup). Each is handled in the text and goes no
+ * further (preventDefault and stopPropagation): Ctrl+K inside the text is the link; the app-wide Ctrl+K (the command
+ * palette, Task 5) only sees a Ctrl+K pressed elsewhere, and inside the text the palette is Ctrl+Shift+K. */
+export function toolKeymap(run: (kind: ToolKind) => boolean): { key: string; run: (v: unknown) => boolean; preventDefault: true; stopPropagation: true }[] {
+  return TOOLS.filter((t) => t.key).map((t) => ({ key: t.key!, run: () => run(t.kind), preventDefault: true, stopPropagation: true }));
+}
+
+/** The line under the toolbar: the main shortcuts, each "<keys> <name>", taken from TOOLS, COMMANDS and PANEL_KEY. */
+export function shortcutLine(): string {
+  const pick = [
+    ...(['bold', 'italic', 'link', 'h2'] as const).map((k) => TOOLS.find((t) => t.kind === k)!),
+    COMMANDS.find((c) => c.id === 'find')!,
+    PANEL_KEY,
+  ];
+  return `Markdown. ${pick.map((t) => `${t.keyHint} ${t.label.toLowerCase()}`).join(', ')}.`;
+}
+
 export interface Edit {
   from: number;
   to: number;

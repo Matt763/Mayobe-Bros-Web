@@ -99,6 +99,16 @@ const sameText = (a: Snapshot, b: Snapshot) => a.body === b.body && JSON.stringi
  * it), 'restore' (made on the server's rev: show it and save it) or 'conflict' (made on an older rev: someone saved
  * since; ask Reload or Keep mine).
  */
+/** Where restored text first differs from the server's copy (the editor puts the cursor there and shows it), or null
+ * when both are the same. */
+export function firstChange(server: string, restored: string): number | null {
+  if (server === restored) return null;
+  const n = Math.min(server.length, restored.length);
+  let i = 0;
+  while (i < n && server[i] === restored[i]) i++;
+  return i;
+}
+
 export function restorePlan(stored: Stored | null, server: Snapshot & { rev: number }, userId: number): 'server' | 'same' | 'restore' | 'conflict' {
   if (!stored || stored.userId !== userId) return 'server';
   if (sameText(stored, server)) return 'same';

@@ -23,7 +23,7 @@
   <ul class="facts">
     <li title="Counted the way the site's build counts words">{plural(stats.words, 'word', 'words')}</li>
     <li title="Sentences end at a full stop, question mark or exclamation mark">{plural(stats.sentences, 'sentence', 'sentences')}</li>
-    <li title="Paragraphs of the text (headings and lists not counted)">{plural(stats.paragraphs, 'paragraph', 'paragraphs')}</li>
+    <li title="Paragraph blocks of the text, counted like the build's long-paragraph check (headings not counted)">{plural(stats.paragraphs, 'paragraph', 'paragraphs')}</li>
     <li title="At 200 words a minute"><Icon name="clock" size={14} />{stats.minutes} min read</li>
     {#if grade !== null}
       <li title="Reading grade from the site's build (Flesch-Kincaid). The writing guide asks for 8 or lower." class:warn={grade > 9.5}>Reading grade {grade}</li>
