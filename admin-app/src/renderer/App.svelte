@@ -86,6 +86,8 @@
     const offOut = cms.on('app:signed-out', out(MESSAGES.signedOut));
     const offOff = cms.on('app:account-off', out(MESSAGES.accountOff));
     const offRemoved = cms.on('app:device-removed', out(MESSAGES.deviceRemoved));
+    const offDaily = cms.on('app:session-daily', out(MESSAGES.sessionDaily));
+    const offUnlock = cms.on('app:session-unlock', out(MESSAGES.sessionUnlock));
     const offLock = cms.on('app:locked', () => {
       if (!$locked) remember();
       locked.set(true);
@@ -100,6 +102,8 @@
       offOut();
       offOff();
       offRemoved();
+      offDaily();
+      offUnlock();
       offLock();
     };
   });

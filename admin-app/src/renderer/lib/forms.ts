@@ -5,7 +5,7 @@ import type { CallResult } from '../../shared/ipc';
 export type Setup = { password: boolean; totp: boolean; totpRequired: boolean; recoveryAcked?: boolean; profile: boolean };
 export type Social = Partial<Record<'facebook' | 'twitter' | 'instagram' | 'linkedin', string>>;
 export type Profile = { name: string; slug: string; roleLine: string; bio: string; photoAlt?: string; social?: Social };
-export type Me = { id: number; email: string; name: string; role: 'owner' | 'admin' | 'publisher' | string; setup: Setup; profile: Profile | null };
+export type Me = { id: number; email: string; name: string; role: 'owner' | 'admin' | 'publisher' | string; setup: Setup; profile: Profile | null; backupLeft?: number };
 
 export const MIN_PASSWORD = 12;
 /** Character limits (the plan's Global Constraints; cms-worker/src/profile.js checks the same). */
@@ -14,29 +14,27 @@ export const PHOTO_PX = 400;
 export const PHOTO_MAX_BYTES = 120 * 1024;
 export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** Every sentence the screens show, in the site's visitor style (short; no apology, plea or exclamation mark). */
+/** Every sentence the screens show, in the site's visitor style (short; no apology, plea or exclamation mark).
+ * The OTP sentences are in lib/otp.ts. */
 export const MESSAGES = {
   wrong: 'Email or password is wrong.',
-  wrongWithCode: 'Email, password or code is wrong.',
   wrongPassword: 'Password is wrong.',
   network: 'The server cannot be reached.',
   noServer: 'No server address is set for this app.',
   busy: 'Still checking the last try.',
   server: 'Something went wrong on the server. Try again.',
-  invite: 'Invite code is wrong or expired.',
+  invite: 'Invitation key is wrong or expired.',
   emailRequired: 'Email is required.',
   emailBad: 'Email looks incorrect.',
   passwordRequired: 'Password is required.',
-  inviteRequired: 'Invite code is required.',
+  inviteRequired: 'Invitation key is required.',
   short: `Password needs at least ${MIN_PASSWORD} characters.`,
   common: 'That password is too common.',
   emailPart: 'Password must not contain your email name.',
   mismatch: 'Passwords do not match.',
-  codeRequired: 'Code is required.',
-  codeShape: 'Code is 6 digits.',
-  codeWrong: 'That code is wrong.',
-  codeExpired: 'That code has expired. A new one is shown.',
-  recoveryRequired: 'Recovery code is required.',
+  setupWrong: 'That authenticator OTP is wrong.',
+  setupExpired: 'The setup key expired. A new one is shown.',
+  setupAgain: 'The setup key expired. Enter your password again.',
   saved: 'Saved.',
   notSaved: 'The file was not saved.',
   copied: 'Copied.',
@@ -50,51 +48,20 @@ export const MESSAGES = {
   signedOut: 'You were signed out. Sign in again.',
   accountOff: 'Your account is switched off. Ask the owner.',
   deviceRemoved: 'This computer was removed. Sign in again.',
-  // the code step (Task 14b): the emailed code, the phone code or a recovery code
-  emailCodeRequired: 'Email code is required.',
-  emailCodeShape: 'Email code is 5 characters.',
-  codesWrong: 'Code is wrong.',
-  codesExpired: 'The code expired. Send a new one.',
-  flowGone: 'The code expired. Sign in again.',
-  mailFailedSignIn: 'The code email could not be sent. Use your phone code and a recovery code, or ask the owner to check the email setup.',
-  mailSetup: 'Sign-in needs the code email. Ask the owner to check the email setup.',
-  mailFailedAccept: 'The code email could not be sent. Ask the owner to check the email setup.',
-  codeSent: 'A new code was sent.',
+  sessionDaily: 'Signed out after 24 hours. Sign in again.',
+  sessionUnlock: 'Signed out after 5 wrong passwords. Sign in again.',
+  needEmail: 'Enter the email of this account too.',
+  accountLocked: 'This account is locked after many wrong OTPs. Ask the owner to unlock it.',
+  capsLock: 'Caps Lock is on.',
+  forgot: 'Forgot your password? Ask the owner to reset your account.',
 } as const;
 
-/** The owner's exact mail-failure sentence (Task 14b, decision 3) is the one message allowed past 80 characters. */
-export const LONG_MESSAGES: ReadonlySet<string> = new Set(['mailFailedSignIn']);
+/** Messages allowed past 80 characters (none today; the long OTP sentences are in lib/otp.ts). */
+export const LONG_MESSAGES: ReadonlySet<string> = new Set([]);
 
-/** The alphabet of emailed codes (cms-worker: no 0, O, 1, I or L). */
-const EMAIL_CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{5}$/;
-
-/** The emailed code as the server reads it: upper case, spaces and dashes left out. */
-export function normEmailCode(s: string): string {
-  return s.toUpperCase().replace(/[\s-]+/g, '');
-}
-
-export function emailCodeProblem(s: string): string | null {
-  const c = normEmailCode(s);
-  if (!c) return MESSAGES.emailCodeRequired;
-  if (!EMAIL_CODE_RE.test(c)) return MESSAGES.emailCodeShape;
-  return null;
-}
-
-export const codeWaitText = (seconds: number) => `A new code can be sent in ${Math.max(1, Math.ceil(seconds))} s.`;
-
-/** What the code step says for a refused step. `fallback`: the phone and a recovery code were sent because the code
- * email could not go out; if that fails for want of the email too, only the owner can help. */
-export function codeMessage(r: Extract<CallResult, { ok: false }>, ctx: { kind: 'login' | 'accept'; fallback: boolean }): string {
-  if (ctx.fallback && (r.error === 'mail_unavailable' || r.error === 'code_wait')) return MESSAGES.mailSetup;
-  if (r.error === 'mail_unavailable') return ctx.kind === 'accept' ? MESSAGES.mailFailedAccept : MESSAGES.mailFailedSignIn;
-  if (r.error === 'code_wait') return codeWaitText(typeof r.retryAfter === 'number' ? r.retryAfter : 60);
-  if (r.error === 'code_wrong') return MESSAGES.codesWrong;
-  if (r.error === 'code_expired') return MESSAGES.codesExpired;
-  if (r.error === 'flow_gone') return MESSAGES.flowGone;
-  const c = common(r);
-  if (c) return c;
-  if (r.status === 401 || r.status === 400) return MESSAGES.codesWrong;
-  return MESSAGES.server;
+/** Whether Caps Lock is on, from a key or pointer event (a note under a password field, L-6). */
+export function capsLockOn(e: { getModifierState?: (key: string) => boolean }): boolean {
+  return typeof e.getModifierState === 'function' && e.getModifierState('CapsLock') === true;
 }
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -112,17 +79,23 @@ function common(r: Extract<CallResult, { ok: false }>): string | null {
 }
 
 /** What the sign-in form says for a refused sign-in (never which of email or password was wrong). */
-export function signInMessage(r: Extract<CallResult, { ok: false }>, withCode: boolean): string {
+export function signInMessage(r: Extract<CallResult, { ok: false }>): string {
+  if (r.error === 'account_locked') return MESSAGES.accountLocked;
   const c = common(r);
   if (c) return c;
   if (r.error === 'invite_invalid') return MESSAGES.invite;
-  if (r.status === 401 || r.status === 400) return withCode ? MESSAGES.wrongWithCode : MESSAGES.wrong;
+  if (r.status === 401 || r.status === 400) return MESSAGES.wrong;
   return MESSAGES.server;
 }
 
+/** The lock screen: the tries left before the session ends (the server's `left`). */
 export function unlockMessage(r: Extract<CallResult, { ok: false }>): string {
+  if (r.error === 'need_email') return MESSAGES.needEmail;
   const c = common(r);
   if (c) return c;
+  if (r.error === 'unlock_failed' && typeof r.left === 'number' && r.left > 0) {
+    return `${MESSAGES.wrongPassword} ${r.left} ${r.left === 1 ? 'try' : 'tries'} left.`;
+  }
   if (r.status === 401 || r.status === 400) return MESSAGES.wrongPassword;
   return MESSAGES.server;
 }

@@ -2,27 +2,43 @@
 // requests in main and never sent to the renderer. Passwords arrive from the renderer once, are turned into keys here
 // (kdf.ts) and dropped. Only routes in ROUTES can be called; params and body are checked before any request.
 //
-// Sign-in and invite acceptance take two steps (the server emails a code each time): login()/acceptInvite() derive the
-// key and ask the server, which answers code_needed with a challenge; main keeps the key and the challenge in memory
-// (one flow, at most FLOW_MS) so the renderer sends only the codes (submitCodes), can ask for a new code (resendCode)
-// or give up (cancelSignIn). The flow ends on success, a lockout, cancel, lock or sign-out, or after FLOW_MS.
+// Sign-in takes steps (owner's decisions 2026-12-09): the password, then the authenticator OTP (or a backup OTP), then
+// the email OTP only on a new device. login()/acceptInvite() derive the key and ask the server, which answers
+// otp_needed with a challenge and the stage; main keeps the key and the challenge in memory (one flow, at most FLOW_MS)
+// so the renderer sends one OTP at a time (submitCodes), can ask for a new email OTP (resendCode) or give up
+// (cancelSignIn). The flow ends on success, a lockout, an expired step, cancel, lock or sign-out, or after FLOW_MS.
+// The server may also lock a session that was idle for over an hour (401 locked: the app locks, the password opens
+// it) and ends it 24 hours after the full sign-in (401 session_ended, reason daily).
 import { z } from 'zod';
 import { ROUTES, isRouteName, buildPath, type RouteName, type RouteDef } from './routes';
 import { deriveKey, checkKdf } from './kdf';
 import type { Vault } from './vault';
-import { EVENTS, type AppEvent, type AppState, type CallResult, type CodeInput, type CodeStep } from '../shared/ipc';
+import { EVENTS, type AppEvent, type AppState, type CallResult, type OtpInput, type OtpStep } from '../shared/ipc';
 
 export const MAX_RESPONSE = 2 * 1024 * 1024;
 export const TIMEOUT_MS = 20_000;
 export const MIN_PASSWORD = 12;
-/** How long main keeps a sign-in flow's key and challenge (the emailed code is valid 10 minutes). */
-export const FLOW_MS = 10 * 60 * 1000;
+/** How long main keeps a sign-in flow's key and challenge (the server keeps a challenge at most 20 minutes). */
+export const FLOW_MS = 20 * 60 * 1000;
 const MAX_PASSWORD = 1024;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
-/** 401 answers that mean "wrong password or code", not "this session is gone". */
-const NOT_SIGNED_OUT = new Set(['sign_in_failed', 'code_needed']);
-/** 401 answers that say why the session was ended by someone else: their own event instead of signedOut. */
-const ENDED: Record<string, AppEvent> = { account_off: EVENTS.accountOff, device_removed: EVENTS.deviceRemoved };
+/** 401 answers that mean "a wrong password or OTP", not "this session is gone". */
+const NOT_SIGNED_OUT = new Set([
+  'sign_in_failed', 'otp_needed', 'totp_wrong', 'totp_used', 'backup_wrong', 'email_otp_wrong', 'email_otp_expired', 'challenge_expired',
+  'unlock_failed',
+]);
+/** Refusals after which a sign-in step may be tried again; anything else ends the flow. */
+const KEEP_FLOW = new Set(['totp_wrong', 'totp_used', 'backup_wrong', 'email_otp_wrong', 'network', 'timeout']);
+
+/** The event for a 401 that ended the session: why it ended (deactivated, device removed, the daily limit, too many
+ * wrong unlocks), else signedOut. */
+function endedEvent(error: string, reason: unknown): AppEvent {
+  if (error === 'account_off') return EVENTS.accountOff;
+  if (error === 'device_removed') return EVENTS.deviceRemoved;
+  if (error === 'session_ended' && reason === 'daily') return EVENTS.sessionDaily;
+  if (error === 'session_ended' && reason === 'unlock') return EVENTS.sessionUnlock;
+  return EVENTS.signedOut;
+}
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -39,15 +55,24 @@ export interface ApiDeps {
   now?: () => number;
 }
 
-/** A sign-in or invite acceptance waiting for its codes. `challenge` is null when no code email went out. */
+/** A sign-in or invite acceptance waiting for its next OTP. */
 type Flow = {
   kind: 'login' | 'accept';
   email: string;
   invite?: string;
   key: string;
+  /** The server's challenge; null until it answered one (an invite whose first email had to wait has none). */
   challenge: string | null;
-  /** The server answered mail_unavailable for this flow: phone + recovery code may stand in (sign-in only). */
-  mailFailed: boolean;
+  /** Which OTP the server waits for: 'totp' (authenticator OTP or backup OTP) or 'email'. */
+  stage: 'totp' | 'email' | null;
+  /** What passed the 'totp' stage (sent at it, kept unless refused). */
+  factor: 'totp' | 'backup' | null;
+  /** The email OTP could not be sent for a passing reason: the other OTP may stand in for it. */
+  hatch: boolean;
+  /** The email OTP was asked for once by main itself (the server's "an email OTP comes next, nothing sent yet"). */
+  autoSent: boolean;
+  /** The kind of the last OTP sent (a backup OTP that stood in for the email OTP counts as a backup sign-in). */
+  last: keyof OtpInput | null;
   until: number;
 };
 
@@ -113,25 +138,31 @@ function check<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
 const password = (min: number) =>
   z.string().refine((s) => [...s].length >= min && s.length <= MAX_PASSWORD, min > 1 ? 'password_too_short' : 'password_missing');
 const emailArg = z.string().trim().min(3).max(254);
-const codeArg = z.string().max(32).optional();
-const codeInput = z
-  .strictObject({ emailCode: z.string().max(16).optional(), totp: z.string().max(16).optional(), recovery: z.string().max(32).optional() })
-  .refine((c) => c.emailCode !== undefined || c.totp !== undefined || c.recovery !== undefined, 'no_code');
-const codeNeeded = z.object({
-  error: z.literal('code_needed'),
+const otpArg = z.string().max(32).optional();
+const otpInput = z
+  .strictObject({ emailOtp: z.string().max(16).optional(), totp: z.string().max(16).optional(), backup: z.string().max(32).optional() })
+  .refine((c) => [c.emailOtp, c.totp, c.backup].filter((v) => v !== undefined).length === 1, 'one_otp');
+const otpNeeded = z.object({
+  error: z.literal('otp_needed'),
   challenge: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
-  need: z.object({ totp: z.boolean(), email: z.boolean() }),
+  stage: z.enum(['totp', 'email']),
+  need: z.object({ totp: z.boolean(), email: z.boolean() }).optional(),
+  maskedEmail: z.string().max(260).optional(),
+  expiresIn: z.number().int().min(0).max(3600).optional(),
   resendIn: z.number().int().min(0).max(3600).optional(),
 });
-/** The emailed code as the server reads it: upper case, spaces and dashes left out. */
-const normCode = (s: string) => s.toUpperCase().replace(/[\s-]+/g, '');
+/** An OTP as the server reads it: upper case, spaces and dashes left out (the authenticator OTP is digits anyway). */
+const normOtp = (s: string) => s.toUpperCase().replace(/[\s-]+/g, '');
+const optOtp = (s: string | undefined) => (s === undefined ? undefined : normOtp(s));
 const saltAnswer = z.object({ salt: z.string(), kdf: z.unknown() });
 const signInAnswer = z.object({ token: z.string().regex(TOKEN_RE), me: z.unknown() });
 const meAnswer = z.object({ email: z.string().min(3) });
+const unlockEmail = z.string().trim().min(3).max(254).optional();
 
 export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, derive = deriveKey, now = Date.now }: ApiDeps) {
   let token: string | null = null;
   let locked = false;
+  let account: string | null = null; // the signed-in email, once known (unlock needs it while the server says locked)
   let busy = false; // a password flow (Argon2id) or a code step is running; a second one is refused, never queued
   let flow: Flow | null = null; // the sign-in waiting for its codes (key and challenge stay here, in main)
   let flowTimer: ReturnType<typeof setTimeout> | null = null; // drops the flow after FLOW_MS
@@ -169,6 +200,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
   async function forget(tell: AppEvent | false) {
     token = null;
     locked = false;
+    account = null;
     endFlow();
     await vault.clear().catch(() => {});
     if (tell) emit(tell);
@@ -223,11 +255,17 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     if (res.ok) {
       if (res.status === 204 || bytes.byteLength === 0) return { ok: true, data: null };
       if (def.bytes) return { ok: true, data: bytes };
+      let data: unknown;
       try {
-        return { ok: true, data: parseJson(bytes) };
+        data = parseJson(bytes);
       } catch {
         return fail(res.status, 'bad_answer');
       }
+      if (name === 'me.get' && tok === token) {
+        const a = meAnswer.safeParse(data);
+        if (a.success) account = a.data.email;
+      }
+      return { ok: true, data };
     }
 
     let answer: Record<string, unknown> = {};
@@ -238,7 +276,18 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       /* not JSON: the status says enough */
     }
     const error = typeof answer.error === 'string' ? answer.error : `http_${res.status}`;
-    if (res.status === 401 && def.auth && !NOT_SIGNED_OUT.has(error) && tok === token) await forget(Object.hasOwn(ENDED, error) ? ENDED[error] : EVENTS.signedOut);
+    if (res.status === 401 && def.auth && tok === token && token) {
+      if (error === 'locked') {
+        // idle for over an hour: the server keeps the session but takes only the password (unlock) or sign-out
+        endFlow();
+        if (!locked) {
+          locked = true;
+          emit(EVENTS.locked);
+        }
+      } else if (!NOT_SIGNED_OUT.has(error)) {
+        await forget(endedEvent(error, answer.reason));
+      }
+    }
     const { ok: _ok, status: _status, error: _error, fields, ...rest } = answer;
     const out: CallResult = { ...rest, ok: false, status: res.status, error };
     if (fields && typeof fields === 'object' && !Array.isArray(fields)) out.fields = fields as Record<string, string>;
@@ -258,10 +307,15 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     }
   }
 
-  /** The signed-in user's email, read from the server (so unlock and password change need no stored copy). */
-  async function myEmail(): Promise<{ email: string } | { fail: CallResult }> {
+  /** The signed-in user's email: known since the sign-in or the last me, else read from the server. While the server
+   * holds the session locked it answers nothing but unlock: then `typed` (from the lock screen) is used, or need_email. */
+  async function myEmail(typed?: string): Promise<{ email: string } | { fail: CallResult }> {
+    if (account) return { email: account };
     const me = await send('me.get', {}, undefined);
-    if (!me.ok) return { fail: me };
+    if (!me.ok) {
+      if (me.status === 401 && me.error === 'locked') return typed ? { email: typed } : { fail: fail(0, 'need_email') };
+      return { fail: me };
+    }
     const a = meAnswer.safeParse(me.data);
     return a.success ? { email: a.data.email } : { fail: fail(0, 'bad_answer') };
   }
@@ -279,13 +333,13 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     return flow;
   }
 
-  /** One request of a flow: the kept key and invite, this device, plus `extra` (a challenge and codes, or nothing).
-   * Turns the answer into what the renderer may see and keeps or ends the flow. */
+  /** One request of a flow: the kept key and invitation key, this device, plus `extra` (a challenge and an OTP, or
+   * nothing). Turns the answer into what the renderer may see and keeps or ends the flow. */
   async function flowStep(f: Flow, extra: Record<string, unknown>): Promise<CallResult> {
     const route = f.kind === 'login' ? 'auth.login' : 'setup.accept';
     const id = await deviceId();
     const base: Record<string, unknown> = { email: f.email, ...(f.invite !== undefined ? { code: f.invite } : {}), key: f.key, deviceId: id };
-    if (device) base.device = device;
+    if (device) base.deviceName = device;
     const body = check(ROUTES[route].body!, { ...base, ...extra }, 'body');
     const r = await send(route, {}, body);
     if (flow !== f) {
@@ -299,33 +353,68 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       const a = signInAnswer.safeParse(r.data);
       if (!a.success) return fail(0, 'bad_answer');
       await startSession(a.data.token);
-      return { ok: true, data: { me: a.data.me } };
+      const m = meAnswer.safeParse(a.data.me);
+      if (m.success) account = m.data.email;
+      return { ok: true, data: { me: a.data.me, usedBackup: f.factor === 'backup' || f.last === 'backup' } };
     }
-    if (r.error === 'code_needed') {
-      const a = codeNeeded.safeParse(r);
+    if (r.error === 'otp_needed') {
+      const a = otpNeeded.safeParse(r);
       if (!a.success) {
         endFlow();
         return fail(0, 'bad_answer');
       }
       f.challenge = a.data.challenge;
-      f.mailFailed = false;
-      const step: CodeStep = { step: 'codes', need: a.data.need, resendIn: a.data.resendIn ?? 0, email: f.email };
+      if (a.data.stage === 'totp') {
+        f.stage = 'totp';
+        const step: OtpStep = { step: 'totp', email: f.email, emailNext: a.data.need?.email ?? true };
+        return { ok: true, data: step };
+      }
+      f.stage = 'email';
+      f.hatch = false;
+      if (a.data.maskedEmail === undefined && !f.autoSent) {
+        // "an email OTP comes next" with nothing sent yet (no authenticator yet, new device): ask for it once
+        f.autoSent = true;
+        return flowStep(f, { challenge: f.challenge });
+      }
+      const step: OtpStep = {
+        step: 'email',
+        email: f.email,
+        masked: a.data.maskedEmail ?? '',
+        expiresIn: a.data.expiresIn ?? 0,
+        resendIn: a.data.resendIn ?? 0,
+        sent: a.data.maskedEmail !== undefined,
+      };
       return { ok: true, data: step };
     }
-    if (r.error === 'mail_unavailable') {
-      f.challenge = null; // the server deleted it; a sign-in may go on with the phone and a recovery code
-      f.mailFailed = true;
-      if (f.kind === 'accept') endFlow(); // an invite has no way in without the email
+    if (r.error === 'otp_wait') {
+      // no new email OTP may go out yet; a wait past the flow's end ends it now (L-9)
+      f.stage = 'email';
+      const wait = typeof r.retryAfter === 'number' ? r.retryAfter : 60;
+      if (now() + wait * 1000 > f.until) {
+        endFlow();
+        return { ...r, flowEnded: true };
+      }
       return r;
     }
-    // kept for another try: a wrong or expired code, the wait before a new code, a network problem
-    if (['code_wrong', 'code_expired', 'code_wait', 'network', 'timeout'].includes(r.error)) return r;
-    endFlow(); // anything else (a lockout, a refused key, a bad request) ends the flow
+    if (r.error === 'mail_unavailable') {
+      if (f.kind === 'accept') {
+        endFlow(); // an invite has no way in without the email
+        return r;
+      }
+      f.stage = 'email';
+      f.hatch = r.backupAllowed === true && f.factor !== null;
+      return f.hatch ? { ...r, hatch: f.factor === 'backup' ? 'totp' : 'backup' } : r;
+    }
+    if (KEEP_FLOW.has(r.error)) {
+      if (f.stage === 'totp' && r.error !== 'network' && r.error !== 'timeout') f.factor = null; // refused: nothing passed
+      return r;
+    }
+    endFlow(); // anything else (an expired step, a lockout, a refused key, a bad request) ends the flow
     return r;
   }
 
   /** The first step of a sign-in or invite acceptance: the key is derived once and kept with the flow. */
-  async function startFlow(f: Omit<Flow, 'key' | 'challenge' | 'mailFailed' | 'until'>, pw: string): Promise<CallResult> {
+  async function startFlow(f: Pick<Flow, 'kind' | 'email' | 'invite'>, pw: string): Promise<CallResult> {
     endFlow();
     if (token) await signOut(); // a new sign-in replaces the old session
     const started = gen;
@@ -333,9 +422,19 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     if ('fail' in k) return k.fail;
     // cancelled, locked or signed out while the key was being derived: the key is dropped, nothing is sent
     if (gen !== started) return fail(0, 'flow_gone');
-    const next: Flow = { ...f, key: k.key, challenge: null, mailFailed: false, until: now() + FLOW_MS };
+    const next: Flow = { ...f, key: k.key, challenge: null, stage: null, factor: null, hatch: false, autoSent: false, last: null, until: now() + FLOW_MS };
     setFlow(next);
     return flowStep(next, {});
+  }
+
+  /** Whether the open step takes this OTP: the authenticator OTP or a backup OTP at 'totp'; at 'email' the email OTP,
+   * or, after a passing mail failure, the OTHER one of the two (an invite takes only the email OTP). */
+  function takes(f: Flow, kind: keyof OtpInput): boolean {
+    if (!f.challenge) return false;
+    if (f.kind === 'accept') return f.stage === 'email' && kind === 'emailOtp';
+    if (f.stage === 'totp') return kind === 'totp' || kind === 'backup';
+    if (f.stage === 'email') return f.hatch ? kind === (f.factor === 'backup' ? 'totp' : 'backup') : kind === 'emailOtp';
+    return false;
   }
 
   return {
@@ -363,51 +462,44 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       return send(name, p, b);
     },
 
-    /** Sign-in, step 1: answers {step:'codes', need, resendIn, email} (the code email went out), {me} (signed in),
-     * or a failure (mail_unavailable and code_wait keep the flow, so the codes or a new code can follow). */
+    /** Sign-in, step 1: answers {step:'totp', email, emailNext}, {step:'email', ...} (no authenticator yet), {me}
+     * (signed in), or a failure. */
     async login(email: unknown, pw: unknown): Promise<CallResult> {
       const e = check(emailArg, email, 'email');
       const p = check(password(1), pw, 'password');
       return exclusive(() => startFlow({ kind: 'login', email: e }, p));
     },
 
-    /** Invite acceptance, step 1: like login; the password is set only after the emailed code. */
-    async acceptInvite(email: unknown, code: unknown, pw: unknown): Promise<CallResult> {
+    /** Invite acceptance, step 1: like login; the email OTP is sent now and the password is set only after it. */
+    async acceptInvite(email: unknown, invitation: unknown, pw: unknown): Promise<CallResult> {
       const e = check(emailArg, email, 'email');
-      const c = check(z.string().trim().min(1).max(64), code, 'code');
+      const c = normOtp(check(z.string().trim().min(1).max(64), invitation, 'invitation'));
       const p = check(password(MIN_PASSWORD), pw, 'password');
       return exclusive(() => startFlow({ kind: 'accept', email: e, invite: c }, p));
     },
 
-    /** Step 2: the codes for the open flow. Without a code email (challenge null) only phone + recovery code. */
+    /** The next step: exactly one OTP for the open flow. One the step does not take answers wrong_step (nothing sent). */
     async submitCodes(input: unknown): Promise<CallResult> {
-      const c = check(codeInput, input, 'codes') as CodeInput;
+      const c = check(otpInput, input, 'otp') as OtpInput;
       return exclusive(async () => {
         const f = liveFlow();
         if (!f) return fail(0, 'flow_gone');
-        if (f.kind === 'accept' && (c.totp !== undefined || c.recovery !== undefined || c.emailCode === undefined)) {
-          throw new Error('bad_codes: accept takes the emailed code only');
-        }
-        const codes: Record<string, string> = {};
-        if (c.emailCode !== undefined) codes.emailCode = normCode(c.emailCode);
-        if (c.totp !== undefined) codes.totp = c.totp.trim();
-        if (c.recovery !== undefined) codes.recovery = c.recovery.trim();
-        if (f.challenge === null) {
-          // the code email could not be sent for this flow: only the phone code and a recovery code together may
-          // stand in for it (no challenge for any other reason, e.g. a wait, means there is no code to send)
-          if (f.kind !== 'login' || !f.mailFailed || codes.emailCode !== undefined || codes.totp === undefined || codes.recovery === undefined) return fail(401, 'code_expired');
-          return flowStep(f, codes);
-        }
-        return flowStep(f, { challenge: f.challenge, ...codes });
+        const kind = (['totp', 'backup', 'emailOtp'] as const).find((k) => c[k] !== undefined)!;
+        if (!takes(f, kind)) return fail(0, 'wrong_step');
+        if (f.stage === 'totp') f.factor = kind === 'backup' ? 'backup' : 'totp';
+        f.last = kind;
+        return flowStep(f, { challenge: f.challenge, [kind]: normOtp(c[kind]!) });
       });
     },
 
-    /** Asks for a new code email (the server answers the same code again within its minute). */
+    /** Asks for a new email OTP (the server's own limits answer otp_wait). */
     async resendCode(): Promise<CallResult> {
       return exclusive(async () => {
         const f = liveFlow();
         if (!f) return fail(0, 'flow_gone');
-        return flowStep(f, {});
+        if (f.stage !== 'email') return fail(0, 'wrong_step');
+        // an invite whose first email had to wait has no challenge yet: it starts again
+        return flowStep(f, f.challenge ? { challenge: f.challenge } : {});
       });
     },
 
@@ -416,34 +508,33 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       endFlow();
     },
 
-    /** Whether a sign-in is waiting for its codes (for tests and the window hooks; never the key). */
+    /** Whether a sign-in is waiting for an OTP (for tests and the window hooks; never the key). */
     hasFlow: (): boolean => liveFlow() != null,
 
-    async unlock(pw: unknown): Promise<CallResult> {
+    /** The lock screen's password (and, when the app does not know the account, its email). 401 unlock_failed {left}
+     * keeps the session; the 5th wrong one ends it (session_ended, reason unlock: send() signs out). */
+    async unlock(pw: unknown, email?: unknown): Promise<CallResult> {
       const p = check(password(1), pw, 'password');
+      const typed = check(unlockEmail, email ?? undefined, 'email');
       if (!token) return fail(401, 'signed_out');
       return exclusive(async () => {
-        const me = await myEmail();
+        const me = await myEmail(typed);
         if ('fail' in me) return me.fail;
         const k = await keyFor(me.email, p);
         if ('fail' in k) return k.fail;
         const r = await send('auth.unlock', {}, { key: k.key });
-        if (r.ok) {
-          locked = false;
-        } else if (r.status === 401 || r.status === 429) {
-          // A refusal that locked the account also ended this session on the server; ask once and, if it is gone,
-          // sign out now (send() forgets and tells the windows on the 401).
-          await send('me.get', {}, undefined);
-        }
-        return r;
+        if (!r.ok) return r;
+        locked = false;
+        account = me.email;
+        return { ok: true, data: null };
       });
     },
 
-    async changePassword(current: unknown, next: unknown, totp?: unknown, recovery?: unknown): Promise<CallResult> {
+    async changePassword(current: unknown, next: unknown, totp?: unknown, backup?: unknown): Promise<CallResult> {
       const cur = check(password(1), current, 'password');
       const nxt = check(password(MIN_PASSWORD), next, 'new_password');
-      const t = check(codeArg, totp, 'totp');
-      const rc = check(codeArg, recovery, 'recovery');
+      const t = optOtp(check(otpArg, totp, 'totp'));
+      const bk = optOtp(check(otpArg, backup, 'backup'));
       if (locked) return fail(423, 'locked');
       return exclusive(async () => {
         const me = await myEmail();
@@ -452,7 +543,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
         if ('fail' in a) return a.fail;
         const b = await keyFor(me.email, nxt);
         if ('fail' in b) return b.fail;
-        return send('me.password', {}, check(ROUTES['me.password'].body!, { key: a.key, newKey: b.key, totp: t, recovery: rc }, 'body'));
+        return send('me.password', {}, check(ROUTES['me.password'].body!, { key: a.key, newKey: b.key, totp: t, backup: bk }, 'body'));
       });
     },
 
@@ -471,7 +562,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
 
     /** Locks the app (idle or the computer locked). The token stays; unlock() needs the password. */
     lock(): boolean {
-      endFlow(); // a sign-in waiting for codes is given up too
+      endFlow(); // a sign-in waiting for an OTP is given up too
       if (!token || locked) return false;
       locked = true;
       return true;

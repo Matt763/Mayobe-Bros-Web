@@ -1,26 +1,21 @@
 // The typed view of the preload's window.cms bridge (src/preload/index.ts).
 import { writable } from 'svelte/store';
-import type { AppState, CallResult, CodeInput, PhotoPick, PickResult, SaveResult } from '../../shared/ipc';
+import type { AppState, CallResult, OtpInput, PhotoPick, PickResult, SaveResult } from '../../shared/ipc';
 
 export type Fail = Extract<CallResult, { ok: false }>;
 
-/** How the code step opens (screens/CodeStep.svelte). */
-export type CodeStart =
-  | { mode: 'codes'; need: { totp: boolean; email: boolean }; resendIn: number }
-  | { mode: 'fallback' }
-  | { mode: 'wait'; retryAfter: number };
 
 export interface CmsBridge {
   call(name: string, params?: unknown, body?: unknown): Promise<CallResult>;
   deriveAndLogin(email: string, password: string): Promise<CallResult>;
   acceptInvite(email: string, code: string, password: string): Promise<CallResult>;
-  submitCodes(codes: CodeInput): Promise<CallResult>;
+  submitCodes(otp: OtpInput): Promise<CallResult>;
   resendCode(): Promise<CallResult>;
   cancelSignIn(): Promise<void>;
-  unlock(password: string): Promise<CallResult>;
-  changePassword(current: string, next: string, totp?: string, recovery?: string): Promise<CallResult>;
+  unlock(password: string, email?: string): Promise<CallResult>;
+  changePassword(current: string, next: string, totp?: string, backup?: string): Promise<CallResult>;
   state(): Promise<AppState>;
-  on(event: 'app:signed-out' | 'app:account-off' | 'app:device-removed' | 'app:locked', cb: () => void): () => void;
+  on(event: 'app:signed-out' | 'app:account-off' | 'app:device-removed' | 'app:session-daily' | 'app:session-unlock' | 'app:locked', cb: () => void): () => void;
   pickImage(): Promise<PickResult>;
   pickPhoto(): Promise<PhotoPick>;
   saveText(suggestedName: string, text: string): Promise<SaveResult>;

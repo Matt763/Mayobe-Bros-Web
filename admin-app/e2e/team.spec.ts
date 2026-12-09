@@ -1,17 +1,18 @@
-// Team, Activity and Account end to end, on this spec's OWN dev server (its own folder, owner, outbox and code-email
-// budget: setup.spec uses the run's server and nearly all of its owner's budget). The owner is set up over HTTP by a
-// helper, then signs in to the app. Code emails used here: owner 2 (helper accept, app sign-in), publisher 2 (invite
-// acceptance, sign-in after the computer was removed); the limit is 5 an hour per person. No counted failures.
+// Team, Activity and Account end to end, on this spec's OWN dev server (its own folder, owner, outbox and email OTP
+// budget: setup.spec uses the run's server). The owner is set up over HTTP by a helper, then signs in to the app.
+// Email OTPs used here: owner 2 (helper accept, app sign-in on a new computer), publisher 2 (invite acceptance,
+// sign-in after the computer was removed); the limit is 5 an hour per person. No counted failures.
 //
 // The owner invites a publisher; a second app instance (its own userData) accepts it and sets up; the owner removes
 // the publisher's computer (their next click: "This computer was removed. Sign in again."); the publisher signs in
 // again; the owner switches the account off (their next click: "Your account is switched off. Ask the owner.").
-// Then the Activity log and new recovery codes from Account. Light and dark pictures go to E2E_SHOTS when it is set.
+// Then the Activity log and new backup OTPs from Account. Light and dark pictures go to E2E_SHOTS when it is set.
 import { test, expect, type Page, type ElectronApplication } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, userDir } from './support/app';
 import { codeMails, nextCode, outboxOf } from './support/mail';
+import { signInApp } from './support/signin';
 import { startDevServer, type DevServer } from './support/global-setup';
 import { setupOwner, phoneCode, OWNER_EMAIL } from './support/owner';
 
@@ -41,28 +42,8 @@ async function shoot(win: Page, name: string) {
   await win.emulateMedia({ colorScheme: 'light' });
 }
 
-/** Email and password, then the code step (after the one-code-a-minute wait, if any). Answers the emailed code. */
-async function passwordThenCode(win: Page, email: string, password: string): Promise<string> {
-  const seen = codeMails(email, outbox).length;
-  await win.getByLabel('Email').fill(email);
-  await win.getByLabel('Password').fill(password);
-  await win.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(win.getByRole('heading', { name: 'Enter your codes' })).toBeVisible({ timeout: 20_000 });
-  if ((await win.getByLabel(`Code sent to ${email}`).count()) === 0) {
-    const resend = win.getByRole('button', { name: 'Send a new code' });
-    await expect(resend).toBeEnabled({ timeout: 70_000 });
-    await resend.click();
-    await expect(win.getByLabel(`Code sent to ${email}`)).toBeVisible();
-  }
-  return nextCode(email, seen, outbox);
-}
-
 async function signIn(win: Page, email: string, password: string, secret: string, clock: { lastStep: number }) {
-  const code = await passwordThenCode(win, email, password);
-  await win.getByLabel('Code from your phone app').fill(await phoneCode(secret, clock));
-  await win.getByLabel(`Code sent to ${email}`).fill(code);
-  await win.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(win.getByRole('heading', { name: 'Posts' })).toBeVisible({ timeout: 20_000 });
+  await signInApp(win, email, password, { secret, clock }, outbox);
 }
 
 const nav = (win: Page, name: string) => win.getByRole('navigation', { name: 'Main' }).getByRole('button', { name, exact: true });
@@ -95,7 +76,7 @@ test('the owner signs in and sees Team and Activity in the menu', async () => {
   }
 });
 
-test('the owner invites a publisher: the code is shown once with Copy and the two lines', async () => {
+test('the owner invites a publisher: the invitation key is shown once with Copy and the two lines', async () => {
   const win = ownerWin;
   await nav(win, 'Team').click();
   await expect(win.getByRole('heading', { name: 'Team', level: 1 })).toBeVisible();
@@ -109,8 +90,9 @@ test('the owner invites a publisher: the code is shown once with Copy and the tw
   await form.getByLabel('Role').selectOption('publisher');
   await form.getByRole('button', { name: 'Invite', exact: true }).click();
   const code = (await win.getByTestId('invite-code').innerText()).trim();
-  expect(code).toMatch(/^[23456789A-HJKMNP-Z]{10}$/);
-  await expect(win.getByText('Send this code privately. It works for 7 days.')).toBeVisible();
+  expect(code).toMatch(/^[23456789A-HJKMNP-Z]{16}$/);
+  await expect(win.getByRole('heading', { name: 'Invitation key for pat@dev.local' })).toBeVisible();
+  await expect(win.getByText('Send this invitation key privately. It works for 7 days.')).toBeVisible();
   await expect(win.getByText('Verify this address in Cloudflare (Email Routing > Destination addresses) before they sign in.')).toBeVisible();
   await win.getByRole('button', { name: 'Copy', exact: true }).click();
   await expect(win.getByText('Copied.')).toBeVisible();
@@ -141,21 +123,21 @@ test('a second app instance accepts the invite and sets up; its menu has no Team
   pubApp = await launch(userDir(), server.url);
   pubWin = await pubApp.firstWindow();
   const win = pubWin;
-  await win.getByRole('button', { name: 'I have an invite' }).click();
+  await win.getByRole('button', { name: 'I have an invitation key' }).click();
   await win.getByLabel('Email').fill(PUB_EMAIL);
-  await win.getByLabel('Invite code').fill(process.env.E2E_PUB_INVITE!);
+  await win.getByLabel('Invitation key').fill(process.env.E2E_PUB_INVITE!);
   await win.getByLabel('New password', { exact: true }).fill(PUB_PW);
   await win.getByLabel('New password again').fill(PUB_PW);
   const seen = codeMails(PUB_EMAIL, outbox).length;
   await win.getByRole('button', { name: 'Accept invite', exact: true }).click();
-  await expect(win.getByRole('heading', { name: 'Check your email' })).toBeVisible({ timeout: 20_000 });
-  await win.getByLabel(`Code sent to ${PUB_EMAIL}`).fill(await nextCode(PUB_EMAIL, seen, outbox));
+  await expect(win.getByRole('heading', { name: 'Email OTP' })).toBeVisible({ timeout: 20_000 });
+  await win.getByRole('textbox', { name: 'Email OTP', exact: true }).fill(await nextCode(PUB_EMAIL, seen, outbox));
   await win.getByRole('button', { name: 'Accept invite', exact: true }).click();
-  await expect(win.getByRole('heading', { name: 'Turn on phone codes' })).toBeVisible({ timeout: 20_000 });
+  await expect(win.getByRole('heading', { name: 'Turn on the authenticator' })).toBeVisible({ timeout: 20_000 });
   pubSecret = (await win.getByTestId('totp-secret').innerText()).replace(/\s+/g, '');
-  await win.getByLabel('6-digit code').fill(await phoneCode(pubSecret, pubClock));
+  await win.getByRole('textbox', { name: 'Authenticator OTP', exact: true }).fill(await phoneCode(pubSecret, pubClock));
   await win.getByRole('button', { name: 'Turn on' }).click();
-  await expect(win.getByRole('heading', { name: 'Save your recovery codes' })).toBeVisible({ timeout: 20_000 });
+  await expect(win.getByRole('heading', { name: 'Save your backup OTPs' })).toBeVisible({ timeout: 20_000 });
   await win.getByLabel('I saved them').check();
   await win.getByRole('button', { name: 'Continue' }).click();
   await expect(win.getByRole('heading', { name: 'Your author profile' })).toBeVisible();
@@ -258,7 +240,7 @@ test('Activity: newest first, filtered by person and action', async () => {
   await shoot(win, 'activity');
 });
 
-test('Account: this computer is marked; new recovery codes need the password and a phone code', async () => {
+test('Account: this computer is marked; new backup OTPs need the password and the authenticator OTP', async () => {
   test.setTimeout(120_000);
   const win = ownerWin;
   await nav(win, 'Account & Security').click();
@@ -266,18 +248,19 @@ test('Account: this computer is marked; new recovery codes need the password and
   await expect(win.getByRole('list', { name: 'Your computers' })).toContainText('This computer');
   await expect(win.getByRole('list', { name: 'Your sessions' })).toContainText('This session');
   await shoot(win, 'account');
-  const rc = win.getByRole('region', { name: 'Recovery codes' });
-  await rc.getByRole('button', { name: 'Make new recovery codes' }).click();
+  await expect(win.getByTestId('backup-left')).toHaveText(/Backup OTPs left: 10/);
+  const rc = win.getByRole('region', { name: 'Backup OTPs' });
+  await rc.getByRole('button', { name: 'Make new backup OTPs' }).click();
   await expect(rc.getByText('Password is required.')).toBeVisible();
-  await expect(rc.getByLabel('Current password')).toBeFocused();
-  await rc.getByLabel('Current password').fill(OWNER_PW);
-  await rc.getByLabel('Code from your phone app').fill(await phoneCode(owner.secret, owner.clock));
-  await rc.getByRole('button', { name: 'Make new recovery codes' }).click();
-  await expect(win.getByRole('heading', { name: 'Save your recovery codes' })).toBeVisible({ timeout: 20_000 });
+  await expect(rc.getByLabel('Current password', { exact: true })).toBeFocused();
+  await rc.getByLabel('Current password', { exact: true }).fill(OWNER_PW);
+  await rc.getByRole('textbox', { name: 'Authenticator OTP', exact: true }).fill(await phoneCode(owner.secret, owner.clock));
+  await rc.getByRole('button', { name: 'Make new backup OTPs' }).click();
+  await expect(win.getByRole('heading', { name: 'Save your backup OTPs' })).toBeVisible({ timeout: 20_000 });
   await expect(win.getByTestId('recovery-codes').locator('li')).toHaveCount(10);
   await win.getByLabel('I saved them').check();
   await win.getByRole('button', { name: 'Continue' }).click();
-  await expect(win.getByText('New recovery codes saved. The old ones no longer work.')).toBeVisible();
+  await expect(win.getByText('New backup OTPs saved. The old ones no longer work.')).toBeVisible();
   await expect(win.getByRole('heading', { name: 'Account & Security', level: 1 })).toBeVisible();
   // the rest of the app is open again
   await nav(win, 'Team').click();

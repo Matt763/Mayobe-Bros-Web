@@ -16,7 +16,8 @@ export const CHANNELS = Object.freeze({
 } as const);
 
 /** Events main sends to every window; the only ones the renderer may listen to. A sign-out sends exactly one of
- * signedOut, accountOff or deviceRemoved. */
+ * signedOut, accountOff, deviceRemoved, sessionDaily or sessionUnlock. `locked` also comes when the server says the
+ * session was idle for over an hour (401 locked). */
 export const EVENTS = Object.freeze({
   signedOut: 'app:signed-out',
   locked: 'app:locked',
@@ -24,6 +25,10 @@ export const EVENTS = Object.freeze({
   accountOff: 'app:account-off',
   /** Signed out because this computer was removed from the account (401 device_removed). */
   deviceRemoved: 'app:device-removed',
+  /** Signed out 24 hours after the full sign-in (401 session_ended, reason daily). */
+  sessionDaily: 'app:session-daily',
+  /** Signed out after 5 wrong passwords on the lock screen (401 session_ended, reason unlock). */
+  sessionUnlock: 'app:session-unlock',
 } as const);
 
 export type AppEvent = (typeof EVENTS)[keyof typeof EVENTS];
@@ -43,7 +48,12 @@ export type PhotoType = 'image/jpeg' | 'image/png' | 'image/webp';
 export type PhotoPick = { name: string; type: PhotoType; bytes: Uint8Array } | { error: 'too_big' | 'too_large_px' | 'not_image' } | null;
 export type SaveResult = { saved: boolean };
 
-/** The codes of the sign-in (or invite) code step. Main adds the kept key, the challenge and the device. */
-export type CodeInput = { emailCode?: string; totp?: string; recovery?: string };
-/** What the first step answers when codes are needed (`data` of an ok result). Never a key or a challenge. */
-export type CodeStep = { step: 'codes'; need: { totp: boolean; email: boolean }; resendIn: number; email: string };
+/** One OTP for the open sign-in (or invite) step: exactly one of them. Main adds the kept key, the challenge and the
+ * device. Internal names; on screen they are the authenticator OTP, a backup OTP and the email OTP. */
+export type OtpInput = { totp?: string; backup?: string; emailOtp?: string };
+/** What a sign-in step answers when an OTP is needed next (`data` of an ok result). Never a key or a challenge.
+ * totp: the authenticator OTP (or a backup OTP); emailNext says whether an email OTP will follow.
+ * email: the email OTP; `sent` is false when none went out yet (then only the resend helps). */
+export type OtpStep =
+  | { step: 'totp'; email: string; emailNext: boolean }
+  | { step: 'email'; email: string; masked: string; expiresIn: number; resendIn: number; sent: boolean };

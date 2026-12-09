@@ -9,9 +9,10 @@ import { test, expect, type Page, type ElectronApplication } from '@playwright/t
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, userDir } from './support/app';
-import { codeMails, nextCode, outboxOf } from './support/mail';
+import { signInApp } from './support/signin';
+import { outboxOf } from './support/mail';
 import { startDevServer, type DevServer } from './support/global-setup';
-import { setupTeam, phoneCode, OWNER_EMAIL } from './support/owner';
+import { setupTeam, OWNER_EMAIL } from './support/owner';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -51,22 +52,8 @@ async function shoot(win: Page, name: string) {
 }
 
 async function signIn(win: Page, email: string, password: string, who: { secret: string; clock: { lastStep: number } }) {
-  const seen = codeMails(email, outbox).length;
-  await win.getByLabel('Email').fill(email);
-  await win.getByLabel('Password').fill(password);
-  await win.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(win.getByRole('heading', { name: 'Enter your codes' })).toBeVisible({ timeout: 20_000 });
-  if ((await win.getByLabel(`Code sent to ${email}`).count()) === 0) {
-    const resend = win.getByRole('button', { name: 'Send a new code' });
-    await expect(resend).toBeEnabled({ timeout: 70_000 });
-    await resend.click();
-  }
-  const code = await nextCode(email, seen, outbox);
-  await win.getByLabel('Code from your phone app').fill(await phoneCode(who.secret, who.clock));
-  await win.getByLabel(`Code sent to ${email}`).fill(code);
-  await win.getByRole('button', { name: 'Sign in', exact: true }).click();
   // Posts stays the first screen until the Dashboard exists (plan ruling)
-  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible({ timeout: 20_000 });
+  await signInApp(win, email, password, who, outbox);
 }
 
 async function start(email: string, password: string, who: { secret: string; clock: { lastStep: number } }) {

@@ -35,12 +35,12 @@ async function acceptAndSetUp(server: DevServer, email: string, invite: string, 
   const outbox = outboxOf(server.dataDir);
   const salt = await post(base, '/v1/auth/salt', { email });
   const key = await deriveKey(password, salt.json.salt, checkKdf(salt.json.kdf));
-  const first = { email, code: invite, key, deviceId: randomBytes(32).toString('base64url'), device: 'e2e helper' };
+  const first = { email, code: invite, key, deviceId: randomBytes(32).toString('base64url'), deviceName: 'e2e helper' };
   const seen = codeMails(email, outbox).length;
   const a = await post(base, '/v1/setup/accept', first);
-  if (a.status !== 401 || a.json?.error !== 'code_needed') throw new Error(`accept: ${a.status} ${JSON.stringify(a.json)}`);
-  const emailCode = await nextCode(email, seen, outbox);
-  const b = await post(base, '/v1/setup/accept', { ...first, challenge: a.json.challenge, emailCode });
+  if (a.status !== 401 || a.json?.error !== 'otp_needed') throw new Error(`accept: ${a.status} ${JSON.stringify(a.json)}`);
+  const emailOtp = await nextCode(email, seen, outbox);
+  const b = await post(base, '/v1/setup/accept', { ...first, challenge: a.json.challenge, emailOtp });
   if (b.status !== 200) throw new Error(`accept code: ${b.status} ${JSON.stringify(b.json)}`);
   const token = b.json.token as string;
   const s = await post(base, '/v1/me/totp/start', {}, token);

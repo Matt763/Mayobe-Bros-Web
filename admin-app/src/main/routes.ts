@@ -27,13 +27,14 @@ const P = {
 };
 
 const key = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
-const codes = { totp: str(16).optional(), recovery: str(32).optional() };
-// The device (cms-worker challenge.js isDeviceId / isChallengeId) and the emailed-code step of sign-in and accept.
+// The second factor of a signed-in check: an authenticator OTP or a backup OTP (internal names, as the server's).
+const codes = { totp: str(16).optional(), backup: str(32).optional() };
+// The device (cms-worker challenge.js isDeviceId / isChallengeId) and the email OTP step of sign-in and accept.
 const signInStep = {
   deviceId: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-  device: str(80).optional(),
+  deviceName: str(80).optional(),
   challenge: z.string().regex(/^[A-Za-z0-9_-]{22}$/).optional(),
-  emailCode: str(16).optional(),
+  emailOtp: str(16).optional(),
 };
 const email = str(254);
 const reason = z.strictObject({ reason: str(2000).nullable().optional() }).optional();
@@ -88,7 +89,7 @@ export const ROUTES = Object.freeze({
   'me.endSession': r('DELETE', '/v1/me/sessions/:sessionId', P.sessionId),
   'me.devices': r('GET', '/v1/me/devices', P.none),
   'me.removeDevice': r('DELETE', '/v1/me/devices/:deviceId', P.deviceId),
-  // new recovery codes from Account: the password (made a key in main) and a current phone code, never a recovery code
+  // new backup OTPs from Account: the password (made a key in main) and a current authenticator OTP, never a backup OTP
   'me.recovery': r('POST', '/v1/me/recovery', P.none, {
     passwordKey: true, body: z.strictObject({ password: str(1024), totp: str(16) }),
   }),
@@ -114,6 +115,8 @@ export const ROUTES = Object.freeze({
   'team.invite': r('POST', '/v1/team/invite', P.none, { body: z.strictObject({ email, name: str(200), role }) }),
   'team.patch': r('PATCH', '/v1/team/:userId', P.userId, { body: z.strictObject({ role: role.optional(), active: z.boolean().optional() }) }),
   'team.reset': r('POST', '/v1/team/:userId/reset', P.userId),
+  // clears a member's account lock (wrong tries by others, or 100 wrong OTPs in a row)
+  'team.unlock': r('POST', '/v1/team/:userId/unlock', P.userId),
   'team.sessions': r('GET', '/v1/team/:userId/sessions', P.userId),
   'team.endSessions': r('DELETE', '/v1/team/:userId/sessions', P.userId),
   'team.devices': r('GET', '/v1/team/:userId/devices', P.userId),

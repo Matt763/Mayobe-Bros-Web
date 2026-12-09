@@ -20,7 +20,7 @@
   const needsPhone = $derived(user.setup.totpRequired || user.setup.totp);
   const steps = $derived([
     { id: 'password', label: 'Password' },
-    ...(needsPhone ? [{ id: 'phone', label: 'Phone code' }, { id: 'codes', label: 'Recovery codes' }] : []),
+    ...(needsPhone ? [{ id: 'phone', label: 'Authenticator' }, { id: 'codes', label: 'Backup OTPs' }] : []),
     { id: 'profile', label: 'Author profile' },
   ]);
   const at = $derived(Math.max(0, steps.findIndex((s) => s.id === step)));
@@ -100,12 +100,12 @@
       {:else if step === 'codes' && freshCodes}
         <RecoveryStep codes={freshCodes} onDone={codesDone} />
       {:else if step === 'codes'}
-        <h2 id="step-title" tabindex="-1">Save your recovery codes</h2>
+        <h2 id="step-title" tabindex="-1">Save your backup OTPs</h2>
         {#if regenError}
           <p class="form-error" role="alert">{regenError}</p>
           <div class="actions"><button type="button" class="btn btn-secondary" onclick={() => regenerate()}>Try again</button></div>
         {:else}
-          <p class="lead" role="status">Making new recovery codes…</p>
+          <p class="lead" role="status">Making new backup OTPs…</p>
         {/if}
       {:else if step === 'profile'}
         <ProfileStep me={user} onDone={next} />

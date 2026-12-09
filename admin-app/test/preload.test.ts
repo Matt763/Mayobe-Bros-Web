@@ -35,8 +35,8 @@ describe('preload', () => {
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.call, 'me.get', undefined, undefined);
     await cms.deriveAndLogin('a@b.co', 'pw');
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.login, 'a@b.co', 'pw');
-    await cms.submitCodes({ emailCode: 'K7P3M', totp: '123456' });
-    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.codes, { emailCode: 'K7P3M', totp: '123456' });
+    await cms.submitCodes({ totp: '123456' });
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.codes, { totp: '123456' });
     await cms.resendCode();
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.resend);
     await cms.cancelSignIn();
@@ -44,7 +44,9 @@ describe('preload', () => {
     await cms.acceptInvite('a@b.co', 'CODE', 'pw');
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.accept, 'a@b.co', 'CODE', 'pw');
     await cms.unlock('pw');
-    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.unlock, 'pw');
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.unlock, 'pw', undefined);
+    await cms.unlock('pw', 'a@b.co');
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.unlock, 'pw', 'a@b.co');
     await cms.changePassword('a', 'b', undefined, 'R');
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.password, 'a', 'b', undefined, 'R');
     await cms.state();
@@ -73,5 +75,7 @@ describe('preload', () => {
     expect(typeof cms.on(EVENTS.locked, () => {})).toBe('function');
     expect(typeof cms.on(EVENTS.accountOff, () => {})).toBe('function');
     expect(typeof cms.on(EVENTS.deviceRemoved, () => {})).toBe('function');
+    expect(typeof cms.on(EVENTS.sessionDaily, () => {})).toBe('function');
+    expect(typeof cms.on(EVENTS.sessionUnlock, () => {})).toBe('function');
   });
 });

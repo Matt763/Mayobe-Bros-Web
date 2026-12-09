@@ -1,13 +1,27 @@
 <script lang="ts">
-  // Phone codes (TOTP): a QR of the otpauth address, the secret as grouped text with a Copy button, and a 6-digit field.
+  // The authenticator (TOTP): a QR of the otpauth address, the secret as grouped text with a Copy button, and the field
+  // for the authenticator OTP. During setup it asks the server for a secret itself; "Set up a new authenticator" in
+  // Account & Security passes the secret it got with the password and an OTP (`initial`), and is told when the setup
+  // key expired (`onExpired`) because a new one needs the password again.
   import { onMount, tick } from 'svelte';
   import QRCode from 'qrcode';
   import { cms, safe } from '../../lib/cms';
   import { MESSAGES, generalMessage, groupSecret, waitText } from '../../lib/forms';
+  import { normalise, totpProblem } from '../../lib/otp';
   import { describedBy } from '../../lib/focus';
   import { syncState } from '../../lib/stores';
 
-  let { onDone }: { onDone: (codes: string[]) => void } = $props();
+  let {
+    onDone,
+    initial = null,
+    onExpired,
+    title = 'Turn on the authenticator',
+  }: {
+    onDone: (codes: string[]) => void;
+    initial?: { secret: string; uri: string } | null;
+    onExpired?: () => void;
+    title?: string;
+  } = $props();
 
   let secret = $state('');
   let qr = $state('');
@@ -17,15 +31,7 @@
   let copied = $state('');
   let busy = $state(false);
 
-  async function start() {
-    loadError = '';
-    const r = await safe(() => cms.call('me.totpStart', {}, {}));
-    if (!r.ok) {
-      loadError = generalMessage(r);
-      await syncState();
-      return;
-    }
-    const d = r.data as { secret?: unknown; uri?: unknown };
+  async function show(d: { secret?: unknown; uri?: unknown } | null) {
     if (typeof d?.secret !== 'string' || typeof d?.uri !== 'string' || !d.uri.startsWith('otpauth://totp/')) {
       loadError = MESSAGES.server;
       return;
@@ -34,8 +40,19 @@
     qr = await QRCode.toDataURL(d.uri, { errorCorrectionLevel: 'M', margin: 2, width: 200, color: { dark: '#000000', light: '#ffffff' } });
   }
 
+  async function start() {
+    loadError = '';
+    const r = await safe(() => cms.call('me.totpStart', {}, {}));
+    if (!r.ok) {
+      loadError = generalMessage(r);
+      await syncState();
+      return;
+    }
+    await show(r.data as { secret?: unknown; uri?: unknown });
+  }
+
   onMount(() => {
-    void start();
+    void (initial ? show(initial) : start());
   });
 
   async function copy() {
@@ -60,10 +77,8 @@
   async function confirm(e: SubmitEvent) {
     e.preventDefault();
     if (busy) return;
-    const c = code.replace(/\s+/g, '');
-    if (!c) error = MESSAGES.codeRequired;
-    else if (!/^\d{6}$/.test(c)) error = MESSAGES.codeShape;
-    else error = '';
+    const c = normalise(code);
+    error = totpProblem(code) ?? '';
     if (error) {
       document.getElementById('totp-code')?.focus();
       return;
@@ -80,9 +95,10 @@
     }
     if (r.status === 429) error = waitText(r.retryAfter);
     else if (r.error === 'code_expired') {
-      error = MESSAGES.codeExpired;
+      error = MESSAGES.setupExpired;
+      if (onExpired) return onExpired();
       await start();
-    } else if (r.error === 'code_invalid') error = MESSAGES.codeWrong;
+    } else if (r.error === 'code_invalid') error = MESSAGES.setupWrong;
     else error = generalMessage(r);
     await syncState();
     await tick();
@@ -90,8 +106,8 @@
   }
 </script>
 
-<h2 id="step-title" tabindex="-1">Turn on phone codes</h2>
-<p class="lead">Owners and admins sign in with a password and a code from an authenticator app on their phone.</p>
+<h2 id="step-title" tabindex="-1">{title}</h2>
+<p class="lead">Everyone signs in with a password and a one-time password (OTP) from an authenticator app on their phone.</p>
 
 {#if loadError}
   <p class="form-error" role="alert">{loadError}</p>
@@ -117,10 +133,10 @@
 
   <form novalidate onsubmit={confirm}>
     <div class="field code">
-      <label for="totp-code">6-digit code</label>
+      <label for="totp-code">Authenticator OTP</label>
       <input id="totp-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" bind:value={code}
         aria-invalid={error ? 'true' : undefined} aria-describedby={describedBy('totp-hint', error && 'totp-error')} />
-      <p class="hint" id="totp-hint">The code the app shows now for Mayobe Bros Admin.</p>
+      <p class="hint" id="totp-hint">The 6 digits the app shows now for Mayobe Bros Admin.</p>
       {#if error}<p class="field-error" id="totp-error" role="alert">{error}</p>{/if}
     </div>
     <button class="btn btn-primary" type="submit" disabled={busy || !secret}>{busy ? 'Checking…' : 'Turn on'}</button>

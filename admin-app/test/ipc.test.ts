@@ -109,14 +109,22 @@ describe('registerIpc', () => {
     expect(api.login).toHaveBeenCalledWith('a@b.co', 'pw');
     await handlers.get(CHANNELS.accept)!(own, 'a@b.co', 'ABCDE23456', 'pw');
     expect(api.acceptInvite).toHaveBeenCalledWith('a@b.co', 'ABCDE23456', 'pw');
-    await handlers.get(CHANNELS.codes)!(own, { emailCode: 'K7P3M', totp: '123456' });
-    expect(api.submitCodes).toHaveBeenCalledWith({ emailCode: 'K7P3M', totp: '123456' });
+    await handlers.get(CHANNELS.codes)!(own, { emailOtp: 'K7P3M' });
+    expect(api.submitCodes).toHaveBeenCalledWith({ emailOtp: 'K7P3M' });
     await handlers.get(CHANNELS.resend)!(own);
     expect(api.resendCode).toHaveBeenCalledTimes(1);
     await handlers.get(CHANNELS.cancelSignIn)!(own);
     expect(api.cancelSignIn).toHaveBeenCalledTimes(1);
-    await handlers.get(CHANNELS.password)!(own, 'old password', 'new password!!', undefined, 'ABCD-EFGH');
-    expect(api.changePassword).toHaveBeenCalledWith('old password', 'new password!!', undefined, 'ABCD-EFGH');
+    await handlers.get(CHANNELS.password)!(own, 'old password', 'new password!!', undefined, 'ABCD-EFGH-JKMNP');
+    expect(api.changePassword).toHaveBeenCalledWith('old password', 'new password!!', undefined, 'ABCD-EFGH-JKMNP');
+  });
+
+  it('unlock takes the password and, when the app does not know the account, the email', async () => {
+    await handlers.get(CHANNELS.unlock)!(own, 'pw');
+    expect(api.unlock).toHaveBeenLastCalledWith('pw', undefined);
+    await handlers.get(CHANNELS.unlock)!(own, 'pw', 'a@b.co');
+    expect(api.unlock).toHaveBeenLastCalledWith('pw', 'a@b.co');
+    await expect(Promise.resolve().then(() => handlers.get(CHANNELS.unlock)!(own, 'pw', 'x'.repeat(255)))).rejects.toThrow();
   });
 
   it('state answers only the three flags', async () => {
@@ -124,14 +132,14 @@ describe('registerIpc', () => {
     await expect(Promise.resolve().then(() => handlers.get(CHANNELS.state)!(own, 'extra'))).rejects.toThrow();
   });
 
-  it('the code step takes only short code strings, and resend and cancel take nothing', async () => {
+  it('the OTP step takes only short OTP strings, and resend and cancel take nothing', async () => {
     const codes = handlers.get(CHANNELS.codes)!;
-    for (const bad of [[], ['K7P3M'], [{ emailCode: 42 }], [{ emailCode: 'x'.repeat(17) }], [{ recovery: 'x'.repeat(33) }], [{ key: 'K' }], [{}, 'extra']]) {
+    for (const bad of [[], ['K7P3M'], [{ emailOtp: 42 }], [{ emailOtp: 'x'.repeat(17) }], [{ backup: 'x'.repeat(33) }], [{ emailCode: 'K7P3M' }], [{ recovery: 'ABCD' }], [{ key: 'K' }], [{}, 'extra']]) {
       await expect(Promise.resolve().then(() => codes(own, ...bad))).rejects.toThrow();
     }
     await expect(Promise.resolve().then(() => handlers.get(CHANNELS.resend)!(own, 'x'))).rejects.toThrow();
     await expect(Promise.resolve().then(() => handlers.get(CHANNELS.cancelSignIn)!(own, 'x'))).rejects.toThrow();
-    // a login with the old code arguments is refused: codes go only through the code step
+    // a login with OTP arguments is refused: OTPs go only through the OTP step
     await expect(Promise.resolve().then(() => handlers.get(CHANNELS.login)!(own, 'a@b.co', 'pw', '123456'))).rejects.toThrow();
     expect(api.submitCodes).not.toHaveBeenCalled();
     expect(api.resendCode).not.toHaveBeenCalled();
@@ -223,11 +231,11 @@ describe('saveTextFile', () => {
   it('suggests the name, offers .txt and writes the file readable by the owner only', async () => {
     const f = join(dir, 'codes.txt');
     const d = dialog(f);
-    expect(await saveTextFile(d, undefined, 'mayobe-recovery-codes.txt', 'AAAA-BBBB\n')).toEqual({ saved: true });
+    expect(await saveTextFile(d, undefined, 'mayobe-backup-otps.txt', 'AAAA-BBBB\n')).toEqual({ saved: true });
     expect(readFileSync(f, 'utf8')).toBe('AAAA-BBBB\n');
     expect(statSync(f).mode & 0o777).toBe(0o600);
     const opts = (d.showSaveDialog.mock.calls[0] as unknown[]).at(-1) as { defaultPath: string; filters: unknown };
-    expect(opts.defaultPath).toBe('mayobe-recovery-codes.txt');
+    expect(opts.defaultPath).toBe('mayobe-backup-otps.txt');
     expect(opts.filters).toEqual([{ name: 'Text files', extensions: ['txt'] }]);
   });
   it('an existing wider file is narrowed to 0600; a path name is reduced to its file name', async () => {
@@ -264,7 +272,7 @@ describe('saveTextFile', () => {
   });
   it('adds .txt to a name without one', () => {
     expect(textFileName('codes')).toBe('codes.txt');
-    expect(textFileName('')).toBe('mayobe-recovery-codes.txt');
+    expect(textFileName('')).toBe('mayobe-backup-otps.txt');
   });
   it('cancel saves nothing', async () => {
     expect(await saveTextFile(dialog(undefined, true), undefined, '', 'x')).toEqual({ saved: false });

@@ -94,7 +94,7 @@ test('cms team: list shows every user with setupDone and lastSeen, never secrets
   const r = await call(env, 'GET', '/v1/team', { token: owner.token });
   assert.equal(r.status, 200);
   assert.equal(r.json.length, 4);
-  for (const u of r.json) assert.deepEqual(Object.keys(u).sort(), ['active', 'email', 'id', 'lastSeen', 'name', 'role', 'setupDone']);
+  for (const u of r.json) assert.deepEqual(Object.keys(u).sort(), ['active', 'email', 'id', 'lastSeen', 'locked', 'name', 'role', 'setupDone']);
   const p = r.json.find((u) => u.id === pub.id);
   assert.deepEqual([p.email, p.role, p.active, p.setupDone], ['pub@example.com', 'publisher', true, true]);
   assert.equal(typeof p.lastSeen, 'number');
@@ -352,6 +352,27 @@ test('cms team: reset clears the account lockout; a deactivated user cannot be r
   assert.deepEqual([r.status, r.json], [409, { error: 'inactive' }]);
   assert.equal((await row(env, pub.id)).pw_hash, before.pw_hash);
   assert.equal((await audits(env, 'team.reset')).length, 1);
+});
+
+test('cms team: the list says which accounts are locked (account lock running, or the OTP lock), and unlock clears it', async () => {
+  const { env } = setup();
+  const { owner, admin, pub } = await team(env);
+  const now = Date.now();
+  await env.DB.prepare('INSERT OR REPLACE INTO login_fails (key, n, first_at, until, locks) VALUES (?, 5, ?, ?, 1)').bind('acct:admin@example.com', now, now + 3600000).run();
+  // a lock that has run out is not shown
+  await env.DB.prepare('INSERT OR REPLACE INTO login_fails (key, n, first_at, until, locks) VALUES (?, 5, ?, ?, 1)').bind('acct:owner@example.com', now - 7200000, now - 1000).run();
+  await env.DB.prepare('UPDATE users SET otp_fails = 100, otp_locked_at = ? WHERE id = ?').bind(now, pub.id).run();
+  let r = await call(env, 'GET', '/v1/team', { token: owner.token });
+  const locked = Object.fromEntries(r.json.map((u) => [u.id, u.locked]));
+  assert.deepEqual([locked[owner.id], locked[admin.id], locked[pub.id]], [false, true, true]);
+
+  r = await call(env, 'PATCH', `/v1/team/${admin.id}`, { token: owner.token, body: { role: 'publisher' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.locked, true);
+
+  for (const u of [admin, pub]) assert.equal((await call(env, 'POST', `/v1/team/${u.id}/unlock`, { token: owner.token })).status, 200);
+  r = await call(env, 'GET', '/v1/team', { token: owner.token });
+  assert.ok(r.json.every((u) => u.locked === false));
 });
 
 test('cms session: no session is made for a user without a password or an inactive user', async () => {

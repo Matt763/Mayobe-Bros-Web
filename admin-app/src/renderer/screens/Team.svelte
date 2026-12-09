@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The owner's Team screen: everyone's account (name, email, role, setup, last seen), inviting a person (the code is
-  // shown once with Copy), and per person: role, switch off or on, reset (a new code), sessions with "Sign out
+  // The owner's Team screen: everyone's account (name, email, role, setup, last seen), inviting a person (the invitation key is
+  // shown once with Copy), and per person: role, switch off or on, reset (a new invitation key), unlock, sessions with "Sign out
   // everywhere", and computers with Remove. Device names are typed by people: shown as text only.
   import { onMount, tick } from 'svelte';
   import { cms, safe, type Fail } from '../lib/cms';
@@ -149,6 +149,27 @@
     }
   }
 
+  // Unlock from the row: clears an account lock (wrong tries by others) and the lock after 100 wrong OTPs
+  let unlocking = $state<number | null>(null);
+  let rowStatus = $state('');
+  let rowError = $state('');
+
+  async function unlock(m: Member) {
+    if (unlocking != null) return;
+    unlocking = m.id;
+    rowStatus = TEAM_TEXT.unlocking;
+    rowError = '';
+    const r = await safe(() => cms.call('team.unlock', { userId: String(m.id) }));
+    unlocking = null;
+    if (!r.ok) {
+      rowStatus = '';
+      rowError = await failed(r);
+      return;
+    }
+    rowStatus = `${m.name}: ${TEAM_TEXT.unlocked}`;
+    await load();
+  }
+
   /** Runs one change on the open person; the list and the person are read again afterwards. */
   async function act(run: () => ReturnType<typeof cms.call>, ok: string, after?: (data: unknown) => Promise<void>) {
     if (acting || openId == null) return;
@@ -194,7 +215,7 @@
   function reset() {
     if (!open) return;
     const who = open.email;
-    ask(`Reset ${open.name}?`, 'Their password, phone codes and recovery codes are cleared and they are signed out. They set up again with a new code. Their profile and drafts stay.', 'Reset',
+    ask(`Reset ${open.name}?`, 'Their password, authenticator and backup OTPs are cleared and they are signed out. They set up again with a new invitation key. Their profile and drafts stay.', 'Reset',
       () => act(() => cms.call('team.reset', uid()), TEAM_TEXT.resetDone, async (data) => {
         const code = (data as { code?: unknown })?.code;
         if (typeof code === 'string') await showCode({ code, who, invite: false });
@@ -227,7 +248,7 @@
 
   {#if shown}
     <section class="card code-card" aria-labelledby="code-title">
-      <h2 id="code-title" tabindex="-1">{shown.invite ? 'Invite code' : 'New sign-in code'} for {shown.who}</h2>
+      <h2 id="code-title" tabindex="-1">{shown.invite ? 'Invitation key' : 'New invitation key'} for {shown.who}</h2>
       <p class="code" data-testid="invite-code">{shown.code}</p>
       <div class="actions tight">
         <button type="button" class="btn btn-primary" onclick={copy}>Copy</button>
@@ -236,7 +257,7 @@
       <p class="note">{TEAM_TEXT.codeOnce}</p>
       {#if shown.invite}<p class="note">{TEAM_TEXT.verifyAddress}</p>{/if}
       <div class="actions tight">
-        <button type="button" class="link-btn" onclick={() => (shown = null)}>Done, hide the code</button>
+        <button type="button" class="link-btn" onclick={() => (shown = null)}>Done, hide the key</button>
       </div>
     </section>
   {/if}
@@ -261,8 +282,15 @@
                 <td class="cap nowrap">{m.role}</td>
                 <td class="nowrap">{m.setupDone ? 'Done' : 'Not yet'}</td>
                 <td>{when(m.lastSeen)}</td>
-                <td class="nowrap"><span class="tag" class:on={m.active} class:off={!m.active}>{m.active ? 'On' : 'Switched off'}</span></td>
-                <td>
+                <td class="nowrap">
+                  <span class="tag" class:on={m.active} class:off={!m.active}>{m.active ? 'On' : 'Switched off'}</span>
+                  {#if m.locked}<span class="tag off locked" data-testid="locked-tag">Locked</span>{/if}
+                </td>
+                <td class="row-acts">
+                  {#if m.locked}
+                    <button type="button" class="btn btn-secondary btn-sm" disabled={unlocking != null} onclick={() => unlock(m)}>
+                      {unlocking === m.id ? 'Unlocking…' : 'Unlock'}<span class="visually-hidden"> {m.name}</span></button>
+                  {/if}
                   <button type="button" class="btn btn-secondary btn-sm" aria-expanded={m.id === openId} aria-controls="person"
                     onclick={() => manage(m)}>{m.id === openId ? 'Close' : 'Manage'}<span class="visually-hidden"> {m.name}</span></button>
                 </td>
@@ -270,6 +298,8 @@
             {/each}
           </tbody>
         </table>
+        <p class="status" role="status" data-testid="unlock-status">{rowStatus}</p>
+        {#if rowError}<p class="form-error" role="alert">{rowError}</p>{/if}
       {/if}
     </section>
 
@@ -335,7 +365,7 @@
           </div>
         </div>
       {:else}
-        <p class="muted">This is your own account. Change your password and codes, end sessions and remove computers on the Account page.</p>
+        <p class="muted">This is your own account. Change your password, authenticator and backup OTPs, end sessions and remove computers on the Account page.</p>
         <div class="actions tight"><button type="button" class="btn btn-secondary" onclick={() => openPage('account')}>Open Account</button></div>
       {/if}
 
@@ -388,6 +418,8 @@
   .email { overflow-wrap: anywhere; }
   tr.sel td { background: var(--bg-alt); }
   .code-card { border-color: var(--btn-bg); }
+  .row-acts { display: flex; flex-wrap: wrap; gap: 0.4rem; justify-content: flex-end; }
+  .locked { margin-left: 0.3rem; }
   .code {
     margin: 0.5rem 0 0; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 1.6rem;
     letter-spacing: 0.12em; color: var(--text); user-select: all;

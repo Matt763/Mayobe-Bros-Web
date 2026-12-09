@@ -17,7 +17,7 @@ export const MAX_PHOTO_PIXELS = 40_000_000;
 export const MAX_SAVE_TEXT = 4096;
 /** The most the renderer may put on the clipboard at once (an invite code is 10 characters). */
 export const MAX_COPY_TEXT = 200;
-export const DEFAULT_TEXT_NAME = 'mayobe-recovery-codes.txt';
+export const DEFAULT_TEXT_NAME = 'mayobe-backup-otps.txt';
 
 type FrameLike = { url: string; parent: unknown } | null | undefined;
 type EventLike = { senderFrame?: FrameLike };
@@ -47,8 +47,8 @@ export interface IpcApi {
   submitCodes(codes: unknown): Promise<CallResult>;
   resendCode(): Promise<CallResult>;
   cancelSignIn(): void;
-  unlock(password: unknown): Promise<CallResult>;
-  changePassword(current: unknown, next: unknown, totp?: unknown, recovery?: unknown): Promise<CallResult>;
+  unlock(password: unknown, email?: unknown): Promise<CallResult>;
+  changePassword(current: unknown, next: unknown, totp?: unknown, backup?: unknown): Promise<CallResult>;
   state(): AppState;
 }
 
@@ -71,10 +71,10 @@ const ARGS = {
   call: z.tuple([s(64), z.unknown().optional(), z.unknown().optional()]),
   login: z.tuple([s(254), s(1024)]),
   accept: z.tuple([s(254), s(64), s(1024)]),
-  codes: z.tuple([z.strictObject({ emailCode: s(16).optional(), totp: s(16).optional(), recovery: s(32).optional() })]),
+  codes: z.tuple([z.strictObject({ emailOtp: s(16).optional(), totp: s(16).optional(), backup: s(32).optional() })]),
   resend: z.tuple([]),
   cancelSignIn: z.tuple([]),
-  unlock: z.tuple([s(1024)]),
+  unlock: z.union([z.tuple([s(1024)]), z.tuple([s(1024), opt(254)])]),
   password: z.tuple([s(1024), s(1024), opt(32), opt(32)]),
   pickImage: z.tuple([]),
   pickPhoto: z.tuple([]),
@@ -120,12 +120,12 @@ export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copy
     return undefined;
   }));
   ipcMain.handle(CHANNELS.unlock, guard((_e, a) => {
-    const [pw] = args(ARGS.unlock, a);
-    return api.unlock(pw);
+    const [pw, email] = args(ARGS.unlock, a);
+    return api.unlock(pw, email);
   }));
   ipcMain.handle(CHANNELS.password, guard((_e, a) => {
-    const [cur, next, totp, recovery] = args(ARGS.password, a);
-    return api.changePassword(cur, next, totp, recovery);
+    const [cur, next, totp, backup] = args(ARGS.password, a);
+    return api.changePassword(cur, next, totp, backup);
   }));
   ipcMain.handle(CHANNELS.state, guard((_e, a) => {
     args(ARGS.state, a);

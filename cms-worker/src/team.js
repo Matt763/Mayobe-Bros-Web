@@ -23,24 +23,30 @@ const target = (id) => `user:${id}`;
 
 const userById = (env, id) => env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(Number(id)).first();
 
-// One team entry. lastSeen: the newest seen_at of the user's sessions, or null.
-function entryOf(u, lastSeen) {
-  return { id: u.id, email: u.email, name: u.name, role: u.role, active: u.active === 1, setupDone: setupDone(u), lastSeen: lastSeen ?? null };
+// One team entry. lastSeen: the newest seen_at of the user's sessions, or null. locked: the account lockout is running
+// (login_fails 'acct:<email>' until in the future) or the lock after 100 wrong OTPs is set: the owner's Unlock clears both.
+function entryOf(u, lastSeen, acctUntil, now) {
+  const locked = u.otp_locked_at != null || (acctUntil != null && acctUntil > now);
+  return { id: u.id, email: u.email, name: u.name, role: u.role, active: u.active === 1, setupDone: setupDone(u), lastSeen: lastSeen ?? null, locked };
 }
+
+const LOCK_UNTIL = "(SELECT f.until FROM login_fails f WHERE f.key = 'acct:' || lower(trim(u.email)))";
 
 async function entry(env, id) {
-  const u = await userById(env, id);
-  const s = await env.DB.prepare('SELECT MAX(seen_at) AS t FROM sessions WHERE user_id = ?').bind(u.id).first();
-  return entryOf(u, s?.t);
+  const u = await env.DB.prepare(
+    `SELECT u.*, (SELECT MAX(seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen, ${LOCK_UNTIL} AS acct_until FROM users u WHERE u.id = ?`,
+  ).bind(Number(id)).first();
+  return entryOf(u, u.last_seen, u.acct_until, Date.now());
 }
 
-// GET /v1/team -> [{id, email, name, role, active, setupDone, lastSeen}]
+// GET /v1/team -> [{id, email, name, role, active, setupDone, lastSeen, locked}]
 export async function teamListRoute(request, _m, env) {
   await owner(env, request);
   const { results } = await env.DB.prepare(
-    'SELECT u.*, (SELECT MAX(seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen FROM users u ORDER BY u.id',
+    `SELECT u.*, (SELECT MAX(seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen, ${LOCK_UNTIL} AS acct_until FROM users u ORDER BY u.id`,
   ).all();
-  return json(results.map((u) => entryOf(u, u.last_seen)));
+  const now = Date.now();
+  return json(results.map((u) => entryOf(u, u.last_seen, u.acct_until, now)));
 }
 
 // POST /v1/team/invite {email, name, role: admin|publisher} -> {code, linksTo?} (the invitation key, shown once; only

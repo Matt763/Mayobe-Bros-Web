@@ -1,45 +1,69 @@
 <script lang="ts">
   // The signed-in person's own account: sessions (this one marked), computers with Remove (this computer marked;
-  // removing it signs this app out), password change (current password, new twice, phone code) and new recovery
-  // codes (current password and phone code; the codes are shown once, and the app opens again after "I saved them").
+  // removing it signs this app out), password change (current password, new twice, and the authenticator OTP or a
+  // backup OTP), new backup OTPs (current password and the authenticator OTP; shown once, the app opens again after
+  // "I saved them") with the number left, and "Set up a new authenticator" for a lost or new phone (the password and a
+  // backup OTP or the current authenticator OTP; offered first after a sign-in with a backup OTP).
   import { onMount, tick } from 'svelte';
   import { cms, safe, type Fail } from '../lib/cms';
   import { MESSAGES, passwordProblem, waitText, generalMessage, MIN_PASSWORD } from '../lib/forms';
+  import { backupProblem, normalise, otpMessage, totpProblem } from '../lib/otp';
   import { describedBy, focusFirstError } from '../lib/focus';
-  import { me, reloadMe, signedOut, syncState } from '../lib/stores';
+  import { backupSignIn, me, reloadMe, signedOut, syncState } from '../lib/stores';
   import { TEAM_TEXT, asList, teamMessage, when, type Session, type Device } from '../lib/team';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import RecoveryStep from './setup/RecoveryStep.svelte';
+  import PhoneStep from './setup/PhoneStep.svelte';
+  import PasswordField from '../components/PasswordField.svelte';
+  import Icon from '../ui/Icon.svelte';
 
   let sessions = $state<Session[]>([]);
   let devices = $state<Device[]>([]);
   let listError = $state('');
   let listStatus = $state('');
   let confirm = $state<Device | null>(null);
+  /** Backup OTPs not used yet (GET /v1/me), or null while unknown. */
+  let backupLeft = $state<number | null>(null);
 
   // password change
   let pwCur = $state('');
   let pwNew = $state('');
   let pwAgain = $state('');
-  let pwCode = $state('');
+  let pwOtp = $state('');
+  let pwBackup = $state(false);
   let pwErrors = $state<Record<string, string>>({});
   let pwError = $state('');
   let pwStatus = $state('');
   let pwBusy = $state(false);
 
-  // new recovery codes
+  // new backup OTPs
   let rcPw = $state('');
-  let rcCode = $state('');
+  let rcOtp = $state('');
   let rcErrors = $state<Record<string, string>>({});
   let rcError = $state('');
   let rcStatus = $state('');
   let rcBusy = $state(false);
   let fresh = $state<string[] | null>(null);
 
-  const CODE_RE = /^[0-9]{6}$/;
+  // a new authenticator
+  let naPw = $state('');
+  let naOtp = $state('');
+  // svelte-ignore state_referenced_locally
+  let naBackup = $state($backupSignIn);
+  let naErrors = $state<Record<string, string>>({});
+  let naError = $state('');
+  let naStatus = $state('');
+  let naBusy = $state(false);
+  let naSetup = $state<{ secret: string; uri: string } | null>(null);
+
+  const LOW = 3;
 
   async function loadLists() {
-    const [s, d] = await Promise.all([safe(() => cms.call('me.sessions')), safe(() => cms.call('me.devices'))]);
+    const [s, d, m] = await Promise.all([safe(() => cms.call('me.sessions')), safe(() => cms.call('me.devices')), safe(() => cms.call('me.get'))]);
+    if (m.ok) {
+      const n = (m.data as { backupLeft?: unknown })?.backupLeft;
+      backupLeft = typeof n === 'number' ? n : null;
+    }
     if (!s.ok || !d.ok) {
       await syncState();
       listError = teamMessage((!s.ok ? s : d) as Fail);
@@ -87,6 +111,9 @@
   }
 
   function refusal(r: Fail): string {
+    if (r.error === 'sign_in_failed') return MESSAGES.wrongPassword;
+    const o = otpMessage(r);
+    if (o) return o;
     if (r.status === 429) return waitText(r.retryAfter);
     if (r.status === 401 || r.status === 400) return TEAM_TEXT.wrongPasswordOrCode;
     return generalMessage(r);
@@ -101,17 +128,18 @@
     if (!pwCur) next.cur = MESSAGES.passwordRequired;
     const p = passwordProblem(pwNew, pwAgain, $me?.email ?? '');
     if (p) next[p.field === 'password' ? 'new' : 'again'] = p.message;
-    if (!pwCode.trim()) next.code = MESSAGES.codeRequired;
-    else if (!CODE_RE.test(pwCode.trim())) next.code = MESSAGES.codeShape;
+    const o = pwBackup ? backupProblem(pwOtp) : totpProblem(pwOtp);
+    if (o) next.otp = o;
     pwErrors = next;
-    if (Object.keys(next).length) return focusFirstError(next, ['cur', 'new', 'again', 'code'], (k) => `ap-${k}`);
+    if (Object.keys(next).length) return focusFirstError(next, ['cur', 'new', 'again', 'otp'], (k) => `ap-${k}`);
     pwBusy = true;
-    const r = await safe(() => cms.changePassword(pwCur, pwNew, pwCode.trim()));
+    const otp = normalise(pwOtp);
+    const r = await safe(() => (pwBackup ? cms.changePassword(pwCur, pwNew, undefined, otp) : cms.changePassword(pwCur, pwNew, otp)));
     pwBusy = false;
     pwCur = '';
     pwNew = '';
     pwAgain = '';
-    pwCode = '';
+    pwOtp = '';
     if (!r.ok) {
       await syncState();
       pwError = refusal(r);
@@ -130,15 +158,15 @@
     rcStatus = '';
     const next: Record<string, string> = {};
     if (!rcPw) next.pw = MESSAGES.passwordRequired;
-    if (!rcCode.trim()) next.code = MESSAGES.codeRequired;
-    else if (!CODE_RE.test(rcCode.trim())) next.code = MESSAGES.codeShape;
+    const o = totpProblem(rcOtp);
+    if (o) next.otp = o;
     rcErrors = next;
-    if (Object.keys(next).length) return focusFirstError(next, ['pw', 'code'], (k) => `ar-${k}`);
+    if (Object.keys(next).length) return focusFirstError(next, ['pw', 'otp'], (k) => `ar-${k}`);
     rcBusy = true;
-    const r = await safe(() => cms.call('me.recovery', {}, { password: rcPw, totp: rcCode.trim() }));
+    const r = await safe(() => cms.call('me.recovery', {}, { password: rcPw, totp: normalise(rcOtp) }));
     rcBusy = false;
     rcPw = '';
-    rcCode = '';
+    rcOtp = '';
     const codes = r.ok ? (r.data as { recoveryCodes?: unknown })?.recoveryCodes : null;
     if (r.ok && Array.isArray(codes) && codes.length && codes.every((c) => typeof c === 'string')) {
       fresh = codes as string[];
@@ -158,11 +186,70 @@
       return generalMessage(r);
     }
     fresh = null;
-    rcStatus = 'New recovery codes saved. The old ones no longer work.';
+    const afterNew = naStatus !== '';
+    rcStatus = afterNew ? '' : 'New backup OTPs saved. The old ones no longer work.';
     await reloadMe();
+    await loadLists();
     await tick();
-    document.getElementById('rc-title')?.focus();
+    document.getElementById(afterNew ? 'na-title' : 'rc-title')?.focus();
     return null;
+  }
+
+  async function startNew(e: SubmitEvent) {
+    e.preventDefault();
+    if (naBusy) return;
+    naError = '';
+    naStatus = '';
+    const next: Record<string, string> = {};
+    if (!naPw) next.pw = MESSAGES.passwordRequired;
+    const o = naBackup ? backupProblem(naOtp) : totpProblem(naOtp);
+    if (o) next.otp = o;
+    naErrors = next;
+    if (Object.keys(next).length) return focusFirstError(next, ['pw', 'otp'], (k) => `na-${k}`);
+    naBusy = true;
+    const otp = normalise(naOtp);
+    const r = await safe(() => cms.call('me.totpStart', {}, naBackup ? { password: naPw, backup: otp } : { password: naPw, totp: otp }));
+    naBusy = false;
+    naPw = '';
+    naOtp = '';
+    const d = r.ok ? (r.data as { secret?: unknown; uri?: unknown }) : null;
+    if (d && typeof d.secret === 'string' && typeof d.uri === 'string') {
+      naSetup = { secret: d.secret, uri: d.uri };
+      await tick();
+      document.getElementById('step-title')?.focus();
+      return;
+    }
+    if (!r.ok) await syncState();
+    naError = r.ok ? MESSAGES.server : refusal(r);
+    await tick();
+    document.getElementById('na-pw')?.focus();
+  }
+
+  /** The new authenticator works: its backup OTPs replace the old ones and are shown once. */
+  function newDone(codes: string[]) {
+    naSetup = null;
+    backupSignIn.set(false);
+    naStatus = 'The new authenticator is on. The old one no longer works.';
+    fresh = codes;
+  }
+
+  async function newExpired() {
+    naSetup = null;
+    naError = MESSAGES.setupAgain;
+    await tick();
+    document.getElementById('na-pw')?.focus();
+  }
+
+  async function cancelNew() {
+    naSetup = null;
+    await tick();
+    document.getElementById('na-title')?.focus();
+  }
+
+  async function toNew() {
+    naBackup = true;
+    await tick();
+    document.getElementById('na-pw')?.focus();
   }
 
   onMount(loadLists);
@@ -172,12 +259,25 @@
   <div class="codes card">
     <RecoveryStep codes={fresh} onDone={codesSaved} />
   </div>
+{:else if naSetup}
+  <div class="codes card">
+    <PhoneStep title="Set up a new authenticator" initial={naSetup} onDone={newDone} onExpired={newExpired} />
+    <div class="actions"><button type="button" class="link-btn" onclick={cancelNew}>Cancel</button></div>
+  </div>
 {:else}
   <div class="account">
     <header>
       <h1 tabindex="-1">Account &amp; Security</h1>
       <p class="lead">{$me?.email}</p>
     </header>
+
+    {#if $backupSignIn}
+      <div class="callout" role="status">
+        <Icon name="circle-alert" />
+        <p>You signed in with a backup OTP. If your phone is lost, set up a new authenticator now.</p>
+        <button type="button" class="btn btn-secondary btn-sm" onclick={toNew}>Set up a new authenticator</button>
+      </div>
+    {/if}
 
     <div class="grid">
       <section class="card" aria-labelledby="ss-title">
@@ -197,7 +297,7 @@
 
       <section class="card" aria-labelledby="dv-title">
         <h2 id="dv-title">Computers</h2>
-        <p class="muted">Computers you signed in on. Removing one signs it out; a new sign-in from it sends you an alert.</p>
+        <p class="muted">Computers you signed in on. Removing one signs it out; a new sign-in from it asks for an email OTP and sends you an alert.</p>
         <ul class="items" aria-label="Your computers">
           {#each devices as d (d.id)}
             <li>
@@ -212,30 +312,22 @@
       <section class="card" aria-labelledby="pw-title">
         <h2 id="pw-title">Change password</h2>
         <form novalidate onsubmit={changePassword} aria-describedby={pwError ? 'ap-form-error' : undefined}>
+          <PasswordField id="ap-cur" label="Current password" autocomplete="current-password" bind:value={pwCur} error={pwErrors.cur}
+            describe={pwError ? 'ap-form-error' : ''} />
+          <PasswordField id="ap-new" label="New password" autocomplete="new-password" bind:value={pwNew} error={pwErrors.new}
+            hint={`At least ${MIN_PASSWORD} characters. Not a common password, not your email name.`} />
+          <PasswordField id="ap-again" label="New password again" autocomplete="new-password" bind:value={pwAgain} error={pwErrors.again} />
           <div class="field">
-            <label for="ap-cur">Current password</label>
-            <input id="ap-cur" type="password" autocomplete="current-password" bind:value={pwCur}
-              aria-invalid={pwErrors.cur ? 'true' : undefined} aria-describedby={describedBy(pwErrors.cur && 'ap-cur-error', pwError && 'ap-form-error')} />
-            {#if pwErrors.cur}<p class="field-error" id="ap-cur-error">{pwErrors.cur}</p>{/if}
+            <label for="ap-otp">{pwBackup ? 'Backup OTP' : 'Authenticator OTP'}</label>
+            <input id="ap-otp" class="otp" type="text" inputmode={pwBackup ? 'text' : 'numeric'} autocomplete="one-time-code"
+              maxlength={pwBackup ? 20 : 7} spellcheck="false" bind:value={pwOtp}
+              aria-invalid={pwErrors.otp ? 'true' : undefined} aria-describedby={describedBy(pwErrors.otp && 'ap-otp-error')} />
+            {#if pwErrors.otp}<p class="field-error" id="ap-otp-error">{pwErrors.otp}</p>{/if}
           </div>
-          <div class="field">
-            <label for="ap-new">New password</label>
-            <input id="ap-new" type="password" autocomplete="new-password" bind:value={pwNew}
-              aria-invalid={pwErrors.new ? 'true' : undefined} aria-describedby={describedBy('ap-new-hint', pwErrors.new && 'ap-new-error')} />
-            <p class="hint" id="ap-new-hint">At least {MIN_PASSWORD} characters. Not a common password, not your email name.</p>
-            {#if pwErrors.new}<p class="field-error" id="ap-new-error">{pwErrors.new}</p>{/if}
-          </div>
-          <div class="field">
-            <label for="ap-again">New password again</label>
-            <input id="ap-again" type="password" autocomplete="new-password" bind:value={pwAgain}
-              aria-invalid={pwErrors.again ? 'true' : undefined} aria-describedby={describedBy(pwErrors.again && 'ap-again-error')} />
-            {#if pwErrors.again}<p class="field-error" id="ap-again-error">{pwErrors.again}</p>{/if}
-          </div>
-          <div class="field">
-            <label for="ap-code">Code from your phone app</label>
-            <input id="ap-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" bind:value={pwCode}
-              aria-invalid={pwErrors.code ? 'true' : undefined} aria-describedby={describedBy(pwErrors.code && 'ap-code-error')} />
-            {#if pwErrors.code}<p class="field-error" id="ap-code-error">{pwErrors.code}</p>{/if}
+          <div class="swap">
+            <button type="button" class="link-btn" onclick={() => { pwBackup = !pwBackup; pwOtp = ''; pwErrors = {}; }}>
+              {pwBackup ? 'Use the authenticator OTP instead' : 'Use a backup OTP instead'}
+            </button>
           </div>
           <button class="btn btn-primary" type="submit" disabled={pwBusy}>{pwBusy ? 'Checking…' : 'Change password'}</button>
           <p class="status" role="status">{pwStatus}</p>
@@ -244,25 +336,51 @@
       </section>
 
       <section class="card" aria-labelledby="rc-title">
-        <h2 id="rc-title" tabindex="-1">Recovery codes</h2>
-        <p class="muted">New codes replace all the old ones. They are shown once.</p>
+        <h2 id="rc-title" tabindex="-1">Backup OTPs</h2>
+        {#if backupLeft !== null}
+          <p class="left" class:low={backupLeft <= LOW} data-testid="backup-left">
+            {#if backupLeft <= LOW}<Icon name="circle-alert" size={16} />{/if}
+            Backup OTPs left: {backupLeft}{#if backupLeft <= LOW}. Make new ones soon.{/if}
+          </p>
+        {/if}
+        <p class="muted">New backup OTPs replace all the old ones. They are shown once.</p>
         <form novalidate onsubmit={newCodes} aria-describedby={rcError ? 'ar-form-error' : undefined}>
+          <PasswordField id="ar-pw" label="Current password" autocomplete="current-password" bind:value={rcPw} error={rcErrors.pw}
+            describe={rcError ? 'ar-form-error' : ''} />
           <div class="field">
-            <label for="ar-pw">Current password</label>
-            <input id="ar-pw" type="password" autocomplete="current-password" bind:value={rcPw}
-              aria-invalid={rcErrors.pw ? 'true' : undefined} aria-describedby={describedBy(rcErrors.pw && 'ar-pw-error', rcError && 'ar-form-error')} />
-            {#if rcErrors.pw}<p class="field-error" id="ar-pw-error">{rcErrors.pw}</p>{/if}
+            <label for="ar-otp">Authenticator OTP</label>
+            <input id="ar-otp" class="otp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" spellcheck="false" bind:value={rcOtp}
+              aria-invalid={rcErrors.otp ? 'true' : undefined} aria-describedby={describedBy('ar-otp-hint', rcErrors.otp && 'ar-otp-error')} />
+            <p class="hint" id="ar-otp-hint">A backup OTP does not work here.</p>
+            {#if rcErrors.otp}<p class="field-error" id="ar-otp-error">{rcErrors.otp}</p>{/if}
           </div>
-          <div class="field">
-            <label for="ar-code">Code from your phone app</label>
-            <input id="ar-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" bind:value={rcCode}
-              aria-invalid={rcErrors.code ? 'true' : undefined} aria-describedby={describedBy('ar-code-hint', rcErrors.code && 'ar-code-error')} />
-            <p class="hint" id="ar-code-hint">A recovery code does not work here.</p>
-            {#if rcErrors.code}<p class="field-error" id="ar-code-error">{rcErrors.code}</p>{/if}
-          </div>
-          <button class="btn btn-primary" type="submit" disabled={rcBusy}>{rcBusy ? 'Checking…' : 'Make new recovery codes'}</button>
+          <button class="btn btn-primary" type="submit" disabled={rcBusy}>{rcBusy ? 'Checking…' : 'Make new backup OTPs'}</button>
           <p class="status" role="status">{rcStatus}</p>
           {#if rcError}<p class="form-error" id="ar-form-error" role="alert">{rcError}</p>{/if}
+        </form>
+      </section>
+
+      <section class="card" aria-labelledby="na-title">
+        <h2 id="na-title" tabindex="-1">Set up a new authenticator</h2>
+        <p class="muted">For a new or lost phone. The old authenticator stops working, and new backup OTPs are made.</p>
+        <form novalidate onsubmit={startNew} aria-describedby={naError ? 'na-form-error' : undefined}>
+          <PasswordField id="na-pw" label="Current password" autocomplete="current-password" bind:value={naPw} error={naErrors.pw}
+            describe={naError ? 'na-form-error' : ''} />
+          <div class="field">
+            <label for="na-otp">{naBackup ? 'Backup OTP' : 'Authenticator OTP from the old phone'}</label>
+            <input id="na-otp" class="otp" type="text" inputmode={naBackup ? 'text' : 'numeric'} autocomplete="one-time-code"
+              maxlength={naBackup ? 20 : 7} spellcheck="false" bind:value={naOtp}
+              aria-invalid={naErrors.otp ? 'true' : undefined} aria-describedby={describedBy(naErrors.otp && 'na-otp-error')} />
+            {#if naErrors.otp}<p class="field-error" id="na-otp-error">{naErrors.otp}</p>{/if}
+          </div>
+          <div class="swap">
+            <button type="button" class="link-btn" onclick={() => { naBackup = !naBackup; naOtp = ''; naErrors = {}; }}>
+              {naBackup ? 'I still have the old phone' : 'Use a backup OTP instead'}
+            </button>
+          </div>
+          <button class="btn btn-primary" type="submit" disabled={naBusy}>{naBusy ? 'Checking…' : 'Continue'}</button>
+          <p class="status" role="status">{naStatus}</p>
+          {#if naError}<p class="form-error" id="na-form-error" role="alert">{naError}</p>{/if}
         </form>
       </section>
     </div>
@@ -272,7 +390,7 @@
 {#if confirm}
   <ConfirmDialog
     title={confirm.current ? 'Remove this computer?' : 'Remove that computer?'}
-    text={confirm.current ? 'This app is signed out at once. Signing in again sends you an alert.' : `“${confirm.name || 'Unnamed computer'}” is signed out. A new sign-in from it sends you an alert.`}
+    text={confirm.current ? 'This app is signed out at once. Signing in again asks for an email OTP and sends you an alert.' : `“${confirm.name || 'Unnamed computer'}” is signed out. A new sign-in from it sends you an alert.`}
     confirmLabel="Remove" onConfirm={() => answer(true)} onCancel={() => answer(false)} />
 {/if}
 
@@ -287,5 +405,15 @@
   .card .status { margin-top: 0.75rem; }
   .codes { max-width: 46rem; }
   .codes :global(h2) { font-size: 1.35rem; }
+  .otp { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; letter-spacing: 0.1em; }
+  .swap { margin: -0.4rem 0 1rem; }
+  .left { display: flex; align-items: center; gap: 0.4rem; margin: 0 0 0.5rem; font-weight: 600; color: var(--text); }
+  .left.low { color: var(--t-warn); }
+  .callout {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.9rem; padding: 0.85rem 1rem;
+    color: var(--text); background: var(--t-warn-bg); border: 1px solid var(--t-warn); border-radius: 10px;
+  }
+  .callout p { margin: 0; flex: 1 1 20rem; font-weight: 600; }
+  .callout :global(.icon) { color: var(--t-warn); }
   @media (max-width: 70rem) { .grid { grid-template-columns: 1fr; } }
 </style>

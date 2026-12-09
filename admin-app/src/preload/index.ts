@@ -8,25 +8,25 @@ const VERSION: string = __APP_VERSION__;
 
 const cms = Object.freeze({
   call: (name: string, params?: unknown, body?: unknown) => ipcRenderer.invoke(CHANNELS.call, name, params, body),
-  /** Sign-in step 1. Answers {step:'codes', need, resendIn, email}, {me}, or a failure. Main keeps the key. */
+  /** Sign-in step 1. Answers {step:'totp'|'email', ...}, {me}, or a failure. Main keeps the key. */
   deriveAndLogin: (email: string, password: string) => ipcRenderer.invoke(CHANNELS.login, email, password),
   acceptInvite: (email: string, code: string, password: string) => ipcRenderer.invoke(CHANNELS.accept, email, code, password),
-  /** Step 2: {emailCode?, totp?, recovery?} for the sign-in or invite waiting in main. */
-  submitCodes: (codes: { emailCode?: string; totp?: string; recovery?: string }) => ipcRenderer.invoke(CHANNELS.codes, codes),
+  /** The next step: exactly one of {totp, backup, emailOtp} for the sign-in or invite waiting in main. */
+  submitCodes: (otp: { emailOtp?: string; totp?: string; backup?: string }) => ipcRenderer.invoke(CHANNELS.codes, otp),
   resendCode: () => ipcRenderer.invoke(CHANNELS.resend),
   cancelSignIn: () => ipcRenderer.invoke(CHANNELS.cancelSignIn),
-  unlock: (password: string) => ipcRenderer.invoke(CHANNELS.unlock, password),
-  changePassword: (current: string, next: string, totp?: string, recovery?: string) =>
-    ipcRenderer.invoke(CHANNELS.password, current, next, totp, recovery),
+  unlock: (password: string, email?: string) => ipcRenderer.invoke(CHANNELS.unlock, password, email),
+  changePassword: (current: string, next: string, totp?: string, backup?: string) =>
+    ipcRenderer.invoke(CHANNELS.password, current, next, totp, backup),
   pickImage: () => ipcRenderer.invoke(CHANNELS.pickImage),
   /** A JPEG, PNG or WebP of at most 10 MB for the author photo (cropped and made WebP in the renderer). */
   pickPhoto: () => ipcRenderer.invoke(CHANNELS.pickPhoto),
   /** Asks where to save `text` (at most 4 KB) as a .txt file readable by this user only. Answers {saved}. */
   saveText: (suggestedName: string, text: string) => ipcRenderer.invoke(CHANNELS.saveText, suggestedName, text),
-  /** Puts `text` (at most 200 characters, e.g. an invite code) on the clipboard. Answers nothing. */
+  /** Puts `text` (at most 200 characters, e.g. an invitation key) on the clipboard. Answers nothing. */
   copyText: (text: string) => ipcRenderer.invoke(CHANNELS.copyText, text),
   state: () => ipcRenderer.invoke(CHANNELS.state),
-  /** Listens to app:signed-out, app:account-off, app:device-removed or app:locked; the callback gets no arguments. Returns an unsubscribe function. */
+  /** Listens to one of APP_EVENTS (signed out, account off, device removed, the daily end, the unlock end, locked); the callback gets no arguments. Returns an unsubscribe function. */
   on: (event: string, cb: () => void): (() => void) => {
     if (!APP_EVENTS.includes(event)) throw new Error('unknown event');
     if (typeof cb !== 'function') throw new Error('callback must be a function');

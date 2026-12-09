@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The ten recovery codes, shown this once. Continue opens only after "I saved them" is ticked.
+  // The ten backup OTPs, shown this once. Continue opens only after "I saved them" is ticked.
   import { onMount } from 'svelte';
   import { cms } from '../../lib/cms';
   import { MESSAGES } from '../../lib/forms';
@@ -24,8 +24,9 @@
   function fileText(): string {
     const day = new Date().toISOString().slice(0, 10);
     return [
-      'Mayobe Bros Admin: recovery codes',
-      `Made on ${day}. Each code signs you in once when your phone is not at hand.`,
+      'Mayobe Bros Admin: backup OTPs',
+      `Made on ${day}. Each backup OTP stands in for the authenticator OTP once, when your phone is not at hand.`,
+      'Your password and, on a new computer, the email OTP are still needed.',
       'Keep this file somewhere safe and private.',
       '',
       ...codes,
@@ -36,7 +37,7 @@
   async function saveFile() {
     status = '';
     try {
-      const r = await cms.saveText('mayobe-recovery-codes.txt', fileText());
+      const r = await cms.saveText('mayobe-backup-otps.txt', fileText());
       status = r.saved ? MESSAGES.saved : '';
     } catch {
       status = MESSAGES.notSaved;
@@ -44,10 +45,10 @@
   }
 </script>
 
-<h2 id="step-title" tabindex="-1" bind:this={heading}>Save your recovery codes</h2>
-<p class="lead">If your phone is lost, each of these codes signs you in once. They are shown only now; closing the app before Continue replaces them with new ones.</p>
+<h2 id="step-title" tabindex="-1" bind:this={heading}>Save your backup OTPs</h2>
+<p class="lead">If your phone is lost, each backup OTP stands in for the authenticator OTP once. They are shown only now; closing the app before Continue replaces them with new ones.</p>
 
-<ul class="codes" data-testid="recovery-codes" aria-label="Recovery codes">
+<ul class="codes" data-testid="recovery-codes" aria-label="Backup OTPs">
   {#each codes as c (c)}
     <li>{c}</li>
   {/each}
@@ -60,7 +61,7 @@
 
 <div class="confirm">
   <label class="check"><input type="checkbox" bind:checked={savedIt} aria-describedby="codes-hint" /> I saved them</label>
-  <p class="hint" id="codes-hint">Continue opens once this is ticked. The codes cannot be shown again.</p>
+  <p class="hint" id="codes-hint">Continue opens once this is ticked. They cannot be shown again.</p>
 </div>
 <div class="actions">
   <button type="button" class="btn btn-primary" disabled={!savedIt || busy} onclick={next}>Continue</button>

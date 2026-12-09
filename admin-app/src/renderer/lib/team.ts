@@ -12,6 +12,8 @@ export type Member = {
   active: boolean;
   setupDone: boolean;
   lastSeen: number | null;
+  /** The account is locked (wrong tries by others, or 100 wrong OTPs in a row): only the owner can clear it. */
+  locked?: boolean;
 };
 export type AuditItem = {
   id: number;
@@ -27,10 +29,10 @@ export type Device = { id: number; name: string; firstAt: number; lastAt: number
 
 /** The sentences of these screens. Some are longer than the sign-in screens' 80 characters (the brief's own lines). */
 export const TEAM_TEXT = {
-  codeOnce: 'Send this code privately. It works for 7 days.',
+  codeOnce: 'Send this invitation key privately. It works for 7 days.',
   verifyAddress: 'Verify this address in Cloudflare (Email Routing > Destination addresses) before they sign in.',
   copied: 'Copied.',
-  notCopied: 'The code could not be copied. Select it and copy it by hand.',
+  notCopied: 'The key could not be copied. Select it and copy it by hand.',
   userExists: 'That email already has an account.',
   catalog: 'The site\'s author list cannot be read. Try again.',
   inactive: 'Switch the account on first.',
@@ -42,12 +44,14 @@ export const TEAM_TEXT = {
   roleSaved: 'Role saved. Their sessions ended.',
   switchedOff: 'Account switched off. Their sessions ended.',
   switchedOn: 'Account switched on.',
-  resetDone: 'Account reset. Give them the new code.',
+  resetDone: 'Account reset. Give them the new invitation key.',
   sessionsEnded: 'Every session ended.',
   deviceRemoved: 'Computer removed.',
   sessionEnded: 'Session ended.',
   passwordChanged: 'Password changed. Your other sessions ended.',
-  wrongPasswordOrCode: 'Password or code is wrong.',
+  wrongPasswordOrCode: 'Password or authenticator OTP is wrong.',
+  unlocked: 'Account unlocked. They can sign in again.',
+  unlocking: 'Unlocking…',
   filtersNote: 'Filters apply to the entries loaded so far.',
   noEntries: 'No entries match.',
   loadFailed: 'The list could not be loaded.',
@@ -58,6 +62,9 @@ const ACTIONS: Record<string, string> = {
   'auth.logout': 'Signed out',
   'auth.login_failed': 'Sign-in refused',
   'auth.locked': 'Sign-in locked for a while',
+  'auth.otp_locked': 'Account locked after many wrong OTPs',
+  'auth.unlock_failed': 'Wrong password on the lock screen',
+  'auth.unlock_ended': 'Signed out after wrong passwords on the lock screen',
   'auth.password_changed': 'Changed their password',
   'invite.accepted': 'Accepted an invite',
   'team.invite': 'Invited a person',
@@ -65,12 +72,18 @@ const ACTIONS: Record<string, string> = {
   'team.active': 'Switched an account on or off',
   'team.reset': 'Reset an account',
   'team.sessions_end': 'Ended every session of a person',
+  'team.lock_cleared': 'Unlocked an account',
   'device.new': 'Signed in on a new computer',
   'device.remove': 'Removed a computer',
-  'totp.on': 'Turned on phone codes',
-  'recovery.made': 'Made recovery codes',
-  'recovery.acked': 'Saved recovery codes',
-  'recovery.regenerate': 'Made new recovery codes',
+  'totp.on': 'Turned on the authenticator',
+  'recovery.made': 'Made backup OTPs',
+  'recovery.acked': 'Saved backup OTPs',
+  'recovery.regenerate': 'Made new backup OTPs',
+  'notice.authenticator': 'Told of a new authenticator',
+  'notice.backup_used': 'Told a backup OTP was used',
+  'notice.backup_renewed': 'Told of new backup OTPs',
+  'notice.otp_locked': 'Told the account was locked',
+  'notice.password': 'Told the password changed',
   'profile.saved': 'Saved their author profile',
   'photo.saved': 'Saved their author photo',
   'mail.fail': 'An email could not be sent',
@@ -123,10 +136,16 @@ export function targetName(target: string | null, team: Member[]): string {
   return who ? who.name : target;
 }
 
-/** A detail object as one line of plain text (shown as text, never as HTML). */
+/** A detail object as one line of plain text (shown as text, never as HTML). The server's mail error `code` reads
+ * "error" and an older "..._code" reason reads "..._otp", so the Activity list never shows the word. */
 export function detailText(d: Record<string, unknown>): string {
   return Object.entries(d ?? {})
-    .map(([k, v]) => `${k}: ${typeof v === 'boolean' ? (v ? 'yes' : 'no') : v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+    .map(([k, v]) => {
+      const key = k === 'code' ? 'error' : k;
+      let val = typeof v === 'boolean' ? (v ? 'yes' : 'no') : v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v);
+      if (k === 'reason') val = val.replace(/_code$/, '_otp');
+      return `${key}: ${val}`;
+    })
     .join(', ');
 }
 

@@ -6,9 +6,10 @@ import { test, expect, type Page, type ElectronApplication } from '@playwright/t
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, userDir } from './support/app';
-import { codeMails, nextCode, outboxOf } from './support/mail';
+import { signInApp } from './support/signin';
+import { outboxOf } from './support/mail';
 import { startDevServer, type DevServer } from './support/global-setup';
-import { setupOwner, phoneCode, OWNER_EMAIL } from './support/owner';
+import { setupOwner, OWNER_EMAIL } from './support/owner';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -42,22 +43,7 @@ function topOf(sel: string, above = 16): Promise<number> {
 }
 
 async function signIn() {
-  const seen = codeMails(OWNER_EMAIL, outbox).length;
-  await win.getByLabel('Email').fill(OWNER_EMAIL);
-  await win.getByLabel('Password').fill(PW);
-  await win.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(win.getByRole('heading', { name: 'Enter your codes' })).toBeVisible({ timeout: 20_000 });
-  // a code goes out at most once a minute: right after the helper's, the app offers to send one
-  if ((await win.getByLabel(`Code sent to ${OWNER_EMAIL}`).count()) === 0) {
-    const resend = win.getByRole('button', { name: 'Send a new code' });
-    await expect(resend).toBeEnabled({ timeout: 70_000 });
-    await resend.click();
-  }
-  const code = await nextCode(OWNER_EMAIL, seen, outbox);
-  await win.getByLabel('Code from your phone app').fill(await phoneCode(owner.secret, owner.clock));
-  await win.getByLabel(`Code sent to ${OWNER_EMAIL}`).fill(code);
-  await win.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible({ timeout: 20_000 });
+  await signInApp(win, OWNER_EMAIL, PW, owner, outbox);
 }
 
 /** A picture made by the app's own renderer (canvas), saved as a JPEG file for the dialog to answer. */

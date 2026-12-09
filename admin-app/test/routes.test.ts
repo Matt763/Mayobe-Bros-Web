@@ -180,7 +180,7 @@ describe('call', () => {
     }
   });
 
-  it('new recovery codes: the password becomes a key in main, sent with the phone code only', async () => {
+  it('new backup OTPs: the password becomes a key in main, sent with the authenticator OTP only', async () => {
     const { api, calls, derive } = await signedIn(({ url }) => {
       if (url.endsWith('/v1/me')) return jsonRes({ email: 'a@b.co' });
       if (url.endsWith('/v1/auth/salt')) return jsonRes({ salt: 'S'.repeat(21) + 'A', kdf: { alg: 'argon2id', m: 65536, t: 3, p: 4, len: 32 } });
@@ -193,8 +193,8 @@ describe('call', () => {
     expect(last.url).toBe(`${BASE}/v1/me/recovery`);
     expect(JSON.parse(String(last.init.body))).toEqual({ key: KEY, totp: '123456' });
     expect(JSON.stringify(calls)).not.toContain('my secret password');
-    // a recovery code is no proof here, and both fields are needed
-    await expect(api.call('me.recovery', {}, { password: 'x', recovery: 'AAAA-BBBB' })).rejects.toThrow();
+    // a backup OTP is no proof here, and both fields are needed
+    await expect(api.call('me.recovery', {}, { password: 'x', backup: 'AAAA-BBBB' })).rejects.toThrow();
     await expect(api.call('me.recovery', {}, { password: 'x' })).rejects.toThrow();
   });
 
@@ -233,114 +233,232 @@ describe('call', () => {
   });
 });
 
+describe('server-side limits', () => {
+  const answering = (rest: (c: Call) => Response) => (c: Call) => {
+    const p = new URL(c.url).pathname;
+    if (p === '/v1/me') return jsonRes({ email: 'a@b.co' });
+    if (p === '/v1/auth/salt') return jsonRes({ salt: 'S'.repeat(21) + 'A', kdf: { alg: 'argon2id', m: 65536, t: 3, p: 4, len: 32 } });
+    return rest(c);
+  };
+
+  it('a session locked by the server (idle over 1 hour) locks the app instead of signing out', async () => {
+    const { api, emit, vault } = await signedIn(() => jsonRes({ error: 'locked' }, 401));
+    expect(await api.call('me.get')).toMatchObject({ ok: false, status: 401, error: 'locked' });
+    expect(api.signedIn()).toBe(true);
+    expect(api.isLocked()).toBe(true);
+    expect(vault.clear).not.toHaveBeenCalled();
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledWith('app:locked');
+  });
+
+  it('24 hours after the full sign-in the session ends with its own event', async () => {
+    const { api, emit } = await signedIn(() => jsonRes({ error: 'session_ended', reason: 'daily' }, 401));
+    expect(await api.call('me.get')).toMatchObject({ ok: false, error: 'session_ended', reason: 'daily' });
+    expect(api.signedIn()).toBe(false);
+    expect(emit).toHaveBeenCalledWith('app:session-daily');
+  });
+
+  it('a wrong OTP on a signed-in check (password change) does not sign out', async () => {
+    for (const error of ['totp_wrong', 'totp_used', 'backup_wrong', 'otp_needed']) {
+      const { api, emit } = await signedIn(answering(() => jsonRes({ error }, 401)));
+      expect(await api.changePassword('a long password 1', 'a long password 2', '123456')).toMatchObject({ ok: false, error });
+      expect(api.signedIn(), error).toBe(true);
+      expect(emit).not.toHaveBeenCalled();
+    }
+  });
+
+  it('the owner unlocks a member; a new authenticator starts with the password and a backup OTP', async () => {
+    const { api, calls } = await signedIn(answering(() => jsonRes({ ok: true })));
+    expect(await api.call('team.unlock', { userId: '7' })).toMatchObject({ ok: true });
+    expect(calls.at(-1)!.url).toBe(`${BASE}/v1/team/7/unlock`);
+    expect(calls.at(-1)!.init.method).toBe('POST');
+    await api.call('me.totpStart', {}, { password: 'my secret password', backup: 'ABCDEFGHJKMNP' });
+    expect(JSON.parse(String(calls.at(-1)!.init.body))).toEqual({ key: KEY, backup: 'ABCDEFGHJKMNP' });
+    await expect(api.call('me.totpStart', {}, { password: 'x', recovery: 'ABCD' })).rejects.toThrow();
+  });
+});
+
 describe('password flows', () => {
   const ME = { id: 1, email: 'ann@example.com' };
-  const server = (c: Call) => {
+  const MASKED = 'a•••@e•••.com';
+  const EMAIL_STEP = { error: 'otp_needed', challenge: CHALLENGE, stage: 'email', maskedEmail: MASKED, expiresIn: 600, resendIn: 60 };
+  // a known server: password, then the authenticator OTP (or a backup OTP), then the email OTP on a new device
+  const server = (c: Call, { newDevice = true } = {}) => {
     const path = new URL(c.url).pathname;
     if (path === '/v1/auth/salt') return jsonRes({ salt: 'c2FsdHNhbHRzYWx0c2FsdA', kdf: { alg: 'argon2id', m: 65536, t: 3, p: 4, len: 32 } });
-    if (path === '/v1/auth/login' || path === '/v1/setup/accept') {
+    if (path === '/v1/auth/login') {
       const b = JSON.parse(String(c.init.body));
-      if (!b.challenge) return jsonRes({ error: 'code_needed', challenge: CHALLENGE, need: { totp: path === '/v1/auth/login', email: true }, resendIn: 60 }, 401);
-      return jsonRes({ token: TOKEN, me: ME });
+      if (!b.challenge) return jsonRes({ error: 'otp_needed', challenge: CHALLENGE, stage: 'totp', need: { totp: true, email: newDevice } }, 401);
+      if (b.totp !== undefined || b.backup !== undefined) return newDevice ? jsonRes(EMAIL_STEP, 401) : jsonRes({ token: TOKEN, me: ME, fullUntil: 1 });
+      if (b.emailOtp !== undefined) return jsonRes({ token: TOKEN, me: ME, fullUntil: 1 });
+      return jsonRes(EMAIL_STEP, 401); // the resend
+    }
+    if (path === '/v1/setup/accept') {
+      const b = JSON.parse(String(c.init.body));
+      if (b.emailOtp !== undefined) return jsonRes({ token: TOKEN, me: ME, fullUntil: 1 });
+      return jsonRes(EMAIL_STEP, 401);
     }
     if (path === '/v1/me') return jsonRes(ME);
+    if (path === '/v1/auth/unlock') return jsonRes({ ok: true, fullUntil: 1 });
     return new Response(null, { status: 204 });
   };
 
   const body = (c: Call) => JSON.parse(String(c.init.body));
   const path = (c: Call) => new URL(c.url).pathname;
+  const BASE_BODY = { email: 'ann@example.com', key: KEY, deviceId: DEVICE_ID, deviceName: 'test' };
 
-  it('login derives the key once, asks for the codes, and never sends or returns the password or token', async () => {
+  it('login: password, then the authenticator OTP, then the email OTP; never the password or token back', async () => {
     const { api, calls, vault, derive } = setup(server);
     const r = await api.login('ann@example.com', 'correct horse battery');
-    expect(r).toEqual({ ok: true, data: { step: 'codes', need: { totp: true, email: true }, resendIn: 60, email: 'ann@example.com' } });
+    expect(r).toEqual({ ok: true, data: { step: 'totp', email: 'ann@example.com', emailNext: true } });
     expect(derive).toHaveBeenCalledWith('correct horse battery', 'c2FsdHNhbHRzYWx0c2FsdA', expect.objectContaining({ m: 65536 }));
-    expect(body(calls[1])).toEqual({ email: 'ann@example.com', key: KEY, deviceId: DEVICE_ID, device: 'test' });
+    expect(body(calls[1])).toEqual(BASE_BODY);
     expect(api.signedIn()).toBe(false);
-    expect(vault.save).not.toHaveBeenCalled();
 
-    const done = await api.submitCodes({ emailCode: 'k7p 3m', totp: '123456' });
-    expect(done).toEqual({ ok: true, data: { me: ME } });
-    expect(derive).toHaveBeenCalledTimes(1); // the key was kept in main, the password not asked again
-    expect(body(calls[2])).toEqual({ email: 'ann@example.com', key: KEY, deviceId: DEVICE_ID, device: 'test', challenge: CHALLENGE, emailCode: 'K7P3M', totp: '123456' });
+    const second = await api.submitCodes({ totp: '123 456' });
+    expect(second).toEqual({ ok: true, data: { step: 'email', email: 'ann@example.com', masked: MASKED, expiresIn: 600, resendIn: 60, sent: true } });
+    expect(body(calls[2])).toEqual({ ...BASE_BODY, challenge: CHALLENGE, totp: '123456' });
+
+    const done = await api.submitCodes({ emailOtp: 'k7p 3m' });
+    expect(done).toEqual({ ok: true, data: { me: ME, usedBackup: false } });
+    expect(body(calls[3])).toEqual({ ...BASE_BODY, challenge: CHALLENGE, emailOtp: 'K7P3M' });
+    expect(derive).toHaveBeenCalledTimes(1);
     for (const c of calls) expect(String(c.init.body ?? '')).not.toContain('correct horse battery');
-    expect(JSON.stringify([r, done])).not.toContain(TOKEN);
-    expect(JSON.stringify([r, done])).not.toContain(KEY);
+    expect(JSON.stringify([r, second, done])).not.toContain(TOKEN);
+    expect(JSON.stringify([r, second, done])).not.toContain(KEY);
+    expect(JSON.stringify([r, second, done])).not.toContain(CHALLENGE);
     expect(vault.save).toHaveBeenCalledWith(TOKEN);
-    expect(api.signedIn()).toBe(true);
-    // the flow is over: the key is gone
-    expect(await api.submitCodes({ emailCode: 'K7P3M', totp: '123456' })).toMatchObject({ ok: false, error: 'flow_gone' });
-    expect(calls).toHaveLength(3);
+    expect(await api.submitCodes({ emailOtp: 'K7P3M' })).toMatchObject({ ok: false, error: 'flow_gone' });
+    expect(calls).toHaveLength(4);
   });
 
-  it('the email code may come with a recovery code instead of the phone code', async () => {
+  it('a known device signs in after the authenticator OTP, with no email step', async () => {
+    const { api, calls } = setup((c) => server(c, { newDevice: false }));
+    expect(await api.login('ann@example.com', 'correct horse battery')).toMatchObject({ ok: true, data: { step: 'totp', emailNext: false } });
+    expect(await api.submitCodes({ totp: '123456' })).toEqual({ ok: true, data: { me: ME, usedBackup: false } });
+    expect(calls.filter((c) => path(c) === '/v1/auth/login')).toHaveLength(2);
+  });
+
+  it('a backup OTP may stand in for the authenticator OTP; the sign-in says so', async () => {
     const { api, calls } = setup(server);
     await api.login('ann@example.com', 'correct horse battery');
-    expect(await api.submitCodes({ emailCode: 'K7P3M', recovery: 'abcd-efgh' })).toMatchObject({ ok: true });
-    expect(body(calls[2])).toMatchObject({ challenge: CHALLENGE, emailCode: 'K7P3M', recovery: 'abcd-efgh' });
-    expect(body(calls[2]).totp).toBeUndefined();
+    await api.submitCodes({ backup: 'abcd-efgh-jkmnp' });
+    expect(body(calls.at(-1)!)).toEqual({ ...BASE_BODY, challenge: CHALLENGE, backup: 'ABCDEFGHJKMNP' });
+    expect(await api.submitCodes({ emailOtp: 'K7P3M' })).toEqual({ ok: true, data: { me: ME, usedBackup: true } });
   });
 
-  it('a wrong or expired code keeps the flow for another try; a lockout ends it', async () => {
+  it('each step takes only its own OTP, one at a time, checked before anything is sent', async () => {
+    const { api, calls } = setup(server);
+    await api.login('ann@example.com', 'correct horse battery');
+    const n = calls.length;
+    expect(await api.submitCodes({ emailOtp: 'K7P3M' })).toMatchObject({ ok: false, error: 'wrong_step' });
+    await expect(api.submitCodes({ totp: '123456', backup: 'ABCDEFGHJKMNP' })).rejects.toThrow();
+    await expect(api.submitCodes({})).rejects.toThrow();
+    await expect(api.submitCodes({ emailOtp: 'x'.repeat(40) })).rejects.toThrow();
+    await expect(api.submitCodes({ totp: 123456 } as never)).rejects.toThrow();
+    await expect(api.submitCodes({ emailCode: 'K7P3M' } as never)).rejects.toThrow();
+    expect(calls).toHaveLength(n);
+    await api.submitCodes({ totp: '123456' });
+    expect(await api.submitCodes({ totp: '123456' })).toMatchObject({ ok: false, error: 'wrong_step' });
+  });
+
+  it('a wrong or reused OTP keeps the step for another try; an expired one or a lock ends the sign-in', async () => {
     let answer: Response | null = null;
-    const { api, calls } = setup((c) => (path(c) === '/v1/auth/login' && body(c).challenge && answer ? answer : server(c)));
+    const { api } = setup((c) => (path(c) === '/v1/auth/login' && body(c).challenge && answer ? answer : server(c)));
     await api.login('ann@example.com', 'correct horse battery');
-    answer = jsonRes({ error: 'code_wrong' }, 401);
-    expect(await api.submitCodes({ emailCode: 'AAAAA', totp: '123456' })).toMatchObject({ ok: false, status: 401, error: 'code_wrong' });
-    answer = jsonRes({ error: 'code_expired' }, 401);
-    expect(await api.submitCodes({ emailCode: 'AAAAA', totp: '123456' })).toMatchObject({ ok: false, error: 'code_expired' });
+    for (const error of ['totp_wrong', 'totp_used', 'backup_wrong']) {
+      answer = jsonRes({ error }, 401);
+      expect(await api.submitCodes({ totp: '123456' })).toMatchObject({ ok: false, status: 401, error });
+    }
     answer = null;
-    expect(await api.submitCodes({ emailCode: 'K7P3M', totp: '123456' })).toMatchObject({ ok: true });
-    expect(calls.filter((c) => path(c) === '/v1/auth/login')).toHaveLength(4);
+    expect(await api.submitCodes({ totp: '123456' })).toMatchObject({ ok: true, data: { step: 'email' } });
+    answer = jsonRes({ error: 'email_otp_wrong' }, 401);
+    expect(await api.submitCodes({ emailOtp: 'AAAAA' })).toMatchObject({ error: 'email_otp_wrong' });
+    answer = jsonRes({ error: 'email_otp_expired' }, 401);
+    expect(await api.submitCodes({ emailOtp: 'AAAAA' })).toMatchObject({ error: 'email_otp_expired' });
+    expect(api.hasFlow()).toBe(false);
 
-    await api.call('auth.logout');
-    await api.login('ann@example.com', 'correct horse battery');
-    answer = jsonRes({ error: 'locked', retryAfter: 900 }, 429);
-    expect(await api.submitCodes({ emailCode: 'AAAAA', totp: '123456' })).toMatchObject({ ok: false, status: 429, error: 'locked', retryAfter: 900 });
-    expect(await api.submitCodes({ emailCode: 'AAAAA', totp: '123456' })).toMatchObject({ error: 'flow_gone' });
+    for (const end of [jsonRes({ error: 'locked', retryAfter: 900 }, 429), jsonRes({ error: 'account_locked' }, 403)]) {
+      answer = null;
+      await api.login('ann@example.com', 'correct horse battery');
+      answer = end;
+      expect((await api.submitCodes({ totp: '123456' })).ok).toBe(false);
+      expect(api.hasFlow()).toBe(false);
+    }
   });
 
-  it('resend asks for a new code with the kept key (no challenge), and passes code_wait on', async () => {
-    let wait = false;
-    const { api, calls, derive } = setup((c) => (path(c) === '/v1/auth/login' && !body(c).challenge && wait ? jsonRes({ error: 'code_wait', retryAfter: 42 }, 429) : server(c)));
+  it('resend asks for a new email OTP on the same challenge; otp_wait keeps the step', async () => {
+    let wait: Response | null = null;
+    const { api, calls, derive } = setup((c) => (path(c) === '/v1/auth/login' && body(c).challenge && !body(c).totp && !body(c).emailOtp && wait ? wait : server(c)));
     await api.login('ann@example.com', 'correct horse battery');
-    expect(await api.resendCode()).toEqual({ ok: true, data: { step: 'codes', need: { totp: true, email: true }, resendIn: 60, email: 'ann@example.com' } });
-    expect(body(calls.at(-1)!)).toEqual({ email: 'ann@example.com', key: KEY, deviceId: DEVICE_ID, device: 'test' });
-    wait = true;
-    expect(await api.resendCode()).toMatchObject({ ok: false, status: 429, error: 'code_wait', retryAfter: 42 });
+    expect(await api.resendCode()).toMatchObject({ ok: false, error: 'wrong_step' });
+    await api.submitCodes({ totp: '123456' });
+    expect(await api.resendCode()).toMatchObject({ ok: true, data: { step: 'email', sent: true, resendIn: 60 } });
+    expect(body(calls.at(-1)!)).toEqual({ ...BASE_BODY, challenge: CHALLENGE });
+    wait = jsonRes({ error: 'otp_wait', retryAfter: 42, hourly: false }, 429);
+    expect(await api.resendCode()).toMatchObject({ ok: false, status: 429, error: 'otp_wait', retryAfter: 42, hourly: false });
+    expect(api.hasFlow()).toBe(true);
     expect(derive).toHaveBeenCalledTimes(1);
-    expect(await api.submitCodes({ emailCode: 'K7P3M', totp: '123456' })).toMatchObject({ ok: true });
+    expect(await api.submitCodes({ emailOtp: 'K7P3M' })).toMatchObject({ ok: true });
   });
 
-  it('a code_wait at the first step keeps the key so a new code can be asked for later', async () => {
-    let wait = true;
-    const { api } = setup((c) => (path(c) === '/v1/auth/login' && !body(c).challenge && wait ? jsonRes({ error: 'code_wait', retryAfter: 30 }, 429) : server(c)));
-    expect(await api.login('ann@example.com', 'correct horse battery')).toMatchObject({ ok: false, status: 429, error: 'code_wait', retryAfter: 30 });
-    wait = false;
-    expect(await api.resendCode()).toMatchObject({ ok: true, data: { step: 'codes' } });
+  it('a wait longer than the sign-in can last ends it at once (L-9)', async () => {
+    const { api } = setup((c) => (path(c) === '/v1/auth/login' && body(c).totp ? jsonRes({ error: 'otp_wait', retryAfter: 2220, hourly: true }, 429) : server(c)));
+    await api.login('ann@example.com', 'correct horse battery');
+    expect(await api.submitCodes({ totp: '123456' })).toMatchObject({ ok: false, error: 'otp_wait', hourly: true, flowEnded: true });
+    expect(api.hasFlow()).toBe(false);
   });
 
-  it('after mail_unavailable the phone code and a recovery code are sent without a challenge', async () => {
-    const { api, calls } = setup((c) => (path(c) === '/v1/auth/login' && !body(c).challenge && !body(c).totp ? jsonRes({ error: 'mail_unavailable' }, 503) : server(c)));
-    expect(await api.login('ann@example.com', 'correct horse battery')).toMatchObject({ ok: false, status: 503, error: 'mail_unavailable' });
-    // without a code email there is no emailed code to send
-    expect(await api.submitCodes({ emailCode: 'K7P3M', totp: '123456' })).toMatchObject({ ok: false, error: 'code_expired' });
-    const r = await api.submitCodes({ totp: '123456', recovery: 'ABCD-EFGH' });
-    expect(body(calls.at(-1)!)).toEqual({ email: 'ann@example.com', key: KEY, deviceId: DEVICE_ID, device: 'test', totp: '123456', recovery: 'ABCD-EFGH' });
-    // the server took it as a first step and sent a code (the email works again): the code step comes back
-    expect(r).toMatchObject({ ok: true, data: { step: 'codes', email: 'ann@example.com' } });
+  it('after a passing mail failure the other OTP stands in for the email OTP', async () => {
+    let mail = false;
+    const { api, calls } = setup((c) => {
+      const b = path(c) === '/v1/auth/login' ? body(c) : {};
+      if (b.totp && !mail) {
+        mail = true;
+        return jsonRes({ error: 'mail_unavailable', backupAllowed: true }, 503);
+      }
+      if (b.backup) return jsonRes({ token: TOKEN, me: ME, fullUntil: 1 });
+      return server(c);
+    });
+    await api.login('ann@example.com', 'correct horse battery');
+    expect(await api.submitCodes({ totp: '123456' })).toMatchObject({ ok: false, status: 503, error: 'mail_unavailable', backupAllowed: true, hatch: 'backup' });
+    // only the stand-in is taken now
+    expect(await api.submitCodes({ totp: '123456' })).toMatchObject({ ok: false, error: 'wrong_step' });
+    expect(await api.submitCodes({ backup: 'ABCDEFGHJKMNP' })).toEqual({ ok: true, data: { me: ME, usedBackup: true } });
+    expect(body(calls.at(-1)!)).toEqual({ ...BASE_BODY, challenge: CHALLENGE, backup: 'ABCDEFGHJKMNP' });
   });
 
-  it('the flow ends after 10 minutes, on cancel, on lock and on sign-out', async () => {
+  it('a mail failure without the stand-in keeps only the resend', async () => {
+    const { api } = setup((c) => (path(c) === '/v1/auth/login' && body(c).totp ? jsonRes({ error: 'mail_unavailable', backupAllowed: false }, 503) : server(c)));
+    await api.login('ann@example.com', 'correct horse battery');
+    const r = await api.submitCodes({ totp: '123456' });
+    expect(r).toMatchObject({ error: 'mail_unavailable', backupAllowed: false });
+    expect(r).not.toHaveProperty('hatch');
+    expect(await api.submitCodes({ backup: 'ABCDEFGHJKMNP' })).toMatchObject({ error: 'wrong_step' });
+    expect(await api.resendCode()).toMatchObject({ ok: true, data: { step: 'email' } });
+  });
+
+  it('before the authenticator is set up, a new device goes straight to the email OTP (sent by the second call)', async () => {
+    let n = 0;
+    const { api, calls } = setup((c) => {
+      if (path(c) !== '/v1/auth/login') return server(c);
+      n++;
+      if (n === 1) return jsonRes({ error: 'otp_needed', challenge: CHALLENGE, stage: 'email', need: { totp: false, email: true } }, 401);
+      return server(c);
+    });
+    expect(await api.login('ann@example.com', 'correct horse battery')).toMatchObject({ ok: true, data: { step: 'email', sent: true, masked: MASKED } });
+    expect(body(calls.at(-1)!)).toEqual({ ...BASE_BODY, challenge: CHALLENGE });
+  });
+
+  it('the flow ends after 20 minutes, on cancel, on lock and on sign-out', async () => {
     const s = setup(server);
     await s.api.login('ann@example.com', 'correct horse battery');
-    s.clock.t += 10 * 60 * 1000 + 1;
-    expect(await s.api.submitCodes({ emailCode: 'K7P3M', totp: '123456' })).toMatchObject({ error: 'flow_gone' });
-    expect(await s.api.resendCode()).toMatchObject({ error: 'flow_gone' });
+    s.clock.t += 20 * 60 * 1000 + 1;
+    expect(await s.api.submitCodes({ totp: '123456' })).toMatchObject({ error: 'flow_gone' });
 
     await s.api.login('ann@example.com', 'correct horse battery');
     s.api.cancelSignIn();
-    expect(await s.api.submitCodes({ emailCode: 'K7P3M', totp: '123456' })).toMatchObject({ error: 'flow_gone' });
+    expect(await s.api.submitCodes({ totp: '123456' })).toMatchObject({ error: 'flow_gone' });
 
     await s.api.login('ann@example.com', 'correct horse battery');
     await s.api.call('auth.logout');
@@ -352,14 +470,14 @@ describe('password flows', () => {
     expect(s.calls.filter((c) => path(c) === '/v1/auth/login')).toHaveLength(4);
   });
 
-  it('a sign-in cancelled while its codes were on the way ends the session the server started', async () => {
+  it('a sign-in cancelled while its OTP was on the way ends the session the server started', async () => {
     let release!: () => void;
     const s = setup(async (c) => {
       if (path(c) === '/v1/auth/login' && body(c).challenge) await new Promise<void>((r) => { release = r; });
-      return server(c);
+      return server(c, { newDevice: false });
     });
     await s.api.login('ann@example.com', 'correct horse battery');
-    const pending = s.api.submitCodes({ emailCode: 'K7P3M', totp: '123456' });
+    const pending = s.api.submitCodes({ totp: '123456' });
     await new Promise((r) => setTimeout(r, 5));
     s.api.cancelSignIn();
     release();
@@ -388,22 +506,21 @@ describe('password flows', () => {
     }
   });
 
-  it('the flow is dropped by a timer after 10 minutes, even when nothing asks for it', async () => {
+  it('the flow is dropped by a timer after 20 minutes, even when nothing asks for it', async () => {
     vi.useFakeTimers();
     try {
       const s = setup(server, { t: 0 });
       await s.api.login('ann@example.com', 'correct horse battery');
       expect(s.api.hasFlow()).toBe(true);
-      vi.advanceTimersByTime(10 * 60 * 1000 - 1000);
+      vi.advanceTimersByTime(20 * 60 * 1000 - 1000);
       expect(s.api.hasFlow()).toBe(true);
       vi.advanceTimersByTime(1001);
       expect(s.api.hasFlow()).toBe(false);
-      // a new flow gets its own full time; the old timer does not end it
       await s.api.login('ann@example.com', 'correct horse battery');
       vi.advanceTimersByTime(5 * 60 * 1000);
       s.api.cancelSignIn();
       await s.api.login('ann@example.com', 'correct horse battery');
-      vi.advanceTimersByTime(6 * 60 * 1000);
+      vi.advanceTimersByTime(16 * 60 * 1000);
       expect(s.api.hasFlow()).toBe(true);
       expect(vi.getTimerCount()).toBe(1);
       s.api.cancelSignIn();
@@ -413,28 +530,6 @@ describe('password flows', () => {
     }
   });
 
-  it('phone + recovery code without a challenge only after this flow had a mail_unavailable', async () => {
-    let wait = true;
-    const { api, calls } = setup((c) => (path(c) === '/v1/auth/login' && !body(c).challenge && wait ? jsonRes({ error: 'code_wait', retryAfter: 30 }, 429) : server(c)));
-    expect(await api.login('ann@example.com', 'correct horse battery')).toMatchObject({ error: 'code_wait' });
-    const n = calls.length;
-    // no code email failed: the stand-in form is not sent
-    expect(await api.submitCodes({ totp: '123456', recovery: 'ABCD-EFGH' })).toMatchObject({ ok: false, error: 'code_expired' });
-    expect(calls).toHaveLength(n);
-    wait = false;
-  });
-
-  it('submitCodes checks its codes before anything is sent', async () => {
-    const { api, calls } = setup(server);
-    await api.login('ann@example.com', 'correct horse battery');
-    const n = calls.length;
-    await expect(api.submitCodes({ emailCode: 'x'.repeat(40) })).rejects.toThrow();
-    await expect(api.submitCodes({ totp: 123456 } as never)).rejects.toThrow();
-    await expect(api.submitCodes({ emailCode: 'K7P3M', other: 1 } as never)).rejects.toThrow();
-    await expect(api.submitCodes({})).rejects.toThrow();
-    expect(calls).toHaveLength(n);
-  });
-
   it('a wrong password at login does not sign anybody out and keeps no flow', async () => {
     const { api, emit } = setup((c) => (path(c) === '/v1/auth/salt' ? server(c) : jsonRes({ error: 'sign_in_failed' }, 401)));
     expect(await api.login('ann@example.com', 'wrong password!!')).toMatchObject({ ok: false, status: 401, error: 'sign_in_failed' });
@@ -442,26 +537,33 @@ describe('password flows', () => {
     expect(await api.resendCode()).toMatchObject({ error: 'flow_gone' });
   });
 
-  it('accept needs 12 characters, sends email, invite code, key and device, then the email code', async () => {
+  it('accept needs 12 characters, sends email, invitation key, key and device, then the email OTP', async () => {
     const { api, calls, derive } = setup(server);
-    await expect(api.acceptInvite('ann@example.com', 'ABCDE23456', 'short')).rejects.toThrow();
+    await expect(api.acceptInvite('ann@example.com', 'ABCDEFGHJKMNPQRS', 'short')).rejects.toThrow();
     expect(calls).toHaveLength(0);
-    expect(await api.acceptInvite('ann@example.com', 'ABCDE23456', 'a long password 1')).toEqual({
-      ok: true, data: { step: 'codes', need: { totp: false, email: true }, resendIn: 60, email: 'ann@example.com' },
+    expect(await api.acceptInvite('ann@example.com', 'abcd-efgh-jkmn-pqrs', 'a long password 1')).toEqual({
+      ok: true, data: { step: 'email', email: 'ann@example.com', masked: MASKED, expiresIn: 600, resendIn: 60, sent: true },
     });
-    expect(body(calls[1])).toEqual({ email: 'ann@example.com', code: 'ABCDE23456', key: KEY, deviceId: DEVICE_ID, device: 'test' });
-    // accept takes only the emailed code
-    await expect(api.submitCodes({ emailCode: 'K7P3M', totp: '123456' })).rejects.toThrow();
-    expect(await api.submitCodes({ emailCode: 'K7P3M' })).toEqual({ ok: true, data: { me: ME } });
-    expect(body(calls[2])).toEqual({ email: 'ann@example.com', code: 'ABCDE23456', key: KEY, deviceId: DEVICE_ID, device: 'test', challenge: CHALLENGE, emailCode: 'K7P3M' });
+    expect(body(calls[1])).toEqual({ ...BASE_BODY, code: 'ABCDEFGHJKMNPQRS' });
+    // accept takes only the email OTP
+    expect(await api.submitCodes({ totp: '123456' })).toMatchObject({ ok: false, error: 'wrong_step' });
+    expect(await api.submitCodes({ emailOtp: 'K7P3M' })).toEqual({ ok: true, data: { me: ME, usedBackup: false } });
+    expect(body(calls.at(-1)!)).toEqual({ ...BASE_BODY, code: 'ABCDEFGHJKMNPQRS', challenge: CHALLENGE, emailOtp: 'K7P3M' });
     expect(derive).toHaveBeenCalledTimes(1);
     expect(api.signedIn()).toBe(true);
   });
 
-  it('accept with the code email failing keeps no flow (there is no other way in)', async () => {
-    const { api } = setup((c) => (path(c) === '/v1/setup/accept' ? jsonRes({ error: 'mail_unavailable' }, 503) : server(c)));
-    expect(await api.acceptInvite('ann@example.com', 'ABCDE23456', 'a long password 1')).toMatchObject({ status: 503, error: 'mail_unavailable' });
-    expect(await api.submitCodes({ totp: '123456', recovery: 'ABCD-EFGH' })).toMatchObject({ error: 'flow_gone' });
+  it('accept with the email failing keeps no flow (there is no other way in); a first-step wait keeps it', async () => {
+    const a = setup((c) => (path(c) === '/v1/setup/accept' ? jsonRes({ error: 'mail_unavailable', backupAllowed: false }, 503) : server(c)));
+    expect(await a.api.acceptInvite('ann@example.com', 'ABCDEFGHJKMNPQRS', 'a long password 1')).toMatchObject({ status: 503, error: 'mail_unavailable' });
+    expect(a.api.hasFlow()).toBe(false);
+    let wait = true;
+    const b = setup((c) => (path(c) === '/v1/setup/accept' && wait ? jsonRes({ error: 'otp_wait', retryAfter: 30, hourly: false }, 429) : server(c)));
+    expect(await b.api.acceptInvite('ann@example.com', 'ABCDEFGHJKMNPQRS', 'a long password 1')).toMatchObject({ error: 'otp_wait', retryAfter: 30 });
+    wait = false;
+    // no challenge came back: the resend starts the email step again
+    expect(await b.api.resendCode()).toMatchObject({ ok: true, data: { step: 'email', sent: true } });
+    expect(body(b.calls.at(-1)!)).toEqual({ ...BASE_BODY, code: 'ABCDEFGHJKMNPQRS' });
   });
 
   it('unlock reads the email from the server, derives and unlocks', async () => {
@@ -473,13 +575,23 @@ describe('password flows', () => {
     expect(await api.call('me.get')).toMatchObject({ ok: true });
   });
 
-  it('password change sends key, newKey and the code', async () => {
+  it('unlock works while the server holds the session locked: the typed email is used', async () => {
+    const { api, calls } = await signedIn((c) => (path(c) === '/v1/me' ? jsonRes({ error: 'locked' }, 401) : server(c)));
+    await api.call('me.get');
+    expect(api.isLocked()).toBe(true);
+    expect(await api.unlock('correct horse battery')).toMatchObject({ ok: false, error: 'need_email' });
+    expect(await api.unlock('correct horse battery', 'ann@example.com')).toEqual({ ok: true, data: null });
+    expect(calls.map((c) => path(c)).slice(-2)).toEqual(['/v1/auth/salt', '/v1/auth/unlock']);
+    expect(api.isLocked()).toBe(false);
+  });
+
+  it('password change sends key, newKey and the backup OTP', async () => {
     const { api, calls, derive } = await signedIn(server);
-    expect(await api.changePassword('correct horse battery', 'a brand new password', undefined, 'ABCD-EFGH')).toEqual({ ok: true, data: null });
+    expect(await api.changePassword('correct horse battery', 'a brand new password', undefined, 'abcd-efgh-jkmnp')).toEqual({ ok: true, data: null });
     expect(derive).toHaveBeenCalledTimes(2);
     const last = calls[calls.length - 1];
     expect(new URL(last.url).pathname).toBe('/v1/me/password');
-    expect(JSON.parse(String(last.init.body))).toEqual({ key: KEY, newKey: KEY, recovery: 'ABCD-EFGH' });
+    expect(JSON.parse(String(last.init.body))).toEqual({ key: KEY, newKey: KEY, backup: 'ABCDEFGHJKMNP' });
     await expect(api.changePassword('correct horse battery', 'too short')).rejects.toThrow();
   });
 
@@ -504,31 +616,21 @@ describe('password flows', () => {
     expect(api.isLocked()).toBe(false);
   });
 
-  it('an unlock refused because the server ended the session (429 or 401) signs out at once', async () => {
-    for (const status of [429, 401]) {
-      let meCalls = 0;
-      const { api, emit } = await signedIn((c) => {
-        const p = new URL(c.url).pathname;
-        if (p === '/v1/auth/unlock') return jsonRes(status === 429 ? { error: 'locked', retryAfter: 900 } : { error: 'sign_in_failed' }, status);
-        // the first /v1/me gives the email; the check after the refused unlock finds the session gone
-        if (p === '/v1/me' && meCalls++ > 0) return jsonRes({ error: 'signed_out' }, 401);
-        return server(c);
-      });
-      api.lock();
-      const r = await api.unlock('a wrong password');
-      expect(r).toMatchObject({ ok: false, status });
-      expect(api.signedIn()).toBe(false);
-      expect(emit).toHaveBeenCalledWith('app:signed-out');
-    }
-  });
-
-  it('a wrong unlock password keeps the session when the server still has it', async () => {
-    const { api, emit } = await signedIn((c) => (new URL(c.url).pathname === '/v1/auth/unlock' ? jsonRes({ error: 'sign_in_failed' }, 401) : server(c)));
+  it('a wrong unlock password keeps the session and says how many tries are left', async () => {
+    const { api, emit } = await signedIn((c) => (path(c) === '/v1/auth/unlock' ? jsonRes({ error: 'unlock_failed', left: 3 }, 401) : server(c)));
     api.lock();
-    expect(await api.unlock('a wrong password')).toMatchObject({ ok: false, status: 401, error: 'sign_in_failed' });
+    expect(await api.unlock('a wrong password')).toMatchObject({ ok: false, status: 401, error: 'unlock_failed', left: 3 });
     expect(api.signedIn()).toBe(true);
     expect(api.isLocked()).toBe(true);
     expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('the 5th wrong unlock ends the session with its own event', async () => {
+    const { api, emit } = await signedIn((c) => (path(c) === '/v1/auth/unlock' ? jsonRes({ error: 'session_ended', reason: 'unlock' }, 401) : server(c)));
+    api.lock();
+    expect(await api.unlock('a wrong password')).toMatchObject({ ok: false, error: 'session_ended' });
+    expect(api.signedIn()).toBe(false);
+    expect(emit).toHaveBeenCalledWith('app:session-unlock');
   });
 
   it('only one key derivation runs at a time', async () => {
@@ -538,31 +640,30 @@ describe('password flows', () => {
     const first = s.api.login('ann@example.com', 'correct horse battery');
     await new Promise((r) => setTimeout(r, 5));
     expect(await s.api.login('ann@example.com', 'correct horse battery')).toEqual({ ok: false, status: 0, error: 'busy' });
-    expect(await s.api.acceptInvite('ann@example.com', 'ABCDE23456', 'a long password 1')).toMatchObject({ error: 'busy' });
+    expect(await s.api.acceptInvite('ann@example.com', 'ABCDEFGHJKMNPQRS', 'a long password 1')).toMatchObject({ error: 'busy' });
     release();
     expect(await first).toMatchObject({ ok: true });
     expect(await s.api.login('ann@example.com', 'correct horse battery')).toMatchObject({ ok: true });
-    // the code step is one flow at a time too
     let hold!: () => void;
     s.fetch.mockImplementationOnce(async (url: string, init: RequestInit) => {
       await new Promise<void>((res) => { hold = res; });
       s.calls.push({ url, init });
       return server({ url, init });
     });
-    const codes = s.api.submitCodes({ emailCode: 'K7P3M', totp: '123456' });
+    const step = s.api.submitCodes({ totp: '123456' });
     await new Promise((r) => setTimeout(r, 5));
     expect(await s.api.resendCode()).toMatchObject({ error: 'busy' });
     hold();
-    expect(await codes).toMatchObject({ ok: true });
+    expect(await step).toMatchObject({ ok: true });
   });
 
   it('login while signed in ends the old session first, then replaces it', async () => {
     const OLD = 'O'.repeat(42) + 'A';
-    const s = setup(server);
+    const s = setup((c) => server(c, { newDevice: false }));
     s.vault.load.mockResolvedValueOnce(OLD);
     await s.api.restore({ lock: false });
     expect(await s.api.login('ann@example.com', 'correct horse battery')).toMatchObject({ ok: true });
-    expect(await s.api.submitCodes({ emailCode: 'K7P3M', totp: '123456' })).toMatchObject({ ok: true, data: { me: ME } });
+    expect(await s.api.submitCodes({ totp: '123456' })).toMatchObject({ ok: true, data: { me: ME } });
     const logout = s.calls.find((c) => new URL(c.url).pathname === '/v1/auth/logout');
     expect(new Headers(logout!.init.headers).get('authorization')).toBe(`Bearer ${OLD}`);
     const me = await s.api.call('me.get');

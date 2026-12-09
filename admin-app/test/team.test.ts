@@ -24,7 +24,7 @@ describe('team screens: wording', () => {
     }
   });
   it('the brief\'s sentences are verbatim', () => {
-    expect(TEAM_TEXT.codeOnce).toBe('Send this code privately. It works for 7 days.');
+    expect(TEAM_TEXT.codeOnce).toBe('Send this invitation key privately. It works for 7 days.');
     expect(TEAM_TEXT.verifyAddress).toBe('Verify this address in Cloudflare (Email Routing > Destination addresses) before they sign in.');
     expect(MESSAGES.accountOff).toBe('Your account is switched off. Ask the owner.');
     expect(MESSAGES.deviceRemoved).toBe('This computer was removed. Sign in again.');
@@ -34,7 +34,8 @@ describe('team screens: wording', () => {
 describe('activity log', () => {
   it('names actions in plain words; an unknown one is shown as it is', () => {
     expect(actionLabel('team.invite')).toBe('Invited a person');
-    expect(actionLabel('recovery.regenerate')).toBe('Made new recovery codes');
+    expect(actionLabel('recovery.regenerate')).toBe('Made new backup OTPs');
+    expect(actionLabel('team.lock_cleared')).toBe('Unlocked an account');
     expect(actionLabel('some.new_thing')).toBe('some.new_thing');
   });
   it('filters by person and by action over the loaded entries', () => {
@@ -57,6 +58,9 @@ describe('activity log', () => {
     expect(detailText({ active: false })).toBe('active: no');
     expect(detailText({ nested: { a: 1 } })).toBe('nested: {"a":1}');
     expect(detailText({})).toBe('');
+    // identifiers the owner reads are put in words: no "code" in the Activity list
+    expect(detailText({ code: 'E_RATE_LIMIT_EXCEEDED' })).toBe('error: E_RATE_LIMIT_EXCEEDED');
+    expect(detailText({ reason: 'password_change_code' })).toBe('reason: password_change_otp');
   });
   it('dates are written the same way everywhere', () => {
     expect(when(null)).toBe('Never');
@@ -84,5 +88,6 @@ describe('team messages', () => {
     expect(teamMessage(fail(404, 'not_found'))).toBe(TEAM_TEXT.gone);
     expect(teamMessage(fail(403, 'forbidden'))).toBe(TEAM_TEXT.forbidden);
     expect(teamMessage(fail(500, 'server_error'))).toBe(MESSAGES.server);
+    expect(TEAM_TEXT.unlocked).toBe('Account unlocked. They can sign in again.');
   });
 });

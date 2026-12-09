@@ -23,6 +23,8 @@ export const locked = writable(false);
 export const screen = writable<Screen>('loading');
 /** A one-line notice for the sign-in screen (for example after being signed out). */
 export const notice = writable<string>('');
+/** Set when the last sign-in used a backup OTP: Account & Security offers a new authenticator. */
+export const backupSignIn = writable(false);
 /** The open editor's "save now" (Sign out tries it first); null when no editor is open. */
 export const editorFlush = writable<(() => Promise<boolean>) | null>(null);
 
