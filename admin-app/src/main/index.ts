@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, net, powerMonitor, safeStorage, screen, shell } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { windowOptions, hardenApp, externalHosts, rendererDevUrl, cancelSignInWith } from './window';
 import { readBounds, writeBounds, clampToDisplays, type Rect } from './windowState';
@@ -38,7 +39,9 @@ function createWindow(): void {
   const areas: Rect[] = [primary, ...screen.getAllDisplays().filter((d) => d.id !== primary.id)].map((d) => d.workArea);
   const saved = readBounds(boundsFile());
   const b = saved ? clampToDisplays(saved, areas) : null;
-  const win = new BrowserWindow({ ...windowOptions(), ...(b ? { x: b.x, y: b.y, width: b.width, height: b.height } : {}) });
+  // the circle logo as the window and taskbar icon (admin-app/build/icon.png, made by scripts/tools/make-admin-icon.mjs)
+  const iconFile = join(app.getAppPath(), 'build', 'icon.png');
+  const win = new BrowserWindow({ ...windowOptions(), ...(existsSync(iconFile) ? { icon: iconFile } : {}), ...(b ? { x: b.x, y: b.y, width: b.width, height: b.height } : {}) });
   win.once('ready-to-show', () => {
     if (b?.maximized) win.maximize();
     win.show();
