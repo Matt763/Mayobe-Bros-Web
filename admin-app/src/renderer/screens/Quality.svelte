@@ -1,30 +1,36 @@
 <script lang="ts">
   // The site quality report (spec 5.7): every published post and every open draft this person may see, through the
   // editor's own checks (the site's build checks and the writing guide), as a sortable table. Run report checks them
-  // 4 at a time ("12 of 64 posts"), Stop ends it, a post that could not be loaded says so with Retry, and a row opens
-  // the post in the editor. The report is lib/qualityRun.ts's (it keeps running on another page and is kept for the
+  // 4 at a time ("12 of 64 posts"), Stop ends it, a post that could not be loaded says so with Retry, a slow GitHub is
+  // said in words, and a line opens what it reports on: a draft line its own draft (by its id, so two drafts with no
+  // address yet never mix), a published line the post (the published page on the site when it also has an open draft,
+  // because the editor always works on the draft). "Cover problems" shows only the posts AdSense readiness counts. The report is lib/qualityRun.ts's (it keeps running on another page and is kept for the
   // session). Results and past-papers pages are left out: they are made from their data.
   import { onMount } from 'svelte';
   import { me, postRows, postsState, posts } from '../lib/stores';
-  import { quality, startQuality, stopQuality, retryQuality, hydrateQuality } from '../lib/qualityRun';
-  import { targetsFor, topKinds, liveTotals, type QualityRow } from '../lib/quality';
+  import { quality, startQuality, stopQuality, retryQuality, hydrateQuality, qualityView } from '../lib/qualityRun';
+  import { targetsFor, topKinds, liveTotals, coverIssues, type QualityRow } from '../lib/quality';
+  import type { PostWant } from '../lib/postsLoader';
   import { when } from '../lib/team';
   import PageHeader from '../ui/PageHeader.svelte';
   import Button from '../ui/Button.svelte';
   import Chip from '../ui/Chip.svelte';
   import Icon from '../ui/Icon.svelte';
 
-  let { onOpenPost }: { onOpenPost: (slug: string) => void } = $props();
+  let { onOpenPost }: { onOpenPost: (want: PostWant) => void } = $props();
 
   type Col = 'title' | 'errors' | 'warnings' | 'words' | 'updated';
-  const COLS: { id: Col | 'kinds'; label: string; num?: boolean }[] = [
+  const ALL_COLS: { id: Col | 'kinds' | 'cover'; label: string; num?: boolean }[] = [
     { id: 'title', label: 'Post' },
     { id: 'errors', label: 'Errors', num: true },
     { id: 'warnings', label: 'Warnings', num: true },
     { id: 'kinds', label: 'Top warnings' },
+    { id: 'cover', label: 'Cover' },
     { id: 'words', label: 'Words', num: true },
     { id: 'updated', label: 'Last changed' },
   ];
+  // "Cover problems" shows the Cover column in place of Top warnings (the table keeps its width)
+  const COLS = $derived(ALL_COLS.filter((c) => c.id !== ($qualityView === 'covers' ? 'kinds' : 'cover')));
   let sortBy = $state<Col>('errors');
   let dir = $state<'ascending' | 'descending'>('descending');
 
@@ -41,9 +47,12 @@
     if (c === 'updated') return r.updated ?? '';
     return r.failed ? -1 : r[c];
   };
+  const issues = $derived(coverIssues($quality.rows));
+  const keyOf = (r: QualityRow) => r.key ?? `${r.kind}:${r.slug}`;
   const shown = $derived.by(() => {
     const k = dir === 'ascending' ? 1 : -1;
-    return [...$quality.rows].sort((a, b) => {
+    const rows = $qualityView === 'covers' ? $quality.rows.filter((r) => issues.has(keyOf(r))) : $quality.rows;
+    return [...rows].sort((a, b) => {
       // a post that could not be loaded stays on top: it needs a Retry
       if (!!a.failed !== !!b.failed) return a.failed ? -1 : 1;
       const x = value(a, sortBy);
@@ -85,6 +94,14 @@
   });
   const ratio = $derived($quality.total ? $quality.done / $quality.total : 0);
 
+  // what a line opens: a draft by its id; a published post with an open draft on the site (its published text)
+  const bySlug = $derived(new Map($postRows.filter((r) => !r.readOnly && r.status !== 'draft').map((r) => [r.slug, r])));
+  const siteUrlOf = (q: QualityRow) => {
+    const p = q.kind === 'live' ? bySlug.get(q.slug) : undefined;
+    return p?.draftId && p.url?.startsWith('https://mayobebros.com/') ? p.url : null;
+  };
+  const wantOf = (q: QualityRow): PostWant => (q.kind === 'draft' && q.key?.startsWith('draft:') ? { draftId: q.key.slice(6) } : { slug: q.slug });
+
   onMount(() => {
     hydrateQuality();
     void posts.load();
@@ -106,6 +123,9 @@
     <p class="prog" role="status" aria-live="polite" data-testid="quality-progress">{spoken}</p>
     {#if running || $quality.status === 'stopped' || $quality.status === 'done'}
       <div class="bar" aria-hidden="true"><span style:transform="scaleX({ratio})"></span></div>
+    {/if}
+    {#if running && $quality.slow}
+      <p class="slow" data-testid="quality-slow"><Icon name="clock" size={15} />Slow: GitHub is answering slowly. Stop keeps what is done.</p>
     {/if}
     {#if $quality.error}
       <p class="form-error" role="alert">{$quality.error}</p>
@@ -130,12 +150,19 @@
   {#if $quality.rows.length}
     <section class="card tbl" aria-labelledby="q-table-title">
       <h2 id="q-table-title" class="visually-hidden">Quality report</h2>
+      <div class="view" role="group" aria-label="Show">
+        <button type="button" class="seg" aria-pressed={$qualityView === 'all'} onclick={() => qualityView.set('all')}>All lines</button>
+        <button type="button" class="seg" aria-pressed={$qualityView === 'covers'} onclick={() => qualityView.set('covers')}>Cover problems ({issues.size.toLocaleString('en')})</button>
+      </div>
+      {#if $qualityView === 'covers' && !shown.length}
+        <p class="empty">No published post has a cover problem in this report.</p>
+      {/if}
       <div class="scroll" role="region" aria-label="Quality report table" tabindex="0">
         <table class="table" aria-labelledby="q-table-title" data-testid="quality-table">
           <thead>
             <tr>
               {#each COLS as c (c.id)}
-                {#if c.id === 'kinds'}
+                {#if c.id === 'kinds' || c.id === 'cover'}
                   <th scope="col">{c.label}</th>
                 {:else}
                   {@const col = c.id}
@@ -150,9 +177,14 @@
           </thead>
           <tbody>
             {#each shown as r (r.key ?? r.kind + r.slug)}
+              {@const url = siteUrlOf(r)}
               <tr class:failed={!!r.failed}>
                 <td class="post">
-                  <button type="button" class="open" title={r.title} onclick={() => onOpenPost(r.slug)}>{r.title}</button>
+                  {#if url}
+                    <a class="open" href={url} target="_blank" rel="noopener noreferrer" title="{r.title} (the published page; the open draft is on its Draft line)">{r.title}<span class="visually-hidden"> (opens the published page in the browser)</span></a>
+                  {:else}
+                    <button type="button" class="open" title={r.title} onclick={() => onOpenPost(wantOf(r))}>{r.title}</button>
+                  {/if}
                   <span class="meta"><Chip kind={r.kind === 'draft' ? 'draft' : 'live'} text={r.kind === 'draft' ? 'Draft' : 'Published'} /><span class="slug">{r.slug}</span></span>
                 </td>
                 {#if r.failed}
@@ -163,7 +195,12 @@
                 {:else}
                   <td class="num"><span class="cnt" class:bad={r.errors > 0}><Icon name={r.errors ? 'circle-x' : 'check'} size={14} />{r.errors}</span></td>
                   <td class="num"><span class="cnt" class:warn={r.warnings > 0}><Icon name={r.warnings ? 'circle-alert' : 'check'} size={14} />{r.warnings}</span></td>
-                  <td class="kinds">{topKinds(r).join(', ') || 'None'}</td>
+                  {#if $qualityView !== 'covers'}<td class="kinds">{topKinds(r).join(', ') || 'None'}</td>{/if}
+                  {#if $qualityView === 'covers'}<td class="cov">
+                    {#if r.kind === 'draft'}<span class="muted-word">Draft</span>
+                    {:else if issues.get(keyOf(r))}<span class="cnt bad"><Icon name="circle-alert" size={14} />{issues.get(keyOf(r))?.join(', ')}</span>
+                    {:else}<span class="cnt"><Icon name="check" size={14} />OK</span>{/if}
+                  </td>{/if}
                   <td class="num">{r.words.toLocaleString('en')}</td>
                   <td class="day">{r.updated ?? 'Not dated'}</td>
                 {/if}
@@ -193,7 +230,8 @@
   .sum li.warn, .sum li.warn :global(svg) { color: var(--t-warn); }
   .card.tbl { padding: 0; overflow: hidden; }
   .scroll { overflow-x: auto; }
-  table { min-width: 46rem; }
+  table { min-width: 42rem; }
+  a.open { text-decoration: none; }
   th { white-space: nowrap; }
   .scroll:focus-visible { outline: 2px solid var(--t-focus); outline-offset: -2px; }
   th.num, td.num { text-align: right; white-space: nowrap; }
@@ -205,7 +243,7 @@
   .sort:hover { color: var(--t-text); }
   .sort:focus-visible, .open:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   td.post { max-width: 26rem; min-width: 13rem; }
-  @media (max-width: 1180px) { td.post { max-width: 17rem; } .kinds { min-width: 8rem; } }
+  @media (max-width: 1180px) { td.post { max-width: 15rem; min-width: 11rem; } .kinds { min-width: 7rem; } }
   .open {
     display: block; max-width: 100%; padding: 0; font: inherit; font-weight: 600; text-align: left; color: var(--t-text); background: none; border: 0;
     cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -219,6 +257,16 @@
   .cnt.warn, .cnt.warn :global(svg) { color: var(--t-warn); }
   .kinds { font-size: 0.875rem; color: var(--t-text-muted); min-width: 10rem; }
   .day { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--t-text-muted); font-size: 0.875rem; }
+  .cov { font-size: 0.875rem; min-width: 7rem; }
+  .cov .cnt { font-weight: 600; }
+  .muted-word { color: var(--t-text-muted); }
+  .slow { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0; font-weight: 600; color: var(--t-warn); }
+  .view { display: inline-flex; gap: 0.25rem; margin: 1rem 1.25rem 0.25rem; padding: 0.2rem; border: 1px solid var(--t-border); border-radius: 999px; }
+  .seg { padding: 0.3rem 0.8rem; font: inherit; font-size: 0.875rem; font-weight: 600; color: var(--t-text-muted); background: none; border: 0; border-radius: 999px; cursor: pointer; }
+  .seg[aria-pressed='true'] { color: var(--t-text); background: var(--t-surface-strong); }
+  .seg:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+  .empty { margin: 0.5rem 1.25rem 1rem; color: var(--t-text-muted); }
+  th:last-child, td:last-child { padding-right: 1.25rem; }
   .cant { display: inline-flex; align-items: center; gap: 0.35rem; margin-right: 0.75rem; font-weight: 600; color: var(--t-danger); }
   tr.failed td { background: color-mix(in srgb, var(--t-danger-bg) 60%, transparent); }
   @media (prefers-reduced-motion: no-preference) {

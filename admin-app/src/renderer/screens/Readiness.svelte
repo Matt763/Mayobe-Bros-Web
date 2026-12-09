@@ -6,7 +6,7 @@
   // summary never says "Ready" while a line fails or is not known (lib/readiness.ts).
   import { onMount } from 'svelte';
   import { cms, safe } from '../lib/cms';
-  import { quality, hydrateQuality } from '../lib/qualityRun';
+  import { quality, hydrateQuality, qualityView } from '../lib/qualityRun';
   import { asFacts, readinessLines, readinessSummary, approvalText, type ReadinessFacts, type ReadyLine, type ReadyState } from '../lib/readiness';
   import { when } from '../lib/team';
   import type { Page } from '../lib/stores';
@@ -40,7 +40,7 @@
     unknown: { word: 'Not known', icon: 'circle-help' },
   };
   const FIX: Partial<Record<Page, string>> = { quality: 'Open the quality report', profile: 'Open Author profile' };
-  const fixText = (l: ReadyLine) => (l.fix === 'site' ? 'Open on the site' : FIX[l.fix as Page] ?? 'Open');
+  const fixText = (l: ReadyLine) => (l.fix === 'site' ? 'Open on the site' : l.filter === 'covers' ? 'Show the cover problems' : FIX[l.fix as Page] ?? 'Open');
 
   onMount(() => {
     hydrateQuality();
@@ -68,7 +68,7 @@
       <div><dt>Quality report</dt><dd>{report && $quality.at ? `Quality report, ${when($quality.at)}` : $quality.status === 'running' ? 'Running' : 'Not run in this session'}</dd></div>
     </dl>
     {#if !report && $quality.status !== 'running'}
-      <p class="hint">Three lines need the quality report. <button type="button" class="link" onclick={() => onGo('quality')}>Open the quality report</button></p>
+      <p class="hint">Three lines need the quality report. <button type="button" class="link" onclick={() => { qualityView.set('all'); onGo('quality'); }}>Open the quality report</button></p>
     {/if}
   </section>
 
@@ -87,7 +87,7 @@
               <a class="fix" href={l.href} target="_blank" rel="noopener noreferrer">{fixText(l)}<Icon name="external-link" size={14} /><span class="visually-hidden"> (opens in the browser)</span></a>
             {:else if l.fix !== 'site'}
               {@const page = l.fix}
-              <button type="button" class="fix" onclick={() => onGo(page)}>{fixText(l)}<Icon name="chevron-right" size={14} /></button>
+              <button type="button" class="fix" onclick={() => { if (page === 'quality') qualityView.set(l.filter ?? 'all'); onGo(page); }}>{fixText(l)}<Icon name="chevron-right" size={14} /></button>
             {/if}
           {/if}
         </li>

@@ -221,7 +221,7 @@ export async function postsRoute(request, _m, env) {
   const { user } = await requireSession(env, request);
   const c = await fromSite(() => catalog(env));
   const own = isPrivileged(user) ? '' : ' AND d.author_id = ?';
-  let stmt = env.DB.prepare(`SELECT d.id, d.slug, d.live_slug, d.data_json, d.author_id, d.updated_at, u.name AS user_name, u.profile_json
+  let stmt = env.DB.prepare(`SELECT d.id, d.slug, d.live_slug, d.data_json, d.author_id, d.updated_at, d.rev, u.name AS user_name, u.profile_json
     FROM drafts d LEFT JOIN users u ON u.id = d.author_id WHERE d.status = 'draft'${own} ORDER BY d.updated_at DESC`);
   if (own) stmt = stmt.bind(user.id);
   const { results: drafts } = await stmt.all();
@@ -246,6 +246,7 @@ export async function postsRoute(request, _m, env) {
       author: str('author') ?? nameOf(d),
       draftId: d.id,
       updatedAt: d.updated_at,
+      rev: d.rev,
       readOnly: false,
     });
   }
@@ -262,10 +263,13 @@ export async function postsRoute(request, _m, env) {
       date: t?.d ?? null,
       author: null,
       readOnly: APP_SLUG_RE.test(slug),
+      // the post file's blob id, from the tree already read: the app's quality report keys its cache on it
+      blob: c.postFiles.get(slug),
     };
     if (own) {
       entry.draftId = own.id;
       entry.updatedAt = own.updated_at;
+      entry.rev = own.rev;
     }
     out.push(entry);
   }

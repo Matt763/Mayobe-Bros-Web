@@ -28,6 +28,8 @@ const ADMIN = { email: 'amani.insight@dev.local', name: 'Amani Admin', role: 'ad
 const PUB = { email: 'neema.insight@dev.local', name: 'Neema Publisher', role: 'publisher' as const, password: 'willow-ember-canyon-24' };
 const SHOTS = process.env.E2E_SHOTS;
 const SECRET = 'Simba private draft of the owner for the report';
+const SECOND = 'Second draft with no address yet';
+const LIVE_WITH_DRAFT = 'a-level-biology-topics-tanzania';
 const OWN = 'Neema own draft for the report';
 const FAIL_SLUG = 'how-to-find-an-internship-in-tanzania-real-or-fake';
 
@@ -112,10 +114,16 @@ test.afterAll(async () => {
 test('owner: runs the report and sees rows; a post that fails says so with Retry; the Dashboard card; readiness never says Ready', async () => {
   test.setTimeout(900_000);
   const { app, win } = await start(OWNER_EMAIL, OWNER_PW, team.owner);
-  // no report yet: no card, no quick action
+  // no report yet: no card (the quick action to the report is always there)
   await expect(win.locator('.stat', { hasText: 'Quality warnings' })).toHaveCount(0);
-  const made = await win.evaluate((t) => (window as any).cms.call('drafts.create', {}, { slug: '', data: { title: t }, body: 'A private draft.' }), SECRET);
-  expect(made.ok, JSON.stringify(made)).toBe(true);
+  await expect(win.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Quality report' })).toBeVisible();
+  // two drafts with no address yet (both slug ''), and an open draft of a published post
+  for (const t of [SECRET, SECOND]) {
+    const made = await win.evaluate((x) => (window as any).cms.call('drafts.create', {}, { slug: '', data: { title: x }, body: 'A private draft.' }), t);
+    expect(made.ok, JSON.stringify(made)).toBe(true);
+  }
+  const fromLive = await win.evaluate((s) => (window as any).cms.call('drafts.create', {}, { fromLive: s }), LIVE_WITH_DRAFT);
+  expect(fromLive.ok, JSON.stringify(fromLive)).toBe(true);
   await dev('/__dev/github/fail-file', { path: `content/posts/${FAIL_SLUG}.md` });
 
   await openPage(win, 'Quality', 'Quality report');
@@ -159,11 +167,20 @@ test('owner: runs the report and sees rows; a post that fails says so with Retry
   await expect(win.locator('.sum')).not.toContainText('could not be loaded');
   await shoot(app, win, 'owner-quality-done');
 
-  // a row opens the post in the editor
-  await table(win).getByRole('button', { name: SECRET, exact: true }).click();
-  await expect(win.getByLabel('Title', { exact: true })).toHaveValue(SECRET, { timeout: 20_000 });
-  await win.getByRole('button', { name: 'All posts' }).click();
-  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible({ timeout: 20_000 });
+  // a published line whose post has an open draft opens the published page on the site; its Draft line the draft
+  const liveLine = table(win).locator('tbody tr', { hasText: LIVE_WITH_DRAFT }).filter({ hasText: 'Published' });
+  await expect(liveLine.locator('a.open')).toHaveAttribute('href', new RegExp(`^https://mayobebros\\.com/post/.+/${LIVE_WITH_DRAFT}/$`));
+  await expect(liveLine.locator('a.open')).toHaveAttribute('target', '_blank');
+  await expect(table(win).locator('tbody tr', { hasText: LIVE_WITH_DRAFT }).filter({ hasText: 'Draft' }).locator('button.open')).toHaveCount(1);
+
+  // each draft line opens ITS OWN draft (both have no address: opened by draft id), the second first
+  for (const t of [SECOND, SECRET]) {
+    await openPage(win, 'Quality', 'Quality report');
+    await table(win).getByRole('button', { name: t, exact: true }).click();
+    await expect(win.getByLabel('Title', { exact: true })).toHaveValue(t, { timeout: 20_000 });
+    await win.getByRole('button', { name: 'All posts' }).click();
+    await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible({ timeout: 20_000 });
+  }
 
   // the Dashboard: the card names its source, the quick action is there
   await nav(win, 'Dashboard').click();
@@ -185,6 +202,15 @@ test('owner: runs the report and sees rows; a post that fails says so with Retry
   await expect(win.getByTestId('ready-summary')).toHaveText(/ checks pass\. Not ready to apply\.$/, { timeout: 20_000 });
   await expect(win.locator('li[data-id="no-errors"] .state')).not.toHaveText('Not known');
   await shoot(app, win, 'owner-readiness-after-report');
+  // the covers line's Fix opens the report showing only the posts with a cover problem, each naming it
+  await expect(win.locator('li[data-id="covers"] .state')).toHaveText('Fail');
+  await win.locator('li[data-id="covers"]').getByRole('button', { name: 'Show the cover problems' }).click();
+  await expect(win.getByRole('heading', { name: 'Quality report', level: 1 })).toBeVisible();
+  await expect(win.getByRole('button', { name: /^Cover problems \(\d+\)$/ })).toHaveAttribute('aria-pressed', 'true');
+  const covRows = table(win).locator('tbody tr');
+  expect(await covRows.count()).toBeGreaterThan(0);
+  for (const cell of await table(win).locator('tbody td.cov').all()) await expect(cell).toHaveText(/No cover|No alt text|No credit|Shared cover/);
+  await shoot(app, win, 'owner-quality-covers');
 });
 
 test('admin: opens AdSense readiness from the menu; without a report the quality lines are not known', async () => {
@@ -220,5 +246,6 @@ test("publisher: no AdSense readiness in the menu or the palette; the report lis
   await runReport(win);
   await expect(table(win).getByRole('button', { name: OWN, exact: true })).toBeVisible();
   await expect(win.locator('main.page')).not.toContainText(SECRET);
+  await expect(win.locator('main.page')).not.toContainText(SECOND);
   await shoot(app, win, 'publisher-quality-done');
 });

@@ -81,4 +81,18 @@ describe('the shared post loader', () => {
     // read-only and unknown rows: nothing to open
     expect(await findPost(l, 'nope')).toBeNull();
   });
+  it('a draft is opened by its id: two drafts with no address open each their own; an empty address opens nothing', async () => {
+    const l = createPostsLoader(async () => ({ ok: true, data: [
+      { slug: '', title: 'Mine', status: 'draft', draftId: 'd-mine', updatedAt: 2 },
+      { slug: '', title: 'Theirs', status: 'draft', draftId: 'd-theirs', updatedAt: 1 },
+      { slug: 'live-one', title: 'Live', status: 'live+draft', draftId: 'd-live', updatedAt: 3, date: '2026-01-01' },
+    ] }));
+    await l.load();
+    expect((await findPost(l, { draftId: 'd-theirs' }))?.title).toBe('Theirs');
+    expect((await findPost(l, { draftId: 'd-mine' }))?.title).toBe('Mine');
+    expect((await findPost(l, { slug: '', draftId: 'd-theirs' }))?.title).toBe('Theirs');
+    expect(await findPost(l, '')).toBeNull();
+    expect(await findPost(l, { draftId: 'gone' })).toBeNull();
+    expect((await findPost(l, { slug: 'live-one' }))?.draftId).toBe('d-live');
+  });
 });

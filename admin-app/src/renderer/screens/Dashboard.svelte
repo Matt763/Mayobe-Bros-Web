@@ -7,6 +7,7 @@
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
   import { cms, safe } from '../lib/cms';
+  import type { PostWant } from '../lib/postsLoader';
   import { me, posts, postRows, postsState, connection, type Page } from '../lib/stores';
   import { asStatus, type Stage } from '../lib/publish';
   import { readLastPublish, readLastLive, clearLastPublish, failedAlert, publishAlert, type LastPublish } from '../lib/lastPublish';
@@ -23,7 +24,7 @@
   import Chip from '../ui/Chip.svelte';
   import Icon from '../ui/Icon.svelte';
 
-  let { onGo, onNewPost, onOpenPost }: { onGo: (p: Page) => void; onNewPost: () => void; onOpenPost: (slug: string) => void } = $props();
+  let { onGo, onNewPost, onOpenPost }: { onGo: (p: Page) => void; onNewPost: () => void; onOpenPost: (want: PostWant) => void } = $props();
 
   const role = $derived($me?.role ?? '');
   const isOwner = $derived(role === 'owner');
@@ -154,7 +155,7 @@
       <button type="button" class="qa-btn" onclick={onNewPost}><span class="qa-ico t-blue"><Icon name="plus" size={16} /></span>New post</button>
       <button type="button" class="qa-btn" onclick={() => onGo('posts')}><span class="qa-ico t-green"><Icon name="file-text" size={16} /></span>Posts</button>
       <button type="button" class="qa-btn" onclick={() => onGo('calendar')}><span class="qa-ico t-amber"><Icon name="calendar-days" size={16} /></span>Calendar</button>
-      {#if qDone}<button type="button" class="qa-btn" onclick={() => onGo('quality')}><span class="qa-ico t-blue"><Icon name="chart-column" size={16} /></span>Quality report</button>{/if}
+      <button type="button" class="qa-btn" onclick={() => onGo('quality')}><span class="qa-ico t-blue"><Icon name="chart-column" size={16} /></span>Quality report</button>
     </div>
   </section>
 
@@ -175,7 +176,7 @@
               {#if r.readOnly}
                 <span class="r-title" title={r.title || r.slug}>{r.title || r.slug}</span>
               {:else}
-                <button type="button" class="r-title r-btn" title={r.title || r.slug} onclick={() => onOpenPost(r.slug)}>{r.title || r.slug}</button>
+                <button type="button" class="r-title r-btn" title={r.title || r.slug} onclick={() => onOpenPost({ slug: r.slug, draftId: r.draftId })}>{r.title || r.slug}</button>
               {/if}
               <span class="r-meta"><Chip kind={statusChip(r)} text={STATUS_TEXT[r.status]} />{#if rowDay(r)}<span class="day">{rowDay(r)}</span>{/if}</span>
             </li>

@@ -58,11 +58,19 @@ export function createPostsLoader(request: () => Promise<CallResult>): PostsLoad
   return { rows: { subscribe: rows.subscribe }, state: { subscribe: state.subscribe }, load, reset };
 }
 
-/** The row to open for a slug ("Open post" on the bell, the Dashboard, the Calendar or the palette): its open draft
- * first, never a read-only row. When the list is not loaded yet (or failed), it waits for the shared load first;
- * `onWait(true)` / `onWait(false)` frame that wait so the screen can say "Loading posts". Null: nothing to open. */
-export async function findPost(loader: PostsLoader, slug: string, onWait?: (waiting: boolean) => void): Promise<PostRow | null> {
+/** Which post to open: a slug, or a row's identity. A draft id wins (a new draft usually has no address yet, so two
+ * drafts can share the empty slug); an empty slug alone identifies nothing. */
+export type PostWant = string | { slug?: string; draftId?: string };
+
+/** The row to open ("Open post" on the bell, the Dashboard, the Calendar, the quality report): by draft id when given,
+ * else by slug with its open draft first; never a read-only row. When the list is not loaded yet (or failed), it waits
+ * for the shared load first; `onWait(true)` / `onWait(false)` frame that wait so the screen can say "Loading posts".
+ * Null: nothing to open. */
+export async function findPost(loader: PostsLoader, want: PostWant, onWait?: (waiting: boolean) => void): Promise<PostRow | null> {
+  const { slug = '', draftId } = typeof want === 'string' ? { slug: want } : want;
   const pick = () => {
+    if (draftId) return get(loader.rows).find((r) => r.draftId === draftId && !r.readOnly) ?? null;
+    if (!slug) return null;
     const rows = get(loader.rows).filter((r) => r.slug === slug && !r.readOnly);
     return rows.find((r) => r.draftId) ?? rows[0] ?? null;
   };

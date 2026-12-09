@@ -150,9 +150,12 @@ test('cms posts: list shows live posts with readOnly for app posts, without fetc
   assert.ok(fake.requests.length - before <= 3, 'at most 3 subrequests');
   assert.ok(!fake.requests.slice(before).some((q) => q.op === 'File'), 'no post file is fetched');
   const bySlug = Object.fromEntries(r.json.map((p) => [p.slug, p]));
+  // blob: the post file's blob id, from the tree the list already reads (the quality report keys its cache on it)
+  const one = await call(env, 'GET', '/v1/posts/first-post', { token: owner.token });
+  assert.match(bySlug['first-post'].blob, /^[0-9a-f]{40}$/);
   assert.deepEqual(bySlug['first-post'], {
     slug: 'first-post', title: 'First post about Kiswahili', url: 'https://mayobebros.com/post/educational/study-tips/first-post/',
-    status: 'live', category: 'educational', label: 'study-tips', date: '2026-04-13', author: null, readOnly: false,
+    status: 'live', category: 'educational', label: 'study-tips', date: '2026-04-13', author: null, readOnly: false, blob: one.json.live.oid,
   });
   assert.equal(bySlug['necta-csee-results-2025'].readOnly, true);
 });
@@ -171,6 +174,9 @@ test('cms posts: a publisher sees live posts and only their own drafts; owner an
 
   const forPub2 = await list(pub2);
   assert.deepEqual(forPub2.find((p) => p.slug === 'first-post').draftId, live.id);
+  // a draft's rev travels with its row (the quality report keys a draft by id + rev)
+  assert.equal(forPub2.find((p) => p.slug === 'first-post').rev, 1);
+  assert.equal(forPub.find((p) => p.slug === 'habari-za-leo').rev, 1);
   assert.equal(forPub2.find((p) => p.slug === 'first-post').status, 'live+draft');
   assert.equal(forPub2.some((p) => p.slug === 'habari-za-leo'), false);
 
@@ -178,7 +184,7 @@ test('cms posts: a publisher sees live posts and only their own drafts; owner an
     const all = await list(who);
     assert.equal(all.find((p) => p.slug === 'first-post').status, 'live+draft');
     const d = all.find((p) => p.slug === 'habari-za-leo');
-    assert.deepEqual(d, { slug: 'habari-za-leo', title: 'Habari za leo', url: null, status: 'draft', category: 'educational', label: null, date: null, author: 'Peter Pub', draftId: own.id, updatedAt: own.updatedAt, readOnly: false });
+    assert.deepEqual(d, { slug: 'habari-za-leo', title: 'Habari za leo', url: null, status: 'draft', category: 'educational', label: null, date: null, author: 'Peter Pub', draftId: own.id, updatedAt: own.updatedAt, rev: 1, readOnly: false });
     // a live post with an open draft says when that draft was last saved (the app's newest-first order)
     assert.equal(all.find((p) => p.slug === 'first-post').updatedAt, live.updatedAt);
   }

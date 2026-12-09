@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
-  runQuality, targetsFor, createQualityCache, liveTotals, QUALITY_KEY, type QualityRow, type QualityTarget, type Fetched,
+  runQuality, targetsFor, createQualityCache, liveTotals, coverIssues, QUALITY_KEY, type QualityRow, type QualityTarget, type Fetched,
 } from '../src/renderer/lib/quality';
 import type { PostRow } from '../src/renderer/lib/posts';
 import type { Me } from '../src/renderer/lib/forms';
@@ -24,7 +24,8 @@ class MemStore {
 async function run(rows: PostRow[], who: Me, fetchOne: (t: QualityTarget) => Promise<Fetched>, store = new MemStore(), head = 'h1') {
   const cache = createQualityCache(store, who.id);
   const got: QualityRow[] = [];
-  await runQuality(rows, who, fetchOne, cache, SITE, (r) => got.push(r), { head, yieldEvery: 0 });
+  await runQuality(rows, who, fetchOne, cache, SITE, (r) => got.push(r), { head, yieldEvery: 0, retryWait: 0 });
+  cache.flush();
   return { got, store, cache };
 }
 
@@ -90,24 +91,80 @@ describe('runQuality', () => {
     expect(most).toBe(4);
   });
 
-  it('a second run with the same blob (the head unchanged) does not fetch again; a new head fetches again', async () => {
-    const rows = [row({ slug: 'a' }), row({ slug: 'n', status: 'draft', draftId: 'd1', updatedAt: 100 })];
+  it('a published post is kept by its blob, a draft by id and rev: a new head commit with the same blob fetches nothing', async () => {
+    const rows = [row({ slug: 'a', blob: 'blob-a' }), row({ slug: 'n', status: 'draft', draftId: 'd1', updatedAt: 100, rev: 3 })];
     const fetchOne = vi.fn(async (t: QualityTarget) => ({ data: data(t.slug), body: GOOD_BODY, blob: t.kind === 'live' ? 'blob-a' : null, rev: 3 }));
     const store = new MemStore();
     const first = await run(rows, me('owner', 'O'), fetchOne, store);
     expect(fetchOne).toHaveBeenCalledTimes(2);
-    const second = await run(rows, me('owner', 'O'), fetchOne, store);
+    // another commit on main (a publish of some other post): same blobs, nothing is read again
+    const second = await run(rows, me('owner', 'O'), fetchOne, store, 'h2');
     expect(fetchOne).toHaveBeenCalledTimes(2);
     expect(second.got).toEqual(first.got);
-    // the draft saved again (a new save time): only it is asked for
-    await run([rows[0], row({ ...rows[1], updatedAt: 200 })], me('owner', 'O'), fetchOne, store);
+    // the draft saved again (a new rev): only it is asked for
+    await run([rows[0], row({ ...rows[1], rev: 4, updatedAt: 200 })], me('owner', 'O'), fetchOne, store, 'h3');
     expect(fetchOne).toHaveBeenCalledTimes(3);
     expect(fetchOne.mock.calls[2][0].key).toBe('draft:d1');
-    // another commit on the site: live posts are asked for again
-    await run(rows.slice(0, 1), me('owner', 'O'), fetchOne, store, 'h2');
+    // the post's own file changed (a new blob): it is asked for again
+    await run([row({ slug: 'a', blob: 'blob-a2' })], me('owner', 'O'), fetchOne, store, 'h3');
     expect(fetchOne).toHaveBeenCalledTimes(4);
     // stored under the session key, per person
     expect(JSON.parse(store.getItem(QUALITY_KEY)!).user).toBe(1);
+  });
+
+  it('the site facts a check reads: new categories, or a picture the post uses that is gone, read it again; another picture does not', async () => {
+    const rows = [row({ slug: 'a', blob: 'blob-a' })];
+    const fetchOne = vi.fn(async () => ({ data: data('A'), body: GOOD_BODY, blob: 'blob-a' }));
+    const store = new MemStore();
+    const go = async (site: typeof SITE) => {
+      const cache = createQualityCache(store, 1);
+      await runQuality(rows, me('owner', 'O'), fetchOne, cache, site, () => {}, { head: 'h', yieldEvery: 0 });
+      cache.flush();
+    };
+    await go(SITE);
+    await go({ ...SITE, assetNames: ['cover.webp', 'someone-else.webp'] });
+    expect(fetchOne).toHaveBeenCalledTimes(1);
+    await go({ ...SITE, assetNames: ['someone-else.webp'] });
+    expect(fetchOne).toHaveBeenCalledTimes(2);
+    await go({ ...SITE, assetNames: ['someone-else.webp'], categories: [{ name: 'Other', slug: 'other', labels: [] }] });
+    expect(fetchOne).toHaveBeenCalledTimes(3);
+  });
+
+  it('a busy or failing server is asked once more after a short wait; a post that is not there is not', async () => {
+    let calls = 0;
+    const flaky = vi.fn(async (t: QualityTarget) => {
+      if (calls++ === 0) throw new Error('catalog_unavailable');
+      return { data: data(t.slug), body: GOOD_BODY, blob: 'b' };
+    });
+    const ok = await run([row({ slug: 'a', blob: 'b' })], me('owner', 'O'), flaky);
+    expect(flaky).toHaveBeenCalledTimes(2);
+    expect(ok.got[0].failed).toBeUndefined();
+    const gone = vi.fn(async () => { throw new Error('not_found'); });
+    const missing = await run([row({ slug: 'a', blob: 'b' })], me('owner', 'O'), gone);
+    expect(gone).toHaveBeenCalledTimes(1);
+    expect(missing.got[0].failed).toBe('not_found');
+  });
+
+  it('the stored copy is written at most once a second while a run goes on, and at once on finish or Stop', () => {
+    vi.useFakeTimers();
+    try {
+      const store = new MemStore();
+      const write = vi.spyOn(store, 'setItem');
+      const cache = createQualityCache(store, 1);
+      const entry = (k: string) => ({ head: 'h', stamp: '', version: k, facts: '', assets: {}, row: { slug: k } as QualityRow });
+      for (let i = 0; i < 50; i++) cache.set(`live:p${i}`, entry(`p${i}`));
+      expect(write).toHaveBeenCalledTimes(0);
+      vi.advanceTimersByTime(1000);
+      expect(write).toHaveBeenCalledTimes(1);
+      cache.set('live:q', entry('q'));
+      cache.setMeta({ at: 1, complete: true, rows: [] });
+      expect(write).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(2000);
+      expect(write).toHaveBeenCalledTimes(2);
+      expect(Object.keys(JSON.parse(store.getItem(QUALITY_KEY)!).entries)).toHaveLength(51);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a failed row is not kept: the next run asks again; another person never reads the stored rows', async () => {
@@ -118,9 +175,10 @@ describe('runQuality', () => {
       return { data: data(t.slug), body: GOOD_BODY, blob: 'x' };
     });
     await run([row({ slug: 'a' })], me('owner', 'O'), fetchOne, store);
+    expect(fetchOne).toHaveBeenCalledTimes(2); // asked once more after a short wait
     fail = false;
     const again = await run([row({ slug: 'a' })], me('owner', 'O'), fetchOne, store);
-    expect(fetchOne).toHaveBeenCalledTimes(2);
+    expect(fetchOne).toHaveBeenCalledTimes(3);
     expect(again.got[0].failed).toBeUndefined();
     const other = createQualityCache(store, 2);
     expect(other.get('live:a')).toBeUndefined();
@@ -135,7 +193,7 @@ describe('runQuality', () => {
       return { data: data(t.slug), body: GOOD_BODY, blob: t.slug };
     });
     const got: QualityRow[] = [];
-    await runQuality(rows, me('owner', 'O'), fetchOne, createQualityCache(new MemStore(), 1), SITE, (r) => got.push(r), { head: 'h', signal: ctl.signal, yieldEvery: 0 });
+    await runQuality(rows, me('owner', 'O'), fetchOne, createQualityCache(new MemStore(), 1), SITE, (r) => got.push(r), { head: 'h', signal: ctl.signal, yieldEvery: 0, retryWait: 0 });
     expect(fetchOne.mock.calls.length).toBeLessThanOrEqual(4);
   });
 
@@ -149,6 +207,28 @@ describe('runQuality', () => {
     expect(r.words).toBe(2);
     expect(r.updated).toBe('2026-02-03');
     expect(r.cover).toEqual({ image: null, alt: false, credit: false });
+  });
+});
+
+describe('coverIssues', () => {
+  it('names the cover problem of each published post in words: none, no alt text, no credit, shared; drafts and failed rows are left out', () => {
+    const c = (image: string | null, alt = true, credit = true) => ({ image, alt, credit });
+    const rows = [
+      { key: 'live:a', slug: 'a', kind: 'live', cover: c('x.webp') },
+      { key: 'live:b', slug: 'b', kind: 'live', cover: c('x.webp', true, false) },
+      { key: 'live:c', slug: 'c', kind: 'live', cover: c(null, false, false) },
+      { key: 'live:d', slug: 'd', kind: 'live', cover: c('d.webp', false) },
+      { key: 'live:e', slug: 'e', kind: 'live', cover: c('e.webp') },
+      { key: 'draft:f', slug: 'f', kind: 'draft', cover: c(null) },
+      { key: 'live:g', slug: 'g', kind: 'live', failed: 'network' },
+    ] as QualityRow[];
+    const m = coverIssues(rows);
+    expect(Object.fromEntries(m)).toEqual({
+      'live:a': ['Shared cover'],
+      'live:b': ['No credit', 'Shared cover'],
+      'live:c': ['No cover'],
+      'live:d': ['No alt text'],
+    });
   });
 });
 

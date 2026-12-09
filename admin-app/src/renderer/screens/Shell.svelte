@@ -7,7 +7,7 @@
   import { cms, safe } from '../lib/cms';
   import { me, screen, signedOut, openPage, editorFlush, badges, connection, posts, postRows, postsState, paletteOpen, postRequest, type Page, type PostRequest } from '../lib/stores';
   import { publishAlert } from '../lib/lastPublish';
-  import { findPost } from '../lib/postsLoader';
+  import { findPost, type PostWant } from '../lib/postsLoader';
   import { AUTOSAVE_TEXT, clearAllDrafts, hasUnsaved } from '../lib/autosave';
   import { themePref } from '../theme/apply';
   import { navFor } from '../shell/nav';
@@ -169,7 +169,7 @@
   /** A post by its slug (the Dashboard, the Calendar, the bell): opened in the editor when it can be; otherwise Posts. */
   // "Open post" (bell, Dashboard, Calendar): waits for the shared list when it is not loaded yet, then opens the post
   let openingPost = $state(false);
-  async function openPostBySlug(slug: string) {
+  async function openPostBySlug(slug: PostWant) {
     const row = await findPost(posts, slug, (w) => (openingPost = w));
     if (row) void toPosts({ kind: 'edit', row });
     else void go('posts');

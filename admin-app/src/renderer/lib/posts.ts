@@ -28,6 +28,10 @@ export interface PostRow {
   draftId?: string;
   /** ms: the open draft's last save (rows with a draft only). */
   updatedAt?: number;
+  /** The open draft's rev (rows with a draft only). */
+  rev?: number;
+  /** The published file's blob id (published rows only): the quality report keys its cache on it. */
+  blob?: string;
   readOnly: boolean;
 }
 
@@ -81,6 +85,8 @@ export function asRows(v: unknown): PostRow[] {
     };
     if (typeof r.draftId === 'string') row.draftId = r.draftId;
     if (typeof r.updatedAt === 'number') row.updatedAt = r.updatedAt;
+    if (typeof r.rev === 'number') row.rev = r.rev;
+    if (typeof r.blob === 'string' && /^[0-9a-f]{40}$/.test(r.blob)) row.blob = r.blob;
     out.push(row);
   }
   return out;

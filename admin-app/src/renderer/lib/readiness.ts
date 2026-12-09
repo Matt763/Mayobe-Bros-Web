@@ -3,7 +3,7 @@
 // (lib/quality.ts). A line that cannot be computed yet says "Not known" (state unknown) and why; the summary never says
 // "Ready" while any line fails or is unknown. Pure, so every rule is unit tested with a passing and a failing fixture.
 import type { Page } from './pages';
-import type { QualityRow } from './quality';
+import { coverIssues, type QualityRow } from './quality';
 
 export const SITE = 'https://mayobebros.com';
 
@@ -24,6 +24,8 @@ export interface ReadyLine {
   /** Where to fix it: a screen of the app, or a page of the site (`href`, opened in the browser). */
   fix?: Page | 'site';
   href?: string;
+  /** The quality report opened showing only these lines (covers: the posts with a cover problem). */
+  filter?: 'covers';
 }
 
 export const READY_IDS = ['empty-topics', 'ads-off', 'policies', 'no-errors', 'warnings', 'covers', 'authors', 'ads-txt', 'search-console'] as const;
@@ -105,16 +107,14 @@ export function readinessLines(facts: ReadinessFacts | null, quality: QualityRow
   const covText = 'Every published post has its own cover, alt text and credit';
   if (!live) lines.push({ id: 'covers', text: covText, state: 'unknown', detail: NO_REPORT, fix: 'quality' });
   else {
-    const uses = new Map<string, number>();
-    for (const r of ok) if (r.cover?.image) uses.set(r.cover.image, (uses.get(r.cover.image) ?? 0) + 1);
-    const bad = ok.filter((r) => !r.cover?.image || !r.cover.alt || !r.cover.credit || (uses.get(r.cover.image) ?? 0) > 1);
-    const facts2 = [
-      [ok.filter((r) => !r.cover?.image).length, 'no cover'],
-      [ok.filter((r) => r.cover?.image && !r.cover.alt).length, 'no alt text'],
-      [ok.filter((r) => r.cover?.image && !r.cover.credit).length, 'no credit'],
-      [ok.filter((r) => r.cover?.image && (uses.get(r.cover.image) ?? 0) > 1).length, 'a shared cover'],
-    ].filter(([k]) => (k as number) > 0).map(([k, w]) => `${k} with ${w}`);
-    if (bad.length) lines.push({ id: 'covers', text: covText, state: 'fail', detail: `${n(bad.length, 'post', 'posts')} to fix: ${facts2.join(', ')}.`, fix: 'quality' });
+    const issues = coverIssues(ok);
+    const bad = [...issues.keys()];
+    const count = (w: string) => [...issues.values()].filter((ws) => ws.includes(w)).length;
+    const facts2 = ([['No cover', 'no cover'], ['No alt text', 'no alt text'], ['No credit', 'no credit'], ['Shared cover', 'a shared cover']] as const)
+      .map(([w, say]) => [count(w), say] as const)
+      .filter(([k]) => k > 0)
+      .map(([k, say]) => `${k} with ${say}`);
+    if (bad.length) lines.push({ id: 'covers', text: covText, state: 'fail', detail: `${n(bad.length, 'post', 'posts')} to fix: ${facts2.join(', ')}.`, fix: 'quality', filter: 'covers' });
     else if (failedNote) lines.push({ id: 'covers', text: covText, state: 'unknown', detail: failedNote, fix: 'quality' });
     else lines.push({ id: 'covers', text: covText, state: 'pass', detail: `${n(ok.length, 'published post', 'published posts')} checked.`, fix: 'quality' });
   }

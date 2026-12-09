@@ -140,9 +140,9 @@ test('owner: the Dashboard is the first page; a failed publish shows in Needs yo
   await expect(win.getByTestId('bell-count')).toHaveCount(0);
   await expect(win.getByTestId('recent-activity')).toContainText('Baraka Dashboard Owner');
   await expect(win.getByTestId('recent-posts').getByRole('listitem')).toHaveCount(6);
-  // Quality is not built yet: no card, no quick action for it
+  // no quality report yet: no Quality warnings card; the quick action to the report is always there
   await expect(win.locator('.stat', { hasText: /quality/i })).toHaveCount(0);
-  await expect(win.getByRole('region', { name: 'Quick actions' }).getByRole('button')).toHaveText(['New post', 'Posts', 'Calendar']);
+  await expect(win.getByRole('region', { name: 'Quick actions' }).getByRole('button')).toHaveText(['New post', 'Posts', 'Calendar', 'Quality report']);
   await shoot(win, 'owner-dashboard');
 
   // Posts from the quick actions; the live post edited and published; the fake run fails

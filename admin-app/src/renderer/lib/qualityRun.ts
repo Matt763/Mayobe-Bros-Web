@@ -22,10 +22,16 @@ export interface QualityState {
   at: number | null;
   /** Why the run could not start. */
   error: string;
+  /** No post has come back for SLOW_MS while running: the screen says GitHub is answering slowly. */
+  slow: boolean;
 }
 
-const EMPTY: QualityState = { status: 'idle', done: 0, total: 0, rows: [], at: null, error: '' };
+/** How long without a finished post before the report says it is slow. */
+export const SLOW_MS = 8000;
+const EMPTY: QualityState = { status: 'idle', done: 0, total: 0, rows: [], at: null, error: '', slow: false };
 export const quality = writable<QualityState>(EMPTY);
+/** What the table shows: every line, or only the published posts with a cover problem (AdSense readiness opens it so). */
+export const qualityView = writable<'all' | 'covers'>('all');
 
 let ctl: AbortController | null = null;
 let gen = 0;
@@ -50,7 +56,7 @@ function cache(): QualityCache | null {
 export function hydrateQuality(): void {
   if (get(quality).status !== 'idle') return;
   const m = cache()?.meta();
-  if (m) quality.set({ status: m.complete ? 'done' : 'stopped', done: m.rows.length, total: m.rows.length, rows: m.rows, at: m.at, error: '' });
+  if (m) quality.set({ status: m.complete ? 'done' : 'stopped', done: m.rows.length, total: m.rows.length, rows: m.rows, at: m.at, error: '', slow: false });
 }
 
 async function fetchOne(t: QualityTarget): Promise<Fetched> {
@@ -99,14 +105,24 @@ export async function startQuality(only?: ReadonlySet<string>): Promise<void> {
   const pending = new Set(only ? [...only].filter((k) => order.has(k)) : targets.map((t) => t.key));
   const total = only ? before.total : targets.length;
   const sorted = () => [...got.values()].sort((a, b) => (order.get(keyOf(a)) ?? 1e9) - (order.get(keyOf(b)) ?? 1e9));
-  quality.set({ status: 'running', done: total - pending.size, total, rows: sorted(), at: before.at, error: '' });
+  quality.set({ status: 'running', done: total - pending.size, total, rows: sorted(), at: before.at, error: '', slow: false });
 
-  await runQuality(rows, m, fetchOne, c, { categories: site.categories, assetNames: site.assetNames }, (r) => {
-    if (my !== gen) return;
-    got.set(keyOf(r), r);
-    pending.delete(keyOf(r));
-    quality.update((q) => ({ ...q, done: total - pending.size, rows: sorted() }));
-  }, { head: site.headOid || null, signal: ctrl.signal, only });
+  let lastRow = Date.now();
+  const watch = setInterval(() => {
+    const slow = Date.now() - lastRow > SLOW_MS;
+    if (my === gen && get(quality).slow !== slow) quality.update((q) => ({ ...q, slow }));
+  }, 1000);
+  try {
+    await runQuality(rows, m, fetchOne, c, { categories: site.categories, assetNames: site.assetNames }, (r) => {
+      if (my !== gen) return;
+      lastRow = Date.now();
+      got.set(keyOf(r), r);
+      pending.delete(keyOf(r));
+      quality.update((q) => ({ ...q, done: total - pending.size, rows: sorted(), slow: false }));
+    }, { head: site.headOid || null, signal: ctrl.signal, only });
+  } finally {
+    clearInterval(watch);
+  }
   if (my !== gen) return;
   ctl = null;
   const finalRows = sorted();
@@ -114,7 +130,7 @@ export async function startQuality(only?: ReadonlySet<string>): Promise<void> {
   const complete = !ctrl.signal.aborted && pending.size === 0 && (only ? before.status === 'done' : true);
   const at = Date.now();
   c.setMeta({ at, complete, rows: finalRows });
-  quality.set({ status: complete ? 'done' : 'stopped', done: total - pending.size, total, rows: finalRows, at, error: '' });
+  quality.set({ status: complete ? 'done' : 'stopped', done: total - pending.size, total, rows: finalRows, at, error: '', slow: false });
 }
 
 /** Stop: no new post is started; the ones already loading end, then the report shows what it has. */
@@ -135,6 +151,7 @@ export function resetQuality(): void {
   cacheFor?.cache.clear();
   cacheFor = null;
   quality.set(EMPTY);
+  qualityView.set('all');
 }
 
 // sign-out empties `me`; another person signing in in the same window never sees this report

@@ -63,7 +63,7 @@ export async function readinessRoute(request, _m, env) {
     if (file === null) return { slug, exists: false, inFooter: false };
     const { data } = parseFrontMatter(file);
     // a page may set its own address (scripts/build.mjs: data.slug || the file name): then it is not at this one
-    if (data.slug !== undefined && String(data.slug) !== slug) return { slug, exists: false, inFooter: false };
+    if (String(data.slug || slug) !== slug) return { slug, exists: false, inFooter: false };
     const kind = data.kind ? String(data.kind) : 'legal';
     return { slug, exists: true, inFooter: footerLists(slug, kind) };
   });

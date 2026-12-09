@@ -91,6 +91,7 @@ test('cms readiness: showEmptyTopics true, ads on, approval recorded, ads.txt mi
   pages['fact-checking-policy.md'] = page({ title: 'Fact-checking' }); // Markdown, kind omitted = legal
   delete pages['ai-use-terms'];
   pages['ai-use-terms.html'] = page({ title: 'AI', slug: 'ai-terms' }); // served at another address: not this one
+  pages.contact = page({ title: 'Contact', kind: 'wide', slug: '""' }); // an empty slug: the build falls back to the file name
   const { env } = setup({ config: { showEmptyTopics: true, adsense: { autoAds: true, approved: true } }, adsTxt: null, pages });
   const owner = await ready(env, 'owner@example.com', 'Mclean Mbaga', 'owner');
   const r = await get(env, owner);
@@ -103,6 +104,7 @@ test('cms readiness: showEmptyTopics true, ads on, approval recorded, ads.txt mi
   assert.deepEqual(by['fact-checking-policy'], { slug: 'fact-checking-policy', exists: true, inFooter: true });
   assert.deepEqual(by['ai-use-terms'], { slug: 'ai-use-terms', exists: false, inFooter: false });
   assert.deepEqual(by.about, { slug: 'about', exists: true, inFooter: true });
+  assert.deepEqual(by.contact, { slug: 'contact', exists: true, inFooter: true });
 });
 
 test('cms readiness: the showEmptyTopics default follows the build (absent = shown)', async () => {

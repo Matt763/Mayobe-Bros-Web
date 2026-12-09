@@ -8,10 +8,12 @@
 // as published (its own text, never someone's draft of it); a draft line exists only for a row the server sent with a
 // draftId. Results and past-papers pages (made from their data, read-only) are left out.
 //
-// Work: 4 posts at a time, the page given a turn between posts (never one long task), stoppable. Each result is kept
-// for this session (sessionStorage `mb-admin-quality`, per person): a published post by the site's head commit (the
-// head unchanged means its file, its git blob, is unchanged) with the blob recorded, a draft by its id and last save;
-// a later run reads only what changed. A post that could not be loaded is never kept.
+// Work: 4 posts at a time, the page given a turn between posts (never one long task), stoppable; a busy server is
+// asked once more after a short wait. Each result is kept for this session (sessionStorage `mb-admin-quality`, per
+// person, written at most once a second and at the end): a published post by its file's blob id (GET /v1/posts sends
+// it), a draft by its id and rev, both together with the site facts the checks read (the categories, and which of the
+// pictures the post names exist); a later run reads only what changed, so a publish of one post re-reads that post
+// only. A post that could not be loaded is never kept.
 import { runChecks, ruleOf } from './checks';
 import { textStats } from './textstats';
 import { isGeneratedSeries } from './calendar';
@@ -80,12 +82,16 @@ export function targetsFor(rows: PostRow[], m: Me | null): QualityTarget[] {
 // ---------- the session cache ----------
 
 interface Entry {
-  /** The site's head commit when it was checked. */
+  /** The site's head commit when it was checked (used only when the list sent no blob id: an older server). */
   head: string;
-  /** A draft's last save (ms) when it was checked; '' for a published post. */
+  /** A draft's rev (or last save when the list sent no rev); '' for a published post. */
   stamp: string;
-  /** A published post's git blob, a draft's rev: for the record. */
+  /** A published post's blob id, a draft's rev. */
   version: string | null;
+  /** A short hash of the categories the checks read. */
+  facts: string;
+  /** The pictures in assets/posts the post names, and whether each existed. */
+  assets: Record<string, boolean>;
   row: QualityRow;
 }
 type KeyStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -101,8 +107,12 @@ export interface QualityCache {
   /** The last report: when it ended (ms), whether it ran to the end, and its lines (failed ones too). */
   meta(): ReportMeta | null;
   setMeta(m: ReportMeta): void;
+  /** Writes the stored copy now (a run's end, Stop); otherwise it is written at most once a second. */
+  flush(): void;
   clear(): void;
 }
+
+export const SAVE_EVERY_MS = 1000;
 
 /** The cache of one person (a stored copy of another person's is ignored and replaced). */
 export function createQualityCache(store: KeyStore | undefined, userId: number): QualityCache {
@@ -118,7 +128,10 @@ export function createQualityCache(store: KeyStore | undefined, userId: number):
   } catch {
     entries = {};
   }
+  let timer: ReturnType<typeof setTimeout> | null = null;
   const save = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
     try {
       store?.setItem(QUALITY_KEY, JSON.stringify({ user: userId, meta, entries }));
     } catch {
@@ -129,14 +142,17 @@ export function createQualityCache(store: KeyStore | undefined, userId: number):
     get: (k) => (Object.prototype.hasOwnProperty.call(entries, k) ? entries[k] : undefined),
     set(k, e) {
       entries[k] = e;
-      save();
+      timer ??= setTimeout(save, SAVE_EVERY_MS);
     },
     meta: () => meta,
     setMeta(m) {
       meta = m;
       save();
     },
+    flush: save,
     clear() {
+      if (timer) clearTimeout(timer);
+      timer = null;
       entries = {};
       meta = null;
       try {
@@ -189,16 +205,37 @@ function failedRow(t: QualityTarget, why: string): QualityRow {
 }
 
 export interface RunOptions {
-  /** The site's head commit (GET /v1/site headOid): a published post checked at this head is not fetched again. */
+  /** The site's head commit (GET /v1/site headOid): only for rows the list sent without a blob id (an older server). */
   head?: string | null;
   signal?: AbortSignal;
   /** Gives the page a turn after every post (0 in tests). */
   yieldEvery?: number;
   /** Only these lines (Retry); the others' slugs still count as taken. */
   only?: ReadonlySet<string>;
+  /** The wait before asking a busy server once more (ms; 0 in tests). */
+  retryWait?: number;
 }
 
 const turn = () => new Promise<void>((r) => setTimeout(r, 0));
+export const RETRY_WAIT_MS = 1500;
+/** Answers that mean "this post is not there or not yours": asking again cannot help. */
+const FINAL = new Set(['not_found', 'bad_answer', 'forbidden', 'unauthorized', 'session_expired', 'bad_arguments']);
+
+/** A short stable hash (FNV-1a) of a text: the categories the checks read. */
+function hashOf(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+}
+
+/** The pictures in assets/posts a post names (front matter and body), each with whether it exists. */
+function picturesOf(f: Fetched, have: ReadonlySet<string>): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  const text = `${JSON.stringify(f.data)}\n${f.body}`;
+  for (const m of text.matchAll(/assets\/posts\/([^\s"'()<>\]\\]+)/g)) out[m[1]] = have.has(m[1]);
+  return out;
+}
+const samePictures = (a: Record<string, boolean>, have: ReadonlySet<string>) => Object.entries(a).every(([n, was]) => have.has(n) === was);
 
 /** Checks every line of `rows` this person may see, 4 at a time; `onRow` gets each line as it is ready (from the cache
  * or fetched). Resolves when every started post has ended (after Stop: the ones already running). */
@@ -216,20 +253,35 @@ export async function runQuality(
   const slugs = rows.map((r) => r.slug).filter(Boolean);
   const head = opts.head ?? null;
   const pause = opts.yieldEvery ?? 1;
+  const wait = opts.retryWait ?? RETRY_WAIT_MS;
+  const facts = hashOf(JSON.stringify(site.categories ?? []));
+  const have = new Set(site.assetNames);
   let next = 0;
 
+  const why = (e: unknown) => (e instanceof Error && e.message ? e.message : 'failed');
+  async function fetchWithRetry(t: QualityTarget): Promise<Fetched> {
+    try {
+      return await fetchOne(t);
+    } catch (e) {
+      if (FINAL.has(why(e)) || opts.signal?.aborted) throw e;
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      return fetchOne(t);
+    }
+  }
+
   async function one(t: QualityTarget) {
-    const stamp = t.kind === 'draft' ? String(t.row.updatedAt ?? '') : '';
+    const stamp = t.kind === 'draft' ? String(t.row.rev ?? t.row.updatedAt ?? '') : '';
     const hit = cache.get(t.key);
-    if (hit && head && hit.head === head && hit.stamp === stamp) {
+    const sameFile = t.kind === 'live' ? (t.row.blob ? hit?.version === t.row.blob : !!head && hit?.head === head) : hit?.stamp === stamp;
+    if (hit && sameFile && hit.facts === facts && samePictures(hit.assets ?? {}, have)) {
       onRow(hit.row);
       return;
     }
     let f: Fetched;
     try {
-      f = await fetchOne(t);
+      f = await fetchWithRetry(t);
     } catch (e) {
-      onRow(failedRow(t, e instanceof Error && e.message ? e.message : 'failed'));
+      onRow(failedRow(t, why(e)));
       return;
     }
     const others = slugs.filter((s) => s !== t.slug);
@@ -240,7 +292,8 @@ export async function runQuality(
       onRow(failedRow(t, 'check_failed'));
       return;
     }
-    if (head) cache.set(t.key, { head, stamp, version: t.kind === 'live' ? f.blob : f.rev != null ? String(f.rev) : null, row: line });
+    const version = t.kind === 'live' ? t.row.blob ?? f.blob : f.rev != null ? String(f.rev) : null;
+    if (t.kind === 'draft' || t.row.blob || head) cache.set(t.key, { head: head ?? '', stamp, version, facts, assets: picturesOf(f, have), row: line });
     onRow(line);
   }
 
@@ -267,6 +320,24 @@ export function liveTotals(rows: QualityRow[]): { posts: number; warnings: numbe
     withErrors: ok.filter((r) => r.errors > 0).length,
     failed: live.length - ok.length,
   };
+}
+
+/** Each published post's cover problems in words (AdSense readiness's covers line and the table's Cover column): no
+ * cover, no alt text, no credit, a cover another post also uses. Posts with none are absent; drafts and failed rows
+ * are left out. */
+export function coverIssues(rows: QualityRow[]): Map<string, string[]> {
+  const ok = rows.filter((r) => r.kind === 'live' && !r.failed);
+  const uses = new Map<string, number>();
+  for (const r of ok) if (r.cover?.image) uses.set(r.cover.image, (uses.get(r.cover.image) ?? 0) + 1);
+  const out = new Map<string, string[]>();
+  for (const r of ok) {
+    const c = r.cover;
+    const words = !c?.image
+      ? ['No cover']
+      : [!c.alt && 'No alt text', !c.credit && 'No credit', (uses.get(c.image) ?? 0) > 1 && 'Shared cover'].filter((w): w is string => !!w);
+    if (words.length) out.set(r.key ?? `live:${r.slug}`, words);
+  }
+  return out;
 }
 
 /** Plain words for the checks a warning comes from (the table's "Top warnings" column). */

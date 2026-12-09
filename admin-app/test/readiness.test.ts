@@ -58,6 +58,7 @@ describe('readinessLines', () => {
     expect(bad.policies.href).toBe('https://mayobebros.com/');
     expect(bad['ads-txt'].href).toBe('https://mayobebros.com/ads.txt');
     expect(bad.covers.detail).toMatch(/2 posts/);
+    expect(bad.covers.filter).toBe('covers'); // the Fix opens the report showing only the cover problems
   });
 
   it('ads on after approval passes; drafts never count; a failed post makes the quality lines unknown unless a fail is certain', () => {
