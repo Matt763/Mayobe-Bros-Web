@@ -76,7 +76,16 @@ describe('call', () => {
     await expect(api.call('team.invite', {}, { role: 'owner' })).rejects.toThrow();
     await expect(api.call('team.invite', {}, { email: 'a@b.co', name: 'Ann', role: 'owner' })).rejects.toThrow();
     await expect(api.call('team.patch', { userId: '../x' }, { active: true })).rejects.toThrow();
+    await expect(api.call('drafts.create', {}, { slug: '', data: {}, body: '', clientKey: 'short' })).rejects.toThrow();
+    await expect(api.call('drafts.create', {}, { fromLive: 'a', clientKey: 'k'.repeat(20) })).rejects.toThrow();
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('a new post carries its request key to the server', async () => {
+    const { api, fetch } = await signedIn();
+    fetch.mockResolvedValueOnce(new Response(JSON.stringify({ id: 'd1' }), { status: 201, headers: { 'content-type': 'application/json' } }));
+    await api.call('drafts.create', {}, { slug: '', data: {}, body: '', clientKey: 'k'.repeat(20) + '_-AZ09' });
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body)).clientKey).toBe('k'.repeat(20) + '_-AZ09');
   });
 
   it('refuses slugs that are not the site slug shape, before any request', async () => {

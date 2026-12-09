@@ -20,8 +20,20 @@
   ];
   const items = $derived(ITEMS.filter((i) => mayOpen($me, i.id)));
 
+  // Another page of the menu: an open editor saves first; text the server has not taken stays on this computer, and
+  // the person is asked before leaving it (never dropped silently).
+  let askLeave = $state<Page | null>(null);
   async function go(p: Page) {
     if ($screen === p) return;
+    const flush = get(editorFlush);
+    if (flush && !(await flush().catch(() => false))) {
+      askLeave = p;
+      return;
+    }
+    await show(p);
+  }
+
+  async function show(p: Page) {
     openPage(p);
     await tick();
     document.querySelector<HTMLElement>('.page h1')?.focus({ preventScroll: true });
@@ -91,6 +103,9 @@
     {/if}
   </main>
 </div>
+{#if askLeave}
+  <ConfirmDialog title="Leave?" text={AUTOSAVE_TEXT.leave} confirmLabel="Leave" onConfirm={() => { const p = askLeave; askLeave = null; if (p) void show(p); }} onCancel={() => (askLeave = null)} />
+{/if}
 {#if asking}
   <ConfirmDialog title="Sign out?" text={AUTOSAVE_TEXT.signOut} confirmLabel="Sign out" onConfirm={() => answer(true)} onCancel={() => answer(false)} />
 {/if}

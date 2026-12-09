@@ -215,6 +215,46 @@ test('the session ends on the server while typing: the text stays, sign in again
   await expect(saveState()).toHaveText('Saved', { timeout: 10_000 });
 });
 
+test('a new post typed while the server is unreachable: kept on this computer, back after a restart, saved once the server returns (one draft)', async () => {
+  test.setTimeout(240_000);
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
+  await server.stop();
+  await win.getByRole('button', { name: 'New post' }).click();
+  await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
+  await expect(win.getByRole('button', { name: 'Save', exact: true })).toBeDisabled(); // nothing to save yet
+  await win.getByLabel('Title', { exact: true }).fill('Offline post');
+  await body().click();
+  await win.keyboard.type('Written while the server was away.');
+  expect(await win.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('mb-admin-draft-')))).toEqual(['mb-admin-draft-new']);
+  await expect(saveState()).toHaveText('Not saved yet. Kept on this computer.', { timeout: 15_000 });
+  // leaving asks, and staying keeps everything
+  await win.getByRole('button', { name: 'All posts' }).click();
+  const dialog = win.getByRole('dialog');
+  await expect(dialog.getByText('Unsaved changes stay on this computer and are saved the next time this post is opened. Leave?')).toBeVisible({ timeout: 15_000 });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(body()).toContainText('Written while the server was away.');
+  await app.close();
+  server = await server.restart();
+  app = await launch(dir, server.url);
+  win = await app.firstWindow();
+  await backIn();
+  await win.getByRole('button', { name: 'New post' }).click();
+  await expect(win.getByText('Restored text that was not saved yet.')).toBeVisible();
+  await expect(win.getByLabel('Title', { exact: true })).toHaveValue('Offline post');
+  await expect(body()).toContainText('Written while the server was away.');
+  await expect(saveState()).toHaveText('Saved', { timeout: 15_000 });
+  expect(await win.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('mb-admin-draft-')))).toEqual([]);
+  const db = new DatabaseSync(join(server.dataDir, 'cms.sqlite'));
+  const rows = db.prepare("SELECT body FROM drafts WHERE json_extract(data_json, '$.title') = 'Offline post'").all() as { body: string }[];
+  const empty = db.prepare("SELECT COUNT(*) AS n FROM drafts WHERE slug = '' AND body = '' AND data_json = '{}'").get() as { n: number };
+  db.close();
+  expect(rows.map((r) => r.body.trim())).toEqual(['Written while the server was away.']);
+  expect(empty.n).toBe(0);
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await openDraft('Habari za leo');
+});
+
 test('Sign out with text the server could not take: a warning, then the stored text is cleared', async () => {
   await server.stop();
   await body().click();

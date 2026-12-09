@@ -30,12 +30,24 @@ function nodeBin(): string {
   return tools;
 }
 
-export type DevServer = { url: string; invite: string; name: string; dataDir: string; stop: () => Promise<void> };
+export type DevServer = {
+  url: string;
+  invite: string;
+  name: string;
+  dataDir: string;
+  stop: () => Promise<void>;
+  /** Starts it again on the same port with the same data (no --reset), after stop(). */
+  restart: () => Promise<DevServer>;
+};
 
 /** One dev server with its data in `dataDir` (made fresh with --reset). `env` is added to its environment. */
 export async function startDevServer(dataDir: string, env: Record<string, string> = {}): Promise<DevServer> {
-  const port = await freePort();
-  const child = spawn(nodeBin(), ['--no-warnings', DEV, '--reset', '--port', String(port)], {
+  return run(dataDir, env, await freePort(), true, { code: '', name: '' });
+}
+
+async function run(dataDir: string, env: Record<string, string>, port: number, reset: boolean, known: { code: string; name: string }): Promise<DevServer> {
+  const args = ['--no-warnings', DEV, ...(reset ? ['--reset'] : []), '--port', String(port)];
+  const child = spawn(nodeBin(), args, {
     env: { ...process.env, ...env, MAYOBE_CMS_DEV_DIR: dataDir },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -48,9 +60,9 @@ export async function startDevServer(dataDir: string, env: Record<string, string
     const read = (b: Buffer) => {
       out += b.toString();
       const m = out.match(/invite code \(email owner@dev\.local, name ([^)]+)\): (\S+)/);
-      if (m && /Listening on/.test(out)) {
+      if (/Listening on/.test(out) && (m || !reset)) {
         clearTimeout(timer);
-        resolve({ name: m[1], code: m[2] });
+        resolve(m ? { name: m[1], code: m[2] } : known);
       }
     };
     child.stdout.on('data', read);
@@ -69,6 +81,7 @@ export async function startDevServer(dataDir: string, env: Record<string, string
         await exited;
       }
     },
+    restart: () => run(dataDir, env, port, false, invite),
   };
 }
 

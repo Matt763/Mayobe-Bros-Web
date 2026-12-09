@@ -3,6 +3,8 @@
 // holds. When the server cannot be reached the copy stays and the save is tried again when the network is back (and
 // every 15 s); a session that ends while typing leaves the copy for after the next sign-in (Review Focus 3). A save
 // that meets a newer version (409 newer_version) stops automatic saves until the person picks Reload or Keep mine.
+// A new post has no server draft yet: its copy is kept under mb-admin-draft-new (with its request key) and moved to
+// mb-admin-draft-<id> by setId() when the server has made the draft.
 import { writable, type Readable } from 'svelte/store';
 import type { CallResult } from '../../shared/ipc';
 
@@ -17,10 +19,13 @@ export const AUTOSAVE_TEXT = Object.freeze({
   restored: 'Restored text that was not saved yet.',
   notOpen: 'This draft is no longer open. It was published or closed.',
   signOut: 'Unsaved changes on this computer will be lost. Sign out?',
+  leave: 'Unsaved changes stay on this computer and are saved the next time this post is opened. Leave?',
 });
 
 export const KEY_PREFIX = 'mb-admin-draft-';
 export const storageKey = (draftId: string) => `${KEY_PREFIX}${draftId}`;
+/** The id a new post is kept under until the server has made its draft. */
+export const NEW_DRAFT = 'new';
 
 /** The part of window.localStorage this module uses (a test passes its own). */
 export interface KeyValueStore {
@@ -43,6 +48,8 @@ export interface Stored extends Snapshot {
   userId: number;
   rev: number;
   at: number;
+  /** A new post's request key (sent with the create, so a create sent twice makes one draft). */
+  clientKey?: string;
 }
 
 const defaultStore = (): KeyValueStore | null => {
@@ -109,6 +116,8 @@ export interface AutosaveOptions {
   online?: { on(cb: () => void): () => void };
   delay?: number;
   retryMs?: number;
+  /** A new post's request key, kept with the copy. */
+  clientKey?: string;
 }
 
 export interface Autosave {
@@ -129,6 +138,8 @@ export interface Autosave {
   rev(): number;
   /** Whether a change is waiting to be confirmed by the server. */
   pending(): boolean;
+  /** The server made the draft: the stored copy moves to the draft's own key (a new post). */
+  setId(id: string): void;
   /** Stops timers and listeners; the stored copy stays. */
   dispose(): void;
 }
@@ -143,7 +154,8 @@ const browserOnline = {
 
 const OFFLINE_ERRORS = new Set(['network', 'timeout']);
 
-export function autosave(draftId: string, opts: AutosaveOptions): Autosave {
+export function autosave(firstId: string, opts: AutosaveOptions): Autosave {
+  let draftId = firstId;
   const storage = opts.storage === undefined ? defaultStore() : opts.storage;
   const delay = opts.delay ?? 3000;
   const retryMs = opts.retryMs ?? 15_000;
@@ -163,6 +175,7 @@ export function autosave(draftId: string, opts: AutosaveOptions): Autosave {
     if (!latest || !storage) return;
     const s: Stored = { v: 1, userId: opts.userId, rev, data: latest.data, body: latest.body, at: Date.now() };
     if (latest.slug !== undefined) s.slug = latest.slug;
+    if (opts.clientKey) s.clientKey = opts.clientKey;
     try {
       storage.setItem(storageKey(draftId), JSON.stringify(s));
     } catch {
@@ -300,6 +313,17 @@ export function autosave(draftId: string, opts: AutosaveOptions): Autosave {
     },
     rev: () => rev,
     pending: () => latest !== null,
+    setId(id) {
+      if (id === draftId) return;
+      try {
+        const raw = storage?.getItem(storageKey(draftId));
+        if (raw) storage!.setItem(storageKey(id), raw);
+        storage?.removeItem(storageKey(draftId));
+      } catch {
+        /* storage refused: the next change stores the text under the new key */
+      }
+      draftId = id;
+    },
     dispose() {
       disposed = true;
       clearTimer();

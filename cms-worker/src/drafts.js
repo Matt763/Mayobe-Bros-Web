@@ -141,6 +141,8 @@ function checkSlug(slug) {
 }
 
 const OPEN_FOR_LIVE = 'SELECT * FROM drafts WHERE live_slug = ? AND status = ?';
+const CLIENT_KEY_RE = /^[A-Za-z0-9_-]{16,64}$/;
+const BY_CLIENT_KEY = 'SELECT * FROM drafts WHERE author_id = ? AND client_key = ?';
 
 function draftExists(user, row) {
   return json(canSee(user, row) ? { error: 'draft_exists', draftId: row.id } : { error: 'draft_exists' }, 409);
@@ -293,7 +295,7 @@ export async function postRoute(request, m, env) {
 
 // ---------- drafts ----------
 
-// POST /v1/drafts {fromLive?: slug} or {slug?, data?, body?} -> 201 Draft.
+// POST /v1/drafts {fromLive?: slug} or {slug?, data?, body?, clientKey?} -> 201 Draft (200: the draft that clientKey already made).
 // fromLive copies the live post's front matter and body, its blob oid (baseBlob, for conflict checks at publish)
 // and its slug (liveSlug). 403 read_only for results and past-papers posts; 409 draft_exists when the live post
 // already has an open draft (with its id only when the caller may see that draft).
@@ -307,6 +309,7 @@ export async function createDraftRoute(request, _m, env) {
   let body;
   let baseBlob = null;
   let liveSlug = null;
+  let clientKey = null;
 
   if (input.fromLive !== undefined) {
     slug = input.fromLive;
@@ -321,6 +324,13 @@ export async function createDraftRoute(request, _m, env) {
     baseBlob = live.oid;
     liveSlug = slug;
   } else {
+    // a new post's request key: the same key again (a lost answer, sent again) returns that draft as it is now
+    if (input.clientKey !== undefined) {
+      if (typeof input.clientKey !== 'string' || !CLIENT_KEY_RE.test(input.clientKey)) throw invalid({ clientKey: 'Request key is not valid.' });
+      clientKey = input.clientKey;
+      const seen = await env.DB.prepare(BY_CLIENT_KEY).bind(user.id, clientKey).first();
+      if (seen) return json(await draftOut(env, seen));
+    }
     slug = input.slug ?? '';
     const data = input.data ?? {};
     body = input.body ?? '';
@@ -333,14 +343,19 @@ export async function createDraftRoute(request, _m, env) {
 
   try {
     await env.DB.batch([
-      env.DB.prepare(`INSERT INTO drafts (id, slug, author_id, data_json, body, base_blob, live_slug, status, rev, updated_at)
-        SELECT ?, ?, ?, ?, ?, ?, ?, 'draft', 1, ? WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM drafts WHERE live_slug = ? AND status = 'draft')`)
-        .bind(id, slug, user.id, dataJson, body, baseBlob, liveSlug, now, liveSlug, liveSlug),
+      env.DB.prepare(`INSERT INTO drafts (id, slug, author_id, data_json, body, base_blob, live_slug, status, rev, updated_at, client_key)
+        SELECT ?, ?, ?, ?, ?, ?, ?, 'draft', 1, ?, ? WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM drafts WHERE live_slug = ? AND status = 'draft')`)
+        .bind(id, slug, user.id, dataJson, body, baseBlob, liveSlug, now, clientKey, liveSlug, liveSlug),
       env.DB.prepare('INSERT INTO draft_versions (draft_id, n, data_json, body, saved_at, saved_by) SELECT id, 1, data_json, body, updated_at, ? FROM drafts WHERE id = ?')
         .bind(user.id, id),
     ]);
   } catch (e) {
     if (!isUnique(e)) throw e;
+    if (clientKey) {
+      // drafts_client_key: the same request arrived twice at once
+      const seen = await env.DB.prepare(BY_CLIENT_KEY).bind(user.id, clientKey).first();
+      if (seen) return json(await draftOut(env, seen));
+    }
     if (!liveSlug) throw slugUsed(); // drafts_open_slug: another open draft took the slug a moment ago
     // else drafts_one_open_per_live: someone started a draft of this live post a moment ago (answered below)
   }

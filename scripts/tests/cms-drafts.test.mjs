@@ -234,6 +234,32 @@ test('cms drafts: fromLive copies the live post; one open draft per live post (i
   assert.equal((await audits(env, 'draft.create')).length, 1);
 });
 
+test('cms drafts: a new post sent again with the same clientKey (its answer was lost) gives the same draft, never a second one', async () => {
+  const { env } = setup();
+  const { pub, pub2 } = await team(env);
+  const make = (who, clientKey) => call(env, 'POST', '/v1/drafts', { token: who.token, body: { slug: '', data: {}, body: '', clientKey } });
+  const key = 'k'.repeat(20) + 'AbC_-9';
+  const first = await make(pub, key);
+  assert.equal(first.status, 201);
+  // the first save went through before the answer was lost: the retry gets the draft as it is now
+  assert.equal((await call(env, 'PUT', `/v1/drafts/${first.json.id}`, { token: pub.token, body: { data: { title: 'Habari' }, body: 'Hi.\n', rev: 1 } })).status, 200);
+  const again = await make(pub, key);
+  assert.equal(again.status, 200);
+  assert.equal(again.json.id, first.json.id);
+  assert.equal(again.json.rev, 2);
+  // another person's same key is their own draft; a key is never needed
+  const other = await make(pub2, key);
+  assert.equal(other.status, 201);
+  assert.notEqual(other.json.id, first.json.id);
+  assert.equal((await make(pub, undefined)).status, 201);
+  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM drafts WHERE author_id = ?').bind(pub.id).first();
+  assert.equal(n.n, 2);
+  // a malformed key is refused
+  for (const bad of ['short', 'x'.repeat(65), 'has space in it here!', 12345678901234567890]) {
+    assert.equal((await make(pub, bad)).status, 422, String(bad));
+  }
+});
+
 test('cms drafts: two saves with the same rev, the second is 409 newer_version (Review Focus 1)', async () => {
   const { env } = setup();
   const { pub } = await team(env);

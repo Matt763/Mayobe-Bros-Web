@@ -13,12 +13,13 @@
   import { cms, safe } from '../lib/cms';
   import { me, editorFlush, locked } from '../lib/stores';
   import { asDraft, cleanData, type Draft, type PostRow, type Site } from '../lib/posts';
-  import { autosave, readStored, restorePlan, AUTOSAVE_TEXT, type Autosave } from '../lib/autosave';
+  import { autosave, readStored, restorePlan, AUTOSAVE_TEXT, NEW_DRAFT, type Autosave, type Snapshot } from '../lib/autosave';
   import { runChecks, type CheckField } from '../lib/checks';
   import { TOOLS, toolEdit, type ToolKind } from '../lib/toolbar';
   import FieldsForm from '../components/FieldsForm.svelte';
   import QualityPanel from '../components/QualityPanel.svelte';
   import Preview from '../components/Preview.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
 
   let {
     draftId,
@@ -85,58 +86,49 @@
   }
 
   function changed() {
-    if (saver) saver.change(snapshot());
-    else if (draft && !draft.id) void ensureDraft();
+    touched = true;
+    saver?.change(snapshot());
     settle();
   }
 
-  // A new post: the server draft is made at the first change (empty, so no slug or field can refuse it); the saver
-  // then stores the text here at once and saves it like any other change. A failed attempt is tried again on the
-  // next change, on Save, on leaving, and after 15 s.
-  let creating: Promise<boolean> | null = null;
-  let gone = false; // the screen was closed
-  let createRetry: ReturnType<typeof setTimeout> | null = null;
-  function ensureDraft(): Promise<boolean> {
-    if (saver) return Promise.resolve(true);
-    if (creating) return creating;
-    if (createRetry) clearTimeout(createRetry);
-    createRetry = null;
-    saveStatus = 'saving';
-    creating = (async () => {
-      const r = await safe(() => cms.call('drafts.create', {}, { slug: '', data: {}, body: '' }));
-      const d = r.ok ? asDraft(r.data) : null;
-      if (!d || gone) {
-        if (!gone) {
-          saveStatus = 'offline';
-          createRetry = setTimeout(() => {
-            createRetry = null;
-            void ensureDraft();
-          }, 15_000);
-        }
-        return false;
+  // A new post: kept on this computer under mb-admin-draft-new from the first change, like any draft. The first save
+  // makes the server draft (empty, so no slug or field can refuse it; its request key makes a create that is sent
+  // again, after a lost answer, return the same draft), moves the copy to mb-admin-draft-<id> and saves the text.
+  // Retries are the autosave's own (when the network is back and every 15 s).
+  let touched = $state(false);
+  let newId = ''; // the server draft a new post got
+  const isNew = $derived(!!draft && !draft.id);
+
+  function requestKey(): string {
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function attachNew(clientKey: string) {
+    stopSaver();
+    newId = '';
+    let a!: Autosave;
+    const save = async (s: Snapshot & { rev: number }) => {
+      let rev = s.rev;
+      if (!newId) {
+        const r = await safe(() => cms.call('drafts.create', {}, { slug: '', data: {}, body: '', clientKey }));
+        const d = r.ok ? asDraft(r.data) : null;
+        if (!d) return r.ok ? ({ ok: false, status: 0, error: 'bad_arguments' } as const) : r;
+        newId = d.id;
+        a.setId(d.id);
+        rev = d.rev; // the same request key may answer a draft that a lost save already reached
+        if (saver === a) draft = d;
       }
-      draft = d;
-      attach(d);
-      saver!.change(snapshot());
-      return true;
-    })().finally(() => {
-      creating = null;
-    });
-    return creating;
+      const id = newId;
+      return safe(() => cms.call('drafts.save', { draftId: id }, { ...s, rev }));
+    };
+    a = autosave(NEW_DRAFT, { rev: 1, userId: $me?.id ?? 0, clientKey, save });
+    mirror(a);
   }
 
   /** Save what is waiting now (Save, leaving, signing out, unlocking). True when nothing is left unsaved. */
   async function flushAll(): Promise<boolean> {
-    if (!saver) {
-      if (!draft || draft.id || !dirty()) return true;
-      if (!(await ensureDraft())) return false;
-    }
-    return saver ? saver.flush() : false;
-  }
-
-  /** A new post with anything typed or chosen beyond the defaults. */
-  function dirty(): boolean {
-    return body !== '' || slug !== '' || JSON.stringify(cleanData($state.snapshot(data) as Record<string, unknown>)) !== JSON.stringify(cleanData({ ...fresh }));
+    return saver ? saver.flush() : true;
   }
 
   function setText(text: string) {
@@ -220,7 +212,10 @@
   /** The autosave for this server draft, mirrored into the screen's state. */
   function attach(d: Draft) {
     stopSaver();
-    const a = autosave(d.id, { rev: d.rev, userId: $me?.id ?? 0, save: (s) => safe(() => cms.call('drafts.save', { draftId: d.id }, s)) });
+    mirror(autosave(d.id, { rev: d.rev, userId: $me?.id ?? 0, save: (s) => safe(() => cms.call('drafts.save', { draftId: d.id }, s)) }));
+  }
+
+  function mirror(a: Autosave) {
     const offs = [a.status.subscribe((v) => (saveStatus = v)), a.conflict.subscribe((v) => (conflict = v)), a.problem.subscribe((v) => (problem = v))];
     offSaver = () => offs.forEach((f) => f());
     saver = a;
@@ -254,12 +249,23 @@
     loadError = '';
     const id = draft?.id || draftId;
     if (!id) {
-      // a new post: no server draft yet
-      draft = { id: '', slug: '', data: { ...fresh }, body: '', rev: 0, baseBlob: null, liveSlug: null, authorId: $me?.id ?? 0, updatedAt: 0, media: [] };
-      data = { ...fresh };
-      slug = '';
+      // a new post: no server draft yet. This person's own copy of a new post left unsaved comes back; another
+      // person's copy is not shown (and is replaced at the first change, as for any draft).
+      const uid = $me?.id ?? 0;
+      const stored = readStored(globalThis.localStorage ?? null, NEW_DRAFT);
+      const mine = stored && stored.userId === uid ? stored : null;
+      draft = { id: '', slug: '', data: {}, body: '', rev: 0, baseBlob: null, liveSlug: null, authorId: uid, updatedAt: 0, media: [] };
+      data = mine ? { ...mine.data } : { ...fresh };
+      slug = mine?.slug ?? '';
       await tick();
       if (!view) makeView('');
+      setText(mine?.body ?? '');
+      attachNew(mine?.clientKey && /^[A-Za-z0-9_-]{16,64}$/.test(mine.clientKey) ? mine.clientKey : requestKey());
+      if (mine) {
+        notice = AUTOSAVE_TEXT.restored;
+        touched = true;
+        saver!.change(snapshot());
+      }
       settle(true);
       return;
     }
@@ -279,10 +285,7 @@
   }
 
   async function save() {
-    if (!saver) {
-      await flushAll();
-      return;
-    }
+    if (!saver || (isNew && !touched)) return;
     if (!saver.pending()) saver.change(snapshot());
     await saver.flush();
   }
@@ -297,9 +300,11 @@
     await saver?.keepMine();
   }
 
+  // Leaving with text the server has not taken: ask (the copy stays on this computer), never drop it silently
+  let askLeave = $state(false);
   async function back() {
-    await flushAll();
-    onClose();
+    if (await flushAll()) onClose();
+    else askLeave = true;
   }
 
   async function pick(field: CheckField, line?: number) {
@@ -326,14 +331,12 @@
     editorFlush.set(flushAll);
     // a save refused while the app was locked is sent once it is unlocked
     const offLock = locked.subscribe((v) => {
-      if (!v && (saver ? saver.pending() : dirty())) void flushAll();
+      if (!v && saver?.pending()) void saver.flush();
     });
     return offLock;
   });
 
   onDestroy(() => {
-    gone = true;
-    if (createRetry) clearTimeout(createRetry);
     editorFlush.set(null);
     if (settleTimer) clearTimeout(settleTimer);
     stopSaver();
@@ -341,13 +344,17 @@
   });
 </script>
 
+{#if askLeave}
+  <ConfirmDialog title="Leave?" text={AUTOSAVE_TEXT.leave} confirmLabel="Leave" onConfirm={() => { askLeave = false; onClose(); }} onCancel={() => (askLeave = false)} />
+{/if}
+
 <div class="editor">
   <div class="top">
     <button type="button" class="btn btn-secondary btn-sm" onclick={back}>All posts</button>
     <h1 tabindex="-1">Edit post</h1>
     <div class="save">
-      <span class="state" data-testid="save-state" role="status" class:warn={saveStatus === 'offline' || saveStatus === 'conflict' || saveStatus === 'error'}>{STATUS_LABEL[saveStatus] ?? ''}</span>
-      <button type="button" class="btn btn-primary btn-sm" onclick={save} disabled={!draft || saveStatus === 'conflict'}>Save</button>
+      <span class="state" data-testid="save-state" role="status" class:warn={saveStatus === 'offline' || saveStatus === 'conflict' || saveStatus === 'error'}>{isNew && !touched ? '' : (STATUS_LABEL[saveStatus] ?? '')}</span>
+      <button type="button" class="btn btn-primary btn-sm" onclick={save} disabled={!saver || saveStatus === 'conflict' || (isNew && !touched)} title={isNew && !touched ? 'Nothing to save yet.' : undefined}>Save</button>
     </div>
   </div>
 

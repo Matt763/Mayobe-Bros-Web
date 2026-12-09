@@ -1,7 +1,7 @@
 // Autosave: 3 s after the last change, the text kept on this computer until the server confirms (Review Focus 3).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { get } from 'svelte/store';
-import { autosave, storageKey, readStored, clearAllDrafts, hasUnsaved, restorePlan, AUTOSAVE_TEXT, type KeyValueStore, type Stored } from '../src/renderer/lib/autosave';
+import { autosave, storageKey, NEW_DRAFT, readStored, clearAllDrafts, hasUnsaved, restorePlan, AUTOSAVE_TEXT, type KeyValueStore, type Stored } from '../src/renderer/lib/autosave';
 import type { CallResult } from '../src/shared/ipc';
 
 class MemStore implements KeyValueStore {
@@ -28,6 +28,44 @@ afterEach(() => vi.useRealTimers());
 function make(save: (p: unknown) => Promise<CallResult>, rev = 3) {
   return autosave('d1', { rev, userId: 7, save, storage, online });
 }
+
+describe('autosave of a new post (no server draft yet)', () => {
+  it('keeps the text under mb-admin-draft-new with its request key, then moves it to mb-admin-draft-<id> once the draft exists', async () => {
+    expect(storageKey(NEW_DRAFT)).toBe('mb-admin-draft-new');
+    let a!: ReturnType<typeof autosave>;
+    let created = false;
+    const save = vi.fn(async (p: unknown) => {
+      if (!created) {
+        created = true;
+        a.setId('d9'); // the create answered: from now on this is draft d9
+        expect(storage.getItem('mb-admin-draft-new')).toBeNull();
+        expect(readStored(storage, 'd9')?.body).toBe('first words');
+        return { ok: false, status: 0, error: 'network' } as CallResult; // and the save itself did not get through
+      }
+      return { ok: true, data: { rev: 2 } } as CallResult;
+    });
+    a = autosave(NEW_DRAFT, { rev: 1, userId: 7, save, storage, online, clientKey: 'key-key-key-key-1' });
+    a.change(snap('first words'));
+    const kept = readStored(storage, NEW_DRAFT);
+    expect(kept?.body).toBe('first words');
+    expect(kept?.userId).toBe(7);
+    expect(kept?.clientKey).toBe('key-key-key-key-1');
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(readStored(storage, 'd9')?.body).toBe('first words'); // still kept, under the new key
+    expect(hasUnsaved(storage)).toBe(true);
+    await vi.advanceTimersByTimeAsync(15_100);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(storage.m.size).toBe(0); // confirmed: nothing kept under either key
+    expect(get(a.status)).toBe('saved');
+  });
+  it('setId with nothing stored moves nothing and later copies use the new key', () => {
+    const a = autosave(NEW_DRAFT, { rev: 1, userId: 7, save: async () => ({ ok: true, data: { rev: 2 } }) as CallResult, storage, online });
+    a.setId('d5');
+    a.change(snap('x'));
+    expect(storage.getItem('mb-admin-draft-new')).toBeNull();
+    expect(readStored(storage, 'd5')?.body).toBe('x');
+  });
+});
 
 describe('autosave', () => {
   it('uses the key mb-admin-draft-<id>', () => {

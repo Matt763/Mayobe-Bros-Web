@@ -128,7 +128,8 @@ export const ROUTES = Object.freeze({
   'drafts.create': r('POST', '/v1/drafts', P.none, {
     body: z.union([
       z.strictObject({ fromLive: str(200) }),
-      z.strictObject({ slug: str(200).optional(), data: data.optional(), body: z.string().optional() }),
+      // clientKey: a new post's request key (the server answers the same draft when a create is sent again)
+      z.strictObject({ slug: str(200).optional(), data: data.optional(), body: z.string().optional(), clientKey: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/).optional() }),
     ]),
   }),
   'drafts.get': r('GET', '/v1/drafts/:draftId', P.draftId),
