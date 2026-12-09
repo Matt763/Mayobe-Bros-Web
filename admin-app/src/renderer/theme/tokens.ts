@@ -1,0 +1,263 @@
+// Role themes after the owner's old admin panel (look-report.md "(b) Design tokens"): gold for the owner (CEO), blue
+// for admins, graphite for publishers, light and dark, plus the Mayobe brand theme used before anyone is signed in.
+// Values are the old panel's unless a comment beside one says what it was and why it changed (always: contrast).
+// test/theme.test.ts checks every pair in USAGE on every backdrop (page, each mesh pool, glass over them).
+
+export type Role = 'owner' | 'admin' | 'publisher';
+export type Mode = 'light' | 'dark';
+export type Pref = 'light' | 'dark' | 'system';
+
+export interface Theme {
+  /** Solid page colour under the mesh. */
+  page: string;
+  /** The three colour pools of the mesh background (at 12%/18%, 88%/16%, 48%/92%). */
+  mesh: [string, string, string];
+  /** Glass card (translucent, blurred). */
+  surface: string;
+  /** Opaque card: dialogs, menus, and glass when transparency is reduced. */
+  surfaceStrong: string;
+  /** Borders of inputs and controls (3:1). Decorative lines are a lighter mix of it. */
+  border: string;
+  text: string;
+  textMuted: string;
+  /** Role colour: primary button, icons, active marks. */
+  accent: string;
+  /** Text and icons on `accent`, `badge` and `avatar`. */
+  accentText: string;
+  /** Tint of the accent (icon tiles, selected rows). */
+  accentSoft: string;
+  navText: string;
+  navHover: string;
+  navActive: string;
+  navActiveBg: string;
+  /** Role badge background. */
+  badge: string;
+  /** Avatar background (the initial sits on it in `accentText`). */
+  avatar: string;
+  focus: string;
+  ok: string;
+  warn: string;
+  danger: string;
+  info: string;
+  okBg: string;
+  warnBg: string;
+  dangerBg: string;
+  infoBg: string;
+}
+
+/** Status colours: the same in every role, never the role accent. */
+const STATUS: Record<Mode, Pick<Theme, 'ok' | 'warn' | 'danger' | 'info' | 'okBg' | 'warnBg' | 'dangerBg' | 'infoBg'>> = {
+  light: {
+    ok: '#166534',
+    warn: '#8a4a06',
+    danger: '#a01818',
+    info: '#1e40af',
+    okBg: 'rgba(22,163,74,0.12)',
+    warnBg: 'rgba(245,158,11,0.16)',
+    dangerBg: 'rgba(220,38,38,0.10)',
+    infoBg: 'rgba(37,99,235,0.10)',
+  },
+  dark: {
+    ok: '#4ade80',
+    warn: '#fbbf24',
+    danger: '#fca5a5',
+    info: '#93c5fd',
+    okBg: 'rgba(74,222,128,0.12)',
+    warnBg: 'rgba(251,191,36,0.12)',
+    dangerBg: 'rgba(248,113,113,0.12)',
+    infoBg: 'rgba(96,165,250,0.12)',
+  },
+};
+
+const GLASS: Record<Mode, string> = { light: 'rgba(255,255,255,0.68)', dark: 'rgba(255,255,255,0.045)' };
+
+export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
+  owner: {
+    dark: {
+      page: '#000205',
+      mesh: ['rgba(212,175,55,0.14)', 'rgba(245,200,50,0.08)', 'rgba(180,130,20,0.07)'],
+      surface: GLASS.dark,
+      surfaceStrong: '#0d0b05', // old heavy glass rgba(10,10,22,.82), made opaque and warm
+      border: '#8f7d48', // old card edge rgba(255,255,255,.07) is decoration only; inputs need 3:1
+      text: '#f1f5f9',
+      textMuted: '#94a3b8',
+      accent: '#d4af37',
+      accentText: '#1a0e00',
+      accentSoft: 'rgba(212,175,55,0.13)',
+      navText: '#b8a46a', // old #6a5518 was 2.8:1 on the drawer
+      navHover: '#c9a227',
+      navActive: '#d4af37',
+      navActiveBg: 'rgba(212,175,55,0.13)',
+      badge: '#e3c34a', // old gradient #d4af37 > #f5e070 > #c9a000 (CSS draws it; this is its middle tone)
+      avatar: '#d4af37', // old gradient #d4af37 > #8a6c00
+      focus: '#f5e070',
+      ...STATUS.dark,
+    },
+    light: {
+      page: '#fdfbef',
+      mesh: ['rgba(212,175,55,0.12)', 'rgba(245,200,50,0.07)', 'rgba(180,130,20,0.06)'],
+      surface: GLASS.light,
+      surfaceStrong: '#fffdf4',
+      border: '#9a7c20', // old section label colour; old card edge rgba(255,255,255,.58) is decoration only
+      text: '#0f172a',
+      textMuted: '#536174', // old #64748b was 4.0:1 on the gold tint over glass
+      accent: '#a07c18', // old #d4af37 was 2:1 as an icon on cream; this gold still carries near-black text at 4.9:1
+      accentText: '#1a0e00',
+      accentSoft: 'rgba(212,175,55,0.10)', // old .16: the accent icon on it was under 3:1
+      navText: '#6f5418', // old #8a6a20 was 4.8:1 on the plain drawer, below 4.5 over the gold pools
+      navHover: '#5a3e00',
+      navActive: '#6a4e00',
+      navActiveBg: 'rgba(212,175,55,0.16)',
+      badge: '#e3c34a', // old gradient #c9a000 > #f5e070 > #c9a000
+      avatar: '#d4af37',
+      focus: '#8a6a00', // gold #d4af37 is 2:1 on cream; a ring needs 3:1
+      ...STATUS.light,
+    },
+  },
+  admin: {
+    dark: {
+      page: '#000308',
+      mesh: ['rgba(59,130,246,0.13)', 'rgba(139,92,246,0.09)', 'rgba(20,184,166,0.07)'],
+      surface: GLASS.dark,
+      surfaceStrong: '#070d1a',
+      border: '#5674a8', // no old value (card edge rgba(255,255,255,.07) is decoration)
+      text: '#f1f5f9',
+      textMuted: '#94a3b8',
+      accent: '#2d6bee', // old #3b82f6: white text on it was 3.7:1; a shade lighter than #2563eb so icons on glass keep 3:1
+      accentText: '#ffffff',
+      accentSoft: 'rgba(59,130,246,0.06)', // old .14: the accent icon on it was under 3:1
+      navText: '#8ea6c8', // old #384e70 was 2.4:1
+      navHover: '#60a5fa',
+      navActive: '#7eb8f7',
+      navActiveBg: 'rgba(59,130,246,0.14)',
+      badge: '#2563eb',
+      avatar: '#2563eb',
+      focus: '#60a5fa',
+      ...STATUS.dark,
+    },
+    light: {
+      page: '#edf0f8',
+      mesh: ['rgba(59,130,246,0.10)', 'rgba(139,92,246,0.07)', 'rgba(20,184,166,0.06)'],
+      surface: GLASS.light,
+      surfaceStrong: '#ffffff',
+      border: '#7186a6',
+      text: '#0f172a',
+      textMuted: '#475569', // old #64748b was 4.4:1 on glass
+      accent: '#2563eb', // old #3b82f6: white text on it was 3.7:1
+      accentText: '#ffffff',
+      accentSoft: 'rgba(37,99,235,0.09)',
+      navText: '#4a6a90',
+      navHover: '#1d4ed8',
+      navActive: '#1a50a0',
+      navActiveBg: 'rgba(37,99,235,0.09)',
+      badge: '#2563eb',
+      avatar: '#2563eb',
+      focus: '#2563eb',
+      ...STATUS.light,
+    },
+  },
+  publisher: {
+    dark: {
+      page: '#030308',
+      mesh: ['rgba(59,130,246,0.13)', 'rgba(139,92,246,0.09)', 'rgba(20,184,166,0.07)'], // old admin-mesh (dark)
+      surface: GLASS.dark,
+      surfaceStrong: '#0c0c14',
+      border: '#6e6e86',
+      text: '#f1f5f9',
+      textMuted: '#94a3b8',
+      accent: '#64748b', // old #94a3b8: white text on it was 2.6:1
+      accentText: '#ffffff',
+      accentSoft: 'rgba(148,163,184,0.07)', // old .10: the accent icon on it was under 3:1
+      navText: '#9a9aae', // old #505060 was 2.6:1
+      navHover: '#a8a8c0',
+      navActive: '#c0c0d0',
+      navActiveBg: 'rgba(148,163,184,0.09)',
+      badge: '#64748b',
+      avatar: '#585868', // old gradient #686878 > #383848
+      focus: '#a8b4c8',
+      ...STATUS.dark,
+    },
+    light: {
+      page: '#eeeef4',
+      mesh: ['rgba(59,130,246,0.10)', 'rgba(139,92,246,0.07)', 'rgba(20,184,166,0.06)'], // old admin-mesh (light)
+      surface: GLASS.light,
+      surfaceStrong: '#ffffff',
+      border: '#7a7a8e',
+      text: '#18182a',
+      textMuted: '#585868', // old #686878 was 3.8:1 on the tint over glass
+      accent: '#475569', // old #94a3b8: white text on it was 2.6:1
+      accentText: '#ffffff',
+      accentSoft: 'rgba(90,90,110,0.09)',
+      navText: '#585868',
+      navHover: '#181828',
+      navActive: '#282838',
+      navActiveBg: 'rgba(90,90,110,0.09)',
+      badge: '#475569',
+      avatar: '#5c5c66', // old gradient #878790 > #585860
+      focus: '#475569',
+      ...STATUS.light,
+    },
+  },
+};
+
+/** Before sign-in: Mayobe navy #070d2b, gold #f1d9a2, green #3f9b4d. */
+export const BRAND: Record<Mode, Theme> = {
+  dark: {
+    page: '#070d2b',
+    mesh: ['rgba(241,217,162,0.10)', 'rgba(63,155,77,0.10)', 'rgba(30,58,158,0.18)'],
+    surface: GLASS.dark,
+    surfaceStrong: '#0d1538',
+    border: '#737ca2',
+    text: '#f5f3ec',
+    textMuted: '#b8bcd0',
+    accent: '#f1d9a2',
+    accentText: '#070d2b',
+    accentSoft: 'rgba(241,217,162,0.12)',
+    navText: '#b8bcd0',
+    navHover: '#f1d9a2',
+    navActive: '#f1d9a2',
+    navActiveBg: 'rgba(241,217,162,0.12)',
+    badge: '#f1d9a2',
+    avatar: '#f1d9a2',
+    focus: '#f1d9a2',
+    ...STATUS.dark,
+  },
+  light: {
+    page: '#f7f4ea',
+    mesh: ['rgba(241,217,162,0.30)', 'rgba(63,155,77,0.10)', 'rgba(30,58,158,0.08)'],
+    surface: GLASS.light,
+    surfaceStrong: '#ffffff',
+    border: '#6b7090',
+    text: '#070d2b',
+    textMuted: '#454a66',
+    accent: '#070d2b', // gold #f1d9a2 is 1.3:1 on a light page: the navy carries the buttons, gold is its text
+    accentText: '#f1d9a2',
+    accentSoft: 'rgba(7,13,43,0.07)',
+    navText: '#3a4060',
+    navHover: '#070d2b',
+    navActive: '#070d2b',
+    navActiveBg: 'rgba(7,13,43,0.07)',
+    badge: '#070d2b',
+    avatar: '#070d2b',
+    focus: '#2d6f38', // the brand green, darkened from #3f9b4d for 3:1
+    ...STATUS.light,
+  },
+};
+
+type K = keyof Theme;
+const on = (fgs: K[], bgs: K[], min: 4.5 | 3) => fgs.flatMap((fg) => bgs.map((bg) => ({ fg, bg, min })));
+
+/** Every text or icon token on every surface it is used on (4.5:1 text, 3:1 icons, input borders and focus rings). */
+export const USAGE: { fg: K; bg: K; min: 4.5 | 3 }[] = [
+  ...on(['text', 'textMuted'], ['page', 'surface', 'surfaceStrong', 'accentSoft'], 4.5),
+  ...on(['navText', 'navHover', 'navActive'], ['surface', 'surfaceStrong'], 4.5),
+  ...on(['navActive'], ['navActiveBg'], 4.5),
+  ...on(['accentText'], ['accent', 'badge', 'avatar'], 4.5),
+  ...on(['accent'], ['page', 'surface', 'surfaceStrong', 'accentSoft'], 3),
+  ...on(['border', 'focus'], ['page', 'surface', 'surfaceStrong'], 3),
+  ...on(['ok', 'warn', 'danger', 'info'], ['page', 'surface', 'surfaceStrong'], 4.5),
+  { fg: 'ok', bg: 'okBg', min: 4.5 },
+  { fg: 'warn', bg: 'warnBg', min: 4.5 },
+  { fg: 'danger', bg: 'dangerBg', min: 4.5 },
+  { fg: 'info', bg: 'infoBg', min: 4.5 },
+];

@@ -33,3 +33,28 @@ test('the app opens on the sign-in screen', async () => {
     await app.close();
   }
 });
+
+test('System follows the computer light or dark setting live, in the brand theme before sign-in', async () => {
+  const app = await launch();
+  try {
+    const win = await app.firstWindow();
+    await expect(win.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    const root = win.locator('html');
+    await expect(root).toHaveAttribute('data-role', 'brand');
+    // System is the default choice
+    expect(await win.evaluate(() => localStorage.getItem('mb-admin-theme'))).toBe('system');
+    await win.emulateMedia({ colorScheme: 'light' });
+    await expect(root).toHaveAttribute('data-mode', 'light');
+    const lightPage = await win.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    // focus stays where it was while the colours change
+    await win.locator('#si-email').focus();
+    await win.emulateMedia({ colorScheme: 'dark' });
+    await expect(root).toHaveAttribute('data-mode', 'dark');
+    expect(await win.evaluate(() => getComputedStyle(document.body).backgroundColor)).not.toBe(lightPage);
+    expect(await win.evaluate(() => document.activeElement?.id)).toBe('si-email');
+    await win.emulateMedia({ colorScheme: 'light' });
+    await expect(root).toHaveAttribute('data-mode', 'light');
+  } finally {
+    await app.close();
+  }
+});

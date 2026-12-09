@@ -2,13 +2,12 @@ import './theme.css';
 import './forms.css';
 import './author-preview.css';
 import { mount } from 'svelte';
+import { get } from 'svelte/store';
 import App from './App.svelte';
+import { applyTheme, effectiveMode, themePref } from './theme/apply';
 
-// Follow the computer's light or dark setting (the site's rule: :root.dark holds the dark values).
-const dark = window.matchMedia('(prefers-color-scheme: dark)');
-const applyTheme = () => document.documentElement.classList.toggle('dark', dark.matches);
-applyTheme();
-dark.addEventListener('change', applyTheme);
+// The brand theme before the first paint (no one is signed in yet); App.svelte follows the role and the mode after.
+applyTheme(null, effectiveMode(get(themePref), window.matchMedia('(prefers-color-scheme: dark)').matches));
 
 const target = document.getElementById('app');
 if (!target) throw new Error('missing #app');
