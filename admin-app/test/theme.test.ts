@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { parse, over, ratio } from '../src/renderer/theme/contrast';
+import { parse, over, ratio, stops } from '../src/renderer/theme/contrast';
 import { ROLE_THEMES, BRAND, USAGE, type Theme, type Role, type Mode } from '../src/renderer/theme/tokens';
-import { effectiveMode } from '../src/renderer/theme/apply';
+import { effectiveMode, themeRoleFor } from '../src/renderer/theme/apply';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -21,6 +21,10 @@ describe('contrast maths', () => {
     expect(parse('rgb(1,2,3)')).toEqual([1, 2, 3, 1]);
     expect(() => parse('linear-gradient(red, blue)')).toThrow();
   });
+  it('lists the stops of a gradient (a plain colour is its own one stop)', () => {
+    expect(stops('linear-gradient(90deg, #d4af37, #f5e070 50%, rgba(1,2,3,0.5))')).toEqual(['#d4af37', '#f5e070', 'rgba(1,2,3,0.5)']);
+    expect(stops('#fff')).toEqual(['#fff']);
+  });
 });
 
 /** Every backdrop a surface can sit on: the bare page and each mesh pool (at its peak) over it. */
@@ -37,8 +41,10 @@ function worst(t: Theme, fg: keyof Theme, bg: keyof Theme): number {
   const all = LAYERS.includes(bg) ? bases : [...bases, ...bases.map((b) => over(t.surface, b)), ...bases.map((b) => over(t.surfaceStrong, b))];
   let min = Infinity;
   for (const base of all) {
-    const back = over(t[bg] as string, base);
-    min = Math.min(min, ratio(over(t[fg] as string, back), back));
+    for (const stop of stops(t[bg] as string)) {
+      const back = over(stop, base);
+      min = Math.min(min, ratio(over(t[fg] as string, back), back));
+    }
   }
   return min;
 }
@@ -52,9 +58,26 @@ variants.push(['brand light', BRAND.light], ['brand dark', BRAND.dark]);
 describe('every text, icon and border token passes on every surface it is used on', () => {
   it('USAGE covers text, muted text, nav, accent, focus, borders and the four statuses', () => {
     const fgs = new Set(USAGE.map((u) => u.fg));
-    for (const k of ['text', 'textMuted', 'navText', 'navHover', 'navActive', 'accent', 'accentText', 'border', 'focus', 'ok', 'warn', 'danger', 'info'] as (keyof Theme)[]) {
+    for (const k of ['text', 'textMuted', 'navText', 'navHover', 'navActive', 'accent', 'accentText', 'accentFill', 'border', 'focus', 'ok', 'warn', 'danger', 'info', 'dangerFill', 'dangerFillText'] as (keyof Theme)[]) {
       expect(fgs.has(k), k).toBe(true);
     }
+  });
+  it('USAGE has the pairs the screens draw: buttons at rest and on hover, badge, links, text in status boxes', () => {
+    const has = (fg: keyof Theme, bg: keyof Theme, min: number) => USAGE.some((u) => u.fg === fg && u.bg === bg && u.min >= min);
+    for (const bg of ['accentFill', 'accentHover', 'badge', 'avatar'] as (keyof Theme)[]) expect(has('accentText', bg, 4.5), `accentText on ${bg}`).toBe(true);
+    for (const bg of ['page', 'surface'] as (keyof Theme)[]) expect(has('accentFill', bg, 3), `accentFill on ${bg}`).toBe(true);
+    for (const bg of ['page', 'accentSoft'] as (keyof Theme)[]) expect(has('navActive', bg, 4.5), `link on ${bg}`).toBe(true);
+    for (const bg of ['okBg', 'warnBg', 'dangerBg', 'infoBg'] as (keyof Theme)[]) expect(has('text', bg, 4.5), `text on ${bg}`).toBe(true);
+    expect(has('dangerFillText', 'dangerFill', 4.5)).toBe(true);
+  });
+  it('the owner badge is the old gold gradient, every stop measured against its text', () => {
+    expect(ROLE_THEMES.owner.dark.badge).toBe('linear-gradient(90deg, #d4af37, #f5e070, #c9a000)');
+    expect(ROLE_THEMES.owner.light.badge).toBe('linear-gradient(90deg, #c9a000, #f5e070, #c9a000)');
+  });
+  it('buttons keep the bright old accents where they pass: owner gold, nearest blue with white text, graphite', () => {
+    expect(ROLE_THEMES.owner.dark.accentFill).toBe('#d4af37');
+    expect(ratio('#ffffff', ROLE_THEMES.admin.dark.accentFill)).toBeGreaterThanOrEqual(4.5);
+    expect(ROLE_THEMES.admin.light.accentText).toBe('#ffffff');
   });
   for (const [name, t] of variants) {
     it(name, () => {
@@ -91,6 +114,21 @@ describe('role colours from the old panel', () => {
         for (const k of ['ok', 'warn', 'danger', 'info'] as (keyof Theme)[]) expect(t[k]).not.toBe(t.accent);
       }
     }
+  });
+});
+
+describe('themeRoleFor', () => {
+  const owner = { role: 'owner' };
+  it('is the brand theme before sign-in, while locked and until setup is done', () => {
+    expect(themeRoleFor(null, false, false)).toBeNull();
+    expect(themeRoleFor(owner, true, true)).toBeNull();
+    expect(themeRoleFor(owner, false, false)).toBeNull();
+  });
+  it('is the role once signed in, set up and unlocked; an unknown role gets the brand theme', () => {
+    expect(themeRoleFor(owner, false, true)).toBe('owner');
+    expect(themeRoleFor({ role: 'admin' }, false, true)).toBe('admin');
+    expect(themeRoleFor({ role: 'publisher' }, false, true)).toBe('publisher');
+    expect(themeRoleFor({ role: 'guest' }, false, true)).toBeNull();
   });
 });
 

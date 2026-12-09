@@ -12,8 +12,8 @@
   --line: var(--t-border);
   --line-soft: color-mix(in srgb, var(--t-border) 40%, transparent); /* decoration only, never an input edge */
   --link: var(--t-nav-active);
-  --btn-bg: var(--t-accent);
-  --btn-bg-hover: color-mix(in srgb, var(--t-accent) 86%, var(--t-text));
+  --btn-bg: var(--t-accent-fill);
+  --btn-bg-hover: var(--t-accent-hover);
   --btn-text: var(--t-accent-text);
   --soft: var(--t-accent-soft);
   --ok: var(--t-ok);

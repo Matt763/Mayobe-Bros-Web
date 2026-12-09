@@ -4,8 +4,9 @@
   import { onMount, tick } from 'svelte';
   import { cms } from './lib/cms';
   import { MESSAGES } from './lib/forms';
-  import { locked, screen, me, reloadMe, route, signedOut, themeRole, PAGES, type Page } from './lib/stores';
-  import { applyTheme, effectiveMode, themePref } from './theme/apply';
+  import { isSetUp } from './lib/forms';
+  import { locked, screen, me, reloadMe, route, signedOut, PAGES, type Page } from './lib/stores';
+  import { applyTheme, effectiveMode, themePref, themeRoleFor } from './theme/apply';
   import SignIn from './screens/SignIn.svelte';
   import Setup from './screens/Setup.svelte';
   import Shell from './screens/Shell.svelte';
@@ -58,7 +59,8 @@
     }
   }
 
-  // Colours: the signed-in role (brand before sign-in) in Light, Dark or System; System follows the computer live.
+  // Colours: the role's once signed in, set up and unlocked (the brand before that), in Light, Dark or System; System
+  // follows the computer live.
   const scheme = window.matchMedia('(prefers-color-scheme: dark)');
   let systemDark = $state(scheme.matches);
   $effect(() => {
@@ -66,7 +68,7 @@
     scheme.addEventListener('change', follow);
     return () => scheme.removeEventListener('change', follow);
   });
-  $effect(() => applyTheme(themeRole($me), effectiveMode($themePref, systemDark)));
+  $effect(() => applyTheme(themeRoleFor($me, $locked, !!$me && isSetUp($me)), effectiveMode($themePref, systemDark)));
 
   let wasLocked = false;
   $effect(() => {

@@ -20,17 +20,21 @@ export interface Theme {
   border: string;
   text: string;
   textMuted: string;
-  /** Role colour: primary button, icons, active marks. */
+  /** Role colour for text-sized marks and icons (3:1 on every surface). */
   accent: string;
-  /** Text and icons on `accent`, `badge` and `avatar`. */
+  /** Text and icons on `accent`, `accentFill`, `accentHover`, `badge` and `avatar`. */
   accentText: string;
+  /** Fill of the primary button (and solid badges): the old panel's bright accent where it passes. */
+  accentFill: string;
+  /** The primary button under the pointer. */
+  accentHover: string;
   /** Tint of the accent (icon tiles, selected rows). */
   accentSoft: string;
   navText: string;
   navHover: string;
   navActive: string;
   navActiveBg: string;
-  /** Role badge background. */
+  /** Role badge background: a colour or a linear-gradient() whose every stop carries `accentText`. */
   badge: string;
   /** Avatar background (the initial sits on it in `accentText`). */
   avatar: string;
@@ -43,10 +47,14 @@ export interface Theme {
   warnBg: string;
   dangerBg: string;
   infoBg: string;
+  /** Fill of a danger button (Delete, Unpublish) and its text. */
+  dangerFill: string;
+  dangerFillText: string;
 }
 
 /** Status colours: the same in every role, never the role accent. */
-const STATUS: Record<Mode, Pick<Theme, 'ok' | 'warn' | 'danger' | 'info' | 'okBg' | 'warnBg' | 'dangerBg' | 'infoBg'>> = {
+type Status = 'ok' | 'warn' | 'danger' | 'info' | 'okBg' | 'warnBg' | 'dangerBg' | 'infoBg' | 'dangerFill' | 'dangerFillText';
+const STATUS: Record<Mode, Pick<Theme, Status>> = {
   light: {
     ok: '#166534',
     warn: '#8a4a06',
@@ -56,6 +64,8 @@ const STATUS: Record<Mode, Pick<Theme, 'ok' | 'warn' | 'danger' | 'info' | 'okBg
     warnBg: 'rgba(245,158,11,0.16)',
     dangerBg: 'rgba(220,38,38,0.10)',
     infoBg: 'rgba(37,99,235,0.10)',
+    dangerFill: '#b91c1c',
+    dangerFillText: '#ffffff',
   },
   dark: {
     ok: '#4ade80',
@@ -66,6 +76,8 @@ const STATUS: Record<Mode, Pick<Theme, 'ok' | 'warn' | 'danger' | 'info' | 'okBg
     warnBg: 'rgba(251,191,36,0.12)',
     dangerBg: 'rgba(248,113,113,0.12)',
     infoBg: 'rgba(96,165,250,0.12)',
+    dangerFill: '#f87171', // a dark red fill under white text falls under 3:1 against the dark glass: light red, near-black text
+    dangerFillText: '#1f0303',
   },
 };
 
@@ -84,11 +96,13 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
       accent: '#d4af37',
       accentText: '#1a0e00',
       accentSoft: 'rgba(212,175,55,0.13)',
+      accentFill: '#d4af37',
+      accentHover: '#e3c34a',
       navText: '#b8a46a', // old #6a5518 was 2.8:1 on the drawer
       navHover: '#c9a227',
       navActive: '#d4af37',
       navActiveBg: 'rgba(212,175,55,0.13)',
-      badge: '#e3c34a', // old gradient #d4af37 > #f5e070 > #c9a000 (CSS draws it; this is its middle tone)
+      badge: 'linear-gradient(90deg, #d4af37, #f5e070, #c9a000)', // the old gradient
       avatar: '#d4af37', // old gradient #d4af37 > #8a6c00
       focus: '#f5e070',
       ...STATUS.dark,
@@ -104,11 +118,13 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
       accent: '#a07c18', // old #d4af37 was 2:1 as an icon on cream; this gold still carries near-black text at 4.9:1
       accentText: '#1a0e00',
       accentSoft: 'rgba(212,175,55,0.10)', // old .16: the accent icon on it was under 3:1
+      accentFill: '#a8841c', // old #d4af37 is 2:1 against cream: the brightest gold that keeps 3:1 there
+      accentHover: '#b8922a',
       navText: '#6f5418', // old #8a6a20 was 4.8:1 on the plain drawer, below 4.5 over the gold pools
       navHover: '#5a3e00',
       navActive: '#6a4e00',
       navActiveBg: 'rgba(212,175,55,0.16)',
-      badge: '#e3c34a', // old gradient #c9a000 > #f5e070 > #c9a000
+      badge: 'linear-gradient(90deg, #c9a000, #f5e070, #c9a000)', // the old gradient
       avatar: '#d4af37',
       focus: '#8a6a00', // gold #d4af37 is 2:1 on cream; a ring needs 3:1
       ...STATUS.light,
@@ -126,6 +142,8 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
       accent: '#2d6bee', // old #3b82f6: white text on it was 3.7:1; a shade lighter than #2563eb so icons on glass keep 3:1
       accentText: '#ffffff',
       accentSoft: 'rgba(59,130,246,0.06)', // old .14: the accent icon on it was under 3:1
+      accentFill: '#2d6bee', // old #3b82f6: white text on it is 3.7:1; the nearest blue that carries white at 4.5:1
+      accentHover: '#1d4ed8',
       navText: '#8ea6c8', // old #384e70 was 2.4:1
       navHover: '#60a5fa',
       navActive: '#7eb8f7',
@@ -146,6 +164,8 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
       accent: '#2563eb', // old #3b82f6: white text on it was 3.7:1
       accentText: '#ffffff',
       accentSoft: 'rgba(37,99,235,0.09)',
+      accentFill: '#2d6bee', // old #3b82f6: white text on it is 3.7:1; the nearest blue that carries white at 4.5:1
+      accentHover: '#1d4ed8',
       navText: '#4a6a90',
       navHover: '#1d4ed8',
       navActive: '#1a50a0',
@@ -168,6 +188,8 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
       accent: '#64748b', // old #94a3b8: white text on it was 2.6:1
       accentText: '#ffffff',
       accentSoft: 'rgba(148,163,184,0.07)', // old .10: the accent icon on it was under 3:1
+      accentFill: '#64748b', // graphite (old #94a3b8 carried white at 2.6:1)
+      accentHover: '#475569',
       navText: '#9a9aae', // old #505060 was 2.6:1
       navHover: '#a8a8c0',
       navActive: '#c0c0d0',
@@ -188,6 +210,8 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
       accent: '#475569', // old #94a3b8: white text on it was 2.6:1
       accentText: '#ffffff',
       accentSoft: 'rgba(90,90,110,0.09)',
+      accentFill: '#475569', // graphite (old #94a3b8 carried white at 2.6:1)
+      accentHover: '#334155',
       navText: '#585868',
       navHover: '#181828',
       navActive: '#282838',
@@ -213,6 +237,8 @@ export const BRAND: Record<Mode, Theme> = {
     accent: '#f1d9a2',
     accentText: '#070d2b',
     accentSoft: 'rgba(241,217,162,0.12)',
+    accentFill: '#f1d9a2',
+    accentHover: '#f7e6bf',
     navText: '#b8bcd0',
     navHover: '#f1d9a2',
     navActive: '#f1d9a2',
@@ -233,6 +259,8 @@ export const BRAND: Record<Mode, Theme> = {
     accent: '#070d2b', // gold #f1d9a2 is 1.3:1 on a light page: the navy carries the buttons, gold is its text
     accentText: '#f1d9a2',
     accentSoft: 'rgba(7,13,43,0.07)',
+    accentFill: '#070d2b',
+    accentHover: '#1a2350',
     navText: '#3a4060',
     navHover: '#070d2b',
     navActive: '#070d2b',
@@ -252,8 +280,13 @@ export const USAGE: { fg: K; bg: K; min: 4.5 | 3 }[] = [
   ...on(['text', 'textMuted'], ['page', 'surface', 'surfaceStrong', 'accentSoft'], 4.5),
   ...on(['navText', 'navHover', 'navActive'], ['surface', 'surfaceStrong'], 4.5),
   ...on(['navActive'], ['navActiveBg'], 4.5),
-  ...on(['accentText'], ['accent', 'badge', 'avatar'], 4.5),
+  ...on(['accentText'], ['accent', 'accentFill', 'accentHover', 'badge', 'avatar'], 4.5),
   ...on(['accent'], ['page', 'surface', 'surfaceStrong', 'accentSoft'], 3),
+  ...on(['accentFill'], ['page', 'surface', 'surfaceStrong'], 3),
+  ...on(['navActive'], ['page', 'accentSoft'], 4.5), // links (--link) and the link-coloured ring on --soft
+  ...on(['text'], ['okBg', 'warnBg', 'dangerBg', 'infoBg'], 4.5),
+  { fg: 'dangerFillText', bg: 'dangerFill', min: 4.5 },
+  ...on(['dangerFill'], ['page', 'surface', 'surfaceStrong'], 3),
   ...on(['border', 'focus'], ['page', 'surface', 'surfaceStrong'], 3),
   ...on(['ok', 'warn', 'danger', 'info'], ['page', 'surface', 'surfaceStrong'], 4.5),
   { fg: 'ok', bg: 'okBg', min: 4.5 },

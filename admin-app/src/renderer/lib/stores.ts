@@ -3,7 +3,6 @@
 import { writable, get } from 'svelte/store';
 import { cms } from './cms';
 import { asMe, isSetUp, type Me } from './forms';
-import type { Role } from '../theme/tokens';
 
 export type Screen = 'loading' | 'signin' | 'setup' | Page;
 /** The screens behind the menu, once setup is done. Team and Activity are the owner's only. */
@@ -15,10 +14,6 @@ const OWNER_PAGES: readonly Page[] = ['team', 'activity'];
 export const mayOpen = (m: Me | null, p: Page): boolean => !!m && (m.role === 'owner' || !OWNER_PAGES.includes(p));
 
 export const me = writable<Me | null>(null);
-
-/** The role whose colours the app wears; null (the brand theme) before sign-in or for a role this app does not know. */
-export const themeRole = (m: Me | null): Role | null =>
-  m && (m.role === 'owner' || m.role === 'admin' || m.role === 'publisher') ? m.role : null;
 /** The lock is an overlay above `screen`: what is under it stays mounted. */
 export const locked = writable(false);
 export const screen = writable<Screen>('loading');

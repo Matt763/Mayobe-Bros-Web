@@ -46,3 +46,9 @@ export function ratio(fg: string, bg: string): number {
   const [hi, lo] = f > b ? [f, b] : [b, f];
   return (hi + 0.05) / (lo + 0.05);
 }
+
+/** The colour stops of a CSS gradient, in order (a plain colour is its own single stop). Stop positions are ignored. */
+export function stops(c: string): string[] {
+  if (!/gradient\(/i.test(c)) return [c];
+  return c.match(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)/gi) ?? [];
+}

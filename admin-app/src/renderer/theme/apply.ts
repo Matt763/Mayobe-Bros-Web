@@ -11,6 +11,13 @@ export function effectiveMode(pref: Pref, systemDark: boolean): Mode {
   return pref === 'system' ? (systemDark ? 'dark' : 'light') : pref;
 }
 
+/** The role whose colours the app wears. The brand theme (null) before sign-in, while locked, until setup is done,
+ * and for a role this app does not know (spec 5.1: sign-in, unlock and setup wear the brand). */
+export function themeRoleFor(me: { role: string } | null, locked: boolean, setUp: boolean): Role | null {
+  if (!me || locked || !setUp) return null;
+  return me.role === 'owner' || me.role === 'admin' || me.role === 'publisher' ? me.role : null;
+}
+
 export function themeFor(role: Role | null, mode: Mode): Theme {
   return role ? ROLE_THEMES[role][mode] : BRAND[mode];
 }
