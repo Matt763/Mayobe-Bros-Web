@@ -18,6 +18,15 @@ describe('posts list', () => {
     expect(rows[3].readOnly).toBe(true);
     expect(rows[1].draftId).toBe('d1');
   });
+  it('keeps a live row\'s aliases (strings only, from GET /v1/posts) and leaves them out when absent or bad', () => {
+    const r = asRows([
+      { slug: 'x', title: 'X', status: 'live', aliases: ['old-x', 3, '', 'older-x'], readOnly: false },
+      { slug: 'y', title: 'Y', status: 'live', aliases: 'nope', readOnly: false },
+    ]);
+    expect(r[0].aliases).toEqual(['old-x', 'older-x']);
+    expect(r[1].aliases).toBeUndefined();
+    expect(rows[0].aliases).toBeUndefined();
+  });
   it('filters by status, mine, category, label and search', () => {
     expect(filterPosts(rows, { ...f, show: 'published' }, 'Ana').map((r) => r.slug)).toEqual(['a', 'c', 'necta-csee-results-2025']);
     expect(filterPosts(rows, { ...f, show: 'drafts' }, 'Ana').map((r) => r.slug)).toEqual(['b', 'c']);

@@ -69,24 +69,62 @@ export function linkMarkdown(text: string, path: string): string {
   return `[${text.replace(/([[\]\\])/g, '\\$1')}](${path})`;
 }
 
-/** Internal links (/post/... or https://mayobebros.com/post/...) whose address is not a published post. Links in
- * fenced blocks and in backtick spans are not read. `line` counts from 1. */
+/** Every /post/ address the site serves for its published posts (scripts/build.mjs): the post's own address; for a
+ * post with a label also the short form /post/<category>/<slug>/; for each alias (an old slug, from the deployed post
+ * index) /post/<category>/<alias>/ and, with a label, /post/<category>/<label>/<alias>/. */
+export function servedPaths(rows: readonly PostRow[]): Set<string> {
+  const out = new Set<string>();
+  for (const r of liveRows(rows)) {
+    out.add(linkPath(r));
+    if (!r.category) continue;
+    if (r.label) out.add(`/post/${r.category}/${r.slug}/`);
+    for (const a of r.aliases ?? []) {
+      out.add(`/post/${r.category}/${a}/`);
+      if (r.label) out.add(`/post/${r.category}/${r.label}/${a}/`);
+    }
+  }
+  return out;
+}
+
+/** The all-articles listing and its pages (/post/, /post/page/2/ ...). */
+const LISTING = /^\/post\/(?:page\/\d+\/)?$/;
+const LIST_ITEM = /^\s{0,3}(?:[-*+]|\d+[.)])\s/;
+
+/** Internal links (/post/... or https://mayobebros.com/post/...) whose address the site does not serve (servedPaths
+ * and the listing pages). Links in fenced blocks, indented (4-space or tab) blocks and backtick spans are not read;
+ * an indented line inside a list is list text and is read. `line` counts from 1. */
 export function brokenLinks(body: string, rows: readonly PostRow[]): { line: number; href: string }[] {
-  const live = new Set(liveRows(rows).map(linkPath));
+  const served = servedPaths(rows);
   const out: { line: number; href: string }[] = [];
   let fence: string | null = null;
+  let prevBlank = true; // the line before was blank (or the start)
+  let prevCode = false; // the line before was an indented block line
+  let inList = false; // inside a list item (until a blank line followed by a line that is not indented)
   const lines = body.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
+    const blank = raw.trim() === '';
     const f = /^\s{0,3}(`{3,}|~{3,})/.exec(raw);
     if (fence) {
       if (f && f[1][0] === fence[0] && f[1].length >= fence.length && raw.trim() === f[1]) fence = null;
+      prevBlank = false;
       continue;
     }
     if (f) {
       fence = f[1];
+      prevBlank = false;
+      prevCode = false;
       continue;
     }
+    const indented = /^(?: {4}|\t)/.test(raw);
+    if (!blank && !indented) inList = LIST_ITEM.test(raw) || (inList && !prevBlank);
+    if (indented && !blank && !inList && (prevBlank || prevCode)) {
+      prevCode = true;
+      prevBlank = false;
+      continue;
+    }
+    if (!blank) prevCode = false;
+    prevBlank = blank;
     const text = raw.replace(/(`+)[\s\S]*?\1/g, (m) => ' '.repeat(m.length));
     const hrefs: string[] = [];
     // [text](href "title") and ![alt](href); a reference definition [id]: href
@@ -95,8 +133,8 @@ export function brokenLinks(body: string, rows: readonly PostRow[]): { line: num
     if (def) hrefs.push(def[1]);
     for (const href of hrefs) {
       const p = sitePath(href);
-      if (!p || !p.startsWith('/post/')) continue;
-      if (!live.has(p)) out.push({ line: i + 1, href });
+      if (!p || !p.startsWith('/post/') || LISTING.test(p)) continue;
+      if (!served.has(p)) out.push({ line: i + 1, href });
     }
   }
   return out;

@@ -331,6 +331,28 @@ test('Link to a post with the keyboard; a link to no published post is a warning
   const firstPath = (await dlg.getByRole('option').first().locator('.path').textContent())!.trim();
   await win.keyboard.press('Enter');
   await expect(body()).toContainText(`and the [timetable guide](${firstPath})`);
+  // an insertion right after typing is its own undo step: Ctrl+Z takes back the link only, Ctrl+Y redoes it
+  await win.keyboard.type(' see ');
+  await win.keyboard.press('Control+Shift+L');
+  await expect(dlg).toBeVisible();
+  const undoPath = (await dlg.getByRole('option').first().locator('.path').textContent())!.trim();
+  await win.keyboard.press('Enter');
+  await expect(body()).toContainText(`see [`);
+  await win.keyboard.press('Control+z');
+  await expect(body()).not.toContainText(`see [`);
+  await expect(body()).toContainText(`(${firstPath}) see`);
+  await win.keyboard.press('Control+y');
+  await expect(body()).toContainText(`see [`);
+  expect(await body().textContent()).toContain(`](${undoPath})`);
+  // a selection over two lines is refused with a short note; nothing changes
+  await win.keyboard.type('\nA second line');
+  const before = await body().textContent();
+  await win.keyboard.press('Shift+ArrowUp');
+  await win.keyboard.press('Control+Shift+L');
+  await expect(win.getByText('Select words on one line to make them a link.').first()).toBeVisible();
+  await expect(dlg).toHaveCount(0);
+  expect(await body().textContent()).toBe(before);
+  await win.keyboard.press('Control+End');
   // Esc closes it and the text has the focus again
   await win.keyboard.press('Control+Shift+L');
   await expect(dlg).toBeVisible();
@@ -348,12 +370,17 @@ test('Link to a post with the keyboard; a link to no published post is a warning
   // an internal link to no published post: a warning in the Checks card that moves the cursor to its line
   await body().click();
   await win.keyboard.press('Control+End');
+  // the short form of a labelled post and the all-articles listing are addresses the site serves: no warning
+  const shortForm = firstPath.replace(/^(\/post\/[^/]+\/)[^/]+\/([^/]+\/)$/, '$1$2');
+  expect(shortForm).not.toBe(firstPath);
+  await win.keyboard.type(`\n\nAlso [short](${shortForm}) and [all articles](/post/) and [page two](/post/page/2/).`);
   await win.keyboard.type('\n\nSee [gone](/post/x/y/missing/) and [elsewhere](https://example.com).');
-  const linkWarn = checks().getByRole('button', { name: /No published post has the address \/post\/x\/y\/missing\// });
+  const linkWarn = checks().getByRole('button', { name: /This address does not match a published post\. Check it\. \/post\/x\/y\/missing\// });
   await expect(linkWarn).toHaveCount(1);
   await expect(checks().getByRole('heading', { name: 'Links to posts' })).toBeVisible();
   await expect(checks().getByRole('button', { name: /example\.com/ })).toHaveCount(0);
   await expect(checks().getByRole('button', { name: new RegExp(path.replace(/[/.]/g, '\\$&')) })).toHaveCount(0);
+  await expect(checks().getByRole('button', { name: /does not match/ })).toHaveCount(1); // not the short form, not /post/
   await shoot('editor-links-warning');
   await win.getByLabel('Title', { exact: true }).focus();
   await linkWarn.click();
@@ -372,6 +399,7 @@ test('Link to a post with the keyboard; a link to no published post is a warning
   await shareBtn.click();
   const pack = win.getByRole('dialog', { name: 'Share pack' });
   await expect(pack.getByTestId('share-whatsapp')).toBeVisible({ timeout: 15_000 });
+  await expect(pack.getByTestId('share-source')).toHaveText('Uses the title and excerpt of the live page.');
   const shown = (await pack.getByTestId('share-whatsapp').textContent())!;
   const [, excerpt, link] = shown.split('\n\n');
   expect([...excerpt].length).toBeLessThanOrEqual(93);
@@ -391,6 +419,7 @@ test('Link to a post with the keyboard; a link to no published post is a warning
   await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible({ timeout: 20_000 });
   const card = win.locator('#side-panel');
   await expect(card.getByRole('heading', { name: 'Share pack', level: 2 })).toBeVisible();
+  await expect(card.getByTestId('share-source')).toHaveText('Uses the title and excerpt in the editor. The live page shows the published ones until you publish.');
   await card.getByRole('button', { name: 'Copy Facebook text' }).click();
   await expect(win.getByText('Copied.', { exact: true }).first()).toBeVisible();
   expect(await clip()).toMatch(/\?utm_source=facebook&utm_medium=social&utm_campaign=[a-z0-9-]+$/);

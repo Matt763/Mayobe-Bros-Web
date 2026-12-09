@@ -147,7 +147,8 @@ test('cms posts: list shows live posts with readOnly for app posts, without fetc
   const before = fake.requests.length;
   const r = await call(env, 'GET', '/v1/posts', { token: owner.token });
   assert.equal(r.status, 200);
-  assert.ok(fake.requests.length - before <= 3, 'at most 3 subrequests');
+  // 3 + the deployed data/post-index.json for the aliases (cached 5 minutes like search.json; Plan 1b Task 8 fix 1)
+  assert.ok(fake.requests.length - before <= 4, 'at most 4 subrequests');
   assert.ok(!fake.requests.slice(before).some((q) => q.op === 'File'), 'no post file is fetched');
   const bySlug = Object.fromEntries(r.json.map((p) => [p.slug, p]));
   // blob: the post file's blob id, from the tree the list already reads (the quality report keys its cache on it)
@@ -158,6 +159,25 @@ test('cms posts: list shows live posts with readOnly for app posts, without fetc
     status: 'live', category: 'educational', label: 'study-tips', date: '2026-04-13', author: null, readOnly: false, blob: one.json.live.oid,
   });
   assert.equal(bySlug['necta-csee-results-2025'].readOnly, true);
+});
+
+test('cms posts: live rows carry the aliases of the deployed post index when its blob matches; never fails the list', async () => {
+  const oid = createHash('sha1').update(`blob ${Buffer.byteLength(FIRST_MD)}\0`).update(FIRST_MD).digest('hex');
+  const index = { 'first-post': { b: oid, a: ['old-first', 'older-first'] }, 'necta-csee-results-2025': { b: 'f'.repeat(40), a: ['stale-alias'] } };
+  const { env } = setup({ 'data/post-index.json': JSON.stringify(index) });
+  const { owner } = await team(env);
+  const r = await call(env, 'GET', '/v1/posts', { token: owner.token });
+  assert.equal(r.status, 200);
+  const bySlug = Object.fromEntries(r.json.map((p) => [p.slug, p]));
+  assert.deepEqual(bySlug['first-post'].aliases, ['old-first', 'older-first']);
+  // a post file changed since the deploy: its old aliases are not trusted (no extra read for them)
+  assert.equal(bySlug['necta-csee-results-2025'].aliases, undefined);
+  // an index that is not JSON: the list still answers, without aliases
+  const bad = setup({ 'data/post-index.json': 'not json' });
+  const t2 = await team(bad.env);
+  const r2 = await call(bad.env, 'GET', '/v1/posts', { token: t2.owner.token });
+  assert.equal(r2.status, 200);
+  assert.ok(r2.json.every((p) => p.aliases === undefined));
 });
 
 test('cms posts: a publisher sees live posts and only their own drafts; owner and admin see every draft', async () => {

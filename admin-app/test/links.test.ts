@@ -62,6 +62,34 @@ describe('searchLive, linkPath, linkMarkdown', () => {
   });
 });
 
+describe('brokenLinks: every address the site really serves resolves (fix round 1, I-1)', () => {
+  const R = [
+    row({ slug: 'new-name', title: 'Renamed', category: 'educational', label: 'study-tips', aliases: ['old-name', 'older-name'] }),
+    row({ slug: 'no-label', title: 'No label', category: 'business-ideas', label: null, aliases: ['was-here'] }),
+  ];
+  it('the short form /post/<category>/<slug>/ of a labelled post', () => {
+    expect(brokenLinks('[a](/post/educational/new-name/)', R)).toEqual([]);
+    expect(brokenLinks(`[a](${O}/post/educational/new-name)`, R)).toEqual([]);
+  });
+  it('an alias, in both forms the build writes (/post/<cat>/<alias>/ and /post/<cat>/<label>/<alias>/)', () => {
+    expect(brokenLinks('[a](/post/educational/old-name/)\n[b](/post/educational/study-tips/older-name/#x)\n[c](/post/business-ideas/was-here/)', R)).toEqual([]);
+  });
+  it('the all-articles listing /post/ and its pages /post/page/N/', () => {
+    expect(brokenLinks('[all](/post/) [p2](/post/page/2/) [p3](https://mayobebros.com/post/page/3)', R)).toEqual([]);
+  });
+  it('a genuinely missing path is still reported (an alias under another category is not served)', () => {
+    expect(brokenLinks('[a](/post/business-ideas/old-name/)\n[b](/post/educational/study-tips/missing/)\n[c](/post/page/x/)', R)).toEqual([
+      { line: 1, href: '/post/business-ideas/old-name/' },
+      { line: 2, href: '/post/educational/study-tips/missing/' },
+      { line: 3, href: '/post/page/x/' },
+    ]);
+  });
+  it('links inside an indented (4-space or tab) block are not read; an indented line inside a list still is', () => {
+    const body = ['Text.', '', '    [x](/post/in/indented/block/)', '\t[y](/post/in/tab/block/)', '', '- item', '', '    [z](/post/in/list/item/)'].join('\n');
+    expect(brokenLinks(body, R)).toEqual([{ line: 8, href: '/post/in/list/item/' }]);
+  });
+});
+
 describe('brokenLinks', () => {
   it('finds a /post/x/y/missing/ on line 3 and ignores https://example.com', () => {
     const body = 'Intro with a [good one](/post/educational/study-tips/same-label-old/).\n\nSee [this](/post/x/y/missing/) and [that](https://example.com).';

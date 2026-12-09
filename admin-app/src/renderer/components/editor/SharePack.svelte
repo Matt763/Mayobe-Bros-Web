@@ -10,7 +10,12 @@
   import Button from '../../ui/Button.svelte';
   import Icon from '../../ui/Icon.svelte';
 
-  let { post, idPrefix = 'sp' }: { post: SharePost; idPrefix?: string } = $props();
+  let { post, idPrefix = 'sp', note = '' }: {
+    post: SharePost;
+    idPrefix?: string;
+    /** One plain line under the lead: where the title and excerpt come from. */
+    note?: string;
+  } = $props();
 
   const PLACES: { id: ShareWhere; name: string }[] = [
     { id: 'whatsapp', name: 'WhatsApp' },
@@ -39,6 +44,7 @@
 
 <div class="share">
   <p class="lead">Text to paste in a post or a chat. Nothing is posted from here.</p>
+  {#if note}<p class="lead" data-testid="share-source">{note}</p>{/if}
   {#each PLACES as p (p.id)}
     <div class="place">
       <div class="place-head">

@@ -718,6 +718,13 @@
   // ---------- link to a post ----------
   function openLinks() {
     if (!view || linkOpen) return;
+    // a link's text is one line: a selection over several lines is refused (nothing changes), the simplest honest rule
+    const sel = view.state.selection.main;
+    if (view.state.doc.lineAt(sel.from).number !== view.state.doc.lineAt(sel.to).number) {
+      toast('Select words on one line to make them a link.', 'info');
+      view.focus();
+      return;
+    }
     linkOpen = true;
   }
 
@@ -728,7 +735,8 @@
     const sel = view.state.selection.main;
     const chosen = view.state.sliceDoc(sel.from, sel.to);
     const md = linkMarkdown(chosen.trim() ? chosen : row.title || row.slug, linkPath(row));
-    view.dispatch({ changes: { from: sel.from, to: sel.to, insert: md }, selection: { anchor: sel.from + md.length }, scrollIntoView: true });
+    // its own undo step: a userEvent that CodeMirror's history never joins with the typing before it
+    view.dispatch({ changes: { from: sel.from, to: sel.to, insert: md }, selection: { anchor: sel.from + md.length }, scrollIntoView: true, userEvent: 'input.link' });
     view.focus();
   }
 
@@ -928,7 +936,9 @@
 
 {#snippet sharePack()}
   {#if liveRow?.url}
-    <SharePack idPrefix="sp-panel" post={{ title: title || liveRow.title, excerpt: typeof data.excerpt === 'string' ? data.excerpt : '', url: liveRow.url, slug: liveRow.slug }} />
+    <!-- the editor's words (the post being written) with the live address; the Posts row dialog uses the live post's -->
+    <SharePack idPrefix="sp-panel" note="Uses the title and excerpt in the editor. The live page shows the published ones until you publish."
+      post={{ title: title || liveRow.title, excerpt: typeof data.excerpt === 'string' ? data.excerpt : '', url: liveRow.url, slug: liveRow.slug }} />
   {/if}
 {/snippet}
 

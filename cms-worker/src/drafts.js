@@ -10,7 +10,7 @@ import { json, error, readJson, readBytes, noContent } from './http.js';
 import { requireSession } from './session.js';
 import { randomToken } from './crypto.js';
 import { audit } from './audit.js';
-import { catalog, postIndex } from './catalog.js';
+import { catalog, postIndex, liveAliases } from './catalog.js';
 import { gh, ghFetch } from './github.js';
 import { webpInfo } from './webp.js';
 import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
@@ -212,7 +212,8 @@ const nameOf = (row) => {
   return row.user_name ?? null;
 };
 
-// GET /v1/posts -> [{slug, title, url, status, category, label, date, author, draftId?, updatedAt?, readOnly}].
+// GET /v1/posts -> [{slug, title, url, status, category, label, date, author, draftId?, updatedAt?, readOnly, blob?, aliases?}].
+// aliases (live rows): the post's old slugs from the deployed data/post-index.json, when its entry is current.
 // updatedAt (ms) is the open draft's last save, on every row that has a draft.
 // Live posts come from the catalog (the post file list and search.json): no post file is fetched, so this costs at
 // most 3 subrequests. For a live post, category and label are mapped from search.json's names to slugs and author is
@@ -225,6 +226,8 @@ export async function postsRoute(request, _m, env) {
     FROM drafts d LEFT JOIN users u ON u.id = d.author_id WHERE d.status = 'draft'${own} ORDER BY d.updated_at DESC`);
   if (own) stmt = stmt.bind(user.id);
   const { results: drafts } = await stmt.all();
+  // the posts' old addresses (aliases), from the deployed post index: best effort, never fails the list
+  const aliases = await liveAliases(env, c);
 
   const out = [];
   const draftOfLive = new Map();
@@ -266,6 +269,7 @@ export async function postsRoute(request, _m, env) {
       // the post file's blob id, from the tree already read: the app's quality report keys its cache on it
       blob: c.postFiles.get(slug),
     };
+    if (aliases.has(slug)) entry.aliases = aliases.get(slug);
     if (own) {
       entry.draftId = own.id;
       entry.updatedAt = own.updated_at;

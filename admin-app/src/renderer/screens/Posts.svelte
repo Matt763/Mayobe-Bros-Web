@@ -246,29 +246,31 @@
   }
 
   // ---------- share pack (Plan 1b Task 8) ----------
-  // a published row's share pack in a dialog; the excerpt comes from the published post (GET /v1/posts/:slug, the
-  // route the editor already reads), since the list's rows do not carry it
-  let sharing = $state<{ row: PostRow; excerpt: string | null; failed: boolean } | null>(null);
+  // a published row's share pack in a dialog. One rule: the title and the excerpt both come from the LIVE post (GET
+  // /v1/posts/:slug, the route the editor already reads), never from an open draft, so the text matches the page
+  // readers see. (The row's title may be a draft's; the rows carry no excerpt.)
+  let sharing = $state<{ row: PostRow; title: string; excerpt: string | null; failed: boolean } | null>(null);
   let shareDlg: Dialog | undefined = $state();
   let shareAsk = 0;
 
   async function openShare(row: PostRow) {
-    sharing = { row, excerpt: null, failed: false };
+    sharing = { row, title: '', excerpt: null, failed: false };
     await readExcerpt(row);
   }
 
   async function readExcerpt(row: PostRow) {
     if (!sharing || rowKey(sharing.row) !== rowKey(row)) return; // $state proxies the row: compare keys, not objects
     const ask = ++shareAsk;
-    sharing = { row, excerpt: null, failed: false };
+    sharing = { row, title: '', excerpt: null, failed: false };
     const r = await safe(() => cms.call('posts.get', { slug: row.slug }));
     if (ask !== shareAsk || !sharing || rowKey(sharing.row) !== rowKey(row)) return; // closed, asked again, or another row meanwhile
     const live = r.ok ? (r.data as { live?: { data?: Record<string, unknown> } } | null)?.live : null;
     if (!live?.data) {
-      sharing = { row, excerpt: null, failed: true };
+      sharing = { row, title: '', excerpt: null, failed: true };
       return;
     }
-    sharing = { row, excerpt: typeof live.data.excerpt === 'string' ? live.data.excerpt : '', failed: false };
+    const title = typeof live.data.title === 'string' && live.data.title.trim() ? live.data.title : row.title || row.slug;
+    sharing = { row, title, excerpt: typeof live.data.excerpt === 'string' ? live.data.excerpt : '', failed: false };
   }
 
   const menuRow = $derived(menuFor ? rows.find((r) => rowKey(r) === menuFor) ?? null : null);
@@ -286,14 +288,15 @@
 
 {#if sharing}
   <Dialog bind:this={shareDlg} title="Share pack" class="share-dialog" onCancel={() => (sharing = null)}>
-    <p class="share-of">{nameOf(sharing.row)}</p>
+    <p class="share-of">{sharing.title || nameOf(sharing.row)}</p>
     {#if sharing.failed}
       <p class="form-error" role="alert">The post could not be read.</p>
       <Button variant="secondary" icon="refresh-cw" onclick={() => sharing && readExcerpt(sharing.row)}>Try again</Button>
     {:else if sharing.excerpt === null}
       <p class="muted" role="status">Loading the post</p>
     {:else if sharing.row.url}
-      <SharePack idPrefix="sp-row" post={{ title: sharing.row.title || sharing.row.slug, excerpt: sharing.excerpt, url: sharing.row.url, slug: sharing.row.slug }} />
+      <SharePack idPrefix="sp-row" note="Uses the title and excerpt of the live page."
+        post={{ title: sharing.title, excerpt: sharing.excerpt, url: sharing.row.url, slug: sharing.row.slug }} />
     {/if}
     {#snippet actions()}<Button variant="secondary" onclick={() => { shareDlg?.close(); sharing = null; }}>Close</Button>{/snippet}
   </Dialog>

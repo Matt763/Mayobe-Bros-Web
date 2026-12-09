@@ -30,6 +30,8 @@ export interface PostRow {
   updatedAt?: number;
   /** The open draft's rev (rows with a draft only). */
   rev?: number;
+  /** The post's old slugs (live rows; from the deployed post index): the link check accepts their addresses. */
+  aliases?: string[];
   /** The published file's blob id (published rows only): the quality report keys its cache on it. */
   blob?: string;
   readOnly: boolean;
@@ -87,6 +89,10 @@ export function asRows(v: unknown): PostRow[] {
     if (typeof r.updatedAt === 'number') row.updatedAt = r.updatedAt;
     if (typeof r.rev === 'number') row.rev = r.rev;
     if (typeof r.blob === 'string' && /^[0-9a-f]{40}$/.test(r.blob)) row.blob = r.blob;
+    if (Array.isArray(r.aliases)) {
+      const a = r.aliases.filter((x): x is string => typeof x === 'string' && x !== '');
+      if (a.length) row.aliases = a;
+    }
     out.push(row);
   }
   return out;

@@ -28,7 +28,7 @@
     {errors.length === 0 && warnings.length === 0 && links.length === 0
       ? 'No problems found.'
       : `${errors.length} ${errors.length === 1 ? 'error' : 'errors'}, ${warnings.length} ${warnings.length === 1 ? 'warning' : 'warnings'}` +
-        (links.length ? `, ${links.length} ${links.length === 1 ? 'link' : 'links'} to no published post` : '')}
+        (links.length ? `, ${links.length} ${links.length === 1 ? 'link' : 'links'} to check` : '')}
   </p>
   {#if errs.length}
     <h3 class="err-h">Errors (the build would stop)</h3>
@@ -58,7 +58,8 @@
       {#each links as l, i (i + l.href)}
         <li><button type="button" class="item" onclick={() => onPick('body', l.line)}>
           <span class="where"><Icon name="link-2-off" size={13} />Text, line {l.line}</span>
-          <span class="msg">No published post has the address {l.href}</span>
+          <span class="msg">This address does not match a published post. Check it.</span>
+          <span class="href">{l.href}</span>
         </button></li>
       {/each}
     </ul>
@@ -84,4 +85,5 @@
   .item.err { border-left-color: var(--t-danger); }
   .where { display: flex; align-items: center; gap: 0.3rem; font-size: 0.75rem; font-weight: 700; color: var(--t-text-muted); }
   .err .where { color: var(--t-danger); }
+  .href { font-size: 0.8125rem; color: var(--t-text-muted); overflow-wrap: anywhere; }
 </style>

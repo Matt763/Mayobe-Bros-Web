@@ -143,18 +143,41 @@ const blobsQuery = (n) => {
 
 const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
 
+/** The deployed index, cached 5 minutes (a failed read is not cached). */
+async function deployedIndex(env) {
+  const now = nowMs();
+  if (indexCache && indexCache.origin === env.SITE_ORIGIN && now - indexCache.at < TITLES_TTL_MS) return indexCache.index;
+  const index = await fetchIndex(env);
+  if (index) indexCache = { origin: env.SITE_ORIGIN, at: now, index };
+  return index;
+}
+
+// Map slug -> aliases for the post list (the app's link check accepts a post's old addresses). Best effort and cheap:
+// only the deployed data/post-index.json (at most 1 subrequest, cached), only entries whose blob id equals the post
+// file's at c.headOid (a file changed since the deploy is left out, nothing more is read), never throws.
+export async function liveAliases(env, c) {
+  const out = new Map();
+  try {
+    const index = await deployedIndex(env);
+    if (!index) return out;
+    for (const [slug, oid] of c.postFiles) {
+      const e = Object.hasOwn(index, slug) ? index[slug] : null;
+      if (e && e.b === oid) {
+        const a = strings(e.a);
+        if (a.length) out.set(slug, a);
+      }
+    }
+  } catch { /* no aliases: the list still answers */ }
+  return out;
+}
+
 // Map slug -> { a: aliases, p: picture paths } for every post file at c.headOid. Comes from the deployed
 // data/post-index.json (cached 5 minutes; a failed read is not cached); a file whose blob id differs from the index's
 // (new or edited since the last deploy) is read from GitHub in ONE query. More than INDEX_STALE_MAX such files, or an
 // index that cannot be read on a site with more files than that: THROWS 503 index_stale (try again after the deploy).
 // Cost: at most 2 subrequests (index, one query) plus the installation token.
 export async function postIndex(env, c) {
-  const now = nowMs();
-  let index = indexCache && indexCache.origin === env.SITE_ORIGIN && now - indexCache.at < TITLES_TTL_MS ? indexCache.index : null;
-  if (!index) {
-    index = await fetchIndex(env);
-    if (index) indexCache = { origin: env.SITE_ORIGIN, at: now, index };
-  }
+  const index = await deployedIndex(env);
   const out = new Map();
   const stale = [];
   for (const [slug, oid] of c.postFiles) {
