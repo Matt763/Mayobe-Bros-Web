@@ -448,3 +448,21 @@ File layout inside `admin-app/` and `cms-worker/`; Svelte component structure; D
 exact public allow-list for `_site/`; the CMS server's address (`cms.mayobebros.com` route or a
 workers.dev name); how the share-card cache is kept in CI; chart library (small, no CDN); wording of
 messages (site rules: short, no "Sorry"/"Please", no internals).
+
+## Decision: canvas editor (2026-12-09)
+
+The post editor stays a Markdown editor, as section 5 already says; there is no visual (WYSIWYG) canvas.
+The redesign (`2026-12-09-admin-app-redesign-design.md`, decision 2 and section 5.9) put the old panel's
+editor layout on top of it: cover picture block and big title on the page, a words / reading strip, the
+full formatting toolbar, a right panel of cards, Hide panel and Preview. The "canvas" in that spec is only
+this layout; underneath, the text is the site's own Markdown in CodeMirror, and every toolbar button writes
+the site's syntax (`::video`, `::youtube`, `::pdf`, `:::carousel`, tables) and nothing the site cannot
+render (no font size, colour or alignment).
+
+Why: the owner chose the old panel's layout on top of Markdown, because every rich-text editor tested
+rewrote or broke the custom syntax on save (section 5), and the build's validator and lint read the same
+text the editor shows.
+
+What it means for later phases: Pages (Phase 3) keep an HTML source editor with preview in the same frame;
+the preview stays the sandboxed `srcdoc` frame that runs no scripts; a later visual editor would need its
+own spec and a round-trip test proving it never changes a post's Markdown. No phase plans one.

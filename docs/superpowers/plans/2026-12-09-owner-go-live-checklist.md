@@ -1,0 +1,110 @@
+# Owner's go-live checklist: admin app and CMS server (2026-12-09)
+
+Plain steps to put the admin app and its server live for the first time. Do them in this order, one at a time.
+**"Owner only"** means the step creates something in the cloud, sets a secret, sends mail or changes the live site:
+nobody else (and no agent) runs it. Claude can sit with you, read outputs and check results, but only after you say so.
+Commands with `wrangler` run inside `cms-worker/` with `export NODE_OPTIONS=--dns-result-order=ipv4first` first.
+Full details for every step: `cms-worker/README.md` ("Deploy checklist" and "Lost access").
+
+## A. The site first (Plan 0 steps still open)
+
+1. **Owner only.** Push the Plan 0 work and the admin branch to `main` (after the usual ancestor check).
+   Check after: GitHub Actions "Build and deploy" runs and its "Parity with the committed files" step passes.
+2. **Owner only.** Confirm the `github-pages` environment allows only `main`, then set the repository variable
+   `PAGES_VIA_ACTIONS` to `true` (GitHub > Settings > Secrets and variables > Actions > Variables) and switch
+   GitHub Pages to "GitHub Actions" (Settings > Pages).
+   Check after: the next push deploys from Actions; `node scripts/check-live.mjs` prints `ok`.
+3. **Owner, with Claude.** Plan 0 Task 7: the generated files leave git (`.gitignore`, untrack, commit), then push
+   (owner only). A CMS commit changes only a post, so while built pages are still tracked every CMS publish fails parity.
+   Check after: `node scripts/check-live.mjs` prints `ok` again.
+4. Check that the live site serves `https://mayobebros.com/data/post-index.json`.
+   Check after: the address answers 200 with JSON (without it, publish answers `index_stale`).
+
+## B. GitHub App
+
+5. **Owner only.** Create the GitHub App (GitHub > Settings > Developer settings > GitHub Apps > New): no webhook;
+   permissions Contents read and write, Actions read, Pages read, Metadata read.
+   Check after: the app page shows these four permissions and nothing else.
+6. **Owner only.** Install it on the site repository only. Write down the **App ID** and the **installation id**
+   (the number at the end of the installation's settings address).
+7. **Owner only.** Download its private key and convert it: `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key-pkcs8.pem`.
+   Check after: the new file starts with `BEGIN PRIVATE KEY`. Keep both files outside every repository.
+
+## C. Database and storage
+
+8. **Owner only.** `npx wrangler d1 create mayobe-cms`, then put the printed `database_id` into `cms-worker/wrangler.jsonc`.
+9. **Owner only.** `npx wrangler r2 bucket create cms-media`.
+10. **Owner only.** `npx wrangler d1 migrations apply mayobe-cms --remote` on this NEW, empty database.
+    Check after: it lists migrations `0001` to `0013` as applied (0013 assumes no older data).
+
+## D. Email for the one-time passwords (OTPs)
+
+11. **Owner only.** Look at the `_dmarc` TXT record of mayobebros.com in the Cloudflare DNS page and write down what it says.
+    If there is none, first check that Resend's DKIM and SPF records are verified in Resend.
+12. **Owner only.** Onboard mayobebros.com in Cloudflare Email Service and let it add the records it lists.
+    Check after: send one test newsletter email (`node scripts/mail-test.mjs ...`) and confirm it still arrives.
+13. **Owner only.** Set `MAIL_FROM` in `wrangler.jsonc` (`vars`) to the sender on that domain
+    (the value there now is a placeholder: `Mayobe Bros Admin <admin@mayobebros.com>`).
+14. **Owner only.** Verify your own address in Email > Email Routing > Destination addresses (click the link in the email).
+    Do the same for every team member BEFORE you invite them (on the Workers Free plan mail goes only to verified addresses).
+
+## E. Secrets (names only; values never go in a file or in the repository)
+
+15. **Owner only.** Make `PEPPER` (`openssl rand -base64 48`) and **save it in your password manager first**.
+16. **Owner only.** `npx wrangler secret put PEPPER` and paste it.
+17. **Owner only.** Make and set `TOTP_KEY` (`openssl rand -base64 32`, then `npx wrangler secret put TOTP_KEY`). Never change it later.
+18. **Owner only.** `npx wrangler secret put GH_APP_ID` (the App ID from step 6).
+19. **Owner only.** `npx wrangler secret put GH_APP_KEY < key-pkcs8.pem`, then delete both key files.
+20. **Owner only.** `npx wrangler secret put GH_INSTALLATION_ID` (from step 6).
+    Check after: `npx wrangler secret list` shows exactly these five names.
+    There are no session or JWT secrets (sessions are random tokens stored as SHA-256) and no mail provider key
+    (Cloudflare Email Service is the `EMAIL` binding in `wrangler.jsonc`).
+
+## F. Put the server live
+
+21. **Owner only.** `npx wrangler deploy` in `cms-worker/`.
+22. Check it answers: `curl -s https://mayobe-cms.mattmclean763.workers.dev/v1/nothing` prints `{"error":"not_found"}`.
+
+## G. Your owner account
+
+23. **Owner only.** In `cms-worker/`: `read -s CMS_PEPPER; export CMS_PEPPER` (paste the same PEPPER value).
+24. **Owner only.** `node scripts/owner-invite.mjs --email <your email> --name "<your name as on the site>"`.
+    It prints an invitation key (shown once) and two `npx wrangler d1 execute mayobe-cms --remote ...` commands.
+25. **Owner only.** Run the two printed commands in the order shown, then `unset CMS_PEPPER`.
+
+## H. The app on your Ubuntu computer
+
+26. Build it pointed at the server: in `admin-app/`, `CMS_URL=https://mayobe-cms.mattmclean763.workers.dev npm run build`.
+27. Start it: `npx electron-vite preview` (installers come in Phase 6).
+    Check after: the sign-in window opens and shows the Mayobe Bros Admin screen.
+28. **Owner only.** Accept the invite: your email, the invitation key, a new password, then the email OTP sent to you.
+29. **Owner only.** Finish setup: profile, the authenticator OTP (scan the QR code with your phone's app), and save the
+    backup OTPs somewhere safe (the app offers a text file), then confirm they are saved.
+    Check after: the Dashboard opens with the gold owner theme.
+
+## I. First real post
+
+30. **Owner only.** Write or open one real post that passes every check, add its cover, and press Publish
+    (give a reason if there are warnings).
+    Check after: the build status reaches Live and "View on the site" opens the post.
+31. **Owner only.** `node scripts/check-live.mjs` from the repository root.
+    Check after: it prints `ok`.
+32. Report to Claude what you saw; then invite the team (Team > Invite), one verified address at a time.
+
+## If you are locked out (owner)
+
+- **Paused after wrong tries:** it lifts by itself within an hour. To clear it now, or after 100 wrong OTPs in a row
+  (that lock does not lift by itself): in `cms-worker/`, `node scripts/owner-invite.mjs --email <your email> --unlock`,
+  then run the two commands it prints (no `CMS_PEPPER` needed).
+- **Wrong OTPs but the right password** (someone may know your password), **or password, authenticator and backup OTPs
+  all lost:** `read -s CMS_PEPPER; export CMS_PEPPER`, then
+  `node scripts/owner-invite.mjs --email <your email> --reset`, run the printed commands in order, `unset CMS_PEPPER`,
+  and accept the new invitation in the app (password, email OTP, authenticator, backup OTPs again).
+- **PEPPER lost or replaced:** follow "If PEPPER is lost" in `cms-worker/README.md`.
+
+## Later (not needed for the first run)
+
+- Turnstile or a Cloudflare rate rule in front of the Worker (blunts someone keeping an account paused).
+- The IndexNow secret for "Tell Bing and Yandex" (Plan 1c).
+- Ask about the 3 links in `jobs-for-hge-combination.md` and `jobs-for-hgk-combination.md` that point at addresses
+  no post has.
