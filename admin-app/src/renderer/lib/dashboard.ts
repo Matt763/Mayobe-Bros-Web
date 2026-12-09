@@ -13,23 +13,21 @@ export function firstName(m: Me | null): string {
   return nameOf(m).trim().split(/\s+/)[0] ?? '';
 }
 
-const privileged = (m: Me | null) => m?.role === 'owner' || m?.role === 'admin';
 
-/** The rows this person may see as drafts: every open draft for owner and admin, only their own for a publisher (the
- * server already sends no other; this is a second lock). */
-export function visibleDrafts(rows: PostRow[], m: Me | null): PostRow[] {
-  const me = nameOf(m);
-  return rows.filter((r) => r.draftId && (privileged(m) || (!!me && r.author === me)));
+/** The open drafts in the list. The server is the lock: GET /v1/posts sends a publisher only the drafts whose author id
+ * is theirs (cms-worker drafts.js), owner and admin every draft. The front-matter `author` is NOT a key: it is the name
+ * written when the draft was saved, so a renamed person would lose their own drafts. */
+export function visibleDrafts(rows: PostRow[], _m?: Me | null): PostRow[] {
+  return rows.filter((r) => !!r.draftId);
 }
 
 export function stats(rows: PostRow[], m: Me | null): { published: number; drafts: number } {
   return { published: rows.filter((r) => r.status !== 'draft').length, drafts: visibleDrafts(rows, m).length };
 }
 
-/** The newest posts (the list is newest first already): published posts, and drafts only where this person may see them. */
-export function recentPosts(rows: PostRow[], m: Me | null, n = 6): PostRow[] {
-  const me = nameOf(m);
-  return rows.filter((r) => r.status !== 'draft' || privileged(m) || (!!me && r.author === me)).slice(0, n);
+/** The newest posts (the list is newest first already, and holds only what this person may see: see visibleDrafts). */
+export function recentPosts(rows: PostRow[], _m?: Me | null, n = 6): PostRow[] {
+  return rows.slice(0, n);
 }
 
 export type MyItem = { kind: 'draft' | 'published'; title: string; slug: string; day: string; at: number };
@@ -38,13 +36,16 @@ export type MyItem = { kind: 'draft' | 'published'; title: string; slug: string;
  * last save, published posts by their date. Newest first. */
 export function ownActivity(rows: PostRow[], m: Me | null, n = 6): MyItem[] {
   const me = nameOf(m);
-  if (!me) return [];
+  // a publisher's drafts are all theirs (server lock); owner and admin receive everyone's, so the name picks theirs
+  // (it can only hide one of their own after a rename, never show a colleague's). Published posts: by byline.
+  const pub = m?.role === 'publisher';
+  if (!me && !pub) return [];
   const out: MyItem[] = [];
   for (const r of rows) {
-    if (r.author !== me) continue;
+    const byMe = !!me && r.author === me;
     const title = r.title || r.slug;
-    if (r.draftId && typeof r.updatedAt === 'number') out.push({ kind: 'draft', title, slug: r.slug, day: dayOf(r.updatedAt), at: r.updatedAt });
-    if (r.status !== 'draft' && r.date && /^\d{4}-\d{2}-\d{2}$/.test(r.date)) out.push({ kind: 'published', title, slug: r.slug, day: r.date, at: Date.parse(`${r.date}T00:00:00Z`) });
+    if (r.draftId && typeof r.updatedAt === 'number' && (pub || byMe)) out.push({ kind: 'draft', title, slug: r.slug, day: dayOf(r.updatedAt), at: r.updatedAt });
+    if (byMe && r.status !== 'draft' && r.date && /^\d{4}-\d{2}-\d{2}$/.test(r.date)) out.push({ kind: 'published', title, slug: r.slug, day: r.date, at: Date.parse(`${r.date}T00:00:00Z`) });
   }
   return out.sort((a, b) => b.at - a.at).slice(0, n);
 }

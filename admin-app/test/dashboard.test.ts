@@ -14,6 +14,13 @@ const rows = [
   row({ slug: 'their-live', title: 'Their live', status: 'live', date: '2026-11-30', author: 'Baraka' }),
 ];
 
+// What GET /v1/posts sends a publisher: the server filters drafts by author id (drafts.js), so every draft row is theirs.
+const forPublisher = [
+  row({ slug: 'my-draft', title: 'My draft', status: 'draft', author: 'Neema Old Name', draftId: 'd2', updatedAt: Date.UTC(2026, 11, 7) }),
+  row({ slug: 'mine-live', title: 'Mine live', status: 'live+draft', date: '2026-12-01', author: 'Neema', draftId: 'd3', updatedAt: Date.UTC(2026, 11, 6) }),
+  row({ slug: 'their-live', title: 'Their live', status: 'live', date: '2026-11-30', author: 'Baraka' }),
+];
+
 describe('dashboard figures', () => {
   it('the eyebrow per role and the first name (profile first)', () => {
     expect(EYEBROW).toEqual({ owner: 'CEO DASHBOARD', admin: 'ADMIN DASHBOARD', publisher: 'DASHBOARD' });
@@ -21,17 +28,26 @@ describe('dashboard figures', () => {
     expect(firstName(me('owner', '  Neema   P '))).toBe('Neema');
     expect(firstName(null)).toBe('');
   });
-  it('owner and admin count every draft; a publisher counts only their own', () => {
+  it('owner and admin count every draft the server sent', () => {
     expect(stats(rows, me('owner', 'O'))).toEqual({ published: 2, drafts: 3 });
-    expect(stats(rows, me('publisher', 'Neema'))).toEqual({ published: 2, drafts: 2 });
-    expect(visibleDrafts(rows, me('publisher', 'Neema')).map((r) => r.slug)).toEqual(['my-draft', 'mine-live']);
+    expect(stats(rows, me('admin', 'A'))).toEqual({ published: 2, drafts: 3 });
   });
-  it("a publisher's recent posts and own activity never hold another person's draft", () => {
-    expect(recentPosts(rows, me('publisher', 'Neema')).map((r) => r.slug)).toEqual(['my-draft', 'mine-live', 'their-live']);
-    expect(recentPosts(rows, me('admin', 'A')).map((r) => r.slug)).toEqual(['their-draft', 'my-draft', 'mine-live', 'their-live']);
-    const act = ownActivity(rows, me('publisher', 'Neema'));
-    expect(act.map((a) => `${a.kind}:${a.slug}`)).toEqual(['draft:my-draft', 'draft:mine-live', 'published:mine-live']);
-    expect(act.every((a) => a.slug !== 'their-draft' && a.slug !== 'their-live')).toBe(true);
-    expect(ownActivity(rows, me('publisher', null))).toEqual([]);
+  it("a publisher whose name changed still sees every own draft (the server's author-id filter is the lock, not the name)", () => {
+    const pub = me('publisher', 'Neema', 'Neema Mwakyusa');
+    expect(stats(forPublisher, pub)).toEqual({ published: 2, drafts: 2 });
+    expect(visibleDrafts(forPublisher, pub).map((r) => r.slug)).toEqual(['my-draft', 'mine-live']);
+    expect(recentPosts(forPublisher, pub).map((r) => r.slug)).toEqual(['my-draft', 'mine-live', 'their-live']);
+  });
+  it("a publisher's own activity: every draft the server sent, and published posts under their byline only", () => {
+    const act = ownActivity(forPublisher, me('publisher', 'Neema', 'Neema Mwakyusa'));
+    expect(act.map((a) => `${a.kind}:${a.slug}`)).toEqual(['draft:my-draft', 'draft:mine-live']);
+    const byline = ownActivity(forPublisher, me('publisher', 'Neema'));
+    expect(byline.map((a) => `${a.kind}:${a.slug}`)).toEqual(['draft:my-draft', 'draft:mine-live', 'published:mine-live']);
+    expect(byline.some((a) => a.slug === 'their-live')).toBe(false);
+  });
+  it("an admin's own activity holds no colleague's draft (admins receive every draft)", () => {
+    const act = ownActivity(rows, me('admin', 'Neema'));
+    expect(act.some((a) => a.slug === 'their-draft')).toBe(false);
+    expect(ownActivity(rows, me('admin', null))).toEqual([]);
   });
 });

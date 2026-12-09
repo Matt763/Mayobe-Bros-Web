@@ -57,3 +57,22 @@ export function createPostsLoader(request: () => Promise<CallResult>): PostsLoad
 
   return { rows: { subscribe: rows.subscribe }, state: { subscribe: state.subscribe }, load, reset };
 }
+
+/** The row to open for a slug ("Open post" on the bell, the Dashboard, the Calendar or the palette): its open draft
+ * first, never a read-only row. When the list is not loaded yet (or failed), it waits for the shared load first;
+ * `onWait(true)` / `onWait(false)` frame that wait so the screen can say "Loading posts". Null: nothing to open. */
+export async function findPost(loader: PostsLoader, slug: string, onWait?: (waiting: boolean) => void): Promise<PostRow | null> {
+  const pick = () => {
+    const rows = get(loader.rows).filter((r) => r.slug === slug && !r.readOnly);
+    return rows.find((r) => r.draftId) ?? rows[0] ?? null;
+  };
+  const now = pick();
+  if (now || get(loader.state) === 'ready') return now;
+  onWait?.(true);
+  try {
+    await loader.load();
+  } finally {
+    onWait?.(false);
+  }
+  return pick();
+}

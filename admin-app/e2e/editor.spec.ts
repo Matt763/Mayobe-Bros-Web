@@ -12,7 +12,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { launch, userDir } from './support/app';
-import { signInApp, toPostsPage } from './support/signin';
+import { signInApp, toPostsPage, dashboardHeading } from './support/signin';
 import { outboxOf } from './support/mail';
 import { startDevServer, type DevServer } from './support/global-setup';
 import { setupOwner, OWNER_EMAIL } from './support/owner';
@@ -57,7 +57,9 @@ async function backIn() {
     await expect(win.getByRole('heading', { name: 'Locked' })).toBeVisible();
     await win.getByLabel('Password', { exact: true }).fill(PW);
     await win.getByRole('button', { name: 'Unlock' }).click();
-    await toPostsPage(win); // a restarted app opens on the Dashboard
+    // a restarted app unlocks onto the default page, the Dashboard; then the test goes on in Posts
+    await expect(dashboardHeading(win)).toBeVisible({ timeout: 20_000 });
+    await toPostsPage(win);
   } else {
     await signIn();
   }

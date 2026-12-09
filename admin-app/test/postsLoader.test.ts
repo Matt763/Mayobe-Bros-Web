@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { get } from 'svelte/store';
-import { createPostsLoader } from '../src/renderer/lib/postsLoader';
+import { createPostsLoader, findPost } from '../src/renderer/lib/postsLoader';
 import type { CallResult } from '../src/shared/ipc';
 
 const ok = (titles: string[]): CallResult => ({ ok: true, data: titles.map((t, i) => ({ slug: `s${i}`, title: t, status: 'live', date: `2026-01-0${i + 1}` })) });
@@ -60,5 +60,25 @@ describe('the shared post loader', () => {
     const l = createPostsLoader(() => Promise.reject(new Error('x')));
     await l.load();
     expect(get(l.state)).toBe('error');
+  });
+  it('"Open post" before the list has loaded waits for the load, then finds the post (its draft first)', async () => {
+    const f = fake();
+    const l = createPostsLoader(f.request);
+    const waiting: boolean[] = [];
+    const found = findPost(l, 's1', (w) => waiting.push(w));
+    expect(f.calls).toHaveLength(1);
+    f.calls[0]({ ok: true, data: [
+      { slug: 's0', title: 'Zero', status: 'live', date: '2026-01-01' },
+      { slug: 's1', title: 'One', status: 'live+draft', date: '2026-01-02', draftId: 'd1', updatedAt: 1 },
+    ] });
+    expect((await found)?.title).toBe('One');
+    expect(waiting).toEqual([true, false]);
+    // already loaded: no new request, no waiting note
+    const again: boolean[] = [];
+    expect((await findPost(l, 's0', (w) => again.push(w)))?.title).toBe('Zero');
+    expect(f.calls).toHaveLength(1);
+    expect(again).toEqual([]);
+    // read-only and unknown rows: nothing to open
+    expect(await findPost(l, 'nope')).toBeNull();
   });
 });

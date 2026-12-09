@@ -202,6 +202,11 @@ function lowContrast(win: Page, root: string): Promise<Low[]> {
         if (!shown(svg) || svg.closest('.qr, [data-qr]')) continue;
         push('icon', svg.parentElement ?? svg, parse(getComputedStyle(svg).color), svg.parentElement);
       }
+      // colour marks that carry meaning (the Dashboard's mini-calendar dots and their legend): their fill, 3:1
+      for (const d of r.querySelectorAll('[data-mark]')) {
+        if (!shown(d)) continue;
+        push(`mark ${d.className}`, d, parse(getComputedStyle(d).backgroundColor), d.parentElement);
+      }
       for (const f of r.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=hidden]), select, textarea')) {
         if (!shown(f)) continue;
         push('field edge', f, parse(getComputedStyle(f).borderTopColor), f.parentElement);
@@ -346,6 +351,8 @@ async function insightPass(app: ElectronApplication, win: Page, tag: string) {
   await nav(win, 'Dashboard').click();
   await expect(dashboardHeading(win)).toBeVisible({ timeout: 20_000 });
   await expect(win.locator('.stat .value').first()).toHaveText(/^\d+$/, { timeout: 20_000 });
+  // the three dot colours are measured (the legend always shows all three)
+  expect(await win.locator('main.page .legend [data-mark]').count()).toBe(3);
   await checkContrast(win, 'main.page', `Dashboard (${tag})`);
   await shoot(app, win, `${tag}-dashboard`);
   await openPage(win, 'Calendar', 'Calendar');

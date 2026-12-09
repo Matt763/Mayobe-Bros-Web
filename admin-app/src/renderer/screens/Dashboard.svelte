@@ -92,7 +92,7 @@
     const parts: string[] = [];
     if (n('published')) parts.push(n('published') === 1 ? '1 published post' : `${n('published')} published posts`);
     if (n('draft')) parts.push(n('draft') === 1 ? '1 draft' : `${n('draft')} drafts`);
-    for (const e of list) if (e.kind === 'exam') parts.push(e.title);
+    for (const e of list) if (e.kind === 'exam') parts.push(`${e.title} (approximate)`);
     return parts.join(', ');
   }
 
@@ -217,7 +217,7 @@
                 <span class="num" aria-hidden="true">{Number(c.date.slice(8, 10))}</span><span class="visually-hidden">{dayName(c.date)}</span>
                 {#if list?.length}
                   <span class="dots" aria-hidden="true">
-                    {#if k.has('published')}<span class="d pub"></span>{/if}{#if k.has('draft')}<span class="d dra"></span>{/if}{#if k.has('exam')}<span class="d exa"></span>{/if}
+                    {#if k.has('published')}<span class="d pub" data-mark></span>{/if}{#if k.has('draft')}<span class="d dra" data-mark></span>{/if}{#if k.has('exam')}<span class="d exa" data-mark></span>{/if}
                   </span>
                   <span class="visually-hidden">: {daySummary(list)}</span>
                 {/if}
@@ -227,7 +227,7 @@
         {/each}
       </tbody>
     </table>
-    <p class="legend" aria-hidden="true"><span><span class="d pub"></span>Published</span><span><span class="d dra"></span>Draft</span><span><span class="d exa"></span>Exam season (approximate)</span></p>
+    <p class="legend" aria-hidden="true"><span><span class="d pub" data-mark></span>Published</span><span><span class="d dra" data-mark></span>Draft</span><span><span class="d exa" data-mark></span>Exam season (approximate)</span></p>
   </section>
 </div>
 

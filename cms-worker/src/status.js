@@ -156,6 +156,15 @@ export async function statusRoute(request, m, env) {
     if (await carried()) return live();
     return json({ stage: 'deploying', steps: [], etaSeconds: etaSeconds(await durations(env, api, room()), elapsed) });
   }
+  // A finished run that failed: if a live build made after it holds this commit (a later publish carried it), the
+  // site has the change, so it is live, not failed. Only a build newer than the run is worth the compare request.
+  const builtAt = Date.parse(build?.builtAt);
+  const runAt = Date.parse(run.created_at);
+  if (run.status === 'completed' && liveCommit && Number.isFinite(builtAt) && Number.isFinite(runAt) && builtAt > runAt) {
+    if (await carried()) return live();
+    // the compare may have used the last request: failed, without the step names
+    if (!room()) return json({ stage: 'failed', steps: [], etaSeconds: null, failedStep: 'Build and deploy' });
+  }
 
   let jobs;
   try {

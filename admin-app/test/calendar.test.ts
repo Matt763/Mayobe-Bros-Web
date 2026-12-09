@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { monthGrid, eventsFor, examOn, addDays, addMonths, weekStartOf, weekEndOf, dayOf, monthTitle, type ExamMarker } from '../src/renderer/lib/calendar';
+import { monthGrid, eventsFor, examOn, addDays, addMonths, weekStartOf, weekEndOf, dayOf, monthTitle, isGeneratedSeries, type ExamMarker } from '../src/renderer/lib/calendar';
 import EXAMS from '../src/renderer/data/exam-dates.json';
 import type { PostRow } from '../src/renderer/lib/posts';
 import type { Me } from '../src/renderer/lib/forms';
@@ -95,8 +95,15 @@ describe('eventsFor', () => {
     expect(ev.get('2026-11-03')?.[0].kind).toBe('exam');
     expect(ev.get('2026-11-03')?.length).toBe(6);
   });
-  it("a publisher's events hold no draft of another author", () => {
-    const ev = eventsFor(rows, me('publisher', 'Neema', 3), [], days);
+  it("a publisher whose name changed still sees their own drafts (the server sends only theirs)", () => {
+    const own = [row({ slug: 'mine', title: 'My draft', status: 'draft', author: 'Old Name', draftId: 'd2', updatedAt: Date.UTC(2026, 2, 4, 12) })];
+    const ev = eventsFor(own, me('publisher', 'New Name', 3), [], days);
+    expect(ev.get('2026-03-04')?.map((e) => e.title)).toEqual(['My draft']);
+  });
+  it("a publisher's events show only what the server sent (drafts of others never arrive)", () => {
+    // the publisher's copy of the list: Baraka's open draft is not sent, his live post comes as plain live
+    const pubRows = rows.filter((r) => r.slug !== 'theirs').map((r) => (r.slug === 'changed-b' ? { ...r, status: 'live' as const, draftId: undefined, updatedAt: undefined } : r));
+    const ev = eventsFor(pubRows, me('publisher', 'Neema', 3), [], days);
     const drafts = [...ev.values()].flat().filter((e) => e.kind === 'draft');
     expect(drafts.map((e) => e.title)).toEqual(['My draft']);
     // published posts of others stay (they are on the site)
@@ -112,5 +119,24 @@ describe('eventsFor', () => {
   it('without days, no exam marker (they repeat every year)', () => {
     const ev = eventsFor([], me('owner', 'O'), [{ name: 'E', from: '01-01', to: '12-31', note: 'n' }]);
     expect(ev.size).toBe(0);
+  });
+});
+
+describe('generated series (results and past-papers pages)', () => {
+  it('recognised by the server flag or by the slug patterns the site uses (necta-<exam>-results-<year>, necta-<exam>-past-papers-<year>)', () => {
+    expect(isGeneratedSeries(row({ slug: 'necta-csee-results-2025' }))).toBe(true);
+    expect(isGeneratedSeries(row({ slug: 'necta-acsee-past-papers-1999' }))).toBe(true);
+    expect(isGeneratedSeries(row({ slug: 'anything', readOnly: true }))).toBe(true);
+    expect(isGeneratedSeries(row({ slug: 'necta-results-explained' }))).toBe(false);
+    expect(isGeneratedSeries(row({ slug: 'how-to-read-necta-csee-results-2025-guide' }))).toBe(false);
+    expect(isGeneratedSeries(row({ slug: 'jobs-for-pcb-combination' }))).toBe(false);
+  });
+  it('the calendar lists none of them as chips (they would bury the articles)', () => {
+    const ev = eventsFor([
+      row({ slug: 'necta-csee-results-2025', title: 'NECTA CSEE RESULTS 2025', date: '2026-11-04', readOnly: true }),
+      row({ slug: 'necta-psle-past-papers-2024', title: 'Papers', date: '2026-11-04' }),
+      row({ slug: 'a-real-article', title: 'A real article', date: '2026-11-04' }),
+    ], me('owner', 'O'), [], ['2026-11-04']);
+    expect(ev.get('2026-11-04')?.map((e) => e.title)).toEqual(['A real article']);
   });
 });

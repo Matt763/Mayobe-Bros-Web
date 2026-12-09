@@ -45,14 +45,16 @@ describe('commandsFor: who sees what', () => {
     expect(cmds.map((c) => c.label)).not.toContain('Team');
   });
 
-  it("a publisher: another person's draft is never listed (only published posts and their own drafts)", () => {
+  it("a publisher: every draft the server sent is listed, whatever name it carries (the server sends only their own)", () => {
     const { log, act } = spy();
-    const cmds = commandsFor(person('publisher'), ROWS, act, ALL);
+    // what GET /v1/posts sends a publisher: published posts and their own drafts (filtered by author id on the server)
+    const theirs = ROWS.filter((r) => r.slug !== 'their-draft');
+    const renamed = theirs.map((r) => (r.slug === 'my-draft' ? { ...r, author: 'Pili Old Name' } : r));
+    const cmds = commandsFor(person('publisher'), renamed, act, ALL);
     runAll(cmds);
     expect(log).toContain('edit:eleve-guide');
     expect(log).toContain('edit:my-draft');
-    expect(log).not.toContain('edit:their-draft');
-    expect(log).not.toContain('edit:nobody-draft');
+    expect(log).toContain('edit:nobody-draft');
     expect(cmds.some((c) => c.label.includes('Someone else'))).toBe(false);
   });
 

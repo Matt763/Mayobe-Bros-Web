@@ -239,7 +239,15 @@ test('owner: the calendar grid (arrows, PageUp/PageDown, Home/End, Enter), a new
   const year = (await month.textContent())!.slice(-4);
   const exam = grid(win).locator(`[data-date="${year}-01-25"]`).locator('.chip.exam', { hasText: 'CSEE results' });
   await expect(exam).toHaveAttribute('title', 'CSEE results. Approximate. Check the official date.');
+  await expect(win.getByTestId('cal-note')).toContainText('Exam seasons are approximate. Check the official date.');
   await shoot(win, 'owner-calendar-january');
+  // without hover: a press on the season shows the day with its note, and closing returns to the day
+  await exam.click();
+  const day = win.getByRole('dialog');
+  await expect(day).toContainText('Approximate. Check the official date.');
+  await day.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(day).toHaveCount(0);
+  await expect(grid(win).locator(`[data-date="${year}-01-25"]`)).toBeFocused();
 
   // Today, then Enter on today opens the owner's draft (the only post of the day) or the day's list
   await win.getByRole('button', { name: 'Today', exact: true }).click();
@@ -292,4 +300,24 @@ test("publisher: DASHBOARD, no Recent activity of others, never the owner's draf
   // Posts still opens from the menu
   await nav(w, 'Posts').click();
   await expect(w.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible({ timeout: 20_000 });
+
+  // her own draft saved under the name she had before (a renamed person): still hers everywhere, because the server's
+  // author-id filter decides, not the name written in the draft
+  const OWN = 'Neema draft under her former name';
+  const made = await w.evaluate((t) => (window as any).cms.call('drafts.create', {}, { slug: '', data: { title: t, author: 'Neema Former Name' }, body: 'Text.' }), OWN);
+  expect(made.ok, JSON.stringify(made)).toBe(true);
+  await nav(w, 'Calendar').click();
+  await nav(w, 'Posts').click(); // Posts asks the server again when it opens
+  await expect(w.getByRole('table', { name: 'Posts' }).getByRole('button', { name: OWN, exact: true })).toBeVisible({ timeout: 20_000 });
+  await nav(w, 'Dashboard').click();
+  await expect(w.locator('.stat', { hasText: 'Your drafts' }).locator('.value')).toHaveText('1', { timeout: 20_000 });
+  await expect(w.getByTestId('recent-posts')).toContainText(OWN);
+  await expect(w.locator('main.page')).not.toContainText(SECRET);
+  await openCalendar(w);
+  await expect(grid(w).locator(`[data-date="${today()}"]`)).toContainText(OWN);
+  await w.keyboard.press('Control+k');
+  const pal = w.getByRole('dialog', { name: 'Command palette' });
+  await pal.getByRole('combobox', { name: 'Search pages, posts and actions' }).fill('former name');
+  await expect(pal.getByRole('option', { name: new RegExp(OWN) })).toBeVisible();
+  await w.keyboard.press('Escape');
 });

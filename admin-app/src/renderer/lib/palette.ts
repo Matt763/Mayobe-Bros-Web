@@ -39,13 +39,10 @@ export interface PaletteActions {
 
 const STATUS: Record<PostRow['status'], string> = { draft: 'Draft', live: 'Published', 'live+draft': 'Published, with changes' };
 
-/** Whether this person may see the row in the palette (publishers: published posts and their own drafts only). */
-function mayList(m: Me, r: PostRow): boolean {
-  if (r.readOnly) return false;
-  if (m.role === 'owner' || m.role === 'admin') return true;
-  if (r.status !== 'draft') return true;
-  const mine = m.profile?.name ?? m.name;
-  return !!mine && r.author === mine;
+/** Whether the row is offered. Read-only rows cannot be opened. Drafts: the server sends a publisher only their own
+ * (filtered by author id), so the list is already what they may see; the draft's `author` name is not a key. */
+function mayList(_m: Me, r: PostRow): boolean {
+  return !r.readOnly;
 }
 
 /** Every command this person may run. `built`: the screens that exist (the app's own list unless a test passes one). */

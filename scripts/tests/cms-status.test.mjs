@@ -176,6 +176,33 @@ test('cms status: a failed run is failed with the failing step name', async () =
   assert.equal(r2.json.failedStep, 'Build');
 });
 
+test('cms status: a failed run is not the answer once a later live build carries the commit', async () => {
+  const { env, fake } = setup();
+  const pub = await ready(env, 'pub@example.com', 'Peter Pub', 'publisher');
+  const mine = fake.moveHead();
+  fake.addRun(mine, { status: 'completed', conclusion: 'failure', created_at: iso(T0), jobs: [
+    { name: 'build', status: 'completed', conclusion: 'failure', steps: [step('Build', 'completed', 'failure')] },
+  ] });
+  // nothing newer is live: failed, with the step
+  let r = await status(env, pub, mine);
+  assert.equal(r.json.stage, 'failed');
+  assert.equal(r.json.failedStep, 'Build');
+  // a colleague's publish after it goes live and holds the change: the site has it, so live
+  const later = fake.moveHead();
+  fake.addRun(later, { status: 'completed', conclusion: 'success', created_at: iso(T0 + 60000) });
+  fake.files.set('build.json', JSON.stringify({ commit: later, builtAt: iso(T0 + 120000) }));
+  resetTokenCache();
+  const before = fake.requests.length;
+  r = await status(env, pub, mine);
+  assert.equal(r.json.stage, 'live');
+  assert.ok(fake.requests.length - before <= 4, `subrequests: ${fake.requests.length - before}`);
+  // a live build made BEFORE the failed run is not compared (it cannot hold it): failed, steps read
+  fake.files.set('build.json', JSON.stringify({ commit: OLD, builtAt: iso(T0 - 60000) }));
+  r = await status(env, pub, mine);
+  assert.equal(r.json.stage, 'failed');
+  assert.equal(r.json.failedStep, 'Build');
+});
+
 // deploy.yml runs with `concurrency: pages, cancel-in-progress: false`: a pending older run is cancelled when a newer
 // one queues, and the newer deploy carries the older commit.
 test('cms status: a commit carried by a later deploy is live', async () => {

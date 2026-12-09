@@ -71,8 +71,16 @@ export function examOn(m: ExamMarker, date: string): boolean {
   return m.from <= m.to ? md >= m.from && md <= m.to : md >= m.from || md <= m.to;
 }
 
+// The site's generated series: one results or past-papers page per exam and year, made from their data (about 300
+// pages, dated in runs). GET /v1/posts carries no `app` field; the server marks them readOnly from this same slug
+// pattern (cms-worker drafts.js APP_SLUG_RE), and the pattern is checked here too so a row is recognised either way.
+const SERIES_RE = /^necta-[a-z]+-(?:results|past-papers)-\d{4}$/;
+export function isGeneratedSeries(r: Pick<PostRow, 'slug' | 'readOnly'>): boolean {
+  return r.readOnly || SERIES_RE.test(r.slug);
+}
+
 /** What falls on each day. `days`: the days on screen, for the exam markers (they repeat every year). */
-export function eventsFor(rows: PostRow[], me: Me | null, exam: ExamMarker[], days: string[] = []): Map<string, CalEvent[]> {
+export function eventsFor(rows: PostRow[], _me: Me | null, exam: ExamMarker[], days: string[] = []): Map<string, CalEvent[]> {
   const out = new Map<string, CalEvent[]>();
   const add = (date: string, e: CalEvent) => {
     const list = out.get(date);
@@ -80,14 +88,13 @@ export function eventsFor(rows: PostRow[], me: Me | null, exam: ExamMarker[], da
     else if (e.kind === 'exam') list.unshift(e); // the season first: it would hide behind "+N more" on a busy day
     else list.push(e);
   };
-  const myName = me?.profile?.name ?? me?.name ?? '';
-  const allDrafts = me?.role === 'owner' || me?.role === 'admin';
   for (const r of rows) {
+    if (isGeneratedSeries(r)) continue; // the results and past-papers series would bury the articles
     if (r.status !== 'draft' && r.date && ISO_DAY.test(r.date)) add(r.date, { kind: 'published', title: r.title || r.slug, slug: r.slug });
   }
   for (const r of rows) {
     if (!r.draftId || typeof r.updatedAt !== 'number') continue;
-    if (!allDrafts && (!myName || r.author !== myName)) continue;
+    // no name check: the server sends a publisher only their own drafts (by author id), owner and admin all
     add(dayOf(r.updatedAt), { kind: 'draft', title: r.title || r.slug, slug: r.slug });
   }
   for (const d of days) {

@@ -7,6 +7,7 @@
   import { cms, safe } from '../lib/cms';
   import { me, screen, signedOut, openPage, editorFlush, badges, connection, posts, postRows, postsState, paletteOpen, postRequest, type Page, type PostRequest } from '../lib/stores';
   import { publishAlert } from '../lib/lastPublish';
+  import { findPost } from '../lib/postsLoader';
   import { AUTOSAVE_TEXT, clearAllDrafts, hasUnsaved } from '../lib/autosave';
   import { themePref } from '../theme/apply';
   import { navFor } from '../shell/nav';
@@ -164,9 +165,10 @@
   });
 
   /** A post by its slug (the Dashboard, the Calendar, the bell): opened in the editor when it can be; otherwise Posts. */
-  function openPostBySlug(slug: string) {
-    const rows = $postRows.filter((r) => r.slug === slug && !r.readOnly);
-    const row = rows.find((r) => r.draftId) ?? rows[0];
+  // "Open post" (bell, Dashboard, Calendar): waits for the shared list when it is not loaded yet, then opens the post
+  let openingPost = $state(false);
+  async function openPostBySlug(slug: string) {
+    const row = await findPost(posts, slug, (w) => (openingPost = w));
     if (row) void toPosts({ kind: 'edit', row });
     else void go('posts');
   }
@@ -257,6 +259,7 @@
       {#if $connection === 'offline'}
         <p class="offline" role="status">Offline. The CMS server cannot be reached.</p>
       {/if}
+      {#if openingPost}<p class="opening" role="status" data-testid="opening-post">Loading posts</p>{/if}
       {#if $screen === 'dashboard'}
         <Dashboard onGo={(p) => void go(p)} onNewPost={() => void toPosts({ kind: 'new' })} onOpenPost={openPostBySlug} />
       {:else if $screen === 'calendar'}
@@ -297,6 +300,7 @@
     margin: -1rem 0 1.25rem; padding: 0.5rem 1rem; font-size: 0.875rem; font-weight: 600; text-align: center; color: var(--t-text);
     background: var(--t-danger-bg); border: 1px solid var(--t-hairline); border-radius: 10px;
   }
+  .opening { margin: -1rem 0 1.25rem; font-size: 0.875rem; font-weight: 600; color: var(--t-text-muted); }
   .page { min-width: 0; padding: 2rem 2.5rem 3rem; }
   @media (prefers-reduced-motion: no-preference) {
     .page > :global(*) { animation: shell-rise 0.4s ease-out backwards; }

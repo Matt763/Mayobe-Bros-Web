@@ -79,6 +79,11 @@
     if (list.length === 1) onOpenPost(list[0].slug!);
     else if (all.length) dayList = { date, items: all }; // several posts, or only seasons and read-only posts to read
   }
+  /** A press on a season or on "+N more": the day takes the focus first, so the dialog gives it back to the day. */
+  async function showDay(date: string, items: CalEvent[]) {
+    await moveTo(date);
+    dayList = { date, items };
+  }
   function choose(slug: string) {
     dayList = null;
     void tick().then(() => onOpenPost(slug));
@@ -108,6 +113,7 @@
       <span class="chip exam"><Icon name="graduation-cap" size={13} />Exam season (approximate)</span>
     </p>
   </div>
+  <p class="muted note-line" data-testid="cal-note">Exam seasons are approximate. Check the official date. Results and past-papers pages are not listed here: they are made from their data.</p>
   {#if $postsState === 'loading' && !$postRows.length}<p class="muted" role="status">Loading posts</p>{/if}
   {#if $postsState === 'error'}
     <div class="err">
@@ -138,6 +144,10 @@
                         {#if openable(e)}
                           <button type="button" tabindex="-1" class="chip {e.kind}" title={tip(e)} onclick={(ev) => { ev.stopPropagation(); onOpenPost(e.slug!); }}>
                             <Icon name={LOOK[e.kind].icon} size={12} /><span class="t"><span class="visually-hidden">{LOOK[e.kind].word}: </span>{e.title}</span></button>
+                        {:else if e.kind === 'exam'}
+                          <!-- a press shows the day with the season's note (the tooltip alone is hover-only) -->
+                          <button type="button" tabindex="-1" class="chip exam" title={tip(e)} onclick={(ev) => { ev.stopPropagation(); void showDay(c.date, list); }}>
+                            <Icon name="graduation-cap" size={12} /><span class="t"><span class="visually-hidden">{LOOK.exam.word}: </span>{e.title}<span class="visually-hidden">. {e.note}</span></span></button>
                         {:else}
                           <span class="chip {e.kind}" title={tip(e)}>
                             <Icon name={e.kind === 'exam' ? 'graduation-cap' : 'lock-keyhole'} size={12} /><span class="t"><span class="visually-hidden">{LOOK[e.kind].word}: </span>{e.title}{#if e.kind === 'exam'}<span class="visually-hidden">. {e.note}</span>{/if}</span></span>
@@ -146,7 +156,7 @@
                     {/each}
                   </ul>
                   {#if list.length > SHOW}
-                    <button type="button" tabindex="-1" class="more" onclick={(ev) => { ev.stopPropagation(); focusDate = c.date; dayList = { date: c.date, items: list }; }}>+{list.length - SHOW} more</button>
+                    <button type="button" tabindex="-1" class="more" onclick={(ev) => { ev.stopPropagation(); void showDay(c.date, list); }}>+{list.length - SHOW} more</button>
                   {/if}
                 {/if}
               </td>
@@ -215,6 +225,7 @@
   .more { margin-top: 3px; padding: 0 0.3rem; font: inherit; font-size: 0.75rem; font-weight: 700; color: var(--t-nav-active); background: none; border: 0; border-radius: 6px; cursor: pointer; }
   .more:hover { text-decoration: underline; }
   .keys { margin: 0.6rem 0 0; }
+  .note-line { margin: -0.25rem 0 0.75rem; font-size: 0.875rem; }
   .day-list { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.5rem; max-height: 50vh; overflow-y: auto; }
   .day-list li { display: grid; gap: 0.25rem; justify-items: start; }
   .pick { padding: 0; font: inherit; font-weight: 600; text-align: left; color: var(--t-text); background: none; border: 0; cursor: pointer; overflow-wrap: anywhere; }
