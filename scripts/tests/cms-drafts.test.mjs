@@ -177,8 +177,11 @@ test('cms posts: a publisher sees live posts and only their own drafts; owner an
     const all = await list(who);
     assert.equal(all.find((p) => p.slug === 'first-post').status, 'live+draft');
     const d = all.find((p) => p.slug === 'habari-za-leo');
-    assert.deepEqual(d, { slug: 'habari-za-leo', title: 'Habari za leo', url: null, status: 'draft', category: 'educational', label: null, date: null, author: 'Peter Pub', draftId: own.id, readOnly: false });
+    assert.deepEqual(d, { slug: 'habari-za-leo', title: 'Habari za leo', url: null, status: 'draft', category: 'educational', label: null, date: null, author: 'Peter Pub', draftId: own.id, updatedAt: own.updatedAt, readOnly: false });
+    // a live post with an open draft says when that draft was last saved (the app's newest-first order)
+    assert.equal(all.find((p) => p.slug === 'first-post').updatedAt, live.updatedAt);
   }
+  assert.equal(forPub.find((p) => p.slug === 'first-post').updatedAt, undefined);
 });
 
 test('cms posts: GET /v1/posts/:slug gives the live data, body and blob oid; app posts are read-only', async () => {

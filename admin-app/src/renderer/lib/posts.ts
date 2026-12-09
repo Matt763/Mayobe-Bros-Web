@@ -26,6 +26,8 @@ export interface PostRow {
   date: string | null;
   author: string | null;
   draftId?: string;
+  /** ms: the open draft's last save (rows with a draft only). */
+  updatedAt?: number;
   readOnly: boolean;
 }
 
@@ -76,6 +78,7 @@ export function asRows(v: unknown): PostRow[] {
       readOnly: r.readOnly === true,
     };
     if (typeof r.draftId === 'string') row.draftId = r.draftId;
+    if (typeof r.updatedAt === 'number') row.updatedAt = r.updatedAt;
     out.push(row);
   }
   return out;
@@ -95,6 +98,20 @@ export function asDraft(v: unknown): Draft | null {
     updatedAt: typeof v.updatedAt === 'number' ? v.updatedAt : 0,
     media: Array.isArray(v.media) ? (v.media.filter((m) => isObj(m) && typeof m.name === 'string') as Draft['media']) : [],
   };
+}
+
+/** When a row last changed (ms): the later of the live post's date and its open draft's last save. */
+function changedAt(r: PostRow): number {
+  const day = r.date && /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? Date.parse(`${r.date}T00:00:00Z`) : 0;
+  return Math.max(day || 0, r.updatedAt ?? 0);
+}
+
+/** The rows newest first (a copy); rows with no date at all go last. */
+export function newestFirst(rows: PostRow[]): PostRow[] {
+  return rows
+    .map((r, i) => ({ r, i, t: changedAt(r) }))
+    .sort((a, b) => b.t - a.t || a.i - b.i)
+    .map((x) => x.r);
 }
 
 export type Show = 'all' | 'published' | 'drafts' | 'mine';

@@ -2,6 +2,7 @@
   // The post editor: the fields, a Markdown text editor (CodeMirror) with a toolbar for the site's syntax, the live
   // preview (the site's own code and stylesheet) and the build's checks, live. Autosave keeps every change on this
   // computer at once and saves it 3 s after the last change; Save saves now. Publishing is not here yet.
+  // A new post (draftId null) has no server draft until its first change: then one is made and autosave takes over.
   import { onMount, onDestroy, tick } from 'svelte';
   import { EditorView, keymap } from '@codemirror/view';
   import { EditorState } from '@codemirror/state';
@@ -19,7 +20,13 @@
   import QualityPanel from '../components/QualityPanel.svelte';
   import Preview from '../components/Preview.svelte';
 
-  let { draftId, site, posts, onClose }: { draftId: string; site: Site; posts: PostRow[]; onClose: () => void } = $props();
+  let {
+    draftId,
+    fresh = {},
+    site,
+    posts,
+    onClose,
+  }: { draftId: string | null; fresh?: Record<string, unknown>; site: Site; posts: PostRow[]; onClose: () => void } = $props();
 
   let draft = $state<Draft | null>(null);
   let loadError = $state('');
@@ -32,7 +39,8 @@
   let host: HTMLDivElement | undefined = $state();
   let view: EditorView | null = null;
 
-  // what the preview and the checks show: the text 250 ms after the last change
+  // what the preview and the checks show: the text 200 ms after the last change (the only pause before the preview)
+  const SETTLE_MS = 200;
   let settled = $state<{ data: Record<string, unknown>; body: string; slug: string }>({ data: {}, body: '', slug: '' });
   let settleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -47,7 +55,7 @@
   // true while the text is set by the app (loading a draft): those edits are not changes to save
   let quiet = false;
 
-  const otherSlugs = $derived(posts.filter((p) => p.draftId !== draftId && p.slug !== draft?.liveSlug && p.slug).map((p) => p.slug));
+  const otherSlugs = $derived(posts.filter((p) => (!draft?.id || p.draftId !== draft.id) && p.slug !== draft?.liveSlug && p.slug).map((p) => p.slug));
   const checks = $derived(
     runChecks(settled.data, settled.body, { slug: settled.slug, categories: site.categories, assetNames: site.assetNames, media: [...media.keys()], otherSlugs }),
   );
@@ -67,7 +75,7 @@
       settled = { data: cleanData($state.snapshot(data) as Record<string, unknown>), body, slug };
     };
     if (now) run();
-    else settleTimer = setTimeout(run, 250);
+    else settleTimer = setTimeout(run, SETTLE_MS);
   }
 
   function snapshot() {
@@ -77,8 +85,58 @@
   }
 
   function changed() {
-    saver?.change(snapshot());
+    if (saver) saver.change(snapshot());
+    else if (draft && !draft.id) void ensureDraft();
     settle();
+  }
+
+  // A new post: the server draft is made at the first change (empty, so no slug or field can refuse it); the saver
+  // then stores the text here at once and saves it like any other change. A failed attempt is tried again on the
+  // next change, on Save, on leaving, and after 15 s.
+  let creating: Promise<boolean> | null = null;
+  let gone = false; // the screen was closed
+  let createRetry: ReturnType<typeof setTimeout> | null = null;
+  function ensureDraft(): Promise<boolean> {
+    if (saver) return Promise.resolve(true);
+    if (creating) return creating;
+    if (createRetry) clearTimeout(createRetry);
+    createRetry = null;
+    saveStatus = 'saving';
+    creating = (async () => {
+      const r = await safe(() => cms.call('drafts.create', {}, { slug: '', data: {}, body: '' }));
+      const d = r.ok ? asDraft(r.data) : null;
+      if (!d || gone) {
+        if (!gone) {
+          saveStatus = 'offline';
+          createRetry = setTimeout(() => {
+            createRetry = null;
+            void ensureDraft();
+          }, 15_000);
+        }
+        return false;
+      }
+      draft = d;
+      attach(d);
+      saver!.change(snapshot());
+      return true;
+    })().finally(() => {
+      creating = null;
+    });
+    return creating;
+  }
+
+  /** Save what is waiting now (Save, leaving, signing out, unlocking). True when nothing is left unsaved. */
+  async function flushAll(): Promise<boolean> {
+    if (!saver) {
+      if (!draft || draft.id || !dirty()) return true;
+      if (!(await ensureDraft())) return false;
+    }
+    return saver ? saver.flush() : false;
+  }
+
+  /** A new post with anything typed or chosen beyond the defaults. */
+  function dirty(): boolean {
+    return body !== '' || slug !== '' || JSON.stringify(cleanData($state.snapshot(data) as Record<string, unknown>)) !== JSON.stringify(cleanData({ ...fresh }));
   }
 
   function setText(text: string) {
@@ -126,7 +184,7 @@
           mdLang(),
           syntaxHighlighting(mdStyle),
           EditorView.lineWrapping,
-          EditorView.contentAttributes.of({ 'aria-label': 'Body', 'aria-describedby': 'body-hint', 'aria-multiline': 'true', role: 'textbox', spellcheck: 'true' }),
+          EditorView.contentAttributes.of({ 'aria-labelledby': 'body-label', 'aria-describedby': 'body-hint', 'aria-multiline': 'true', role: 'textbox', spellcheck: 'true' }),
           EditorView.updateListener.of((u) => {
             if (!u.docChanged || quiet) return;
             body = u.state.doc.toString();
@@ -159,6 +217,15 @@
     saver = null;
   }
 
+  /** The autosave for this server draft, mirrored into the screen's state. */
+  function attach(d: Draft) {
+    stopSaver();
+    const a = autosave(d.id, { rev: d.rev, userId: $me?.id ?? 0, save: (s) => safe(() => cms.call('drafts.save', { draftId: d.id }, s)) });
+    const offs = [a.status.subscribe((v) => (saveStatus = v)), a.conflict.subscribe((v) => (conflict = v)), a.problem.subscribe((v) => (problem = v))];
+    offSaver = () => offs.forEach((f) => f());
+    saver = a;
+  }
+
   function start(d: Draft) {
     stopSaver();
     draft = d;
@@ -170,24 +237,33 @@
     data = { ...from.data };
     slug = from.slug ?? d.slug;
     setText(from.body);
-    const a = autosave(d.id, { rev: d.rev, userId: uid, save: (s) => safe(() => cms.call('drafts.save', { draftId: d.id }, s)) });
-    const offs = [a.status.subscribe((v) => (saveStatus = v)), a.conflict.subscribe((v) => (conflict = v)), a.problem.subscribe((v) => (problem = v))];
-    offSaver = () => offs.forEach((f) => f());
-    saver = a;
+    attach(d);
+    const a = saver!;
     notice = '';
-    if (plan === 'same') saver.discard();
+    if (plan === 'same') a.discard();
     else if (plan === 'restore') {
       notice = AUTOSAVE_TEXT.restored;
-      saver.change(snapshot());
+      a.change(snapshot());
     } else if (plan === 'conflict') {
-      saver.startConflict(d.rev, snapshot());
+      a.startConflict(d.rev, snapshot());
     }
     settle(true);
   }
 
   async function load() {
     loadError = '';
-    const r = await safe(() => cms.call('drafts.get', { draftId }));
+    const id = draft?.id || draftId;
+    if (!id) {
+      // a new post: no server draft yet
+      draft = { id: '', slug: '', data: { ...fresh }, body: '', rev: 0, baseBlob: null, liveSlug: null, authorId: $me?.id ?? 0, updatedAt: 0, media: [] };
+      data = { ...fresh };
+      slug = '';
+      await tick();
+      if (!view) makeView('');
+      settle(true);
+      return;
+    }
+    const r = await safe(() => cms.call('drafts.get', { draftId: id }));
     const d = r.ok ? asDraft(r.data) : null;
     if (!d) {
       loadError = 'The draft could not be opened. Try again.';
@@ -203,7 +279,10 @@
   }
 
   async function save() {
-    if (!saver) return;
+    if (!saver) {
+      await flushAll();
+      return;
+    }
     if (!saver.pending()) saver.change(snapshot());
     await saver.flush();
   }
@@ -219,7 +298,7 @@
   }
 
   async function back() {
-    await saver?.flush();
+    await flushAll();
     onClose();
   }
 
@@ -244,15 +323,17 @@
 
   onMount(() => {
     void load();
-    editorFlush.set(async () => (saver ? saver.flush() : true));
+    editorFlush.set(flushAll);
     // a save refused while the app was locked is sent once it is unlocked
     const offLock = locked.subscribe((v) => {
-      if (!v && saver?.pending()) void saver.flush();
+      if (!v && (saver ? saver.pending() : dirty())) void flushAll();
     });
     return offLock;
   });
 
   onDestroy(() => {
+    gone = true;
+    if (createRetry) clearTimeout(createRetry);
     editorFlush.set(null);
     if (settleTimer) clearTimeout(settleTimer);
     stopSaver();
@@ -266,7 +347,7 @@
     <h1 tabindex="-1">Edit post</h1>
     <div class="save">
       <span class="state" data-testid="save-state" role="status" class:warn={saveStatus === 'offline' || saveStatus === 'conflict' || saveStatus === 'error'}>{STATUS_LABEL[saveStatus] ?? ''}</span>
-      <button type="button" class="btn btn-primary btn-sm" onclick={save} disabled={!saver || saveStatus === 'conflict'}>Save</button>
+      <button type="button" class="btn btn-primary btn-sm" onclick={save} disabled={!draft || saveStatus === 'conflict'}>Save</button>
     </div>
   </div>
 

@@ -1,11 +1,12 @@
 <script lang="ts">
   // Posts: every live post and every draft this person may see (GET /v1/posts), with filters (published, drafts,
   // mine), a search, and category and label filters. Results and past-papers posts are read-only rows. A row opens the
-  // editor (its open draft, or a new draft of the live post); "New post" starts an empty draft.
+  // editor (its open draft, or a new draft of the live post); "New post" opens an empty editor, and the server
+  // draft is made only at the first change (a new post left untouched leaves nothing behind).
   import { onMount, tick } from 'svelte';
   import { cms, safe } from '../lib/cms';
   import { me } from '../lib/stores';
-  import { asRows, asSite, asDraft, filterPosts, today, STATUS_TEXT, type PostRow, type Site, type Show } from '../lib/posts';
+  import { asRows, asSite, asDraft, filterPosts, newestFirst, today, STATUS_TEXT, type PostRow, type Site, type Show } from '../lib/posts';
   import Editor from './Editor.svelte';
 
   const PAGE = 50;
@@ -16,6 +17,8 @@
   let actionError = $state('');
   let busy = $state(false);
   let openId = $state<string | null>(null);
+  // "New post": the editor with no draft yet (made at the first change)
+  let fresh = $state<Record<string, unknown> | null>(null);
 
   let show = $state<Show>('all');
   let q = $state('');
@@ -39,7 +42,7 @@
       loadError = 'Posts could not be loaded. Check the connection and try again.';
       return;
     }
-    rows = asRows(p.data);
+    rows = newestFirst(asRows(p.data));
     site = asSite(s.data);
   }
 
@@ -77,28 +80,21 @@
 
   async function newPost() {
     if (busy) return;
-    busy = true;
     actionError = '';
-    const r = await safe(() => cms.call('drafts.create', {}, { slug: '', data: { date: today(), ...(myName ? { author: myName } : {}) }, body: '' }));
-    busy = false;
-    const d = r.ok ? asDraft(r.data) : null;
-    if (!d) {
-      actionError = 'A new post could not be started. Try again.';
-      return;
-    }
-    openId = d.id;
+    fresh = { date: today(), ...(myName ? { author: myName } : {}) };
     await focusHeading();
   }
 
   async function closeEditor() {
     openId = null;
+    fresh = null;
     await load();
     await focusHeading();
   }
 </script>
 
-{#if openId && site}
-  <Editor draftId={openId} {site} posts={rows} onClose={closeEditor} />
+{#if (openId || fresh) && site}
+  <Editor draftId={openId} fresh={fresh ?? {}} {site} posts={rows} onClose={closeEditor} />
 {:else}
   <div class="content" id="posts">
     <div class="head">
@@ -171,7 +167,7 @@
                   <td><span class="tag" class:draft={r.status !== 'live'}>{STATUS_TEXT[r.status]}</span></td>
                   <td>{catName(r.category)}{#if r.label}<span class="sub">{labelName(r.category, r.label)}</span>{/if}</td>
                   <td class="nowrap">{r.date ?? ''}</td>
-                  <td>{r.author ?? ''}</td>
+                  <td>{#if r.author}{r.author}{:else}<span aria-hidden="true">—</span><span class="visually-hidden"> Not listed</span>{/if}</td>
                 </tr>
               {/each}
             </tbody>

@@ -5,9 +5,10 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseFrontMatter } from '@site/frontmatter.mjs';
 import { bodyFacts } from '@site/validate.mjs';
-import { renderPreview, PREVIEW_CSP } from '../src/renderer/lib/preview';
+import { renderPreview, PREVIEW_CSP, PREVIEW_SANDBOX } from '../src/renderer/lib/preview';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const previewComponent = readFileSync(fileURLToPath(new URL('../src/renderer/components/Preview.svelte', import.meta.url)), 'utf8');
 const post = (slug: string) => parseFrontMatter(readFileSync(`${ROOT}content/posts/${slug}.md`, 'utf8')) as { data: Record<string, unknown>; body: string };
 
 /** The inner HTML of .article-content in a page (the preview's or the expected one). */
@@ -83,5 +84,20 @@ describe('renderPreview: page frame', () => {
   it('a post body cannot add scripts, frames or remote styles (the site neutralises them, the policy blocks the rest)', () => {
     const page = renderPreview({ title: 'T' }, '<script>alert(1)</script>\n\n<iframe src="https://evil.example"></iframe>\n\n<img src=x onerror=alert(1)>', opts);
     expect(articleOf(page)).not.toMatch(/<script|<iframe|onerror=/i);
+  });
+});
+
+describe('the preview frame stays closed', () => {
+  it('the sandbox is exactly allow-same-origin (never scripts) and the page policy still starts with default-src none', () => {
+    expect(PREVIEW_SANDBOX).toBe('allow-same-origin');
+    expect(PREVIEW_CSP.startsWith("default-src 'none'")).toBe(true);
+    expect(PREVIEW_CSP).not.toMatch(/script-src/);
+    // the component uses the constant, and nothing in it adds allow-scripts
+    expect(previewComponent).toMatch(/sandbox=\{PREVIEW_SANDBOX\}/);
+    expect(previewComponent).not.toMatch(/allow-scripts/);
+  });
+  it('the page carries that policy', () => {
+    const page = renderPreview({ title: 'T' }, 'Hello', { media: new Map(), dark: false, width: 'desktop' });
+    expect(page).toContain(`<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">`);
   });
 });

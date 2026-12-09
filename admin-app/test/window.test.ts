@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { windowOptions, hardenApp, allowExternal, externalHosts, rendererDevUrl } from '../src/main/window';
 
-const CSP = "default-src 'self'; img-src 'self' data: https://mayobebros.com; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'none'";
+// media-src: a ::video in the editor's preview plays from the live site (the srcdoc frame inherits this policy)
+const CSP = "default-src 'self'; img-src 'self' data: https://mayobebros.com; media-src https://mayobebros.com; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'none'";
 
 describe('windowOptions', () => {
   const o = windowOptions();

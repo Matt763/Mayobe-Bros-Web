@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { asRows, filterPosts, cleanData, slugFromTitle, today, asDraft, asSite } from '../src/renderer/lib/posts';
+import { asRows, filterPosts, newestFirst, cleanData, slugFromTitle, today, asDraft, asSite } from '../src/renderer/lib/posts';
 
 const rows = asRows([
   { slug: 'a', title: 'Alpha guide', status: 'live', category: 'educational', label: 'study-tips', date: '2026-01-01', author: null, readOnly: false },
@@ -23,6 +23,20 @@ describe('posts list', () => {
     expect(filterPosts(rows, { ...f, category: 'educational', label: 'study-tips' }, '').map((r) => r.slug)).toEqual(['a']);
     expect(filterPosts(rows, { ...f, q: 'ALPHA' }, '').map((r) => r.slug)).toEqual(['a']);
     expect(filterPosts(rows, { ...f, q: 'csee-results' }, '').map((r) => r.slug)).toEqual(['necta-csee-results-2025']);
+  });
+  it('lists the newest first: a draft by its last save, a live post by its date, a live post with a draft by the later of both', () => {
+    const day = (d: string) => Date.parse(`${d}T00:00:00Z`);
+    const list = asRows([
+      { slug: 'old-live', title: 'Old', status: 'live', date: '2025-03-01', readOnly: false },
+      { slug: 'draft-new', title: 'New draft', status: 'draft', date: null, draftId: 'd1', updatedAt: day('2026-12-08') + 5, readOnly: false },
+      { slug: 'live-new', title: 'New live', status: 'live', date: '2026-11-30', readOnly: false },
+      { slug: 'live-edited', title: 'Edited', status: 'live+draft', date: '2024-01-01', draftId: 'd2', updatedAt: day('2026-12-01'), readOnly: false },
+      { slug: 'draft-old', title: 'Old draft', status: 'draft', date: null, draftId: 'd3', updatedAt: day('2026-01-01'), readOnly: false },
+      { slug: 'no-date', title: 'No date', status: 'live', date: null, readOnly: false },
+    ]);
+    expect(list[1].updatedAt).toBe(day('2026-12-08') + 5);
+    expect(newestFirst(list).map((r) => r.slug)).toEqual(['draft-new', 'live-edited', 'live-new', 'draft-old', 'old-live', 'no-date']);
+    expect(list.map((r) => r.slug)[0]).toBe('old-live'); // a copy, the rows are not reordered in place
   });
 });
 

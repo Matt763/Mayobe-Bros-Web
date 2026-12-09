@@ -1,9 +1,10 @@
 <script lang="ts">
   // The article as the site will show it: renderPreview (the site's own code and stylesheet) in a sandboxed frame
-  // with no scripts and no same-origin rights (srcdoc only: the window refuses any other frame navigation). Drawn
-  // again 250 ms after the last change. Width (desktop or phone) and light or dark can be switched.
-  import { onMount } from 'svelte';
-  import { renderPreview, type PreviewWidth } from '../lib/preview';
+  // that never runs scripts (PREVIEW_SANDBOX: its own origin only, so the scroll place is kept across redraws; srcdoc
+  // only: the window refuses any other frame navigation). Drawn at once when the editor hands over new text (the
+  // editor waits 200 ms after the last keystroke: the only pause). Width and light or dark can be switched.
+  import { onMount, untrack } from 'svelte';
+  import { renderPreview, PREVIEW_SANDBOX, type PreviewWidth } from '../lib/preview';
 
   let { data, body, media }: { data: Record<string, unknown>; body: string; media: Map<string, string> } = $props();
 
@@ -11,26 +12,35 @@
   let width = $state<PreviewWidth>('desktop');
   let dark = $state(scheme.matches);
   let html = $state('');
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let frame: HTMLIFrameElement | undefined = $state();
+  let keepY = 0;
 
   $effect(() => {
-    // read everything the page depends on, then draw after a short pause
-    const page = () => renderPreview(data, body, { media, dark, width });
-    void [data, body, media, dark, width, JSON.stringify(data)];
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => {
-      timer = null;
-      html = page();
-    }, html ? 250 : 0);
+    const next = renderPreview(data, body, { media, dark, width });
+    untrack(() => {
+      if (next === html) return;
+      // remember where the reader of the preview was; put back when the new page has loaded
+      try {
+        keepY = frame?.contentWindow?.scrollY ?? keepY;
+      } catch {
+        /* no access: start at the top */
+      }
+      html = next;
+    });
   });
+
+  function restore() {
+    try {
+      if (keepY) frame?.contentWindow?.scrollTo({ top: keepY, behavior: 'instant' }); // the site's CSS scrolls smoothly
+    } catch {
+      /* no access */
+    }
+  }
 
   onMount(() => {
     const follow = () => (dark = scheme.matches);
     scheme.addEventListener('change', follow);
-    return () => {
-      scheme.removeEventListener('change', follow);
-      if (timer) clearTimeout(timer);
-    };
+    return () => scheme.removeEventListener('change', follow);
   });
 </script>
 
@@ -49,7 +59,7 @@
     </div>
   </div>
   <div class="stage" class:phone={width === 'phone'}>
-    <iframe title="Preview of the article" sandbox="" srcdoc={html} data-width={width} referrerpolicy="no-referrer"></iframe>
+    <iframe bind:this={frame} title="Preview of the article" sandbox={PREVIEW_SANDBOX} srcdoc={html} onload={restore} data-width={width} referrerpolicy="no-referrer"></iframe>
   </div>
 </section>
 

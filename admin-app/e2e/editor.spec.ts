@@ -3,7 +3,7 @@
 // when this computer cannot keep the session) + 1 (after the session is ended on the server) = at most 4 of 5 an hour.
 //
 // The owner opens Posts (live posts from the local repository, results rows read-only), starts a new post, types a
-// title and body: the preview (the site's own code in a sandboxed frame) follows within 1 s and the checks list
+// title and body: the preview (the site's own code in a sandboxed frame) follows within 400 ms and the checks list
 // "only N words". Text typed just before the app closes comes back after a restart (Review Focus 3, kept on this
 // computer); text typed while the session is ended on the server comes back after signing in again and is saved.
 // Last, with the server gone, Sign out warns that unsaved text will be lost and clears it.
@@ -76,7 +76,8 @@ async function backIn() {
   }
 }
 
-const body = () => win.getByRole('textbox', { name: 'Body' });
+const body = () => win.getByRole('textbox', { name: 'Text', exact: true });
+const frame = () => win.locator('iframe[title="Preview of the article"]');
 const preview = (): FrameLocator => win.frameLocator('iframe[title="Preview of the article"]');
 const checks = () => win.getByRole('region', { name: 'Checks' });
 const saveState = () => win.getByTestId('save-state');
@@ -107,6 +108,11 @@ test('Posts lists the live posts with filters; results and past-papers rows are 
   await signIn();
   const list = win.getByRole('table', { name: 'Posts' });
   await expect(list.getByRole('row').nth(1)).toBeVisible({ timeout: 20_000 });
+  // newest first, and a live post's author (not in the site's data files) is a dash read as "Not listed"
+  const dates = await list.locator('tbody tr td:nth-child(4)').allTextContents();
+  expect(dates.length).toBeGreaterThan(5);
+  expect([...dates].sort().reverse()).toEqual(dates);
+  await expect(list.locator('tbody tr').first().locator('td').nth(4)).toHaveText(/^—\s*Not listed$/);
   await win.getByLabel('Search posts').fill('internship');
   await expect(list.getByRole('button', { name: /internship/i }).first()).toBeVisible();
   await win.getByLabel('Search posts').fill('necta-csee-results-2025');
@@ -123,16 +129,27 @@ test('Posts lists the live posts with filters; results and past-papers rows are 
   await shoot('posts');
 });
 
-test('a new post: the preview follows within 1 s and the checks list "only N words"', async () => {
+test('a new post: the preview follows within 400 ms and the checks list "only N words"', async () => {
+  // a new post left untouched leaves no empty draft behind
   await win.getByRole('button', { name: 'New post' }).click();
   await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await win.getByLabel('Show').selectOption('drafts');
+  await expect(win.getByText('No posts match.')).toBeVisible();
+  await win.getByLabel('Show').selectOption('all');
+  await win.getByRole('button', { name: 'New post' }).click();
+  await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
+  // the frame may keep its own origin (scroll place) but never runs scripts
+  await expect(frame()).toHaveAttribute('sandbox', 'allow-same-origin');
   await win.getByLabel('Title', { exact: true }).fill('Habari za leo');
-  await expect(preview().locator('h1.hero-title')).toHaveText('Habari za leo', { timeout: 1000 });
+  await expect(preview().locator('h1.hero-title')).toHaveText('Habari za leo', { timeout: 400 });
+  // the body editor is named by its visible label
+  await expect(body()).toHaveAttribute('aria-labelledby', 'body-label');
   await body().click();
   await win.keyboard.type('## First part\n\nA short body with a [source](https://example.org).');
   const typed = Date.now();
-  await expect(preview().locator('.article-content h2')).toHaveText('First part', { timeout: 1000 });
-  expect(Date.now() - typed).toBeLessThan(1000);
+  await expect(preview().locator('.article-content h2')).toHaveText('First part', { timeout: 400 });
+  expect(Date.now() - typed).toBeLessThan(400);
   await expect(checks().getByRole('button', { name: /only \d+ words/ })).toBeVisible();
   // a check about a field moves the focus there
   await checks().getByRole('button', { name: /missing "category"/ }).click();
@@ -146,8 +163,16 @@ test('a new post: the preview follows within 1 s and the checks list "only N wor
   await win.keyboard.press('Enter');
   await win.getByRole('toolbar', { name: 'Insert' }).getByRole('button', { name: 'Heading 3' }).click();
   await win.keyboard.type('Smaller part');
-  await expect(preview().locator('.article-content h3')).toHaveText('Smaller part', { timeout: 1000 });
+  await expect(preview().locator('.article-content h3')).toHaveText('Smaller part', { timeout: 400 });
   await expect(saveState()).toHaveText('Saved', { timeout: 10_000 });
+  // the preview keeps its scroll place when it is drawn again
+  for (let i = 0; i < 30; i++) await win.keyboard.type('\n\nMore words for a long page to scroll through.');
+  await expect(preview().locator('.article-content p').last()).toHaveText('More words for a long page to scroll through.', { timeout: 400 });
+  const inner = (await (await frame().elementHandle())!.contentFrame())!;
+  await inner.evaluate(() => window.scrollTo(0, 600));
+  await win.keyboard.type(' Then one more.');
+  await expect(preview().locator('.article-content p').last()).toHaveText('More words for a long page to scroll through. Then one more.', { timeout: 400 });
+  expect(await inner.evaluate(() => window.scrollY)).toBe(600);
   // phone width and dark preview
   await win.getByRole('button', { name: 'Phone' }).click();
   await expect(win.locator('iframe[title="Preview of the article"]')).toHaveAttribute('data-width', 'phone');

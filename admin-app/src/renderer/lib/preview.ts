@@ -7,6 +7,9 @@ import { escapeHtml } from '@site/markdown.mjs';
 import siteCss from '@sitecss/style.css?raw';
 
 export const SITE_ORIGIN = 'https://mayobebros.com';
+/** The preview frame's sandbox: its own origin only, so the editor can keep the scroll place across redraws. Never
+ *  allow-scripts (with allow-same-origin it would let the page lift its own sandbox). */
+export const PREVIEW_SANDBOX = 'allow-same-origin';
 export const PREVIEW_CSP = `default-src 'none'; img-src data: ${SITE_ORIGIN}; style-src 'unsafe-inline'; media-src ${SITE_ORIGIN}`;
 
 export type PreviewWidth = 'desktop' | 'phone';

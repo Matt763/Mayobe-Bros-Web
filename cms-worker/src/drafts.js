@@ -208,7 +208,8 @@ const nameOf = (row) => {
   return row.user_name ?? null;
 };
 
-// GET /v1/posts -> [{slug, title, url, status, category, label, date, author, draftId?, readOnly}].
+// GET /v1/posts -> [{slug, title, url, status, category, label, date, author, draftId?, updatedAt?, readOnly}].
+// updatedAt (ms) is the open draft's last save, on every row that has a draft.
 // Live posts come from the catalog (the post file list and search.json): no post file is fetched, so this costs at
 // most 3 subrequests. For a live post, category and label are mapped from search.json's names to slugs and author is
 // null (search.json does not carry it). readOnly is guessed from the slug (results and past-papers posts).
@@ -216,7 +217,7 @@ export async function postsRoute(request, _m, env) {
   const { user } = await requireSession(env, request);
   const c = await fromSite(() => catalog(env));
   const own = isPrivileged(user) ? '' : ' AND d.author_id = ?';
-  let stmt = env.DB.prepare(`SELECT d.id, d.slug, d.live_slug, d.data_json, d.author_id, u.name AS user_name, u.profile_json
+  let stmt = env.DB.prepare(`SELECT d.id, d.slug, d.live_slug, d.data_json, d.author_id, d.updated_at, u.name AS user_name, u.profile_json
     FROM drafts d LEFT JOIN users u ON u.id = d.author_id WHERE d.status = 'draft'${own} ORDER BY d.updated_at DESC`);
   if (own) stmt = stmt.bind(user.id);
   const { results: drafts } = await stmt.all();
@@ -225,7 +226,7 @@ export async function postsRoute(request, _m, env) {
   const draftOfLive = new Map();
   for (const d of drafts) {
     if (d.live_slug && c.postFiles.has(d.live_slug)) {
-      draftOfLive.set(d.live_slug, d.id);
+      draftOfLive.set(d.live_slug, d);
       continue;
     }
     const data = JSON.parse(d.data_json);
@@ -240,12 +241,14 @@ export async function postsRoute(request, _m, env) {
       date: str('date'),
       author: str('author') ?? nameOf(d),
       draftId: d.id,
+      updatedAt: d.updated_at,
       readOnly: false,
     });
   }
   for (const slug of c.postFiles.keys()) {
     const t = c.titles.get(slug);
-    const draftId = draftOfLive.get(slug);
+    const own = draftOfLive.get(slug);
+    const draftId = own?.id;
     const entry = {
       slug,
       title: typeof t?.t === 'string' ? t.t : slug,
@@ -256,7 +259,10 @@ export async function postsRoute(request, _m, env) {
       author: null,
       readOnly: APP_SLUG_RE.test(slug),
     };
-    if (draftId) entry.draftId = draftId;
+    if (own) {
+      entry.draftId = own.id;
+      entry.updatedAt = own.updated_at;
+    }
     out.push(entry);
   }
   return json(out);

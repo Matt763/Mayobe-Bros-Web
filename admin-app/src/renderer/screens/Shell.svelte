@@ -37,8 +37,9 @@
     leaving = true;
     try {
       const flush = get(editorFlush);
-      if (flush) await flush().catch(() => false);
-      if (hasUnsaved()) {
+      // false: text is still waiting (a new post the server never took has no stored copy to look for)
+      const done = flush ? await flush().catch(() => false) : true;
+      if (!done || hasUnsaved()) {
         asking = true;
         return;
       }
