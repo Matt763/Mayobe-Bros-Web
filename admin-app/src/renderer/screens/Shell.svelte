@@ -94,7 +94,14 @@
   let askLeave = $state<Page | null>(null);
   async function go(p: Page) {
     if (mode === 'drawer') drawerOpen = false;
-    if ($screen === p) return;
+    if ($screen === p) {
+      // the drawer closed under the focused item: focus goes to the page's heading (never to <body>)
+      if (mode === 'drawer') {
+        await tick();
+        document.querySelector<HTMLElement>('.page h1')?.focus({ preventScroll: true });
+      }
+      return;
+    }
     const flush = get(editorFlush);
     if (flush && !(await flush().catch(() => false))) {
       askLeave = p;
@@ -146,14 +153,14 @@
 <div class="shell">
   <TopBar role={$me?.role ?? ''} {menuLabel} menuExpanded={mode === 'drawer' ? drawerOpen : side === 'open'} menuControls={SIDE_ID}
     onMenu={toggleMenu} connection={$connection} bind:menuButton />
-  {#if $connection === 'offline'}
-    <p class="offline" role="status">Offline. The CMS server cannot be reached.</p>
-  {/if}
   <div class="body {mode}">
     <Sidebar id={SIDE_ID} {sections} current={$screen} {mode} {drawerOpen} badges={$badges} role={$me?.role ?? ''}
       name={$me?.profile?.name ?? $me?.name ?? ''} {avatar} pref={$themePref} {leaving}
       onGo={(p) => void go(p)} onClose={closeDrawer} onPref={(p) => themePref.set(p)} onSignOut={signOut} />
     <main class="page">
+      {#if $connection === 'offline'}
+        <p class="offline" role="status">Offline. The CMS server cannot be reached.</p>
+      {/if}
       {#if $screen === 'team'}
         <Team />
       {:else if $screen === 'activity'}
@@ -179,9 +186,10 @@
   .shell { min-height: 100vh; }
   .body { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
   .body.drawer { grid-template-columns: minmax(0, 1fr); }
+  /* inside the page column, so the sidebar (and Sign out) keeps its height */
   .offline {
-    margin: 0; padding: 0.5rem 1rem; font-size: 0.875rem; font-weight: 600; text-align: center; color: var(--t-text);
-    background: var(--t-danger-bg); border-bottom: 1px solid var(--t-hairline);
+    margin: -1rem 0 1.25rem; padding: 0.5rem 1rem; font-size: 0.875rem; font-weight: 600; text-align: center; color: var(--t-text);
+    background: var(--t-danger-bg); border: 1px solid var(--t-hairline); border-radius: 10px;
   }
   .page { min-width: 0; padding: 2rem 2.5rem 3rem; }
   @media (prefers-reduced-motion: no-preference) {

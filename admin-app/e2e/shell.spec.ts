@@ -123,6 +123,10 @@ test('owner: the rail (64 px, names kept) survives a reload, then opens again', 
   await win.getByRole('button', { name: 'Collapse menu' }).click();
   await expect.poll(async () => Math.round((await side(win).boundingBox())!.width)).toBe(64);
   await expect(nav(win, 'Team')).toHaveAttribute('title', 'Team');
+  // FULL ACCESS keeps its words for screen readers in the rail (visually hidden, not display: none)
+  await expect(side(win).getByText('Full access')).toHaveCount(1);
+  expect(await side(win).locator('.ftext').evaluate((el) => getComputedStyle(el).display)).not.toBe('none');
+  await expect(side(win).locator('.full')).toMatchAriaSnapshot('- paragraph: Full access');
   await nav(win, 'Team').click();
   await expect(win.getByRole('heading', { name: 'Team', level: 1 })).toBeVisible();
   await win.reload();
@@ -172,6 +176,11 @@ test('owner at 1000 x 700: the drawer keeps focus inside, Esc closes it, focus r
   await nav(win, 'Activity').click();
   await expect(win.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
   await expect(side(win)).toBeHidden();
+  // choosing the page already open: the drawer closes and focus lands on the page heading, never on <body>
+  await win.getByRole('button', { name: 'Open menu' }).click();
+  await nav(win, 'Activity').click();
+  await expect(side(win)).toBeHidden();
+  await expect(win.getByRole('heading', { name: 'Activity', level: 1 })).toBeFocused();
   await size(ownerApp, 1440, 900);
   await expect.poll(async () => Math.round((await side(win).boundingBox())?.width ?? 0)).toBe(256);
 });

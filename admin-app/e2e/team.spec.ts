@@ -124,7 +124,7 @@ test('the owner invites a publisher: the code is shown once with Copy and the tw
   await expect(own.getByRole('button', { name: 'Sign out everywhere' })).toHaveCount(0);
   await expect(own.getByRole('button', { name: /^Remove/ })).toHaveCount(0);
   await own.getByRole('button', { name: 'Open Account' }).click();
-  await expect(win.getByRole('heading', { name: 'Account', level: 1 })).toBeVisible();
+  await expect(win.getByRole('heading', { name: 'Account & Security', level: 1 })).toBeVisible();
   await nav(win, 'Team').click();
   await expect(win.getByRole('heading', { name: 'Team', level: 1 })).toBeVisible();
   // the same email again: the server's answer lands on the Email field
@@ -262,7 +262,7 @@ test('Account: this computer is marked; new recovery codes need the password and
   test.setTimeout(120_000);
   const win = ownerWin;
   await nav(win, 'Account & Security').click();
-  await expect(win.getByRole('heading', { name: 'Account', level: 1 })).toBeVisible();
+  await expect(win.getByRole('heading', { name: 'Account & Security', level: 1 })).toBeVisible();
   await expect(win.getByRole('list', { name: 'Your computers' })).toContainText('This computer');
   await expect(win.getByRole('list', { name: 'Your sessions' })).toContainText('This session');
   await shoot(win, 'account');
@@ -278,7 +278,7 @@ test('Account: this computer is marked; new recovery codes need the password and
   await win.getByLabel('I saved them').check();
   await win.getByRole('button', { name: 'Continue' }).click();
   await expect(win.getByText('New recovery codes saved. The old ones no longer work.')).toBeVisible();
-  await expect(win.getByRole('heading', { name: 'Account', level: 1 })).toBeVisible();
+  await expect(win.getByRole('heading', { name: 'Account & Security', level: 1 })).toBeVisible();
   // the rest of the app is open again
   await nav(win, 'Team').click();
   await expect(win.getByRole('row', { name: /Pat Publisher/ })).toBeVisible();

@@ -47,20 +47,31 @@ export function writeBounds(file: string, b: Bounds): void {
   }
 }
 
-const overlaps = (a: Rect, d: Rect) => a.x < d.x + d.width && a.x + a.width > d.x && a.y < d.y + d.height && a.y + a.height > d.y;
+/** The strip of the window that must be on a display so it can be grabbed and moved: its top 40 px (the title bar),
+ * across at least 100 px of width. */
+export const GRAB_H = 40;
+export const GRAB_W = 100;
+
+/** Whether the window's title bar is on display `d` enough to grab: all of its 40 px height, 100 px or more of width. */
+function grabbable(w: Rect, d: Rect): boolean {
+  const across = Math.min(w.x + w.width, d.x + d.width) - Math.max(w.x, d.x);
+  return across >= GRAB_W && w.y >= d.y && w.y + GRAB_H <= d.y + d.height;
+}
 
 /**
  * Bounds that fit the displays (`displays[0]` is the primary display's work area). Width and height are never below
- * 960 x 640 nor (above that) larger than the display; a window that overlaps no display is centred on the primary one.
+ * 960 x 640 nor (above that) larger than the display; a window whose title bar is not on a display (top 40 px across
+ * at least 100 px of width) is centred on the primary one.
  */
 export function clampToDisplays(b: Bounds, displays: Rect[]): Bounds {
   const out: Bounds = { x: b.x, y: b.y, width: Math.max(MIN_W, b.width), height: Math.max(MIN_H, b.height) };
   if (b.maximized) out.maximized = true;
   if (!displays.length) return out;
-  const home = displays.find((d) => overlaps(out, d));
+  let home = displays.find((d) => grabbable(out, d));
   const d = home ?? displays[0];
   out.width = Math.max(MIN_W, Math.min(out.width, d.width));
   out.height = Math.max(MIN_H, Math.min(out.height, d.height));
+  if (home && !grabbable(out, home)) home = undefined; // fitting the size moved the title bar off its display
   if (!home) {
     out.x = d.x + Math.round((d.width - out.width) / 2);
     out.y = d.y + Math.round((d.height - out.height) / 2);

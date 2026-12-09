@@ -38,9 +38,9 @@
     <button type="button" class="search" onclick={onSearch}><Icon name="search" size={16} /><span>Search</span><kbd>Ctrl K</kbd></button>
   {/if}
   {#if connection === 'live'}
-    <span class="conn live" title="The CMS server answers"><span class="dot" aria-hidden="true"></span>Live</span>
+    <span class="conn live" title="Last request reached the CMS server"><span class="dot" aria-hidden="true"></span>Live</span>
   {:else if connection === 'offline'}
-    <span class="conn off" title="The CMS server cannot be reached"><span class="dot" aria-hidden="true"></span>Offline</span>
+    <span class="conn off" title="Last request failed"><span class="dot" aria-hidden="true"></span>Offline</span>
   {/if}
   {#if bell}{@render bell()}{/if}
 </header>

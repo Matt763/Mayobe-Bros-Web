@@ -175,7 +175,7 @@
 {:else}
   <div class="account">
     <header>
-      <h1 tabindex="-1">Account</h1>
+      <h1 tabindex="-1">Account &amp; Security</h1>
       <p class="lead">{$me?.email}</p>
     </header>
 

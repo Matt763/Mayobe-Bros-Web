@@ -161,7 +161,7 @@
   .side {
     position: sticky; top: 56px; height: calc(100vh - 56px); width: 256px; display: flex; flex-direction: column; gap: 0.75rem;
     padding: 0.85rem 0.75rem 0.85rem; background: var(--t-side); border-right: 1px solid var(--t-hairline); overflow: hidden;
-    transition: width 0.25s ease;
+    /* open <-> rail snaps (no width animation: motion is transform and opacity only); the words fade in instead */
   }
   .side.rail { width: 64px; padding-inline: 0.5rem; }
   .side.drawer {
@@ -186,12 +186,14 @@
   }
   .fdot { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--t-accent); flex: none; }
   .rail .full { justify-content: center; padding-inline: 0; }
-  .rail .ftext { display: none; }
+  .rail .ftext { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   @media (prefers-reduced-motion: no-preference) {
     .full { animation: sb-full-in 0.45s ease-out both; }
-    .fdot { animation: sb-full-pulse 0.9s ease-in-out 0.45s 2; }
+    .fdot { animation: sb-full-pulse 0.45s ease-in-out 0.45s 1; }
+    .side:not(.rail) .label, .side:not(.rail) .sec span, .side:not(.rail) .who-text { animation: sb-label-in 0.2s ease-out backwards; }
   }
   @keyframes sb-full-in { from { opacity: 0; transform: translateY(-6px); } }
+  @keyframes sb-label-in { from { opacity: 0; } }
   @keyframes sb-full-pulse { 50% { transform: scale(1.8); opacity: 0.55; } }
 
   .nav { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
