@@ -1,6 +1,6 @@
 // Emails from the CMS, sent with Cloudflare Email Service (the `send_email` binding EMAIL) from MAIL_FROM.
 // Three kinds: the email one-time password (OTP), the new-device alert and the security notices (password changed,
-// authenticator changed, backup OTPs renewed, a backup OTP used, an account lock started). Plain text plus simple HTML:
+// authenticator changed, backup OTPs renewed, a backup OTP used, an account lock started, the account locked after 100 wrong OTPs). Plain text plus simple HTML:
 // no links, no pictures, no tracking. Every value put into a message is cleaned (control characters and line breaks
 // become spaces, so a device name can never start a new header or line) and, in the HTML, escaped. The word "code"
 // is never shown to a person (owner's decision 2026-12-09): "one-time password (OTP)" on first mention, then "OTP".
@@ -76,10 +76,12 @@ export function codeEmail({ code, device, at, purpose = 'login' }) {
   return { subject: OTP_SUBJECT, text: textOf(lines), html: html(lines) };
 }
 
+const OTP_LOCK_AT = 100; // lockout.js OTP_FAIL_MAX
 const leftLine = (n) => (n === 1 ? '1 backup one-time password (OTP) is left.' : `${n} backup one-time passwords (OTPs) are left.`);
 
 // The security notices (to the person, and to the owner when the person is not the owner). kind: password |
-// authenticator | backup_renewed | backup_used | lock. name: the person; owner: true when the person is the owner (the
+// authenticator | backup_renewed | backup_used | lock (wrong passwords) | lock_otp (right password, wrong OTPs) |
+// otp_locked (100 wrong OTPs in a row: locked until the owner clears it). name: the person; owner: true when the person is the owner (the
 // next step differs: nobody above them can reset the account); left: unused backup OTPs (backup_used); minutes: how
 // long sign-in is paused (lock); at: ms.
 export function noticeEmail({ kind, name, owner = false, left = 0, minutes = 15, at }) {
@@ -95,8 +97,18 @@ export function noticeEmail({ kind, name, owner = false, left = 0, minutes = 15,
       'A backup one-time password (OTP) was used for a Mayobe Bros Admin account.', leftLine(left),
       `If this was not you, change your password and ${owner ? 'make new backup OTPs in Account & Security.' : 'tell the owner now.'}`],
     lock: ['Several sign-in attempts failed on Mayobe Bros Admin',
-      `Several sign-in attempts to a Mayobe Bros Admin account failed. Sign-in to it is paused for up to ${minutes} minutes.`, null,
-      `If this was not you, nothing was accepted. ${owner ? 'Sign-in works again within an hour.' : 'If you cannot sign in, the owner can clear the lock.'}`],
+      `Wrong passwords were tried several times on a Mayobe Bros Admin account. Sign-in to it is paused for up to ${minutes} minutes.`,
+      'None of these passwords was right.',
+      `If this was not you, your password is still safe. ${owner ? 'Sign-in works again within an hour.' : 'If you cannot sign in, the owner can clear the lock.'}`],
+    lock_otp: ['Your Mayobe Bros Admin password was used with a wrong one-time password (OTP)',
+      `Your password was used with a wrong one-time password (OTP) several times on Mayobe Bros Admin. Sign-in to it is paused for up to ${minutes} minutes.`,
+      'The password was right; the one-time passwords (OTPs) were not.',
+      `If this was not you, change your password now and ${owner ? 'make new backup OTPs in Account & Security.' : 'tell the owner.'}`],
+    otp_locked: ['Your Mayobe Bros Admin account is locked',
+      `Your password was used with a wrong one-time password (OTP) ${OTP_LOCK_AT} times in a row on Mayobe Bros Admin. The account is locked.`,
+      'The password was right; the one-time passwords (OTPs) were not.',
+      owner ? 'Follow "Lost access (owner)" in the CMS README to reset the account, and choose a new password.'
+        : 'Ask the owner to clear the lock, then change your password.'],
   };
   const [subject, head, extra, next] = all[kind];
   const lines = [
@@ -114,7 +126,7 @@ export function alertEmail({ name, device, at }) {
   const lines = [
     ['p', 'Someone signed in to Mayobe Bros Admin from a new device.'],
     ['p', `Person: ${oneLine(name) || 'Not named'}`],
-    ['p', `Device: ${oneLine(device) || 'Not named'}`],
+    ['p', `Device: ${oneLine(device, DEVICE_SHOWN) || 'Not named'}`],
     ['p', `Time: ${when(at)}`],
     ['p', 'If this was not you, change your password and tell the owner.'],
   ];

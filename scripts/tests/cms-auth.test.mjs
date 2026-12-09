@@ -266,16 +266,19 @@ test('cms auth: owner-invite --reset gives the locked-out owner a new invitation
   // the owner is locked out
   for (let i = 0; i < 10; i++) await call(env, 'POST', '/v1/auth/login', { body: { email: 'own@example.com', key: KEY2, deviceId: DEVICE_ID }, ip: `198.51.100.${i}` });
   assert.ok((await fails(env, 'acct:own@example.com')).until > Date.now());
-  // --unlock: one DELETE of the account lock
+  // and locked after 100 wrong OTPs in a row
+  await env.DB.prepare('UPDATE users SET otp_fails = 100, otp_locked_at = ? WHERE id = ?').bind(Date.now(), id).run();
+  // --unlock: the account lock and the OTP lock, nothing else
   const un = ownerUnlockSql({ email: 'OWN@example.com' });
-  assert.deepEqual(un.sql, ["DELETE FROM login_fails WHERE key = 'acct:own@example.com';"]);
+  assert.deepEqual(un.sql, ["DELETE FROM login_fails WHERE key = 'acct:own@example.com';",
+    "UPDATE users SET otp_fails = 0, otp_locked_at = NULL WHERE email = 'own@example.com' AND role = 'owner';"]);
   // --reset: run every statement
   const reset = ownerResetSql({ email: 'own@example.com', pepper: env.PEPPER });
   assert.match(reset.code, /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{16}$/);
   for (const c of reset.commands) assert.ok(c.startsWith('npx wrangler d1 execute mayobe-cms --remote --command "'));
   for (const s of reset.sql) env.DB.raw.exec(s);
   const u = await user(env, 'own@example.com');
-  assert.deepEqual([u.pw_hash, u.totp_on, u.totp_enc], [null, 0, null]);
+  assert.deepEqual([u.pw_hash, u.totp_on, u.totp_enc, u.otp_fails, u.otp_locked_at], [null, 0, null, 0, null]);
   assert.equal(await fails(env, 'acct:own@example.com'), null);
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM sessions').first()).n, 0);
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM recovery_codes').first()).n, 0);

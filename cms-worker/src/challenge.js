@@ -31,6 +31,7 @@ const RESEND_MS = MIN;
 const PER_HOUR = 5;
 const PER_DAY = 200;
 export const FAIL_GRACE_MS = 10 * MIN;
+const MAX_LIFE_MS = 20 * MIN; // no resend keeps a challenge open longer than this after it was made
 const CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{5}$/;
 
 // The app's device id: 32 random bytes, base64url (43 characters). Only its SHA-256 is ever stored.
@@ -106,10 +107,10 @@ export function openRow(env, id, userId, purpose, deviceHash, now) {
 // One wrong second factor at stage 'totp': counted on the challenge (5 end it).
 export const bumpTry = (env, id) => env.DB.prepare('UPDATE login_challenges SET tries = tries + 1 WHERE id = ?').bind(id).run();
 
-// Stage 'totp' passed with `factor` ('totp' or 'backup'): moves to stage 'email'. False when it is no longer open.
+// Stage 'totp' passed with `factor` ('totp' or 'backup'): moves to stage 'email', whose email OTP has its own 5 tries. False when it is no longer open.
 export async function toEmailStage(env, id, factor, now) {
   const row = await env.DB.prepare(
-    "UPDATE login_challenges SET stage = 'email', factor = ? WHERE id = ? AND stage = 'totp' AND used_at IS NULL AND expires_at > ? RETURNING id",
+    "UPDATE login_challenges SET stage = 'email', factor = ?, tries = 0 WHERE id = ? AND stage = 'totp' AND used_at IS NULL AND expires_at > ? RETURNING id",
   ).bind(factor, id, now).first();
   return row != null;
 }
@@ -144,7 +145,8 @@ async function takeSlot(env, userId, now) {
 // {retryAfter, hourly} when no new email OTP may go out yet; 503 mail_unavailable {backupAllowed} when the CMS's daily
 // total is used up or the send failed (backupAllowed: a transient failure of a sign-in with the authenticator on, so
 // the other second factor may now stand in); 401 email_otp_expired when the challenge closed meanwhile.
-// A new email OTP replaces the earlier one of this challenge and starts its 5 tries again (the lockout count is not reset).
+// A new email OTP replaces the earlier one of this challenge. The first one gives the challenge 10 minutes from now
+// (never past 20 minutes from when it was made); a resend changes neither the end time nor the tries used.
 export async function issueEmail(env, u, id, purpose, deviceName, now) {
   const slot = await takeSlot(env, u.id, now);
   if (!slot.ok) return json({ error: 'otp_wait', retryAfter: secs(slot.retryAfter), hourly: slot.hourly }, 429);
@@ -158,8 +160,8 @@ export async function issueEmail(env, u, id, purpose, deviceName, now) {
     env.DB.prepare('DELETE FROM mail_log WHERE at < ?').bind(now - DAY),
     env.DB.prepare('DELETE FROM mail_daily WHERE day < ?').bind(today(now - DAY)),
     env.DB.prepare(
-      "UPDATE login_challenges SET code_hash = ?, sent_at = ?, expires_at = ?, tries = 0 WHERE id = ? AND stage = 'email' AND used_at IS NULL RETURNING id",
-    ).bind(await codeHash(env, id, code), now, now + CODE_TTL_MS, id),
+      "UPDATE login_challenges SET code_hash = ?, expires_at = CASE WHEN code_hash = '' THEN MIN(?, sent_at + ?) ELSE expires_at END WHERE id = ? AND stage = 'email' AND used_at IS NULL AND expires_at > ? RETURNING id",
+    ).bind(await codeHash(env, id, code), now + CODE_TTL_MS, MAX_LIFE_MS, id, now),
   ]);
   if (!set?.results?.length) return error(401, 'email_otp_expired');
   const sent = await sendMail(env, { to: u.email, ...codeEmail({ code, device: deviceName, at: now, purpose }) });

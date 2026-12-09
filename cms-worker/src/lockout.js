@@ -12,7 +12,9 @@
 // password. `locks` (the doubling) is forgotten a day after the key's last window start or lock end. A successful FULL
 // sign-in clears the account's count, lock and doubling; any other success clears the count and the lock (the doubling
 // is kept). The network gets its try back on any success. A step that only asks for the next OTP gives every try back.
-// When an account lock starts, the person (and the owner, for a team member) is emailed, at most once a day.
+// When an account lock starts, the person (and the owner, for a team member) is emailed, at most once a day per kind
+// (wrong passwords, or the right password with wrong OTPs). Separately, 100 consecutive wrong OTPs after the right
+// password lock the account until the owner clears it (NIST SP 800-63B-4 3.2.2; users.otp_fails, otp_locked_at).
 import { json, error } from './http.js';
 import { audit } from './audit.js';
 import { securityNotice } from './devices.js';
@@ -101,24 +103,51 @@ export async function refundAll(env, slots) {
   for (const s of slots) await refund(env, s.key);
 }
 
-// Emails "several sign-in attempts failed" about user userId, unless one went out in the last day. Never throws.
+// The second-step failures that count toward the NIST SP 800-63B-4 3.2.2 ceiling (the password was right).
+const SECOND_STEP = new Set(['totp_wrong', 'backup_wrong', 'email_otp_wrong']);
+export const OTP_FAIL_MAX = 100;
+
+// Runs the job after the answer when ctx is given (so the answer time does not depend on it), else now. Never throws.
+function later(ctx, job) {
+  const safe = job().catch(() => {});
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(safe);
+  else return safe;
+  return undefined;
+}
+
+// Emails about a new account lock of user userId, unless the same kind went out in the last day: "lock_otp" when the
+// right password was used with wrong OTPs since the last full sign-in (otp_fails > 0), else "lock" (wrong passwords).
 async function lockNotice(env, userId, minutes, now) {
-  try {
-    const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first();
-    if (!u || u.active !== 1) return;
-    const recent = await env.DB.prepare("SELECT 1 AS x FROM audit WHERE action = 'notice.lock' AND target = ? AND at > ? LIMIT 1")
-      .bind(`user:${u.id}`, now - NOTICE_EVERY_MS).first();
-    if (!recent) await securityNotice(env, null, u, 'lock', { minutes });
-  } catch {
-    // a notice never changes the answer
+  const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first();
+  if (!u || u.active !== 1) return;
+  const kind = u.otp_fails > 0 ? 'lock_otp' : 'lock';
+  const recent = await env.DB.prepare('SELECT 1 AS x FROM audit WHERE action = ? AND target = ? AND at > ? LIMIT 1')
+    .bind(`notice.${kind}`, `user:${u.id}`, now - NOTICE_EVERY_MS).first();
+  if (!recent) await securityNotice(env, null, u, kind, { minutes }); // already after the answer: sent right here
+}
+
+// One more consecutive second-step failure of user userId; the 100th locks the account until the owner clears it
+// (audited auth.otp_locked, the person and the owner are emailed).
+async function secondStepFailed(env, ctx, userId, now) {
+  const row = await env.DB.prepare(
+    `UPDATE users SET otp_fails = otp_fails + 1,
+       otp_locked_at = CASE WHEN otp_locked_at IS NULL AND otp_fails + 1 >= ?2 THEN ?3 ELSE otp_locked_at END
+     WHERE id = ?1 RETURNING *`,
+  ).bind(userId, OTP_FAIL_MAX, now).first();
+  if (row && row.otp_locked_at === now && row.otp_fails >= OTP_FAIL_MAX) {
+    await audit(env, null, 'auth.otp_locked', `user:${userId}`, { fails: row.otp_fails });
+    await securityNotice(env, ctx, row, 'otp_locked');
   }
 }
 
 // The try failed and stays counted. The try that was the last allowed of its window starts the lock (only once:
 // `until IS NULL`). Audits (the reason only, never what was typed); a new ACCOUNT lock of a real user emails them.
+// A wrong authenticator, backup or email OTP (code totp_wrong, backup_wrong, email_otp_wrong) also counts toward the
+// 100-failure ceiling first. Emails go out after the answer when ctx is given.
 // Returns { res: 401 <code> (sign_in_failed unless given), locked: whether this try locked an ACCOUNT key }.
-export async function fail(env, slots, now, userId, reason, code = 'sign_in_failed') {
+export async function fail(env, slots, now, userId, reason, code = 'sign_in_failed', ctx = null) {
   let locked = false;
+  if (userId && SECOND_STEP.has(code)) await secondStepFailed(env, ctx, userId, now);
   for (const s of slots) {
     const rule = ruleOf(s.key);
     if (s.n < rule.max) continue;
@@ -130,7 +159,7 @@ export async function fail(env, slots, now, userId, reason, code = 'sign_in_fail
       await audit(env, null, 'auth.locked', s.key, { locks: row.locks });
       if (isAccountKey(s.key)) {
         locked = true;
-        if (userId) await lockNotice(env, userId, Math.round((row.until - now) / 60000), now);
+        if (userId) await later(ctx, () => lockNotice(env, userId, Math.round((row.until - now) / 60000), now));
       }
     }
   }

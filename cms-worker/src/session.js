@@ -75,14 +75,15 @@ export async function requireSession(env, request, { roles, allowSetup = false, 
     await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(session.id).run();
     throw json({ error: 'session_ended', reason: 'daily' }, 401);
   }
-  const idle = now - session.seen_at > IDLE_MS;
-  if (idle && !allowLocked) throw error(401, 'locked');
   const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(session.user_id).first();
   if (!user || user.active !== 1) {
     if (user) await env.DB.batch([...recordEnds(env, 'deactivated', 'user_id = ?', [user.id], now), env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id)]);
     else await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(session.user_id).run();
     throw error(401, user ? 'account_off' : 'signed_out');
   }
+  // checked after the account (a deactivated person is told so, not asked for the password)
+  const idle = now - session.seen_at > IDLE_MS;
+  if (idle && !allowLocked) throw error(401, 'locked');
   if (!idle && now - session.seen_at >= SEEN_EVERY_MS) {
     // the device's last use follows the session's, at most every 5 minutes too
     await env.DB.batch([

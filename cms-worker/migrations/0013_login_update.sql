@@ -13,7 +13,15 @@ ALTER TABLE sessions ADD COLUMN full_at INTEGER;
 ALTER TABLE sessions ADD COLUMN unlock_fails INTEGER NOT NULL DEFAULT 0;
 
 -- A sign-in challenge now starts after the password alone, at stage 'totp' (no email OTP yet: code_hash is '' and
--- sent_at is when it was made). Once the authenticator OTP or a backup OTP was accepted (factor: 'totp' or 'backup')
+-- sent_at is when it was made; it never changes, and no resend keeps the challenge open past sent_at + 20 minutes).
+-- Once the authenticator OTP or a backup OTP was accepted (factor: 'totp' or 'backup')
 -- it moves to stage 'email' when the device needs an email OTP. An invite acceptance starts at stage 'email'.
 ALTER TABLE login_challenges ADD COLUMN stage TEXT NOT NULL DEFAULT 'email' CHECK (stage IN ('totp', 'email'));
 ALTER TABLE login_challenges ADD COLUMN factor TEXT CHECK (factor IS NULL OR factor IN ('totp', 'backup'));
+
+-- NIST SP 800-63B-4 3.2.2: consecutive failed second-step tries (authenticator OTP, backup OTP, email OTP) after the
+-- right password, since the last full sign-in. At 100 the account is locked (otp_locked_at) until the owner clears it
+-- (POST /v1/team/:id/unlock; for the owner, scripts/owner-invite.mjs --reset or --unlock). Only a full sign-in, the
+-- owner's unlock or a reset sets otp_fails back to 0.
+ALTER TABLE users ADD COLUMN otp_fails INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN otp_locked_at INTEGER;

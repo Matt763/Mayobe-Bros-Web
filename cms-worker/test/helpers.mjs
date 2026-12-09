@@ -99,6 +99,9 @@ export async function twoStep(env, path, body, { ip } = {}) {
     if (r.json.stage === 'totp') {
       if (totp === undefined && backup === undefined) return r;
       r = await call(env, 'POST', path, { body: { ...first, challenge: ch, ...(totp !== undefined ? { totp } : { backup }) }, ip });
+    } else if (r.json.maskedEmail === undefined) {
+      // the email stage was announced but nothing sent yet (no authenticator): the challenge alone sends it
+      r = await call(env, 'POST', path, { body: { ...first, challenge: ch }, ip });
     } else {
       const code = emailOtp !== undefined ? emailOtp : codeOf(lastCodeMail(env, to));
       r = await call(env, 'POST', path, { body: { ...first, challenge: ch, emailOtp: code }, ip });

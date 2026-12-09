@@ -88,7 +88,11 @@ const otpNeededTotp = async (env, id, u, deviceHash, now) => json({
 // Every request carries the key, checked first through the lockout (wrong key or unknown email: 401 sign_in_failed).
 //   1. No challenge: a new challenge. With the authenticator on: 401 {error: "otp_needed", challenge, stage: "totp",
 //      need: {totp: true, email: <this device needs an email OTP>}}; NOTHING is emailed. Without it (first-login
-//      setup follows) the email OTP is the second step on every device: it is sent now (answers as in 3).
+//      setup follows): a known device signs in now (the session only reaches setup); a new one gets 401 {error:
+//      "otp_needed", challenge, stage: "email", need: {totp: false, email: true}}, still with no email: the next call
+//      with the challenge alone sends it (as in 3).
+//   A correct password on an account locked after 100 wrong OTPs in a row answers 403 account_locked (nothing checked
+//   or sent; the owner clears it).
 //   2. Stage "totp" + totp (or backup): checked (401 totp_wrong or backup_wrong, counted; 401 totp_used when that
 //      authenticator OTP was already used, not counted). Then, when the device needs no email OTP, 200; else the email
 //      OTP is sent now: 401 {error: "otp_needed", challenge, stage: "email", maskedEmail, expiresIn: 600, resendIn},
@@ -119,20 +123,29 @@ export async function loginRoute(request, _m, env, ctx) {
   const u = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(normEmail(email)).first();
   // Unknown email, no password yet, wrong key, inactive user: one path, the same HMAC and compare.
   const match = safeEqual(await hmacHex(env.PEPPER, key), u?.pw_hash ?? NO_HASH);
-  if (!(match && u && u.pw_hash != null && u.active === 1)) return (await fail(env, slots, now, u?.id, 'password')).res;
+  if (!(match && u && u.pw_hash != null && u.active === 1)) return (await fail(env, slots, now, u?.id, 'password', undefined, ctx)).res;
+  // 100 wrong OTPs in a row locked the account until the owner clears it: nothing more is checked or sent.
+  if (u.otp_locked_at != null) { await refundAll(env, slots); return error(403, 'account_locked'); }
 
   const totpOn = u.totp_on === 1;
   const secret = totpOn ? await openSecret(env, u) : null;
   if (totpOn && !secret) return (await fail(env, slots, now, u.id, 'totp_unreadable')).res;
   const deviceHash = await sha256Hex(deviceId);
   const giveBack = () => refundAll(env, slots);
-  const wrong = async (reason, code) => (await fail(env, slots, now, u.id, reason, code)).res;
+  const wrong = async (reason, code) => (await fail(env, slots, now, u.id, reason, code, ctx)).res;
   const notCounted = async (status, code) => { await giveBack(); return error(status, code); };
   const done = (method, emailOk = false) => finish(env, ctx, u, slots, now, { deviceHash, device, method, emailOk });
 
   if (challenge === undefined) {
     await giveBack();
-    if (!totpOn) return issueEmail(env, u, await openChallenge(env, u.id, 'login', deviceHash, 'email', now), 'login', device, now);
+    if (!totpOn) {
+      // Before first-login setup: no authenticator yet. A known device (email OTP accepted within 30 days) signs in
+      // into a session that only reaches setup; a new one is told the email OTP comes next, and NOTHING is sent until
+      // the next call (the challenge alone), so step 1 never emails.
+      if (!(await deviceNeedsEmail(env, u.id, deviceHash, now))) return done('password');
+      const id = await openChallenge(env, u.id, 'login', deviceHash, 'email', now);
+      return json({ error: 'otp_needed', challenge: id, stage: 'email', need: { totp: false, email: true } }, 401);
+    }
     return otpNeededTotp(env, await openChallenge(env, u.id, 'login', deviceHash, 'totp', now), u, deviceHash, now);
   }
 
@@ -180,7 +193,7 @@ export async function loginRoute(request, _m, env, ctx) {
     const other = ch.factor === 'totp' ? backup : ch.factor === 'backup' ? totp : undefined;
     if (other === undefined) return notCounted(400, 'bad_request');
     if (!(await mailFailedRecently(env, u.id, now))) {
-      await fail(env, slots, now, u.id, 'backup_for_email');
+      await fail(env, slots, now, u.id, 'backup_for_email', undefined, ctx);
       return json({ error: 'otp_needed', challenge: ch.id, stage: 'email' }, 401);
     }
     if (ch.factor === 'backup') {
@@ -215,9 +228,10 @@ async function finish(env, ctx, u, slots, now, { deviceHash, device, method, ema
   const token = await startSession(env, u.id, device, { pwHash: u.pw_hash, deviceId: dev.id, now });
   if (!token) {
     if (dev.isNew) await forgetNewDevice(env, dev.id, now);
-    return (await fail(env, slots, now, u.id, 'password')).res;
+    return (await fail(env, slots, now, u.id, 'password', undefined, ctx)).res;
   }
   await succeeded(env, slots, { full: true });
+  await env.DB.prepare('UPDATE users SET otp_fails = 0 WHERE id = ? AND otp_fails != 0').bind(u.id).run();
   if (dev.isNew) await newDeviceAlerts(env, ctx, u, device, dev.id, now);
   await audit(env, u.id, 'auth.login', `user:${u.id}`, { method });
   return json({ token, me: meOf(u), fullUntil: now + SESSION_MS });
@@ -234,7 +248,11 @@ export async function checkCurrent(env, request, user, { key, code = false, totp
   const now = Date.now();
   const { wait, slots, account } = await reserve(env, lockKeys(request, user.email), now);
   if (wait) return { res: lockedAnswer(wait), locked: account };
-  if (key !== undefined && !safeEqual(await hmacHex(env.PEPPER, key), user.pw_hash ?? NO_HASH)) return fail(env, slots, now, user.id, reason);
+  if (key !== undefined && !safeEqual(await hmacHex(env.PEPPER, key), user.pw_hash ?? NO_HASH)) return fail(env, slots, now, user.id, reason, undefined, ctx);
+  if (code && user.otp_locked_at != null) {
+    await refundAll(env, slots);
+    return { res: error(403, 'account_locked'), locked: false };
+  }
   let usedBackup = false;
   if (code) {
     const secret = await openSecret(env, user);
@@ -244,9 +262,9 @@ export async function checkCurrent(env, request, user, { key, code = false, totp
         await refundAll(env, slots);
         return { res: error(401, 'totp_used'), locked: false };
       }
-      if (t === 'wrong') return fail(env, slots, now, user.id, `${reason}_totp`, 'totp_wrong');
+      if (t === 'wrong') return fail(env, slots, now, user.id, `${reason}_totp`, 'totp_wrong', ctx);
     } else {
-      if (secret == null || !(await useBackup(env, user, backup, now))) return fail(env, slots, now, user.id, `${reason}_backup`, 'backup_wrong');
+      if (secret == null || !(await useBackup(env, user, backup, now))) return fail(env, slots, now, user.id, `${reason}_backup`, 'backup_wrong', ctx);
       usedBackup = true;
     }
   }

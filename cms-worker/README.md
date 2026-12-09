@@ -16,7 +16,10 @@ A Cloudflare Worker that the desktop admin app talks to. It signs the team in, k
 A sign-in goes in this order: the password, then the authenticator one-time password (OTP) (or a backup OTP, for a
 lost phone), then an email OTP **only** on a device that is new, was removed, or last passed an email OTP more than
 30 days ago. Step 1 never sends an email. Every invite acceptance needs the email OTP. Every role must turn the
-authenticator on during first-login setup; until then the email OTP is asked at every sign-in. The email OTP is an
+authenticator on during first-login setup; until then the device that accepted the invite (or passed an email OTP in
+the last 30 days) signs in with the password into a session that only reaches setup, and any other device is told an
+email OTP comes next (`401 otp_needed {stage: "email"}`, nothing sent yet) and gets it when the app sends the
+challenge alone. The email OTP is an
 extra check (NIST SP 800-63B-4 does not count email as an authenticator): 5 characters from
 `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, valid 10 minutes, used once, 5 tries, at most one email a minute and 5 an hour per
 person and 200 a day for the whole CMS (`429 otp_wait {retryAfter, hourly}`). Backup OTPs are 13 characters
@@ -33,7 +36,13 @@ cannot be accepted without mail.
 
 Lockout: 10 wrong tries on one account in 15 minutes pause its sign-in for 15 minutes, doubling up to **1 hour**; a
 full sign-in clears the count. 5 wrong tries from one network pause that network (doubling up to 24 hours). The person
-is emailed once a day when their account is paused. Sessions end 24 hours after the full sign-in
+(and the owner, for a member) is emailed when their account is paused, at most once a day for each kind: "Wrong
+passwords were tried" or "Your password was used with a wrong one-time password (OTP)" (then the password is known to
+someone: change it). **After 100 wrong OTPs in a row** (authenticator, backup or email OTP, each after the right
+password; NIST SP 800-63B-4 3.2.2) the account is locked until the owner clears it: the right password answers
+`403 account_locked`, the person and the owner are emailed, and the activity log shows `auth.otp_locked`. Only a full
+sign-in sets the count back to 0. The owner clears a member with `POST /v1/team/:id/unlock` (or a reset); a locked
+owner uses `--unlock` or `--reset` below. Sessions end 24 hours after the full sign-in
 (`401 session_ended {reason: "daily"}`); after 1 hour without use a session is locked (`401 locked`) until the password
 is typed again (`POST /v1/auth/unlock`, its own count of 5 per session, not the account lockout). The person (and the
 owner, when it is someone else) is emailed when the password or authenticator changes, new backup OTPs are made, or a
@@ -43,6 +52,10 @@ The app sends a device id with every sign-in; the server keeps its SHA-256 per p
 before (or removed) emails an alert to the person and, when the person is not the owner, to the owner.
 `GET /v1/me/devices`, `DELETE /v1/me/devices/:id`; the owner also `GET /v1/team/:id/devices`,
 `DELETE /v1/team/:id/devices/:deviceId`. Removing a device signs that computer out.
+
+Note for the app: the authenticator confirm route (`POST /v1/me/totp/confirm`) still answers the internal ids
+`code_invalid` and `code_expired`; the app shows them as "OTP is incorrect." and "OTP has expired." (it never shows the
+word "code").
 
 ### Publish status
 
@@ -124,7 +137,7 @@ export NODE_OPTIONS=--dns-result-order=ipv4first
 3. `npx wrangler d1 create mayobe-cms`, then put the printed `database_id` into `wrangler.jsonc`.
 4. `npx wrangler r2 bucket create cms-media`
 5. `npx wrangler d1 migrations apply mayobe-cms --remote`
-5a. **Email for sign-in codes** (Cloudflare Email Service, the `send_email` binding `EMAIL` in `wrangler.jsonc`):
+5a. **Email for the sign-in one-time passwords (OTPs)** (Cloudflare Email Service, the `send_email` binding `EMAIL` in `wrangler.jsonc`):
    1. **First look at the domain's DMARC record** (Cloudflare dashboard > mayobebros.com > DNS > Records, a `TXT` record
       named `_dmarc`). Write down what it says. Onboarding a sending domain adds a DMARC record with `p=reject` **only
       when none exists**. The newsletter is sent by Resend from the same domain and must keep passing DMARC: if there
@@ -139,7 +152,9 @@ export NODE_OPTIONS=--dns-result-order=ipv4first
       address; the person clicks the link Cloudflare sends. On the Workers Free plan the Worker can send only to
       verified addresses; an unverified one makes the invite answer `mail_unavailable`. Verify your own address first.
    No real address belongs in this repository: they live only in Cloudflare and in the CMS database.
-6. Set the secrets (each command asks for the value; never put one in a file in the repository):
+6. Set the secrets (each command asks for the value; never put one in a file in the repository). **Save `PEPPER` in
+   your password manager before you paste it**: Cloudflare never shows a secret again, and the owner-invite script
+   needs the same value (see "If PEPPER is lost" below).
    ```
    npx wrangler secret put PEPPER
    npx wrangler secret put TOTP_KEY
@@ -164,9 +179,11 @@ export NODE_OPTIONS=--dns-result-order=ipv4first
 Nobody is above the owner, so these are run by hand from `cms-worker/` (they print `wrangler d1 execute` commands; you
 run them, nothing is sent by the script):
 
-- **The account is paused** after wrong tries (it lifts by itself within an hour): to clear it at once,
-  `node scripts/owner-invite.mjs --email <your email> --unlock` and run the one command it prints. A member's pause is
-  cleared by the owner in the app (`POST /v1/team/:id/unlock`, audited as `team.lock_cleared`).
+- **The account is paused** after wrong tries (it lifts by itself within an hour), **or locked after 100 wrong OTPs in
+  a row** (it does not lift by itself): `node scripts/owner-invite.mjs --email <your email> --unlock` and run the two
+  commands it prints (no `CMS_PEPPER` needed). If the OTPs were wrong but the password was right, someone may know your
+  password: use `--reset` instead and choose a new one. A member's pause or lock is cleared by the owner in the app
+  (`POST /v1/team/:id/unlock`, audited as `team.lock_cleared`).
 - **Password, authenticator and backup OTPs all lost:** a fresh start for the owner account (the profile stays):
   ```
   read -s CMS_PEPPER; export CMS_PEPPER
@@ -178,11 +195,27 @@ run them, nothing is sent by the script):
   Run them in order, then accept the invite in the app (with the email OTP) and set everything up again.
   `CMS_PEPPER` must be the same value as the Worker's `PEPPER` secret, or the key will not be accepted.
 
+#### If PEPPER is lost
+
+Cloudflare cannot show a secret again, so the only readable copy of `PEPPER` is the one in your password manager. If
+that copy is lost, sign-ins keep working, but the owner-invite script can no longer make a working `--reset` key, so a
+lost owner account could not be recovered. If the secret itself is replaced, every stored password hash, backup OTP
+and invitation key stops matching: nobody can sign in, accept an invite or use a backup OTP. Either way, recover now:
+Authenticators (`TOTP_KEY`), drafts, profiles and the activity log are not affected.
+
+1. Make and save a new value: `openssl rand -base64 48`, store it in the password manager, then (in `cms-worker/`)
+   `npx wrangler secret put PEPPER` and paste it.
+2. Reset the owner with the NEW value: `read -s CMS_PEPPER; export CMS_PEPPER`, then
+   `node scripts/owner-invite.mjs --email <your email> --reset`, run the commands it prints in order,
+   `unset CMS_PEPPER`, and accept the invite in the app (password, email OTP, authenticator, backup OTPs again).
+3. Reset each member from the app's team page (`POST /v1/team/:id/reset`) and give each one their new invitation
+   key; pending invites made before step 1 no longer work and must be made again.
+
 ### What each secret is
 
 | Secret | What it is | How to make it |
 | --- | --- | --- |
-| `PEPPER` | A long random string mixed into every stored password hash. If it changes, no stored password matches any more and everyone must be reset. | `openssl rand -base64 48` |
+| `PEPPER` | A long random string mixed into every stored password hash, backup OTP and invitation key. Keep a copy in your password manager (Cloudflare cannot show it again; `owner-invite.mjs` needs it as `CMS_PEPPER`). If it changes or is lost, nothing stored matches any more: follow "If PEPPER is lost". | `openssl rand -base64 48` |
 | `TOTP_KEY` | 32 random bytes that encrypt the two-step sign-in secrets. Changing it breaks every two-step setup. | `openssl rand -base64 32` |
 | `GH_APP_ID` | The GitHub App's numeric App ID. | From the app's settings page |
 | `GH_APP_KEY` | The GitHub App's private key, PKCS#8 PEM (`BEGIN PRIVATE KEY`). | Step 2 above |

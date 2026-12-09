@@ -162,15 +162,19 @@ export async function acceptRoute(request, _m, env, ctx) {
   const net = await reserve(env, [requestNet(request)], now);
   if (net.wait) return lockedAnswer(net.wait);
   const row = await env.DB.prepare(
-    'SELECT u.id, u.active, i.code_hash AS invite_hash, i.expires_at AS invite_expires FROM users u LEFT JOIN invites i ON i.user_id = u.id WHERE u.email = ?',
+    'SELECT u.id, u.active, u.otp_locked_at, i.code_hash AS invite_hash, i.expires_at AS invite_expires FROM users u LEFT JOIN invites i ON i.user_id = u.id WHERE u.email = ?',
   ).bind(e).first();
   // One path for every refusal (unknown email, no invite, wrong, used or expired key, inactive user):
   // the key is always hashed and compared.
   const given = await inviteHash(env.PEPPER, normOtp(code));
   const match = safeEqual(given, row?.invite_hash ?? NO_HASH);
   if (!(match && row?.invite_hash && row.active === 1 && row.invite_expires > now)) {
-    await fail(env, net.slots, now, row?.id, 'invite');
+    await fail(env, net.slots, now, row?.id, 'invite', undefined, ctx);
     return error(400, 'invite_invalid');
+  }
+  if (row.otp_locked_at != null) { // 100 wrong OTPs in a row: only the owner clears it
+    await refundAll(env, net.slots);
+    return error(403, 'account_locked');
   }
 
   // The email OTP: sent first (and again on request), then checked (each check a counted try of the lockout) and used up.
@@ -193,7 +197,7 @@ export async function acceptRoute(request, _m, env, ctx) {
     await refundAll(env, slots);
     return error(401, 'email_otp_expired');
   }
-  if (!(await codeMatches(env, ch, emailOtp))) return (await fail(env, slots, now, row.id, 'accept_otp', 'email_otp_wrong')).res;
+  if (!(await codeMatches(env, ch, emailOtp))) return (await fail(env, slots, now, row.id, 'accept_otp', 'email_otp_wrong', ctx)).res;
   if (!(await claim(env, ch, now))) {
     await refundAll(env, slots);
     return error(401, 'email_otp_expired');
@@ -207,6 +211,7 @@ export async function acceptRoute(request, _m, env, ctx) {
     env.DB.prepare(
       'UPDATE users SET pw_hash = ? WHERE id = ? AND active = 1 AND pw_hash IS NULL AND EXISTS (SELECT 1 FROM invites WHERE user_id = ? AND code_hash = ? AND expires_at > ?) RETURNING id',
     ).bind(pwHash, row.id, row.id, given, now),
+    env.DB.prepare('UPDATE users SET otp_fails = 0 WHERE id = ? AND pw_hash = ?').bind(row.id, pwHash),
     env.DB.prepare('DELETE FROM invites WHERE user_id = ? AND code_hash = ?').bind(row.id, given),
   ]);
   if (!claimed?.results?.length) return error(400, 'invite_invalid');

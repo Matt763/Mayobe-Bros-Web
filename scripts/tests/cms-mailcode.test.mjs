@@ -66,6 +66,9 @@ async function start(env, email = 'ana@example.com', { ip, deviceId = NEW_DEVICE
   if (r.json.stage === 'totp') {
     const { id, secret } = env.SECRETS[email];
     r = await login(env, { ...base, challenge: ch, ...(backup ? { backup } : { totp: await phone(env, id, secret) }) }, ip);
+  } else if (r.json.stage === 'email' && r.json.maskedEmail === undefined) {
+    // no authenticator yet: step 1 only announced the email OTP; the challenge alone sends it
+    r = await login(env, { ...base, challenge: ch }, ip);
   }
   return { r, ch, code: codeOf(lastCodeMail(env, email)), base };
 }
@@ -104,7 +107,7 @@ test('cms mail code: the password and authenticator OTP on a new device send exa
   const row = await chRow(env, r.json.challenge);
   assert.deepEqual([row.purpose, row.stage, row.factor], ['login', 'email', 'totp']);
   assert.equal(row.device_hash, await sha256Hex(NEW_DEVICE));
-  assert.equal(row.expires_at - row.sent_at, 10 * MIN);
+  assert.ok(row.expires_at - row.sent_at >= 10 * MIN && row.expires_at - row.sent_at <= 20 * MIN, String(row.expires_at - row.sent_at));
   assert.equal(row.tries, 0);
   assert.notEqual(row.code_hash, codeOf(m));
   assert.notEqual(row.code_hash, await sha256Hex(codeOf(m)));
@@ -336,7 +339,7 @@ test('cms mail code: a backup OTP replaces the authenticator OTP OR the email OT
   assert.equal((await chRow(env, s.ch)).tries, 0);
 });
 
-test('cms mail code: every role needs the authenticator; without one the email OTP is sent at step 1, on every device, into setup', async () => {
+test('cms mail code: every role needs the authenticator; without one a new device gets the email OTP (never at step 1), a known one none, both into setup', async () => {
   const env = makeEnv();
   const { id } = await member(env, 'pub@example.com', 'publisher', { totp: false, name: 'Pub' });
   const { r, ch, code, base } = await start(env, 'pub@example.com');
@@ -348,10 +351,13 @@ test('cms mail code: every role needs the authenticator; without one the email O
   assert.equal(x.json.me.setup.totp, false);
   const gated = await call(env, 'GET', '/v1/audit', { token: x.json.token });
   assert.deepEqual([gated.status, gated.json], [403, { error: 'setup_required' }]);
-  // the device that accepted the invite (known) still gets the email OTP while the authenticator is off
+  // the device that accepted the invite (known, email OTP within 30 days) gets no email: straight into setup
   await ageMail(env);
+  env.EMAIL.sent.length = 0;
   const known = await login(env, { email: 'pub@example.com', key: KEY, deviceId: DEVICE_ID });
-  assert.deepEqual([known.status, known.json.stage], [401, 'email']);
+  assert.equal(known.status, 200, JSON.stringify(known.json));
+  assert.equal(known.json.me.setup.totp, false);
+  assert.equal(env.EMAIL.sent.length, 0);
   for (const role of ['owner', 'admin', 'publisher']) {
     assert.equal(meOf({ role, totp_on: 0 }).setup.totpRequired, true, role);
   }
@@ -583,7 +589,9 @@ test('cms mail: texts escape HTML and keep device names on one line (no header i
   assert.equal(a.text.split('\n').some((l) => l.startsWith('X-Evil') || l.startsWith('Bcc')), false);
   assert.doesNotMatch(a.html, /<script/);
   assert.match(a.html, /&lt;script&gt;/);
-  assert.match(a.html, /&quot;q&quot; &amp; &#39;s&#39;/);
+  assert.match(alertEmail({ name: 'Ana', device: `<b> "q" & 's'`, at: 0 }).html, /&lt;b&gt; &quot;q&quot; &amp; &#39;s&#39;/);
+  // the alert cuts a long device name to 40 characters too
+  assert.ok(alertEmail({ name: 'Ana', device: 'x'.repeat(200), at: 0 }).text.includes(`Device: ${'x'.repeat(40)}\n`));
   for (const t of [c.text, c.html, a.text, a.html]) assert.doesNotMatch(t, /http|<a\s|<img/i);
   // a long device name is cut to 40 characters in the OTP email
   assert.ok(codeEmail({ code: 'K7P3M', device: 'x'.repeat(200), at: 0 }).text.includes(`Device: ${'x'.repeat(40)}\n`));

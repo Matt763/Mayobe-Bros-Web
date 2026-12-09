@@ -156,7 +156,7 @@ export async function resetRoute(request, m, env) {
   const code = newInviteCode();
   await env.DB.batch([
     env.DB.prepare(
-      "UPDATE users SET pw_hash = NULL, salt = ?, totp_enc = NULL, totp_on = 0, totp_pending = NULL, totp_pending_at = NULL, totp_last_step = 0 WHERE id = ? AND role != 'owner'",
+      "UPDATE users SET pw_hash = NULL, salt = ?, totp_enc = NULL, totp_on = 0, totp_pending = NULL, totp_pending_at = NULL, totp_last_step = 0, otp_fails = 0, otp_locked_at = NULL WHERE id = ? AND role != 'owner'",
     ).bind(newSalt(), u.id),
     env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind(accountKey(u.email)),
     env.DB.prepare('DELETE FROM recovery_codes WHERE user_id = ?').bind(u.id),
@@ -172,13 +172,17 @@ export async function resetRoute(request, m, env) {
 }
 
 // POST /v1/team/:id/unlock (owner only) -> {ok: true}. Clears the person's ACCOUNT lockout (count, lock and doubling),
-// for someone locked out by others' wrong tries; the owner may clear their own too. Network locks are not touched.
+// for someone locked out by others' wrong tries, and the lock after 100 wrong OTPs in a row (users.otp_fails,
+// otp_locked_at); the owner may clear their own too. Network locks are not touched.
 // Audited team.lock_cleared. 404 when there is no such person.
 export async function unlockMemberRoute(request, m, env) {
   const { user } = await owner(env, request);
   const u = await member(env, m[1], { allowOwner: true });
-  const r = await env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind(accountKey(u.email)).run();
-  await audit(env, user.id, 'team.lock_cleared', target(u.id), { cleared: (r.meta?.changes ?? 0) > 0 });
+  const [r] = await env.DB.batch([
+    env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind(accountKey(u.email)),
+    env.DB.prepare('UPDATE users SET otp_fails = 0, otp_locked_at = NULL WHERE id = ?').bind(u.id),
+  ]);
+  await audit(env, user.id, 'team.lock_cleared', target(u.id), { cleared: (r.meta?.changes ?? 0) > 0, otpLock: u.otp_locked_at != null });
   return json({ ok: true });
 }
 

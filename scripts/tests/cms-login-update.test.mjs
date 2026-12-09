@@ -449,3 +449,182 @@ test('login update: security notices', async () => {
   await lockAccount(env, 'owner@example.com', 50);
   assert.equal(mailsTo(env, 'owner@example.com').length, 1);
 });
+
+// ---------- fix round 1 (review of 5de35ccc2) ----------
+
+const userRow = (env, id) => env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
+const wrongTotp = async (env, who) => ((await phone(env, who)) === '000000' ? '111111' : '000000');
+
+test('login update: 100 failed second-step tries after the right password lock the account until the owner clears it (NIST 800-63B-4 3.2.2)', async () => {
+  const env = makeEnv();
+  const owner = await member(env, 'owner@example.com', 'owner', 'Owen');
+  const ana = await member(env);
+  // every kind of wrong second step counts: authenticator OTP, backup OTP, email OTP (each from its own network)
+  let r = await signIn(env, { email: 'ana@example.com', key: KEY, totp: await wrongTotp(env, ana) }, { ip: ip(1) });
+  assert.equal(r.json.error, 'totp_wrong');
+  r = await signIn(env, { email: 'ana@example.com', key: KEY, backup: 'ZZZZ-ZZZZ-ZZZZZ' }, { ip: ip(2) });
+  assert.equal(r.json.error, 'backup_wrong');
+  r = await signIn(env, { email: 'ana@example.com', key: KEY, deviceId: NEW_DEVICE, totp: await phone(env, ana), emailOtp: '22222' }, { ip: ip(3) });
+  assert.equal(r.json.error, 'email_otp_wrong');
+  // a signed-in check with a wrong authenticator OTP counts too
+  r = await call(env, 'POST', '/v1/me/password', { token: ana.token, body: { key: KEY, newKey: KEY2, totp: await wrongTotp(env, ana) }, ip: ip(4) });
+  assert.equal(r.json.error, 'totp_wrong');
+  assert.equal((await userRow(env, ana.id)).otp_fails, 4);
+  // a wrong password does not (it never reached the second step)
+  await login(env, { email: 'ana@example.com', key: WRONG }, ip(5));
+  assert.equal((await userRow(env, ana.id)).otp_fails, 4);
+  // only a full sign-in clears the count
+  assert.equal((await signIn(env, { email: 'ana@example.com', key: KEY, totp: await phone(env, ana) }, { ip: ip(6) })).status, 200);
+  assert.equal((await userRow(env, ana.id)).otp_fails, 0);
+
+  // the 100th consecutive failure locks the account
+  await env.DB.prepare('UPDATE users SET otp_fails = 99 WHERE id = ?').bind(ana.id).run();
+  env.EMAIL.sent.length = 0;
+  r = await signIn(env, { email: 'ana@example.com', key: KEY, totp: await wrongTotp(env, ana) }, { ip: ip(7) });
+  assert.equal(r.json.error, 'totp_wrong');
+  const u = await userRow(env, ana.id);
+  assert.equal(u.otp_fails, 100);
+  assert.ok(u.otp_locked_at > 0);
+  const a = await audits(env, 'auth.otp_locked');
+  assert.equal(a.length, 1);
+  assert.equal(a[0].target, `user:${ana.id}`);
+  assert.deepEqual([mailsTo(env, 'ana@example.com', /locked/i).length, mailsTo(env, 'owner@example.com', /locked/i).length], [1, 1]);
+  assert.match(mailsTo(env, 'ana@example.com', /locked/i)[0].text, /Your password was used with a wrong one-time password \(OTP\)/);
+  // the right password AND the right authenticator OTP are refused now, not counted, and nothing is emailed
+  const sent = env.EMAIL.sent.length;
+  const acctBefore = await fails(env, 'acct:ana@example.com');
+  r = await signIn(env, { email: 'ana@example.com', key: KEY, totp: await phone(env, ana) }, { ip: ip(8) });
+  assert.deepEqual([r.status, r.json], [403, { error: 'account_locked' }]);
+  r = await signIn(env, { email: 'ana@example.com', key: KEY, deviceId: NEW_DEVICE }, { ip: ip(9) });
+  assert.deepEqual([r.status, r.json], [403, { error: 'account_locked' }]);
+  assert.equal(env.EMAIL.sent.length, sent);
+  assert.equal(await fails(env, 'acct:ana@example.com'), acctBefore);
+  // a wrong password still answers sign_in_failed (a stranger learns nothing)
+  r = await login(env, { email: 'ana@example.com', key: WRONG }, ip(10));
+  assert.deepEqual(r.json, { error: 'sign_in_failed' });
+  // the signed-in checks are refused too
+  r = await call(env, 'POST', '/v1/me/password', { token: ana.token, body: { key: KEY, newKey: KEY2, totp: await phone(env, ana) }, ip: ip(11) });
+  assert.deepEqual([r.status, r.json], [403, { error: 'account_locked' }]);
+  // the owner clears it
+  assert.equal((await call(env, 'POST', `/v1/team/${ana.id}/unlock`, { token: owner.token })).status, 200);
+  const cleared = await userRow(env, ana.id);
+  assert.deepEqual([cleared.otp_fails, cleared.otp_locked_at], [0, null]);
+  assert.equal((await signIn(env, { email: 'ana@example.com', key: KEY, totp: await phone(env, ana) }, { ip: ip(12) })).status, 200);
+});
+
+test('login update: the lock email says whether the password was right', async () => {
+  const env = makeEnv();
+  const ana = await member(env);
+  // wrong passwords only
+  await lockAccount(env, 'ana@example.com');
+  let m = mailsTo(env, 'ana@example.com', /Several sign-in attempts failed/);
+  assert.equal(m.length, 1);
+  assert.match(m[0].text, /Wrong passwords were tried/);
+  assert.doesNotMatch(m[0].text, /password was used/i);
+  // the right password with wrong authenticator OTPs: its own notice, not held back by the earlier one
+  await env.DB.prepare('DELETE FROM login_fails').run();
+  env.EMAIL.sent.length = 0;
+  for (let i = 0; i < 10; i++) {
+    const r = await signIn(env, { email: 'ana@example.com', key: KEY, totp: await wrongTotp(env, ana) }, { ip: ip(30 + i) });
+    assert.equal(r.json.error, 'totp_wrong');
+  }
+  m = mailsTo(env, 'ana@example.com', /password was used with a wrong/i);
+  assert.equal(m.length, 1);
+  assert.match(m[0].text, /Your password was used with a wrong one-time password \(OTP\)/);
+  assert.match(m[0].text, /change your password/i);
+  for (const t of env.EMAIL.sent.map((x) => x.text)) assert.doesNotMatch(t, /nothing was accepted/i);
+});
+
+test('login update: the lock email is sent after the answer (ctx.waitUntil)', async () => {
+  const { default: worker } = await import('../../cms-worker/src/index.js');
+  const env = makeEnv();
+  await member(env);
+  await lockAccount(env, 'ana@example.com');
+  await env.DB.prepare("UPDATE login_fails SET n = 9, until = NULL WHERE key = 'acct:ana@example.com'").run();
+  await env.DB.prepare("DELETE FROM audit WHERE action LIKE 'notice.%'").run();
+  env.EMAIL.sent.length = 0;
+  const pending = [];
+  const ctx = { waitUntil: (p) => pending.push(p), passThroughOnException() {} };
+  const req = new Request('https://cms.test/v1/auth/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': ip(77) },
+    body: JSON.stringify({ email: 'ana@example.com', key: WRONG, deviceId: DEVICE_ID }),
+  });
+  const res = await worker.fetch(req, env, ctx);
+  assert.equal(res.status, 401);
+  assert.ok(pending.length >= 1);
+  await Promise.all(pending);
+  assert.equal(mailsTo(env, 'ana@example.com', /Several sign-in attempts failed/).length, 1);
+});
+
+test('login update: without the authenticator, step 1 sends no email; a known device signs in into setup, a new one asks for the email OTP', async () => {
+  const env = makeEnv();
+  const code = await createInvite(env, { email: 'pub@example.com', name: 'Pub', role: 'publisher' });
+  assert.equal((await acceptInvite(env, { email: 'pub@example.com', code, key: KEY })).status, 200);
+  await ageMail(env);
+  env.EMAIL.sent.length = 0;
+  // the device that accepted the invite: no email, a session that only reaches setup
+  let r = await login(env, { email: 'pub@example.com', key: KEY });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.me.setup.totp, false);
+  assert.deepEqual((await call(env, 'GET', '/v1/audit', { token: r.json.token })).json, { error: 'setup_required' });
+  assert.equal(env.EMAIL.sent.length, 0);
+  // a new device: step 1 answers the email stage WITHOUT sending; the next call (the challenge alone) sends it
+  r = await login(env, { email: 'pub@example.com', key: KEY, deviceId: NEW_DEVICE });
+  assert.deepEqual([r.status, r.json.error, r.json.stage, r.json.need], [401, 'otp_needed', 'email', { totp: false, email: true }]);
+  assert.equal(r.json.maskedEmail, undefined);
+  assert.equal(env.EMAIL.sent.length, 0);
+  const s = await login(env, { email: 'pub@example.com', key: KEY, deviceId: NEW_DEVICE, challenge: r.json.challenge });
+  assert.deepEqual([s.status, s.json.error, s.json.stage], [401, 'otp_needed', 'email']);
+  assert.equal(codeMails(env).length, 1);
+  const ok = await login(env, { email: 'pub@example.com', key: KEY, deviceId: NEW_DEVICE, challenge: r.json.challenge, emailOtp: codeOf(lastCodeMail(env)) });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+});
+
+test('login update: a resend neither extends the challenge nor gives its tries back', async () => {
+  const env = makeEnv();
+  const ana = await member(env);
+  const base = { email: 'ana@example.com', key: KEY, deviceId: NEW_DEVICE };
+  const first = await login(env, base);
+  const ch = first.json.challenge;
+  const r = await login(env, { ...base, challenge: ch, totp: await phone(env, ana) });
+  assert.equal(r.json.stage, 'email');
+  const row = () => env.DB.prepare('SELECT * FROM login_challenges WHERE id = ?').bind(ch).first();
+  const before = await row();
+  await login(env, { ...base, challenge: ch, emailOtp: '22222' });
+  await login(env, { ...base, challenge: ch, emailOtp: '22222' });
+  assert.equal((await row()).tries, 2);
+  await ageMail(env);
+  const again = await login(env, { ...base, challenge: ch });
+  assert.equal(again.json.error, 'otp_needed');
+  const after = await row();
+  assert.equal(after.tries, 2);
+  assert.ok(after.expires_at <= before.expires_at, `${after.expires_at} > ${before.expires_at}`);
+  // many resends never keep it open past 20 minutes from its start
+  assert.ok(after.expires_at <= after.sent_at + 20 * MIN);
+});
+
+test('login update: device names in the new-device alert are one line and at most 40 characters', async () => {
+  const env = makeEnv();
+  await member(env, 'owner@example.com', 'owner', 'Owen');
+  const ana = await member(env);
+  const ls = String.fromCharCode(0x2028);
+  const name = `Line one\r\nBcc: x${ls}${'y'.repeat(50)}`;
+  const s = await signIn(env, { email: 'ana@example.com', key: KEY, deviceId: NEW_DEVICE, deviceName: name, totp: await phone(env, ana) });
+  assert.equal(s.status, 200, JSON.stringify(s.json));
+  const alert = mailsTo(env, 'ana@example.com', /New sign-in/)[0];
+  const line = alert.text.split('\n').find((l) => l.startsWith('Device: '));
+  assert.ok(line.length <= 'Device: '.length + 40, line);
+  assert.equal(/[\r\u0000-\u001f]/.test(alert.text.replace(/\n/g, '')), false);
+  assert.equal(alert.text.split('\n').some((l) => l.startsWith('Bcc')), false);
+  const otp = codeEmail({ code: 'K7P3M', device: name, at: 0 }).text;
+  assert.equal(otp.split('\n').some((l) => l.startsWith('Bcc')), false);
+});
+
+test('login update: a deactivated user with an idle session gets account_off, not locked', async () => {
+  const env = makeEnv();
+  const ana = await member(env);
+  await env.DB.prepare('UPDATE sessions SET seen_at = ? WHERE user_id = ?').bind(Date.now() - 61 * MIN, ana.id).run();
+  await env.DB.prepare('UPDATE users SET active = 0 WHERE id = ?').bind(ana.id).run();
+  const r = await call(env, 'GET', '/v1/me', { token: ana.token });
+  assert.deepEqual([r.status, r.json], [401, { error: 'account_off' }]);
+});

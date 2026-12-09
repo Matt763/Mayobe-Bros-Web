@@ -62,10 +62,14 @@ export function ownerInviteSql({ email, name, pepper, now = Date.now(), rand = r
   return { code, salt, sql, commands: sql.map(command) };
 }
 
-// The SQL that clears the owner's ACCOUNT lockout (count, lock and doubling). Returns { sql: [one], commands }.
+// The SQL that clears the owner's ACCOUNT lockout (count, lock and doubling) and the lock after 100 wrong OTPs in a
+// row (users.otp_fails, otp_locked_at). Returns { sql, commands }.
 export function ownerUnlockSql({ email }) {
   const e = checkEmail(email);
-  const sql = [`DELETE FROM login_fails WHERE key = ${sqlText(`acct:${e}`)};`];
+  const sql = [
+    `DELETE FROM login_fails WHERE key = ${sqlText(`acct:${e}`)};`,
+    `UPDATE users SET otp_fails = 0, otp_locked_at = NULL WHERE email = ${sqlText(e)} AND role = 'owner';`,
+  ];
   return { sql, commands: sql.map(command) };
 }
 
@@ -85,7 +89,7 @@ export function ownerResetSql({ email, pepper, now = Date.now(), rand = randomBy
     `DELETE FROM recovery_codes WHERE user_id = ${owner};`,
     `DELETE FROM sessions WHERE user_id = ${owner};`,
     `UPDATE devices SET removed_at = ${t} WHERE user_id = ${owner} AND removed_at IS NULL;`,
-    ownerUnlockSql({ email: e }).sql[0],
+    ...ownerUnlockSql({ email: e }).sql,
     `INSERT INTO invites (user_id, code_hash, expires_at) SELECT id, ${sqlText(hash)}, ${t + INVITE_MS} FROM users WHERE id = ${owner} ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at;`,
   ];
   return { code, salt, sql, commands: sql.map(command) };
@@ -94,7 +98,7 @@ export function ownerResetSql({ email, pepper, now = Date.now(), rand = randomBy
 const USAGE = `Usage:
   node cms-worker/scripts/owner-invite.mjs --email <email> --name "<name>"   the first owner
   node cms-worker/scripts/owner-invite.mjs --email <email> --reset           the owner lost access: new invitation
-  node cms-worker/scripts/owner-invite.mjs --email <email> --unlock          clear the owner's sign-in lock only
+  node cms-worker/scripts/owner-invite.mjs --email <email> --unlock          clear the owner's sign-in locks only
 The first owner and --reset need CMS_PEPPER in the environment (the Worker's PEPPER secret).
 It prints SQL and wrangler commands; it never runs wrangler. Invite other people from the admin app.`;
 
