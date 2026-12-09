@@ -33,6 +33,9 @@
   import Toolbar from '../components/editor/Toolbar.svelte';
   import SidePanel from '../components/editor/SidePanel.svelte';
   import QualityPanel from '../components/QualityPanel.svelte';
+  import LinksHelper from '../components/editor/LinksHelper.svelte';
+  import SharePack from '../components/editor/SharePack.svelte';
+  import { brokenLinks, liveRows, linkPath, linkMarkdown } from '../lib/links';
   import Preview from '../components/Preview.svelte';
   import PicturePicker from '../components/PicturePicker.svelte';
   import { insertAt, picturesInBody, removePicture, PICTURE_TEXT } from '../lib/picture';
@@ -96,6 +99,12 @@
   const checksResult = $derived(
     runChecks(settled.data, settled.body, { slug: settled.slug, categories: site.categories, assetNames: site.assetNames, media: [...media.keys()], otherSlugs }),
   );
+
+  // links in the text to no published post (an extra group in the Checks card, outside the build's rules)
+  const broken = $derived(brokenLinks(settled.body, posts));
+  // the share pack: only for a post that is on the site (its live row and address)
+  const liveRow = $derived(draft?.liveSlug ? liveRows(posts).find((r) => r.slug === draft!.liveSlug) : undefined);
+  let linkOpen = $state(false);
 
   const stats = $derived(textStats(settled.body));
   const grade = $derived(readingGrade(settled.body));
@@ -703,6 +712,29 @@
     } else if (id === 'preview') togglePreview();
     else if (id === 'panel') void togglePanel();
     else if (id === 'focus') void toggleFocus();
+    else if (id === 'link') openLinks();
+  }
+
+  // ---------- link to a post ----------
+  function openLinks() {
+    if (!view || linkOpen) return;
+    linkOpen = true;
+  }
+
+  /** The picked post's link at the cursor, or around the selected words (they become the link's text). */
+  function insertLink(row: PostRow) {
+    linkOpen = false;
+    if (!view) return;
+    const sel = view.state.selection.main;
+    const chosen = view.state.sliceDoc(sel.from, sel.to);
+    const md = linkMarkdown(chosen.trim() ? chosen : row.title || row.slug, linkPath(row));
+    view.dispatch({ changes: { from: sel.from, to: sel.to, insert: md }, selection: { anchor: sel.from + md.length }, scrollIntoView: true });
+    view.focus();
+  }
+
+  function cancelLinks() {
+    linkOpen = false;
+    view?.focus();
   }
 
   async function toggleFocus() {
@@ -833,7 +865,7 @@
           </div>
         </div>
         <div class="tools">
-          <Toolbar onTool={applyTool} onCommand={applyCommand} {pictureOpen} {focusMode} />
+          <Toolbar onTool={applyTool} onCommand={applyCommand} onLinkPost={openLinks} {pictureOpen} {focusMode} />
         </div>
         <div class="paper text">
           <div id="inline-picture" hidden={!pictureOpen}>
@@ -866,13 +898,19 @@
       {/if}
 
       <SidePanel open={panelOpen && !focusMode}>
-        <FieldsForm bind:this={fields} bind:data {slug} {site} {canPickAuthor} {myName} live={!!draft.liveSlug} onChange={changed} {taken} {media} {ensureDraft} {onMedia}>
+        <FieldsForm bind:this={fields} bind:data {slug} {site} {canPickAuthor} {myName} live={!!draft.liveSlug} onChange={changed} {taken} {media} {ensureDraft} {onMedia}
+          share={liveRow ? sharePack : undefined}>
           {#snippet checks()}
-            <QualityPanel errors={checksResult.errors} warnings={checksResult.warnings} body={settled.body} onPick={pick} />
+            <QualityPanel errors={checksResult.errors} warnings={checksResult.warnings} body={settled.body} onPick={pick} links={broken} />
           {/snippet}
         </FieldsForm>
       </SidePanel>
     </div>
+
+    {#if linkOpen}
+      <LinksHelper draft={{ slug: draft.liveSlug ?? slug, category: typeof data.category === 'string' ? data.category : null, label: typeof data.label === 'string' && data.label ? data.label : null, title }}
+        rows={posts} onPick={insertLink} onCancel={cancelLinks} />
+    {/if}
 
     {#if previewOpen && previewMode === 'drawer' && !conflictData}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -886,6 +924,13 @@
     <p class="muted" role="status">Opening the draft</p>
   {/if}
 </div>
+
+
+{#snippet sharePack()}
+  {#if liveRow?.url}
+    <SharePack idPrefix="sp-panel" post={{ title: title || liveRow.title, excerpt: typeof data.excerpt === 'string' ? data.excerpt : '', url: liveRow.url, slug: liveRow.slug }} />
+  {/if}
+{/snippet}
 
 <style>
   .editor { container: editor / inline-size; max-width: 110rem; }

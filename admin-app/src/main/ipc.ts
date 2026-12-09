@@ -13,8 +13,9 @@ export { MAX_PHOTO_PICK, MAX_PHOTO_SIDE, MAX_PHOTO_PIXELS, imageSize } from '../
 
 export const MAX_PICK = 300 * 1024;
 export const MAX_SAVE_TEXT = 4096;
-/** The most the renderer may put on the clipboard at once (an invite code is 10 characters). */
-export const MAX_COPY_TEXT = 200;
+/** The most the renderer may put on the clipboard at once (an invitation key is 10 characters; a share pack text,
+ * title + 93-character excerpt + tracked link, stays well under this). */
+export const MAX_COPY_TEXT = 1000;
 export const DEFAULT_TEXT_NAME = 'mayobe-backup-otps.txt';
 
 type FrameLike = { url: string; parent: unknown } | null | undefined;

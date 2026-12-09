@@ -23,7 +23,7 @@ const cms = Object.freeze({
   pickPhoto: () => ipcRenderer.invoke(CHANNELS.pickPhoto),
   /** Asks where to save `text` (at most 4 KB) as a .txt file readable by this user only. Answers {saved}. */
   saveText: (suggestedName: string, text: string) => ipcRenderer.invoke(CHANNELS.saveText, suggestedName, text),
-  /** Puts `text` (at most 200 characters, e.g. an invitation key) on the clipboard. Answers nothing. */
+  /** Puts `text` (at most 1000 characters: an invitation key, a share pack text) on the clipboard. Answers nothing. */
   copyText: (text: string) => ipcRenderer.invoke(CHANNELS.copyText, text),
   state: () => ipcRenderer.invoke(CHANNELS.state),
   /** Listens to one of APP_EVENTS (signed out, account off, device removed, the daily end, the unlock end, locked); the callback gets no arguments. Returns an unsubscribe function. */

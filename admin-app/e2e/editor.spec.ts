@@ -285,6 +285,122 @@ test('keyboard only: Ctrl+B and the toolbar bold a word; Hide panel keeps the fi
   await expect(saveState()).toHaveText('Saved', { timeout: 10_000 });
 });
 
+test('Link to a post with the keyboard; a link to no published post is a warning; the share pack copies the tracked text', async () => {
+  test.setTimeout(180_000);
+  const clip = () => app.evaluate(({ clipboard }) => clipboard.readText());
+  // Ctrl+Shift+L in the text: the dialog, focus in its search field, related posts first (the draft is "educational")
+  await body().click();
+  await win.keyboard.press('Control+End');
+  await win.keyboard.type('\n\nRead also ');
+  await win.keyboard.press('Control+Shift+L');
+  const dlg = win.getByRole('dialog', { name: 'Link to a post' });
+  await expect(dlg).toBeVisible();
+  const search = dlg.getByRole('combobox', { name: 'Search published posts' });
+  await expect(search).toBeFocused();
+  await expect(dlg.getByRole('group', { name: 'Related posts' })).toBeVisible();
+  // Tab stays in the dialog
+  await win.keyboard.press('Tab');
+  await expect(search).toBeFocused();
+  // no match, in plain words
+  await search.fill('zzqx nothing here');
+  await expect(dlg.getByText('No published post matches. Try other words.')).toBeVisible();
+  await search.fill('internship');
+  const opts = dlg.getByRole('option');
+  await expect(opts.first()).toHaveAttribute('aria-selected', 'true');
+  await win.keyboard.press('ArrowDown');
+  await win.keyboard.press('ArrowUp');
+  await expect(opts.first()).toHaveAttribute('aria-selected', 'true');
+  await expect(search).toHaveAttribute('aria-activedescendant', (await opts.first().getAttribute('id'))!);
+  const title = (await opts.first().locator('.label').textContent())!.trim();
+  const path = (await opts.first().locator('.path').textContent())!.trim();
+  expect(path).toMatch(/^\/post\/[a-z0-9-]+\/([a-z0-9-]+\/)?[a-z0-9-]+\/$/); // root-relative, as the site's own posts link
+  await win.keyboard.press('Enter');
+  await expect(dlg).toHaveCount(0);
+  await expect(body()).toBeFocused();
+  await expect(body()).toContainText(`Read also [${title}](${path})`);
+  // ... and the preview shows it as a link
+  await expect(preview().locator('.article-content a', { hasText: title }).first()).toBeVisible({ timeout: 1000 });
+
+  // selected words become the link's text; the toolbar button opens the same dialog
+  await win.keyboard.type(' and the timetable guide');
+  await win.keyboard.press('Control+Shift+ArrowLeft');
+  await win.keyboard.press('Control+Shift+ArrowLeft');
+  await toolbar().getByRole('button', { name: 'Link to a post' }).click();
+  await expect(dlg).toBeVisible();
+  await expect(search).toBeFocused();
+  const firstPath = (await dlg.getByRole('option').first().locator('.path').textContent())!.trim();
+  await win.keyboard.press('Enter');
+  await expect(body()).toContainText(`and the [timetable guide](${firstPath})`);
+  // Esc closes it and the text has the focus again
+  await win.keyboard.press('Control+Shift+L');
+  await expect(dlg).toBeVisible();
+  await win.keyboard.press('Escape');
+  await expect(dlg).toHaveCount(0);
+  await expect(body()).toBeFocused();
+  // the shortcut is in the help list (read from the one table)
+  await win.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await win.keyboard.press('?');
+  const help = win.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  await expect(help.getByText('Ctrl+Shift+L', { exact: true })).toBeVisible();
+  await win.keyboard.press('Escape');
+  await expect(help).toHaveCount(0);
+
+  // an internal link to no published post: a warning in the Checks card that moves the cursor to its line
+  await body().click();
+  await win.keyboard.press('Control+End');
+  await win.keyboard.type('\n\nSee [gone](/post/x/y/missing/) and [elsewhere](https://example.com).');
+  const linkWarn = checks().getByRole('button', { name: /No published post has the address \/post\/x\/y\/missing\// });
+  await expect(linkWarn).toHaveCount(1);
+  await expect(checks().getByRole('heading', { name: 'Links to posts' })).toBeVisible();
+  await expect(checks().getByRole('button', { name: /example\.com/ })).toHaveCount(0);
+  await expect(checks().getByRole('button', { name: new RegExp(path.replace(/[/.]/g, '\\$&')) })).toHaveCount(0);
+  await shoot('editor-links-warning');
+  await win.getByLabel('Title', { exact: true }).focus();
+  await linkWarn.click();
+  await expect(body()).toBeFocused();
+  expect(await win.evaluate(() => getSelection()?.toString() ?? '')).toContain('/post/x/y/missing/');
+  await expect(saveState()).toHaveText('Saved', { timeout: 10_000 });
+
+  // a draft that was never published has no share pack
+  await expect(win.getByRole('heading', { name: 'Share pack' })).toHaveCount(0);
+
+  // a published row's Share pack: copy the WhatsApp text, "Copied.", Esc gives the focus back to the row's button
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
+  await win.getByLabel('Search posts').fill('internship');
+  const shareBtn = win.getByRole('button', { name: /^Share pack for .*internship/i }).first();
+  await shareBtn.click();
+  const pack = win.getByRole('dialog', { name: 'Share pack' });
+  await expect(pack.getByTestId('share-whatsapp')).toBeVisible({ timeout: 15_000 });
+  const shown = (await pack.getByTestId('share-whatsapp').textContent())!;
+  const [, excerpt, link] = shown.split('\n\n');
+  expect([...excerpt].length).toBeLessThanOrEqual(93);
+  expect(link).toMatch(/^https:\/\/mayobebros\.com\/post\/.+\/\?utm_source=whatsapp&utm_medium=social&utm_campaign=[a-z0-9-]+$/);
+  await expect(pack.getByRole('img', { name: /^Link-preview picture for / }).or(pack.getByText('Not on the site yet. The next build draws it.'))).toBeVisible();
+  await expect(pack.getByRole('link', { name: 'Open picture' })).toHaveAttribute('href', /^https:\/\/mayobebros\.com\/assets\/share\/post-[a-z0-9-]+\.jpg$/);
+  await pack.getByRole('button', { name: 'Copy WhatsApp text' }).click();
+  await expect(win.getByText('Copied.', { exact: true }).first()).toBeVisible();
+  expect(await clip()).toBe(shown);
+  await shoot('posts-share-pack');
+  await win.keyboard.press('Escape');
+  await expect(pack).toHaveCount(0);
+  await expect(shareBtn).toBeFocused();
+
+  // the same pack in the right panel of a published post, Facebook this time
+  await win.getByRole('table', { name: 'Posts' }).locator('button.t-btn', { hasText: /internship/i }).first().click();
+  await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible({ timeout: 20_000 });
+  const card = win.locator('#side-panel');
+  await expect(card.getByRole('heading', { name: 'Share pack', level: 2 })).toBeVisible();
+  await card.getByRole('button', { name: 'Copy Facebook text' }).click();
+  await expect(win.getByText('Copied.', { exact: true }).first()).toBeVisible();
+  expect(await clip()).toMatch(/\?utm_source=facebook&utm_medium=social&utm_campaign=[a-z0-9-]+$/);
+  await card.getByRole('heading', { name: 'Share pack', level: 2 }).scrollIntoViewIfNeeded();
+  await shoot('editor-share-pack');
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
+  await openDraft('Habari za leo');
+});
+
 test('text typed just before the app closes comes back after a restart (Review Focus 3)', async () => {
   test.setTimeout(180_000);
   await body().click();

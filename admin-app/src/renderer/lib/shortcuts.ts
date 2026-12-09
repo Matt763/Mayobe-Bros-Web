@@ -4,9 +4,9 @@
 //
 // Ruling (Task 4 review): inside the editor's text Ctrl+K stays "insert a link" (CodeMirror handles it and marks it
 // handled); there the palette is Ctrl+Shift+K. CodeMirror's own Ctrl+Shift+K (delete line) and Ctrl+Enter (blank line)
-// give way to the palette and to Publish.
+// give way to the palette and to Publish; its Ctrl+Shift+L (select all matches) gives way to "Link to a post".
 
-export type ShortcutId = 'palette' | 'save' | 'publish' | 'preview' | 'panel' | 'focus' | 'help';
+export type ShortcutId = 'palette' | 'save' | 'publish' | 'preview' | 'panel' | 'link' | 'focus' | 'help';
 
 export interface Shortcut {
   id: ShortcutId;
@@ -30,6 +30,8 @@ export const SHORTCUTS: readonly Shortcut[] = Object.freeze([
   { id: 'publish', keys: 'Ctrl+Enter', action: 'Open Publish (or Send for review)', label: 'publish', where: 'editor', cm: 'Mod-Enter' },
   { id: 'preview', keys: 'Ctrl+Shift+P', action: 'Preview on or off', label: 'preview', where: 'editor', cm: 'Shift-Mod-p' },
   { id: 'panel', keys: 'Ctrl+\\', action: 'Hide or show the side panel', label: 'panel', where: 'editor', cm: 'Mod-\\' },
+  // Plan 1b Task 8: CodeMirror's own Ctrl+Shift+L (select every match of the selection) gives way to it
+  { id: 'link', keys: 'Ctrl+Shift+L', action: 'Link to a published post', label: 'link to a post', where: 'editor', cm: 'Shift-Mod-l' },
   { id: 'focus', keys: 'F11', action: 'Focus mode: only the text (Esc leaves)', label: 'focus mode', where: 'editor', cm: 'F11' },
   { id: 'help', keys: '?', action: 'List these shortcuts', label: 'all shortcuts', where: 'everywhere', note: 'Outside text fields' },
 ]);

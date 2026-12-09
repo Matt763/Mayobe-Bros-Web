@@ -6,11 +6,11 @@ const key = (k: Partial<KeyLike>): KeyLike => ({ key: '', ctrlKey: false, metaKe
 const field = (tag: string, editable = false) => ({ tagName: tag, isContentEditable: editable });
 
 describe('SHORTCUTS: one table for the handlers, the help screen and the hint line', () => {
-  it('holds exactly the spec list plus Ctrl+Shift+K (the palette inside the text)', () => {
-    expect(SHORTCUTS.map((s) => s.keys)).toEqual(['Ctrl+K', 'Ctrl+Shift+K', 'Ctrl+S', 'Ctrl+Enter', 'Ctrl+Shift+P', 'Ctrl+\\', 'F11', '?']);
+  it('holds exactly the spec list plus Ctrl+Shift+K (the palette inside the text) and Ctrl+Shift+L (link to a post)', () => {
+    expect(SHORTCUTS.map((s) => s.keys)).toEqual(['Ctrl+K', 'Ctrl+Shift+K', 'Ctrl+S', 'Ctrl+Enter', 'Ctrl+Shift+P', 'Ctrl+\\', 'Ctrl+Shift+L', 'F11', '?']);
     expect(SHORTCUTS.find((s) => s.keys === 'Ctrl+Shift+K')).toMatchObject({ id: 'palette', where: 'everywhere' });
     expect(SHORTCUTS.find((s) => s.keys === 'Ctrl+Shift+K')?.note).toMatch(/inside the text/i);
-    for (const id of ['save', 'publish', 'preview', 'panel', 'focus']) expect(SHORTCUTS.find((s) => s.id === id)?.where, id).toBe('editor');
+    for (const id of ['save', 'publish', 'preview', 'panel', 'link', 'focus']) expect(SHORTCUTS.find((s) => s.id === id)?.where, id).toBe('editor');
     for (const id of ['palette', 'help']) expect(SHORTCUTS.find((s) => s.id === id)?.where, id).toBe('everywhere');
   });
 
@@ -52,6 +52,9 @@ describe('matchShortcut', () => {
     expect(matchShortcut(key({ key: 'P', ctrlKey: true, shiftKey: true }), 'editor')).toBe('preview');
     expect(matchShortcut(key({ key: '\\', ctrlKey: true }), 'editor')).toBe('panel');
     expect(matchShortcut(key({ key: 'F11' }), 'editor')).toBe('focus');
+    expect(matchShortcut(key({ key: 'L', ctrlKey: true, shiftKey: true }), 'editor')).toBe('link');
+    expect(matchShortcut(key({ key: 'L', ctrlKey: true, shiftKey: true }), 'everywhere')).toBeNull();
+    expect(matchShortcut(key({ key: 'l', ctrlKey: true }), 'editor')).toBeNull();
     expect(matchShortcut(key({ key: 'k', ctrlKey: true }), 'editor')).toBe('palette');
   });
 
@@ -68,7 +71,7 @@ describe('editorShortcutKeymap: the same table inside CodeMirror', () => {
     const seen: string[] = [];
     const km = editorShortcutKeymap((id) => (seen.push(id), true));
     const keys = km.map((b) => b.key);
-    expect(keys).toEqual(expect.arrayContaining(['Shift-Mod-k', 'Mod-s', 'Mod-Enter', 'Shift-Mod-p', 'Mod-\\', 'F11']));
+    expect(keys).toEqual(expect.arrayContaining(['Shift-Mod-k', 'Mod-s', 'Mod-Enter', 'Shift-Mod-p', 'Mod-\\', 'Shift-Mod-l', 'F11']));
     expect(keys).not.toContain('Mod-k');
     expect(keys.some((k) => k.includes('?'))).toBe(false);
     for (const b of km) {
@@ -76,6 +79,6 @@ describe('editorShortcutKeymap: the same table inside CodeMirror', () => {
       expect(b.stopPropagation).toBe(true);
       b.run(null);
     }
-    expect(seen).toEqual(expect.arrayContaining(['palette', 'save', 'publish', 'preview', 'panel', 'focus']));
+    expect(seen).toEqual(expect.arrayContaining(['palette', 'save', 'publish', 'preview', 'panel', 'link', 'focus']));
   });
 });

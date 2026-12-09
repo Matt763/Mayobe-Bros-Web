@@ -6,18 +6,24 @@
   // its name and, in its tooltip, its shortcut. The shortcut line closes it.
   import Icon from '../../ui/Icon.svelte';
   import { TOOLS, COMMANDS, tooltip, shortcutLine, type ToolKind, type Command } from '../../lib/toolbar';
+  import { shortcutHint } from '../../lib/shortcuts';
 
-  let { onTool, onCommand, pictureOpen, focusMode }: {
+  let { onTool, onCommand, onLinkPost, pictureOpen, focusMode }: {
     onTool: (kind: ToolKind) => void;
     onCommand: (id: Command['id']) => void;
+    /** "Link to a post" (Plan 1b Task 8): opens the editor's LinksHelper dialog. */
+    onLinkPost: () => void;
     pictureOpen: boolean;
     focusMode: boolean;
   } = $props();
 
   const cmd = (id: Command['id']) => COMMANDS.find((c) => c.id === id)!;
-  type Item = { kind: 'tool'; tool: (typeof TOOLS)[number] } | { kind: 'cmd'; cmd: Command } | { kind: 'sep' };
+  type Item = { kind: 'tool'; tool: (typeof TOOLS)[number] } | { kind: 'cmd'; cmd: Command } | { kind: 'post-link' } | { kind: 'sep' };
   const sep: Item = { kind: 'sep' };
-  const tools = (g: string): Item[] => TOOLS.filter((t) => t.group === g).map((tool) => ({ kind: 'tool', tool }));
+  // the link tool is followed by "Link to a post"
+  const tools = (g: string): Item[] =>
+    TOOLS.filter((t) => t.group === g).flatMap((tool): Item[] => (tool.kind === 'link' ? [{ kind: 'tool', tool }, { kind: 'post-link' }] : [{ kind: 'tool', tool }]));
+  const POST_LINK_TIP = `Link to a post (${shortcutHint('link')})`;
   const ITEMS: Item[] = [
     { kind: 'cmd', cmd: cmd('undo') }, { kind: 'cmd', cmd: cmd('redo') }, sep,
     ...tools('block'), sep, ...tools('inline'), sep, ...tools('list'), sep, ...tools('insert'), sep, ...tools('other'), sep,
@@ -66,6 +72,11 @@
           onclick={() => onTool(it.tool.kind)}
           aria-expanded={it.tool.kind === 'picture' ? pictureOpen : undefined} aria-controls={it.tool.kind === 'picture' ? 'inline-picture' : undefined}>
           <Icon name={it.tool.icon} size={17} />
+        </button>
+      {:else if it.kind === 'post-link'}
+        <button type="button" tabindex={indexOf(k) === current ? 0 : -1} aria-label="Link to a post" aria-haspopup="dialog" title={POST_LINK_TIP}
+          onclick={onLinkPost}>
+          <Icon name="link-2" size={17} />
         </button>
       {:else}
         <button type="button" tabindex={indexOf(k) === current ? 0 : -1} aria-label={it.cmd.label} title={tooltip(it.cmd)}

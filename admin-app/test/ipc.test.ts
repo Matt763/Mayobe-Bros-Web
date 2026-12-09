@@ -78,13 +78,14 @@ describe('registerIpc', () => {
     expect(copyText).not.toHaveBeenCalled();
   });
 
-  it('copyText takes one string of at most 200 characters and answers nothing', async () => {
+  it('copyText takes one string of at most 1000 characters (a share text) and answers nothing', async () => {
     expect(await handlers.get(CHANNELS.copyText)!(own, 'ABCDE23456')).toBeUndefined();
     expect(copyText).toHaveBeenCalledWith('ABCDE23456');
-    for (const bad of [['x'.repeat(201)], [42], [], ['a', 'b']]) {
+    expect(await handlers.get(CHANNELS.copyText)!(own, 'x'.repeat(1000))).toBeUndefined();
+    for (const bad of [['x'.repeat(1001)], [42], [], ['a', 'b']]) {
       await expect(Promise.resolve().then(() => handlers.get(CHANNELS.copyText)!(own, ...bad))).rejects.toThrow();
     }
-    expect(copyText).toHaveBeenCalledTimes(1);
+    expect(copyText).toHaveBeenCalledTimes(2);
   });
 
   it('saveText takes a short name and at most 4 KB of text', async () => {

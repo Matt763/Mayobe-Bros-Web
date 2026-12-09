@@ -250,7 +250,7 @@
 
 {#if share}
   <section class="pcard glass">
-    {@render head('pc-share', 'external-link', 'Share pack')}
+    {@render head('pc-share', 'share-2', 'Share pack')}
     {@render share()}
   </section>
 {/if}

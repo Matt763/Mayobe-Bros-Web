@@ -346,6 +346,63 @@ async function palettePass(app: ElectronApplication, win: Page, tag: string) {
   await expect(help).toHaveCount(0);
 }
 
+/** The share pack and "Link to a post" (Plan 1b Task 8) for one person, after editorPass (which leaves their own draft):
+ * a published row's Share pack dialog; in their own draft the Link to a post dialog and a link to no published post in
+ * the Checks card; for owner and admin also the Share pack card in a published post's right panel. */
+async function sharePass(app: ElectronApplication, win: Page, tag: string) {
+  const posts = win.getByRole('table', { name: 'Posts' });
+  await expect(posts.getByRole('row').nth(1)).toBeVisible({ timeout: 20_000 });
+  await win.getByLabel('Search posts').fill('internship');
+  await win.getByRole('button', { name: /^Share pack for /i }).first().click();
+  const pack = win.getByRole('dialog', { name: 'Share pack' });
+  await expect(pack.getByTestId('share-whatsapp')).toBeVisible({ timeout: 15_000 });
+  await checkContrast(win, 'dialog[open]', `Share pack dialog (${tag})`);
+  await shoot(app, win, `${tag}-share-row`);
+  await win.keyboard.press('Escape');
+  await expect(pack).toHaveCount(0);
+
+  await win.getByLabel('Search posts').fill(`(${tag})`);
+  await posts.locator('button.t-btn', { hasText: `(${tag})` }).first().click();
+  await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible({ timeout: 20_000 });
+  const body = win.getByRole('textbox', { name: 'Text', exact: true });
+  await body.click();
+  await win.keyboard.press('Control+End');
+  await win.keyboard.type('\n\nSee [an old page](/post/educational/study-tips/an-address-that-is-not-there/).');
+  const checks = win.getByRole('region', { name: 'Checks' });
+  await expect(checks.getByRole('heading', { name: 'Links to posts' })).toBeVisible();
+  await checks.getByRole('heading', { name: 'Links to posts' }).scrollIntoViewIfNeeded();
+  await checkContrast(win, 'main.page', `Editor, link to no published post (${tag})`);
+  await shoot(app, win, `${tag}-editor-links-warning`);
+  await body.click();
+  await win.keyboard.press('Control+Shift+L');
+  const links = win.getByRole('dialog', { name: 'Link to a post' });
+  await expect(links.getByRole('option').first()).toBeVisible();
+  await checkContrast(win, 'dialog[open]', `Link to a post (${tag})`);
+  await shoot(app, win, `${tag}-links-dialog`);
+  await links.getByRole('combobox').fill('zzqx nothing here');
+  await expect(links.getByText('No published post matches. Try other words.')).toBeVisible();
+  await checkContrast(win, 'dialog[open]', `Link to a post, no match (${tag})`);
+  await win.keyboard.press('Escape');
+  await expect(links).toHaveCount(0);
+  await expect(win.getByTestId('save-state')).toHaveText('Saved', { timeout: 15_000 });
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible({ timeout: 20_000 });
+
+  if (tag !== 'publisher') {
+    await win.getByLabel('Search posts').fill('internship');
+    await posts.locator('button.t-btn', { hasText: /internship/i }).first().click();
+    await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible({ timeout: 20_000 });
+    const head = win.locator('#side-panel').getByRole('heading', { name: 'Share pack', level: 2 });
+    await expect(head).toBeVisible();
+    await head.scrollIntoViewIfNeeded();
+    await checkContrast(win, 'main.page', `Editor, share pack card (${tag})`);
+    await shoot(app, win, `${tag}-editor-share`);
+    await win.getByRole('button', { name: 'All posts' }).click();
+    await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible({ timeout: 20_000 });
+  }
+  await win.getByLabel('Search posts').fill('');
+}
+
 /** The Dashboard and the calendar (Plan 1b Task 6) for one person, after editorPass (which leaves a draft today). */
 async function insightPass(app: ElectronApplication, win: Page, tag: string) {
   await nav(win, 'Dashboard').click();
@@ -512,6 +569,7 @@ test('owner: every screen passes contrast in light and dark; pictures of each', 
 
   await editorPass(app, win, 'owner');
   await palettePass(app, win, 'owner');
+  await sharePass(app, win, 'owner');
   await alertPass(app, win);
   await insightPass(app, win, 'owner');
   await qualityPass(app, win, 'owner');
@@ -539,6 +597,7 @@ test('admin and publisher: pictures of their screens, the publisher sees no Unpu
     }
     await editorPass(app, win, tag);
     await palettePass(app, win, tag);
+    await sharePass(app, win, tag);
     await insightPass(app, win, tag);
     await qualityPass(app, win, tag);
     await app.close();

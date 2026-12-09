@@ -16,6 +16,8 @@
   } from '../lib/posts';
   import Editor from './Editor.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import Dialog from '../ui/Dialog.svelte';
+  import SharePack from '../components/editor/SharePack.svelte';
   import BuildStatus from '../components/BuildStatus.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
   import Button from '../ui/Button.svelte';
@@ -243,6 +245,32 @@
     await focusHeading();
   }
 
+  // ---------- share pack (Plan 1b Task 8) ----------
+  // a published row's share pack in a dialog; the excerpt comes from the published post (GET /v1/posts/:slug, the
+  // route the editor already reads), since the list's rows do not carry it
+  let sharing = $state<{ row: PostRow; excerpt: string | null; failed: boolean } | null>(null);
+  let shareDlg: Dialog | undefined = $state();
+  let shareAsk = 0;
+
+  async function openShare(row: PostRow) {
+    sharing = { row, excerpt: null, failed: false };
+    await readExcerpt(row);
+  }
+
+  async function readExcerpt(row: PostRow) {
+    if (!sharing || rowKey(sharing.row) !== rowKey(row)) return; // $state proxies the row: compare keys, not objects
+    const ask = ++shareAsk;
+    sharing = { row, excerpt: null, failed: false };
+    const r = await safe(() => cms.call('posts.get', { slug: row.slug }));
+    if (ask !== shareAsk || !sharing || rowKey(sharing.row) !== rowKey(row)) return; // closed, asked again, or another row meanwhile
+    const live = r.ok ? (r.data as { live?: { data?: Record<string, unknown> } } | null)?.live : null;
+    if (!live?.data) {
+      sharing = { row, excerpt: null, failed: true };
+      return;
+    }
+    sharing = { row, excerpt: typeof live.data.excerpt === 'string' ? live.data.excerpt : '', failed: false };
+  }
+
   const menuRow = $derived(menuFor ? rows.find((r) => rowKey(r) === menuFor) ?? null : null);
   const nameOf = (r: PostRow) => r.title || r.slug;
 </script>
@@ -254,6 +282,21 @@
     text={asking.kind === 'unpublish' ? PUBLISH_TEXT.unpublishText : PUBLISH_TEXT.deleteText}
     confirmLabel={asking.kind === 'unpublish' ? 'Unpublish' : 'Delete'}
     onConfirm={() => asking && remove(asking.kind, asking.row)} onCancel={() => (asking = null)} />
+{/if}
+
+{#if sharing}
+  <Dialog bind:this={shareDlg} title="Share pack" class="share-dialog" onCancel={() => (sharing = null)}>
+    <p class="share-of">{nameOf(sharing.row)}</p>
+    {#if sharing.failed}
+      <p class="form-error" role="alert">The post could not be read.</p>
+      <Button variant="secondary" icon="refresh-cw" onclick={() => sharing && readExcerpt(sharing.row)}>Try again</Button>
+    {:else if sharing.excerpt === null}
+      <p class="muted" role="status">Loading the post</p>
+    {:else if sharing.row.url}
+      <SharePack idPrefix="sp-row" post={{ title: sharing.row.title || sharing.row.slug, excerpt: sharing.excerpt, url: sharing.row.url, slug: sharing.row.slug }} />
+    {/if}
+    {#snippet actions()}<Button variant="secondary" onclick={() => { shareDlg?.close(); sharing = null; }}>Close</Button>{/snippet}
+  </Dialog>
 {/if}
 
 {#if removed}
@@ -350,6 +393,10 @@
                       {#if !r.readOnly}
                         <Button variant="ghost" size="sm" icon="pen-line" disabled={busy} aria-label="Edit {nameOf(r)}" onclick={() => open(r)}>Edit</Button>
                       {/if}
+                      {#if !r.readOnly && r.status !== 'draft' && r.url}
+                        <button type="button" class="icon-btn" aria-label="Share pack for {nameOf(r)}" title="Share pack" aria-haspopup="dialog"
+                          onclick={() => openShare(r)}><Icon name="share-2" size={16} /></button>
+                      {/if}
                       {#if r.status !== 'draft' && r.url}
                         <a class="icon-btn" href={r.url} target="_blank" rel="noopener noreferrer" aria-label="View {nameOf(r)} on the site" title="View live">
                           <Icon name="external-link" size={16} /></a>
@@ -445,6 +492,8 @@
   .icon-btn:disabled { opacity: 0.55; cursor: not-allowed; }
   .icon-btn:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 1px; }
   .more, .again { margin-top: 1rem; }
+  :global(.ui-dialog.share-dialog) { width: min(34rem, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); overflow-y: auto; }
+  .share-of { margin: 0 0 0.75rem; font-weight: 600; color: var(--t-text); overflow-wrap: anywhere; }
   .menu {
     position: fixed; z-index: 60; display: grid; min-width: 11rem; padding: 0.35rem; border-radius: 12px;
     background: var(--t-surface-strong); border: 1px solid var(--t-border); box-shadow: var(--t-shadow-lg);
