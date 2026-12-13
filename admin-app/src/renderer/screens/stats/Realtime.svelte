@@ -1,5 +1,6 @@
 <script lang="ts">
-  // Stats > Real time (owner and admin): the last 30 minutes from our counter. Views per minute (counted views as bars;
+  // Stats > Real time (owner and admin): the last 30 minutes from our counter. Views per minute (counted views as 30 columns
+  // in time order, the current minute dotted, under the headline "Views in the last 30 minutes: N";
   // views estimated from sampled hours are said apart, never added), then the pages, channels and countries.
   // It asks again every 60 s ONLY while this page is visible AND the window has focus, and stops asking after 30
   // minutes without input (the Refresh button stays). At most 600 calls a day per person on this computer
@@ -15,11 +16,13 @@
   import { waitFlag } from '../../lib/loading';
   import { reveal } from '../../lib/reveal';
   import {
-    isRealtimeUnavailable, minuteRows, minuteTable, listRows, minuteLabel, sourceLabel, createCallBudget, DAILY_CALLS,
+    isRealtimeUnavailable, minuteTable, listRows, minuteLabel, sourceLabel, createCallBudget, DAILY_CALLS,
   } from '../../lib/stats';
+  import { minuteColumns, realtimeHeadline } from '../../lib/statsCompare';
   import { formatNumber } from '../../charts/scale';
   import ChartFrame from '../../charts/ChartFrame.svelte';
   import BarList from '../../charts/BarList.svelte';
+  import ColumnChart from '../../charts/ColumnChart.svelte';
   import Loader from '../../ui/Loader.svelte';
   import Button from '../../ui/Button.svelte';
 
@@ -93,7 +96,8 @@
   $effect.pre(() => wait.set(loading && first));
 
   const unavailable = $derived(isRealtimeUnavailable(answer));
-  const minutes = $derived(minuteRows(answer?.minutes));
+  const columns = $derived(minuteColumns(answer?.minutes));
+  const headline = $derived(realtimeHeadline(answer?.minutes));
   const minuteData = $derived(minuteTable(answer?.minutes));
   const pages = $derived(listRows(answer?.pages, 'page'));
   const channels = $derived(listRows(answer?.channels, 'channel'));
@@ -126,8 +130,9 @@
       {#if answer?.partial}<p class="note wide">Some views in these minutes come from readers who accepted the cookie notice only.</p>{/if}
       {#if answer?.truncated}<p class="note wide">Only the top 200 of each list are shown.</p>{/if}
       <section class="card glass wide" data-testid="chart-minutes">
-        <ChartFrame title="Views per minute" source={src} note={estNote(minuteEst)} table={minuteData}>
-          <BarList rows={minutes} />
+        <p class="headline" data-testid="realtime-headline">{headline}</p>
+        <ChartFrame title="Views per minute" source={src} note={estNote(minuteEst)} footer="Times: Dar es Salaam time (UTC+3)" table={minuteData}>
+          <ColumnChart rows={columns} />
         </ChartFrame>
       </section>
       <section class="card glass" data-testid="chart-pages">
@@ -157,6 +162,7 @@
   .wide { grid-column: 1 / -1; }
   .card { padding: 1.25rem; border-radius: var(--radius); min-width: 0; }
   .note { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
+  .headline { margin: 0 0 0.6rem; font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--t-text); }
   .failed { margin: 0; }
   .stale { color: var(--t-text); font-weight: 600; }
 </style>

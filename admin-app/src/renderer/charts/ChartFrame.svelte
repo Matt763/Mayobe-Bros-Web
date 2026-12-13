@@ -4,11 +4,13 @@
   import type { Snippet } from 'svelte';
   import DataTable, { type Column, type Row } from './DataTable.svelte';
 
-  let { title, source, note, table, children }: {
+  let { title, source, note, footer, table, children }: {
     title: string;
     /** Where the numbers come from, e.g. "our counter" (shown as "Source: our counter"). */
     source: string;
     note?: string;
+    /** A line under the chart (for example the time zone of the days). */
+    footer?: string;
     table: { columns: Column[]; rows: Row[] };
     children?: Snippet;
   } = $props();
@@ -35,6 +37,7 @@
       {@render children?.()}
     {/if}
   </div>
+  {#if footer}<p class="footer" data-testid="chart-footer">{footer}</p>{/if}
 </figure>
 
 <style>
@@ -52,5 +55,6 @@
   .toggle[aria-pressed='true'] { background: var(--t-accent-soft); }
   .toggle:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .body { min-width: 0; }
+  .footer { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
   @media (prefers-reduced-motion: reduce) { .toggle { transition: none; } }
 </style>

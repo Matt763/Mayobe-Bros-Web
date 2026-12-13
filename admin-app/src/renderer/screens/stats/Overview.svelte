@@ -8,6 +8,11 @@
   // says so without Retry. Search Console cards come with Part C and are not shown before. Three requests per range
   // (overview, events, the newest post), none on a timer; "today" is read again at each load and at Dar es Salaam
   // midnight (which loads the range again).
+  // B4b: a comparison chip on Views, Average daily visitors and Engaged reads (complete days against the days before,
+  // only when it is honest: lib/statsCompare.ts comparisonChip says why not otherwise), sparklines in the first two
+  // cards, "Today so far" apart from the numbers (it is already inside Views), one sentence above the chart, a Day /
+  // Week switch on Month, Year and All time (Monday weeks), the previous period as a faint dotted line, publishing and
+  // outage ticks on the time axis, and "Last 7 complete days" in five sentences on the Week range.
   import { onDestroy } from 'svelte';
   import { get } from 'svelte/store';
   import { me } from '../../lib/stores';
@@ -22,9 +27,11 @@
   } from '../../lib/stats';
   import type { StatsRange } from '../../lib/statsView';
   import { examMarkers } from '../../charts/markers';
-  import { longDay } from '../../charts/scale';
+  import { longDay, lineTable, formatNumber } from '../../charts/scale';
+  import { comparisonChip, groupWeeks, tickMarks, overviewSentence, weeklySummary, weekLabel, type Chip } from '../../lib/statsCompare';
   import ChartFrame from '../../charts/ChartFrame.svelte';
   import LineChart from '../../charts/LineChart.svelte';
+  import Sparkline from '../../charts/Sparkline.svelte';
   import Loader from '../../ui/Loader.svelte';
   import Button from '../../ui/Button.svelte';
 
@@ -112,15 +119,57 @@
   const newestText = $derived(
     cardText(newestHasDays ? newestAnswer!.cards?.views ?? null : null, (newestAnswer?.estimated ?? []) as Estimated, 'views', newestAnswer?.cards?.viewsEst ?? 0),
   );
-  const chart = $derived(overviewChart(overview));
+  const base = $derived(overviewChart(overview));
+
+  // Day / Week (Month, Year and All time only; Week is Monday to Sunday). The choice is not kept: each range starts on Day.
+  let gran = $state<'day' | 'week'>('day');
+  $effect(() => {
+    void range;
+    gran = 'day';
+  });
+  const canWeek = $derived(range === 'month' || range === 'year' || range === 'all');
+  const weekly = $derived(
+    canWeek && gran === 'week' && base.days.length
+      ? groupWeeks(base.days, base.series.filter((s) => s.style !== 'previous'), { estimatedDays: base.estimatedDays, partialDays: base.partialDays })
+      : null,
+  );
+  const unit = $derived<'day' | 'week'>(weekly ? 'week' : 'day');
+  const chart = $derived(
+    weekly
+      ? (() => {
+          const t = lineTable(weekly.series, weekly.days, weekly.estimatedDays);
+          return { ...base, days: weekly.days, series: weekly.series, estimatedDays: weekly.estimatedDays, partialDays: weekly.partialDays, table: { ...t, rows: t.rows.map((r, i) => ({ ...r, day: weekLabel(weekly.days[i]) })) } };
+        })()
+      : base,
+  );
+  const marks = $derived(tickMarks(chart.days, $postRows, overview?.states, unit));
+  const sentence = $derived(overview && hasDays ? overviewSentence(overview, range) : null);
+  const partialNote = $derived(unit === 'week' ? 'Dotted: a part of a week, or today so far' : `Dotted: today so far${base.todayUntil ? `, until ${base.todayUntil}` : ''}`);
+  const weekNote = $derived(weekly && weekly.gapWeeks ? `${weekly.gapWeeks === 1 ? '1 week is' : `${weekly.gapWeeks} weeks are`} left out because a day in ${weekly.gapWeeks === 1 ? 'it has' : 'them has'} no figures yet.` : null);
+
+  // comparison chips: not on Today (its card is a day still counting), not when the overview failed
+  const chipOf = (kind: 'views' | 'visitors' | 'reads'): Chip | null =>
+    overview && range !== 'today' ? comparisonChip(kind, overview.complete, overview.previous, range) : null;
+  const chipViews = $derived(chipOf('views'));
+  const chipVisitors = $derived(chipOf('visitors'));
+  const chipReads = $derived(chipOf('reads'));
+  const todaySoFar = $derived(
+    overview?.today && typeof overview.today.views === 'number'
+      ? `Today so far${typeof overview.today.until === 'string' ? `, until ${overview.today.until}` : ''}: ${formatNumber(overview.today.views)} ${overview.today.views === 1 ? 'view' : 'views'}, already in this number.`
+      : null,
+  );
+  const summary = $derived(range === 'week' && overview ? weeklySummary(overview) : null);
   const chartNote = $derived.by(() => {
     const parts: string[] = [];
     const e = estimatedNote(est);
     if (e) parts.push(`Dashed days: views ${e}.`);
     if (gaps) parts.push(gaps);
+    if (weekNote) parts.push(weekNote);
     return parts.join(' ') || undefined;
   });
   const markers = $derived(chart.days.length ? examMarkers(chart.days[0], chart.days[chart.days.length - 1]) : []);
+  let tipId = 0;
+  const nextTip = () => `ov-chip-tip-${++tipId}`;
   const src = (id: unknown) => sourceLabel(typeof id === 'string' ? id : '');
   const ovSource = $derived(overview?.source ?? 'counter');
 </script>
@@ -130,6 +179,24 @@
     <p class="value none">{f.value}</p>
     {#if f.retry}<Button size="sm" icon="refresh-cw" onclick={retry}>Retry</Button>{/if}
   </div>
+{/snippet}
+
+{#snippet chipView(c: Chip | null, testid: string)}
+  {#if c}
+    {@const tid = nextTip()}
+    <p class="chip-row" data-testid={testid}>
+      {#if c.show}
+        <span class="chip" data-dir={c.direction}>{c.text}</span>
+        <span class="chip-label">{c.label}</span>
+      {:else}
+        <span class="chip none">No comparison</span>
+      {/if}
+      <span class="tip">
+        <button type="button" class="tip-btn tip-hit" aria-label={c.show ? 'About this comparison' : 'Why there is no comparison'} aria-describedby={tid}>i</button>
+        <span class="tip-text" role="tooltip" id={tid}>{c.show ? c.tooltip : `${c.reason} (${c.label}).`}</span>
+      </span>
+    </p>
+  {/if}
 {/snippet}
 
 <div class="overview" data-testid="stats-overview">
@@ -149,6 +216,9 @@
             {@render failure(ovFail, () => loadOverview(range), 'fail-views')}
           {:else}
             <p class="value" class:none={views.value === NOT_COLLECTED}>{views.value}</p>
+            {@render chipView(chipViews, 'chip-views')}
+            {#if base.viewsSpark.points.some((v) => v !== null)}<div class="spark-row" data-testid="spark-views"><Sparkline points={base.viewsSpark.points} est={base.viewsSpark.est} partial={base.viewsSpark.partial} /></div>{/if}
+            {#if todaySoFar}<p class="note" data-testid="today-so-far">{todaySoFar}</p>{/if}
             {#if viewsNote}<p class="note">{viewsNote}</p>{/if}
           {/if}
           <p class="source" data-source={ovSource}>Source: {src(ovSource)}</p>
@@ -166,6 +236,8 @@
             {@render failure(ovFail, () => loadOverview(range), 'fail-visitors')}
           {:else}
             <p class="value" class:none={visitors.value === NOT_COLLECTED} title={LOWER_ESTIMATE}>{visitors.value}</p>
+            {@render chipView(chipVisitors, 'chip-visitors')}
+            {#if base.visitorsSpark.points.some((v) => v !== null)}<div class="spark-row" data-testid="spark-visitors"><Sparkline points={base.visitorsSpark.points} est={base.visitorsSpark.est} partial={base.visitorsSpark.partial} /></div>{/if}
             {#if visitors.note}<p class="note">{visitors.note}</p>{/if}
           {/if}
           <p class="source" data-source={ovSource}>Source: {src(ovSource)}</p>
@@ -179,6 +251,7 @@
             {@render failure(reads, () => loadEvents(range), 'fail-reads')}
           {:else}
             <p class="value" class:none={reads.value === NOT_COLLECTED}>{reads.value}</p>
+            {@render chipView(chipReads, 'chip-reads')}
             <p class="note">Counted per UTC day, not Dar es Salaam day.{#if reads.missing}{' '}{reads.missing === 1 ? '1 day is' : `${reads.missing} days are`} not counted yet.{/if}</p>
           {/if}
           <p class="source" data-source={events?.sourceOf?.engage ?? 'engage'}>Source: {src(events?.sourceOf?.engage ?? 'engage')}</p>
@@ -209,11 +282,30 @@
           {@render failure(ovFail, () => loadOverview(range), 'fail-chart')}
           <p class="source" data-source={ovSource}>Source: {src(ovSource)}</p>
         {:else}
-          <ChartFrame title="Views per day" source={src(ovSource)} note={chartNote} table={chart.table}>
-            <LineChart series={chart.series} days={chart.days} estimatedDays={chart.estimatedDays} {markers} />
+          <div class="chart-head">
+            {#if sentence}<p class="sentence" data-testid="chart-sentence">{sentence}</p>{/if}
+            {#if canWeek}
+              <div class="gran" role="group" aria-label="Group the chart by" data-testid="chart-gran">
+                <button type="button" class="gran-btn" aria-pressed={gran === 'day'} onclick={() => (gran = 'day')}>Day</button>
+                <button type="button" class="gran-btn" aria-pressed={gran === 'week'} onclick={() => (gran = 'week')}>Week</button>
+              </div>
+            {/if}
+          </div>
+          <ChartFrame title={unit === 'week' ? 'Views per week' : 'Views per day'} source={src(ovSource)} note={chartNote} footer={unit === 'week' ? 'Weeks start on Monday. Days: Dar es Salaam time (UTC+3)' : 'Days: Dar es Salaam time (UTC+3)'} table={chart.table}>
+            <LineChart series={chart.series} days={chart.days} estimatedDays={chart.estimatedDays} partialDays={chart.partialDays} {partialNote} {marks} {unit} {markers} />
           </ChartFrame>
         {/if}
       </section>
+
+      {#if summary}
+        <section class="card glass week" aria-labelledby="ov-week" data-testid="week-summary">
+          <h3 id="ov-week">Last 7 complete days</h3>
+          <p class="note">Today is left out, so the days are whole. Each sentence names where its number comes from.</p>
+          <ul class="sentences">
+            {#each summary as line (line)}<li>{line}</li>{/each}
+          </ul>
+        </section>
+      {/if}
     </div>
   {/if}
 </div>
@@ -231,6 +323,28 @@
   .post { margin: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .note, .source { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
   .chart { padding: 1.25rem; }
+  .chart-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
+  .sentence { margin: 0; flex: 1 1 18rem; font-size: 0.9375rem; line-height: 1.45; color: var(--t-text); }
+  .gran { display: inline-flex; gap: 0.25rem; padding: 0.2rem; border-radius: 10px; background: var(--t-surface-strong); border: 1px solid var(--t-border); }
+  .gran-btn {
+    min-height: 2.75rem; min-width: 2.75rem; padding: 0.3rem 0.85rem; font: inherit; font-size: 0.875rem; font-weight: 600;
+    color: var(--t-text); background: transparent; border: 0; border-radius: 8px; cursor: pointer;
+  }
+  .gran-btn[aria-pressed='true'] { background: var(--t-accent-soft); box-shadow: inset 0 0 0 2px var(--t-text); }
+  .gran-btn:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+  .week { padding: 1.25rem; }
+  .sentences { margin: 0.4rem 0 0; padding-left: 1.2rem; display: grid; gap: 0.4rem; font-size: 0.9375rem; line-height: 1.45; color: var(--t-text); }
+  .spark-row { margin-top: 0.2rem; }
+  .chip-row { margin: 0; display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; font-size: 0.8125rem; }
+  .chip {
+    display: inline-flex; align-items: center; padding: 0.1rem 0.5rem; border-radius: 999px; font-weight: 700; font-variant-numeric: tabular-nums;
+    color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-border);
+  }
+  .chip[data-dir='up'] { border-color: var(--t-text); }
+  .chip.none { font-weight: 600; color: var(--t-text-muted); }
+  .chip-label { color: var(--t-text-muted); }
+  .tip-hit { position: relative; }
+  .tip-hit::before { content: ''; position: absolute; inset: -0.6rem; } /* a 44 px target around the small button */
   .chart-title { margin: 0 0 0.3rem; }
   .fail { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
   .tip { position: relative; display: inline-flex; }

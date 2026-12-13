@@ -118,6 +118,21 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await expect(win.getByTestId('card-views')).toContainText('1 day has no figures yet and is left out.');
   await shoot(win, 'stats-overview-month');
 
+  // B4b: chips (a chip or "No comparison" with its reason), sparklines, the sentence, the footer, Day / Week
+  await expect(win.getByTestId('chip-views')).toBeVisible();
+  await expect(win.getByTestId('chip-visitors')).toBeVisible();
+  await expect(win.getByTestId('chip-reads')).toBeVisible();
+  await expect(win.getByTestId('spark-views').locator('svg')).toBeVisible();
+  await expect(win.getByTestId('chart-sentence')).toContainText('counted view');
+  await expect(chart.getByTestId('chart-footer')).toHaveText('Days: Dar es Salaam time (UTC+3)');
+  const gran = win.getByTestId('chart-gran');
+  await expect(gran.getByRole('button', { name: 'Day' })).toHaveAttribute('aria-pressed', 'true');
+  await gran.getByRole('button', { name: 'Week' }).click();
+  await expect(chart).toContainText('Views per week');
+  await expect(chart.getByTestId('chart-footer')).toContainText('Weeks start on Monday');
+  await gran.getByRole('button', { name: 'Day' }).click();
+  await expect(chart).toContainText('Views per day');
+
   // the table: one row per day of the range; the gap day is "No data", never 0
   await chart.getByRole('button', { name: 'Show table' }).click();
   const rows = chart.locator('tbody tr');
@@ -128,9 +143,13 @@ test('owner: Overview > Month labels every number with its source; the table lea
   const gapCells = gap.locator('td');
   const n = await gapCells.count();
   expect(n).toBeGreaterThanOrEqual(2);
-  for (let i = 0; i < n - 1; i++) await expect(gapCells.nth(i)).toHaveText('No data'); // the last column is Estimated Yes/No
+  for (let i = 0; i < 2; i++) await expect(gapCells.nth(i)).toHaveText('No data'); // counted and estimated views; the earlier period has its own column
   const normal = rows.filter({ has: win.getByRole('rowheader', { name: longDay(plusDays(today, -2)), exact: true }) });
   await expect(normal.locator('td').first()).toHaveText(/^[\d,]+$/);
+
+  // the table has a CSV of what it shows (a file made on this computer; the gap day says "No data")
+  const [csv] = await Promise.all([win.waitForEvent('download'), chart.getByTestId('csv-download').click()]);
+  expect(csv.suggestedFilename()).toMatch(/\.csv$/);
 
   // the view is remembered for this person only
   const keys = await win.evaluate(() => Object.keys(localStorage));
@@ -212,7 +231,9 @@ test('owner: Now opens Real time; it refreshes while the window has focus and st
   await expect(win.getByTestId('stats-tabs').getByRole('tab', { name: 'Real time' })).toHaveAttribute('aria-selected', 'true');
   const rt = win.getByTestId('stats-realtime');
   await expect(rt.getByTestId('chart-minutes')).toBeVisible({ timeout: 20_000 });
-  await expect(rt.getByTestId('chart-minutes').locator('.bar-list li')).toHaveCount(30);
+  await expect(rt.getByTestId('realtime-headline')).toHaveText(/^Views in the last 30 minutes: [\d,]+$/);
+  await expect(rt.getByTestId('chart-minutes').getByTestId('column-chart')).toBeVisible();
+  await expect(rt.getByTestId('chart-minutes').locator('.footer')).toHaveText('Times: Dar es Salaam time (UTC+3)');
   for (const id of ['chart-minutes', 'chart-pages', 'chart-channels', 'chart-countries']) {
     await expect(rt.getByTestId(id).locator('.source')).toHaveText('Source: our counter');
   }

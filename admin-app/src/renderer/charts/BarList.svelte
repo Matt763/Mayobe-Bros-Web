@@ -22,7 +22,7 @@
         </span>
       </span>
       <span class="value">
-        {formatNumber(r.value)}{#if r.est && r.est > 0}{' '}<span class="est-note">(of which {formatNumber(Math.min(r.est, r.value))} estimated)</span>{/if}
+        {r.display ?? formatNumber(r.value)}{#if r.est && r.est > 0}{' '}<span class="est-note">(of which {formatNumber(Math.min(r.est, r.value))} estimated)</span>{/if}
       </span>
     </li>
   {/each}

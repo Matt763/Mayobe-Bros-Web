@@ -6,8 +6,9 @@
 // estimated views are never added together (two lines, two columns, a separate sentence); "average daily visitors" is
 // a mean of daily figures and always "at least" (a visitor is counted per day); a missing figure says "Not collected
 // yet.", never 0 or a dash; days are Dar es Salaam days (UTC+3) except engaged reads (UTC days, named on screen).
-import { xDays, longDay, weekDay, formatNumber, lineTable, type Series, type BarRow } from '../charts/scale';
+import { xDays, longDay, weekDay, formatNumber, countText, lineTable, type Series, type BarRow } from '../charts/scale';
 import type { StatsRange } from './statsView';
+import { previousLine } from './statsCompare';
 
 export type Estimated = { day: string; hours: number[]; rate: number }[];
 export type CardKind = 'views' | 'visitors' | 'reads' | 'count';
@@ -112,10 +113,24 @@ type Point = { day: string; views: number; viewsEst: number };
 
 /** The Overview line chart: every day of the range (from..to), counted views and, when any hour was sampled, the
  * estimated views as a second line (never added to the first: fold 'none'); a gap day is null in both. */
+export interface SparkData {
+  points: (number | null)[];
+  /** Estimated (dashed) days. */
+  est: boolean[];
+  /** Today so far (dotted). */
+  partial: boolean[];
+}
+
 export function overviewChart(answer: unknown): {
   days: string[];
   series: Series[];
   estimatedDays: string[];
+  /** Days drawn dotted: today, while the server says it is still counting. */
+  partialDays: string[];
+  /** "until 14:05" of today so far, or null. */
+  todayUntil: string | null;
+  viewsSpark: SparkData;
+  visitorsSpark: SparkData;
   table: ReturnType<typeof lineTable>;
 } {
   const a = obj(answer);
@@ -133,7 +148,30 @@ export function overviewChart(answer: unknown): {
   if (estimatedDays.length || [...byDay.values()].some((p) => p.viewsEst > 0)) {
     series.push({ name: 'Estimated views', points: days.map((d) => at(d, 'viewsEst')), fold: 'none' });
   }
-  return { days, series, estimatedDays, table: lineTable(series, days, estimatedDays) };
+  // the earlier period, moved onto these days (a faint dotted line; never added to anything)
+  const prevPoints = previousLine(a.previous, days);
+  if (prevPoints) {
+    const pr = obj(obj(a.previous).range) as { from: string; to: string };
+    const n = xDays(pr.from, pr.to).length;
+    series.push({ name: n === 1 ? 'Previous day' : `Previous ${n} days`, points: prevPoints, fold: 'none', style: 'previous' });
+  }
+  const today = obj(a.today);
+  const todayUntil = a.today && typeof today.until === 'string' ? today.until : null;
+  const partialDays = a.today && typeof a.today === 'object' && days.length && days.includes(String(range.to)) ? [String(range.to)] : [];
+  const partialAt = days.map((d) => partialDays.includes(d));
+  const estAt = days.map((d) => estimatedDays.includes(d));
+  const viewsSpark: SparkData = { points: series[0].points, est: estAt, partial: partialAt };
+  const vis = new Map<string, { v: number | null; atLeast: boolean }>();
+  for (const p of Array.isArray(a.visitorsSeries) ? a.visitorsSeries : []) {
+    const o = obj(p);
+    if (isDay(o.day)) vis.set(o.day, { v: typeof o.dailyVisitors === 'number' && Number.isFinite(o.dailyVisitors) ? o.dailyVisitors : null, atLeast: o.atLeast === true });
+  }
+  const visitorsSpark: SparkData = {
+    points: days.map((d) => (gaps.has(d) ? null : vis.get(d)?.v ?? null)),
+    est: days.map((d) => vis.get(d)?.atLeast === true),
+    partial: partialAt,
+  };
+  return { days, series, estimatedDays, partialDays, todayUntil, viewsSpark, visitorsSpark, table: lineTable(series, days, estimatedDays) };
 }
 
 /** Engaged reads of the range from the events answer (source engage, UTC days): the number when at least one day of
@@ -212,7 +250,7 @@ const LIST_HEAD: Record<ListKind, string> = { page: 'Page', channel: 'Channel', 
  * and in one total said apart (never added to the bars). */
 export function listRows(list: unknown, kind: ListKind) {
   const bars: BarRow[] = [];
-  const rows: { name: string; views: number; est: number }[] = [];
+  const rows: { name: string; views: number | string; est: number }[] = [];
   let estimated = 0;
   (Array.isArray(list) ? list : []).forEach((x, i) => {
     const o = obj(x);
@@ -222,8 +260,10 @@ export function listRows(list: unknown, kind: ListKind) {
     else name = typeof o.channel === 'string' && o.channel ? o.channel : '(direct or not known)';
     if (!name) return;
     const key = kind === 'page' ? String(o.path ?? i) : `${kind}-${i}-${name}`;
-    bars.push({ key, label: name, value: num(o.views) });
-    rows.push({ name, views: num(o.views), est: num(o.viewsEst) });
+    // a country with a handful of views says "fewer than 5" (the bar still has its length)
+    const small = kind === 'country' && num(o.views) > 0 && num(o.views) < 5;
+    bars.push({ key, label: name, value: num(o.views), ...(small ? { display: countText(num(o.views)) } : {}) });
+    rows.push({ name, views: (small ? countText(num(o.views)) : num(o.views)) as number, est: num(o.viewsEst) });
     estimated += num(o.viewsEst);
   });
   return {

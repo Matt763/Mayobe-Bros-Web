@@ -9,18 +9,33 @@
   // keys, so its path is the aria-label summary and the table (one press away in ChartFrame); the crosshair serves
   // sighted keyboard users, and its short sentence goes to a polite live region at once for a key, and only after the
   // pointer rests 600 ms for the mouse (createAnnouncer). Loading and error states belong to the screens.
+  // Three ways to say a day is not a plain counted one, each its own style and each named in words: estimated (dashed over
+  // hatching), "so far" (today, or a part of a week: dotted) and the earlier period (a faint dotted line of the first
+  // line's hue, `style: 'previous'`, never added to anything). On the time axis a diamond marks a day a post was published
+  // and a triangle a day the server could not give figures for (the reason is in the tooltip and the summary).
   // Draws in with opacity only; nothing moves under reduced motion.
   import { onDestroy } from 'svelte';
   import {
-    niceTicks, splitPath, runs, foldSeries, hasData, lineSummary, daySentence, createAnnouncer, endLabels, guessWidth,
+    niceTicks, splitPath, pathFor, runs, foldSeries, hasData, lineSummary, daySentence, createAnnouncer, endLabels, guessWidth,
     formatNumber, formatTick, longDay, shortDay, type Series,
   } from './scale';
   import type { ExamMarker } from './markers';
 
-  let { series, days, estimatedDays = [], markers = [], height = 240, integer = true }: {
+  type Marks = { publish: { i: number; day: string; titles: string[] }[]; outage: { i: number; day: string; reason: string }[] };
+
+  let {
+    series, days, estimatedDays = [], partialDays = [], partialNote = 'Dotted: so far', marks = { publish: [], outage: [] }, unit = 'day',
+    markers = [], height = 240, integer = true,
+  }: {
     series: Series[];
     days: string[];
     estimatedDays?: string[];
+    /** Days still counting (today, or a week that is not whole): drawn dotted, named in the legend by `partialNote`. */
+    partialDays?: string[];
+    partialNote?: string;
+    marks?: Marks;
+    /** 'week': each point is a Monday week (the crosshair says "Week of ..."). */
+    unit?: 'day' | 'week';
     markers?: ExamMarker[];
     height?: number;
     /** Whole-number y ticks (counts); false for rates and averages. */
@@ -39,7 +54,18 @@
   const any = $derived(hasData(series) && days.length > 0);
   const est = $derived(new Set(estimatedDays));
   const estFlags = $derived(days.map((d) => est.has(d)));
-  const summary = $derived(lineSummary(shown, days, estimatedDays));
+  const part = $derived(new Set(partialDays));
+  const partFlags = $derived(days.map((d) => part.has(d)));
+  const summary = $derived.by(() => {
+    const parts = [lineSummary(shown, days, estimatedDays)];
+    if (partialDays.length) parts.push(`${partialNote}.`);
+    const more = (n: number) => (n > 5 ? '; and more' : '');
+    if (marks.publish.length) parts.push(`${marks.publish.length} ${marks.publish.length === 1 ? 'day' : 'days'} with a post published: ${marks.publish.slice(0, 5).map((p) => `${longDay(p.day)}, ${p.titles.join(' and ')}`).join('; ')}${more(marks.publish.length)}.`);
+    if (marks.outage.length) parts.push(`${marks.outage.length} ${marks.outage.length === 1 ? 'day' : 'days'} without figures: ${marks.outage.slice(0, 5).map((o) => `${longDay(o.day)}, ${o.reason}`).join('; ')}${more(marks.outage.length)}.`);
+    return parts.join(' ');
+  });
+  const publishAt = $derived(new Map(marks.publish.map((p) => [p.i, p])));
+  const outageAt = $derived(new Map(marks.outage.map((o) => [o.i, o])));
 
   const LABEL_PX = 12;
   const GAP = 15;
@@ -74,8 +100,10 @@
   const x = (i: number) => PAD.left + (days.length > 1 ? i * step : plotW / 2);
   const y = (v: number) => PAD.top + plotH * (1 - v / yMax);
 
-  const colour = (s: Series, i: number) => (s.other ? 'var(--t-text-muted)' : `var(--t-series${i + 1})`);
-  const paths = $derived(shown.map((s) => splitPath(s.points, estFlags, x, y)));
+  // the earlier period wears the hue of the first line (the same measure, an earlier time)
+  const colour = (s: Series, i: number) => (s.other ? 'var(--t-text-muted)' : s.style === 'previous' ? 'var(--t-series1)' : `var(--t-series${i + 1})`);
+  const paths = $derived(shown.map((s) => (s.style === 'previous' ? null : splitPath(s.points, estFlags, x, y, partFlags))));
+  const prevPaths = $derived(shown.map((s) => (s.style === 'previous' ? pathFor(s.points, x, y) : '')));
 
   const half = $derived(days.length > 1 ? step / 2 : plotW / 2);
   const bandX = (from: number, to: number) => {
@@ -134,11 +162,20 @@
     return endLabels(items, { top: PAD.top + 6, bottom: PAD.top + plotH - 6, gap: GAP, maxWidth: padRight - 10, width: measure });
   });
 
+  const sentence = (i: number) => {
+    let t = daySentence(shown, days, i, est.has(days[i]));
+    if (part.has(days[i])) t += unit === 'week' ? ', not a whole week yet' : ', today so far';
+    const p = publishAt.get(i);
+    if (p) t += `, published: ${p.titles.join(' and ')}`;
+    const o = outageAt.get(i);
+    if (o) t += `, ${o.reason}`;
+    return unit === 'week' ? `Week of ${t}` : t;
+  };
   function setActive(i: number | null, how: 'key' | 'pointer' | 'leave') {
     active = i;
     if (i === null || how === 'leave') announcer.leave();
-    else if (how === 'key') announcer.key(daySentence(shown, days, i, est.has(days[i])));
-    else announcer.pointer(daySentence(shown, days, i, est.has(days[i])));
+    else if (how === 'key') announcer.key(sentence(i));
+    else announcer.pointer(sentence(i));
   }
 
   function onKey(e: KeyboardEvent) {
@@ -217,12 +254,31 @@
         {/each}
 
         {#each shown as s, si (s.name)}
-          <g stroke={colour(s, si)} fill={colour(s, si)}>
-            <path d={paths[si].solid} class="line" />
-            <path d={paths[si].dashed} class="line dashed" />
-            {#each paths[si].dots as d (d.i)}
-              <circle cx={d.x} cy={d.y} r="3" class:est-dot={d.est} />
-            {/each}
+          {#if paths[si]}
+            <g stroke={colour(s, si)} fill={colour(s, si)}>
+              <path d={paths[si]!.solid} class="line" />
+              <path d={paths[si]!.dashed} class="line dashed" />
+              <path d={paths[si]!.dotted} class="line dotted" />
+              {#each paths[si]!.dots as d (d.i)}
+                <circle cx={d.x} cy={d.y} r="3" class:est-dot={d.est || part.has(days[d.i])} />
+              {/each}
+            </g>
+          {:else}
+            <g stroke={colour(s, si)}><path d={prevPaths[si]} class="line prev" /></g>
+          {/if}
+        {/each}
+
+        {#each marks.publish as p (p.i)}
+          <g class="mark-publish">
+            <title>Published {longDay(p.day)}: {p.titles.join('; ')}</title>
+            <path d="M{x(p.i)},{PAD.top + plotH - 11}l5,5l-5,5l-5,-5z" />
+          </g>
+        {/each}
+        {#each marks.outage as o (o.i)}
+          {@const lift = publishAt.has(o.i) ? 22 : 11}
+          <g class="mark-outage">
+            <title>No figures for {longDay(o.day)}: {o.reason}</title>
+            <path d="M{x(o.i)},{PAD.top + plotH - lift}l5,9l-10,0z" />
           </g>
         {/each}
 
@@ -243,8 +299,11 @@
 
       {#if active !== null}
         <div class="tip" class:flip={tipFlip} style:left="{tipLeft}px" aria-hidden="true">
-          <strong>{longDay(days[active])}</strong>
+          <strong>{unit === 'week' ? `Week of ${longDay(days[active])}` : longDay(days[active])}</strong>
           {#if est.has(days[active])}<span class="tip-est">Estimated</span>{/if}
+          {#if part.has(days[active])}<span class="tip-est">{unit === 'week' ? 'Not a whole week yet' : 'Today so far'}</span>{/if}
+          {#if publishAt.get(active)}<span class="tip-mark">Published: {publishAt.get(active)!.titles.join('; ')}</span>{/if}
+          {#if outageAt.get(active)}<span class="tip-mark">No figures: {outageAt.get(active)!.reason}</span>{/if}
           {#each shown as s, si (s.name)}
             {@const v = s.points[active]}
             <span class="tip-row">
@@ -262,7 +321,7 @@
     <ul class="legend">
       {#if shown.length > 1}
         {#each shown as s, si (s.name)}
-          <li><svg width="22" height="10" aria-hidden="true"><line x1="1" x2="21" y1="5" y2="5" stroke={colour(s, si)} class="key-line" /></svg>{s.name}</li>
+          <li><svg width="22" height="10" aria-hidden="true"><line x1="1" x2="21" y1="5" y2="5" stroke={colour(s, si)} class="key-line" class:key-prev={s.style === 'previous'} /></svg>{s.name}</li>
         {/each}
       {/if}
       {#if estimatedDays.length}
@@ -273,6 +332,15 @@
           </svg>
           Dashed over hatching: estimated
         </li>
+      {/if}
+      {#if partialDays.length}
+        <li><svg width="22" height="10" aria-hidden="true"><line x1="1" x2="21" y1="5" y2="5" stroke="var(--t-text-muted)" class="key-line key-dotted" /></svg>{partialNote}</li>
+      {/if}
+      {#if marks.publish.length}
+        <li><svg width="12" height="12" aria-hidden="true"><path d="M6,0l5,6l-5,6l-5,-6z" class="mark-key" /></svg>Day a post was published</li>
+      {/if}
+      {#if marks.outage.length}
+        <li><svg width="12" height="12" aria-hidden="true"><path d="M6,1l5,10l-10,0z" class="mark-key out" /></svg>Day without figures: {[...new Set(marks.outage.map((o) => o.reason))].join(', ')}</li>
       {/if}
       {#if markerBands.length}
         <li><span class="key-band" aria-hidden="true"></span>Exam seasons: approximate. Check the official date.</li>
@@ -297,6 +365,14 @@
   .tick-y { text-anchor: end; dominant-baseline: middle; }
   .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .dashed { stroke-dasharray: 5 4; stroke-linecap: butt; }
+  .dotted { stroke-dasharray: 1 5; }
+  .prev { fill: none; stroke-width: 2; stroke-dasharray: 1 5; stroke-linecap: round; stroke-opacity: 0.6; }
+  .mark-publish path { fill: var(--t-text); stroke: var(--t-surface-strong); stroke-width: 1.5; }
+  .mark-outage path { fill: var(--t-surface-strong); stroke: var(--t-text); stroke-width: 2; stroke-linejoin: round; }
+  .mark-key { fill: var(--t-text); stroke: none; }
+  .mark-key.out { fill: var(--t-surface-strong); stroke: var(--t-text); stroke-width: 2; }
+  .key-prev { stroke-dasharray: 1 5; stroke-linecap: round; stroke-opacity: 0.6; }
+  .key-dotted { stroke-dasharray: 1 5; stroke-linecap: round; }
   circle { stroke: none; }
   .est-dot { fill: var(--t-surface-strong); stroke: inherit; stroke-width: 2; stroke-dasharray: 2 2; }
   .ring { stroke: var(--t-surface-strong); stroke-width: 2; }

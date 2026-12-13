@@ -67,19 +67,31 @@ export interface Dot {
 
 /** One series split for drawing: segments touching an estimated day go into `dashed`, the rest into `solid`; a day
  * with a value but no neighbour on either side (gaps around it) becomes a dot, so it is still seen. */
-export function splitPath(points: (number | null)[], est: boolean[], x: (i: number) => number, y: (v: number) => number): { solid: string; dashed: string; dots: Dot[] } {
+export function splitPath(
+  points: (number | null)[],
+  est: boolean[],
+  x: (i: number) => number,
+  y: (v: number) => number,
+  partial: boolean[] = [],
+): { solid: string; dashed: string; dotted: string; dots: Dot[] } {
   const has = (i: number) => i >= 0 && i < points.length && points[i] !== null && Number.isFinite(points[i] as number);
   const at = (i: number) => `${fmt(x(i))},${fmt(y(points[i] as number))}`;
   let solid = '';
   let dashed = '';
+  let dotted = '';
   let lastSolid = -2;
   let lastDashed = -2;
+  let lastDotted = -2;
   const dots: Dot[] = [];
   for (let i = 0; i < points.length; i++) {
     if (!has(i)) continue;
     if (!has(i - 1) && !has(i + 1)) dots.push({ i, x: Number(fmt(x(i))), y: Number(fmt(y(points[i] as number))), est: !!est[i] });
     if (!has(i + 1)) continue;
-    if (est[i] || est[i + 1]) {
+    if (partial[i] || partial[i + 1]) {
+      // "so far" (today, a part-week): dotted, its own style, and it wins over estimated
+      dotted += lastDotted === i ? `L${at(i + 1)}` : `M${at(i)}L${at(i + 1)}`;
+      lastDotted = i + 1;
+    } else if (est[i] || est[i + 1]) {
       dashed += lastDashed === i ? `L${at(i + 1)}` : `M${at(i)}L${at(i + 1)}`;
       lastDashed = i + 1;
     } else {
@@ -87,7 +99,7 @@ export function splitPath(points: (number | null)[], est: boolean[], x: (i: numb
       lastSolid = i + 1;
     }
   }
-  return { solid, dashed, dots };
+  return { solid, dashed, dotted, dots };
 }
 
 /** Index runs of consecutive days that are in `marked` (estimated-day bands). */
@@ -109,6 +121,8 @@ export interface Series {
    * into "Other"; 'none' (average position, a rate, average daily visitors) is never added to anything. */
   fold?: 'sum' | 'none';
   other?: boolean;
+  /** 'previous': the earlier period, drawn faint and dotted in the hue of the first line (never added to anything). */
+  style?: 'previous';
 }
 
 export interface Folded {
@@ -226,6 +240,13 @@ export interface BarRow {
   value: number;
   /** The part of `value` that is estimated (from sampled hours): drawn hatched and named in words. */
   est?: number;
+  /** The words shown in place of the number (for example "fewer than 5"); the bar still uses `value`. */
+  display?: string;
+}
+
+/** A small count says "fewer than 5" (1 to 4: a handful of people is not a figure to publish); 0 and 5 up are numbers. */
+export function countText(n: number): string {
+  return n > 0 && n < 5 ? 'fewer than 5' : formatNumber(n);
 }
 
 /** No rows: the list says "No data for this range." (a row whose value is 0 is a real 0 and is drawn). */

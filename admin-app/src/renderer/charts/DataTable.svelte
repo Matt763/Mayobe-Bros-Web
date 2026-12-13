@@ -14,6 +14,8 @@
   // sorted one), numbers right-aligned and tabular. A null cell is a gap day and says "No data", never 0; no rows at
   // all is one row "No data for this range.". The scroll box is focusable (Tab to it, then the arrow keys scroll it).
   import { formatNumber } from './scale';
+  import { toCsv, csvName } from './csv';
+  import { downloadText } from './download';
 
   let { columns, rows, caption }: { columns: Column[]; rows: Row[]; caption?: string } = $props();
 
@@ -30,7 +32,11 @@
       const y = b[k];
       if (x === null || x === undefined) return y === null || y === undefined ? 0 : 1; // gaps always last
       if (y === null || y === undefined) return -1;
-      if (col?.numeric) return (Number(x) - Number(y)) * sign;
+      if (col?.numeric) {
+        const nx = Number(x);
+        const ny = Number(y);
+        return ((Number.isFinite(nx) ? nx : 0) - (Number.isFinite(ny) ? ny : 0)) * sign; // "fewer than 5" sorts as 0
+      }
       return String(x).localeCompare(String(y)) * sign;
     });
   });
@@ -43,9 +49,17 @@
     }
   }
 
+  /** The CSV of what the table shows (every row, in the order on screen; a gap says "No data"). */
+  function downloadCsv() {
+    downloadText(csvName(caption ?? 'table'), toCsv(columns, sorted), 'text/csv;charset=utf-8');
+  }
+
   const show = (c: Column, v: Cell | undefined) => (v === null || v === undefined ? 'No data' : c.numeric && typeof v === 'number' ? formatNumber(v) : String(v));
 </script>
 
+<div class="tools">
+  <button type="button" class="csv" onclick={downloadCsv} data-testid="csv-download">Download CSV</button>
+</div>
 <!-- the scroll box is in the Tab order so a keyboard can scroll past the rows that fit (90 days do not) -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div class="wrap" role="region" aria-label={caption ?? 'Data table'} tabindex="0">
@@ -82,6 +96,13 @@
 </div>
 
 <style>
+  .tools { display: flex; justify-content: flex-end; margin-bottom: 0.4rem; }
+  .csv {
+    min-height: 2.75rem; padding: 0.3rem 0.85rem; font: inherit; font-size: 0.875rem; font-weight: 600; border-radius: 8px;
+    color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-border); cursor: pointer;
+  }
+  .csv:hover { background: var(--t-accent-soft); }
+  .csv:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .wrap { max-height: 22rem; overflow: auto; border-radius: 10px; }
   .wrap:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .dt { width: 100%; border-collapse: collapse; font-size: 0.875rem; color: var(--t-text); }

@@ -158,7 +158,7 @@ describe('real time shaping', () => {
     expect(r.bars.map((b) => b.value)).toEqual([4, 1]);
     expect(r.bars.every((b) => b.est === undefined)).toBe(true);
     expect(r.estimated).toBe(2);
-    expect(r.table.rows[0]).toEqual({ name: 'Tanzania', views: 4, est: 2 });
+    expect(r.table.rows[0]).toEqual({ name: 'Tanzania', views: 'fewer than 5', est: 2 }); // B4b: a handful of views is words
     const p = listRows([{ path: '/post/x/', title: 'X post', views: 1, viewsEst: 0 }, { path: '/', title: null, views: 2, viewsEst: 0 }], 'page');
     expect(p.bars.map((b) => b.label)).toEqual(['X post', '/']);
     expect(listRows([{ channel: '', views: 1, viewsEst: 0 }], 'channel').bars[0].label).toBe('(direct or not known)');
