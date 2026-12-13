@@ -1,89 +1,118 @@
 /* Mayobe Bros visitor counter: one beacon per visible page view and per new address announced by mb:view, plus a few
-   events (MBStats.event). No cookie; the only storage is the opt-out key. Body format: worker/src/hit.js. */
+   events (MBStats.event). No cookie; the only storage is the opt-out key. Body format: worker/src/hit.js. The rate in
+   /data/stats.json is read again before a send once it is 10 minutes old, after a back/forward-cache restore and after the
+   tab was hidden, so a page left open follows the budget guard (0 = send nothing). */
 (function () {
   'use strict';
   var d = document, w = window, nav = w.navigator || {}, loc = w.location, KEY = 'mayobebros-stats-off';
-  var EVS = ',pdf_open,results_centre,results_cand,search,search_none,';
-  var me = d.currentScript || d.querySelector('script[src*="js/stats.js"]');
-  var api = ((me && me.getAttribute('data-api')) || '').replace(/\/+$/, '');
-  // rate 0 = not loaded; first: 1 page load, 2 restored from the back/forward cache, 0 in-page swap
-  var rate = 0, acc = 0, draw = 0, pending = 1, first = 1, counted = 0, last = '', n = 0, seen = {}, given = '';
-  var noop = function () {};
-  function get(k) { try { return w.localStorage.getItem(k); } catch (e) { return null; } }
-  function off() { return get(KEY) === '1'; }
-  function each(q, f) { var l = d.querySelectorAll(q); for (var i = 0; i < l.length; i++) f(l[i]); }
-  function show() {
-    var t = 'Visits from this browser are ' + (off() ? 'not ' : '') + 'counted.';
-    each('[data-stats-state]', function (el) { el.textContent = t; });
-  }
-  function setOff(v) {
-    try { if (v) w.localStorage.setItem(KEY, '1'); else w.localStorage.removeItem(KEY); } catch (e) {}
-    show();
-  }
-  function hash() {
-    var h = loc.hash;
-    if (h !== '#stats-off' && h !== '#stats-on') return;
-    setOff(h === '#stats-off');
-    try { w.history.replaceState(w.history.state, '', loc.pathname + loc.search); } catch (e) {}
-  }
-  function ok() { return rate && !off() && !nav.webdriver && (!acc || (given || get('mayobebros-cookie-consent')) === 'accepted'); }
-  function post(b) {
-    b.n = rate; b.w = w.innerWidth | 0;
-    if (nav.doNotTrack === '1' || nav.globalPrivacyControl === true) b.d = 1;
-    if (acc) b.c = 'a';
-    if (me && me.getAttribute('data-404')) b.f = 1;
-    var j = JSON.stringify(b), url = api + '/v1/hit';
-    try { if (nav.sendBeacon(url, new Blob([j], { type: 'text/plain' }))) return; } catch (e) {}
-    try { w.fetch(url, { method: 'POST', body: j, keepalive: true, mode: 'no-cors', credentials: 'omit' })['catch'](noop); } catch (e) {}
-  }
-  function view() {
-    if (!pending || !ok() || d.visibilityState !== 'visible' || d.prerendering) return;
-    pending = 0;
-    var p = loc.pathname, own = loc.origin + '/', m, u = {}, any, q, i;
-    if (p === last) return;
-    last = p; n = 0; seen = {}; counted = draw;
-    if (!draw) return;
-    var b = { k: 'v', p: p };
-    m = /^(https?|android-app):\/\/[^\/?#@]+/i.exec(first ? d.referrer || '' : own); // the referrer's origin only
-    if (m) b.r = m[0] + '/';
-    if (first === 1) {
-      if (b.r !== own) b.l = 1;
-      q = loc.search.slice(1).split('&');
-      for (i = 0; i < q.length; i++) {
-        m = /^utm_(source|medium|campaign|content)=(.*)$/.exec(q[i]);
-        try { if (m) { u[m[1] === 'content' ? 't' : m[1].charAt(0)] = decodeURIComponent(m[2].replace(/\+/g, ' ')).slice(0, 99); any = 1; } } catch (e) {}
-      }
-      if (any) b.u = u;
-    }
-    first = 0;
-    post(b);
-  }
-  function roll() { draw = rate === 1 || Math.random() < 1 / rate; }
-  w.MBStats = { event: function (kind, key) {
-    key = String(key == null ? '' : key);
-    var id = kind + '|' + key;
-    if (!counted || n > 2 || seen[id] || EVS.indexOf(',' + kind + ',') < 0 || key.length > 300 || !ok()) return;
-    seen[id] = 1; n++;
-    post({ k: 'e', p: last, ev: kind, ek: key });
-  } };
-  each('[data-stats-toggle]', function (b) { b.addEventListener('click', function () { setOff(!off()); }); });
-  hash();
-  show();
-  w.addEventListener('hashchange', hash);
-  if (!api || nav.webdriver || off()) return;
-  d.addEventListener('visibilitychange', view);
-  d.addEventListener('prerenderingchange', view);
-  d.addEventListener('mb:view', function () { pending = 1; view(); });
-  d.addEventListener('mb:consent', function (e) { given = e.detail; view(); });
-  w.addEventListener('pageshow', function (e) {
-    if (e.persisted && rate) { pending = 1; first = 2; last = ''; counted = 0; roll(); view(); }
-  });
+  if ((w.MBStats && w.MBStats.event) || w.top !== w) return; // loaded twice, or framed by another page
   try {
-    w.fetch((d.documentElement.getAttribute('data-base') || '') + '/data/stats.json').then(function (r) { return r.json(); }).then(function (c) {
-      var r = c && c.rate;
-      if (r !== (r | 0) || r < 1 || r > 64) return;
-      rate = r; acc = c.consent === 'accept';
-      roll(); view();
-    })['catch'](noop);
+    var EVS = ',pdf_open,results_centre,results_cand,search,search_none,', AGE = 600000;
+    var me = d.currentScript || d.querySelector('script[src*="js/stats.js"]');
+    var api = ((me && me.getAttribute('data-api')) || '').replace(/\/+$/, '');
+    var land = loc.pathname, landQ = loc.search;
+    // rate -1 = not known yet; ticket: one draw per page show; first: 1 page load, 2 cache restore, 0 in-page swap
+    var rate = -1, at = 0, busy = null, acc = 0, ticket = Math.random(), pending = 1, first = 1, counted = 0, last = '', n = 0, seen = {}, given = '';
+    var noop = function () {};
+    var get = function (k) { try { return w.localStorage.getItem(k); } catch (e) { return null; } };
+    var off = function () { return get(KEY) === '1'; };
+    var each = function (q, f) { var l = d.querySelectorAll(q); for (var i = 0; i < l.length; i++) f(l[i]); };
+    var show = function () {
+      var t = 'Visits from this browser are ' + (off() ? 'not ' : '') + 'counted.';
+      each('[data-stats-state]', function (el) { el.textContent = t; });
+    };
+    var setOff = function (v) {
+      try { if (v) w.localStorage.setItem(KEY, '1'); else w.localStorage.removeItem(KEY); } catch (e) {}
+      show();
+    };
+    var hash = function () {
+      var h = loc.hash;
+      if (h !== '#stats-off' && h !== '#stats-on') return;
+      setOff(h === '#stats-off');
+      try { w.history.replaceState(w.history.state, '', loc.pathname + loc.search); } catch (e) {}
+    };
+    // only the rates the Worker weighs (1, 2, 4); 0 = off; anything else counts as 1
+    var norm = function (r) { return r === 0 || r === 2 || r === 4 ? r : 1; };
+    var fresh = function (cb) {
+      if (rate >= 0 && Date.now() - at < AGE) return cb();
+      if (busy) return busy.push(cb);
+      busy = [cb];
+      var done = function (c) {
+        if (c && typeof c === 'object') { rate = norm(c.rate); acc = c.consent === 'accept'; at = Date.now(); } // a failed read keeps the last rate
+        var l = busy; busy = null;
+        for (var i = 0; i < l.length; i++) l[i]();
+      };
+      try {
+        w.fetch((d.documentElement.getAttribute('data-base') || '') + '/data/stats.json').then(function (r) { return r.json(); }).then(done, function () { done(); });
+      } catch (e) { done(); }
+    };
+    var allowed = function () { return !off() && !nav.webdriver && (!acc || (given || get('mayobebros-cookie-consent')) === 'accepted'); };
+    var ok = function () { return rate > 0 && ticket < 1 / rate && allowed(); }; // one draw per page show decides its views and events
+    var post = function (b) {
+      b.n = rate; b.w = w.innerWidth | 0;
+      if (nav.doNotTrack === '1' || nav.globalPrivacyControl === true) b.d = 1;
+      if (acc) b.c = 'a';
+      if (me && me.getAttribute('data-404')) b.f = 1;
+      var j = JSON.stringify(b), url = api + '/v1/hit';
+      if (j.length > 950) return; // the Worker refuses bodies over 1,000 characters
+      try { if (nav.sendBeacon(url, new Blob([j], { type: 'text/plain' }))) return; } catch (e) {}
+      try { w.fetch(url, { method: 'POST', body: j, keepalive: true, mode: 'no-cors', credentials: 'omit' })['catch'](noop); } catch (e) {}
+    };
+    var host = function (s) { return (s || '').toLowerCase().replace(/^www\./, ''); };
+    var go = function () {
+      if (!pending || d.visibilityState !== 'visible' || d.prerendering) return;
+      if (rate <= 0 || !allowed()) return; // off, not known, opted out or waiting for consent: keep pending
+      pending = 0;
+      var p = first === 1 ? land : loc.pathname, own = loc.origin + '/', m, u = {}, any, q, i;
+      if (p !== last) {
+        last = p; n = 0; seen = {}; counted = ok();
+        if (counted) {
+          var b = { k: 'v', p: p };
+          m = /^(https?|android-app):\/\/([^\/?#@:]+)[^\/?#@]*/i.exec(first ? d.referrer || '' : own); // the referrer's origin only
+          if (m) b.r = m[0] + '/';
+          if (first === 1) {
+            if (!m || host(m[2]) !== host(loc.hostname)) b.l = 1;
+            q = landQ.slice(1).split('&');
+            for (i = 0; i < q.length; i++) {
+              m = /^utm_(source|medium|campaign|content)=(.*)$/.exec(q[i]);
+              try { if (m) { u[m[1] === 'content' ? 't' : m[1].charAt(0)] = decodeURIComponent(m[2].replace(/\+/g, ' ')).slice(0, 41); any = 1; } } catch (e) {}
+            }
+            if (any) b.u = u;
+          }
+          post(b);
+        }
+      }
+      if (first === 1 && loc.pathname !== land) pending = 1; // the page already moved on in place before the landing was counted
+      first = 0;
+      if (pending) go();
+    };
+    var view = function () { if (pending && d.visibilityState === 'visible' && !d.prerendering) fresh(go); };
+    w.MBStats = { event: function (kind, key) {
+      try {
+        key = String(key == null ? '' : key);
+        var id = kind + '|' + key, p = last;
+        if (!counted || n > 2 || seen[id] || EVS.indexOf(',' + kind + ',') < 0 || key.length > 300) return;
+        seen[id] = 1; n++;
+        fresh(function () { if (ok()) post({ k: 'e', p: p, ev: kind, ek: key }); });
+      } catch (e) {}
+    } };
+    each('[data-stats-toggle]', function (b) { b.addEventListener('click', function () { setOff(!off()); }); });
+    hash();
+    show();
+    w.addEventListener('hashchange', hash);
+    if (!api || nav.webdriver || off()) return;
+    var hidden = d.visibilityState !== 'visible';
+    d.addEventListener('visibilitychange', function () {
+      if (d.visibilityState !== 'visible') hidden = true;
+      else if (hidden) { hidden = false; at = 0; } // read the rate again before the next send
+      view();
+    });
+    d.addEventListener('prerenderingchange', view);
+    d.addEventListener('mb:view', function () { pending = 1; view(); });
+    d.addEventListener('mb:consent', function (e) { given = e.detail; view(); });
+    w.addEventListener('pageshow', function (e) {
+      if (e.persisted) { pending = 1; first = 2; last = ''; counted = 0; ticket = Math.random(); at = 0; view(); }
+    });
+    view();
   } catch (e) {}
 })();

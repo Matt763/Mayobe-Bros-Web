@@ -15,7 +15,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 async function setup({
   config = { rate: 1, consent: 'none' }, configOk = true, api = 'https://api.test', visibility = 'visible', prerendering = false,
   gpc = false, dnt = null, webdriver = false, stored = {}, beacon = true, beaconReturns = true, random = 0.5, notFound = false,
-  pathname = '/post/a/', search = '', hash = '', referrer = '', innerWidth = 390, oddGlobals = false, base = '',
+  pathname = '/post/a/', search = '', hash = '', referrer = '', innerWidth = 390, oddGlobals = false, base = '', framed = false,
 } = {}) {
   const sent = [];
   const writes = [];
@@ -24,8 +24,8 @@ async function setup({
   const handlers = { doc: {}, win: {} };
   const on = (bag) => (t, f) => { (bag[t] = bag[t] || []).push(f); };
   const fire = (bag, t, e = {}) => { for (const f of bag[t] || []) f(e); };
-  const state = { visibility, prerendering };
-  const loc = { pathname, search, hash, origin: 'https://mayobebros.com', get href() { return this.origin + this.pathname + this.search + this.hash; } };
+  const state = { visibility, prerendering, now: 1_000_000, config, configOk };
+  const loc = { pathname, search, hash, origin: 'https://mayobebros.com', hostname: 'mayobebros.com', get href() { return this.origin + this.pathname + this.search + this.hash; } };
   const store = { ...stored };
   const localStorage = {
     getItem: (k) => (k in store ? store[k] : null),
@@ -42,8 +42,8 @@ async function setup({
   const fetchImpl = (url, init) => {
     fetches.push({ url, init });
     if (/\/data\/stats\.json$/.test(url)) {
-      if (!configOk) return Promise.reject(new Error('offline'));
-      return Promise.resolve({ ok: true, json: () => Promise.resolve(config) });
+      if (!state.configOk) return Promise.reject(new Error('offline'));
+      const c = state.config; return Promise.resolve({ ok: true, json: () => Promise.resolve(c) });
     }
     sent.push({ url, via: 'fetch', init, body: JSON.parse(init.body) });
     return Promise.resolve({});
@@ -67,19 +67,20 @@ async function setup({
   const math = Object.create(Math);
   math.random = () => random;
   const ctx = {
-    document, navigator, location: loc, history, Blob: FakeBlob, JSON, Math: math, Promise, String, Object, Array, RegExp, Date, encodeURIComponent, decodeURIComponent,
+    document, navigator, location: loc, history, Blob: FakeBlob, JSON, Math: math, Promise, String, Object, Array, RegExp, Date: { now: () => state.now }, encodeURIComponent, decodeURIComponent,
     fetch: fetchImpl, innerWidth,
     localStorage, sessionStorage,
     addEventListener: on(handlers.win),
   };
-  ctx.window = ctx;
+  ctx.window = ctx; ctx.top = framed ? {} : ctx;
   if (oddGlobals) { ctx.MBStats = 'taken'; delete ctx.Blob; delete ctx.fetch; navigator.sendBeacon = undefined; Object.defineProperty(ctx, 'localStorage', { get() { throw new Error('denied'); } }); }
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx);
   await flush(); await flush();
   const views = () => sent.filter((s) => s.body.k === 'v');
   return {
-    ctx, sent, views, writes, fetches, replaced, stateEls, loc, state, store,
+    ctx, sent, views, writes, fetches, replaced, stateEls, loc, state, store, configReads: () => fetches.filter((x) => /stats\.json$/.test(x.url)).length,
+    async tick(ms) { state.now += ms; await flush(); },
     async show() { state.visibility = 'visible'; fire(handlers.doc, 'visibilitychange'); await flush(); },
     async hide() { state.visibility = 'hidden'; fire(handlers.doc, 'visibilitychange'); await flush(); },
     async endPrerender() { state.prerendering = false; fire(handlers.doc, 'prerenderingchange'); await flush(); },
@@ -178,13 +179,119 @@ test('the opt-out key stops everything; nothing is fetched', async () => {
   assert.equal(s.stateEls[0].textContent, 'Visits from this browser are not counted.');
 });
 
-test('rate 0, a bad rate or an unreadable config: nothing is sent', async () => {
-  for (const opts of [{ config: { rate: 0, consent: 'none' } }, { config: { rate: 65 } }, { config: { rate: 1.5 } }, { config: null }, { configOk: false }, { api: '' }]) {
+test('rate 0 or an unreadable config: nothing is sent', async () => {
+  for (const opts of [{ config: { rate: 0, consent: 'none' } }, { config: null }, { config: 'junk' }, { configOk: false }, { api: '' }]) {
     const s = await setup(opts);
     await s.go('/x/'); await s.view();
     s.ctx.MBStats.event('search', 'x');
     assert.equal(s.sent.length, 0, JSON.stringify(opts));
   }
+});
+
+test('only the rates the Worker weighs are used: 1, 2, 4; any other value counts as 1 (never above 4)', async () => {
+  for (const r of [1, 2, 4]) assert.equal((await setup({ config: { rate: r }, random: 0.1 })).sent[0].body.n, r, String(r));
+  for (const r of [8, 3, -1, '4', NaN, 64, 1.5, undefined, null]) {
+    const s = await setup({ config: { rate: r }, random: 0.9 });
+    assert.equal(s.sent.length, 1, String(r));
+    assert.equal(s.sent[0].body.n, 1, String(r));
+  }
+});
+
+test('the rate is read again once it is 10 minutes old: a page left open follows the guard down to 0', async () => {
+  const s = await setup({ pathname: '/a/', random: 0.1 });
+  assert.equal(s.configReads(), 1);
+  await s.go('/b/'); await s.view();
+  assert.equal(s.configReads(), 1, 'a fresh rate is reused');
+  assert.equal(s.views().length, 2);
+  s.state.config = { rate: 0 };
+  await s.tick(9 * 60000);
+  await s.go('/c/'); await s.view();
+  assert.equal(s.configReads(), 1);
+  assert.equal(s.views().length, 3, 'still inside 10 minutes');
+  await s.tick(61000);
+  await s.go('/d/'); await s.view();
+  assert.equal(s.configReads(), 2);
+  assert.equal(s.views().length, 3, 'rate 0 now: nothing');
+  s.ctx.MBStats.event('search', 'x');
+  assert.equal(s.sent.length, 3, 'no event either');
+  s.state.config = { rate: 2 };
+  await s.tick(11 * 60000);
+  await s.go('/e/'); await s.view();
+  assert.equal(s.views().length, 4, 'the guard lifted: the page counts again');
+  assert.equal(s.views()[3].body.n, 2);
+});
+
+test('events read a stale rate again before they are sent', async () => {
+  const s = await setup();
+  s.state.config = { rate: 0 };
+  await s.tick(11 * 60000);
+  s.ctx.MBStats.event('search', 'x');
+  await s.tick(0);
+  assert.equal(s.configReads(), 2);
+  assert.equal(s.sent.filter((x) => x.body.k === 'e').length, 0);
+});
+
+test('a back/forward-cache restore and a tab shown again read the rate again at once', async () => {
+  const s = await setup();
+  s.state.config = { rate: 0 };
+  await s.pageshow(true);
+  assert.equal(s.configReads(), 2);
+  assert.equal(s.views().length, 1, 'restored under rate 0: not counted');
+  const t = await setup({ pathname: '/a/' });
+  await t.hide(); await t.show();
+  assert.equal(t.configReads(), 1, 'showing alone sends nothing, so nothing is read yet');
+  t.state.config = { rate: 0 };
+  await t.go('/b/'); await t.view();
+  assert.equal(t.configReads(), 2, 'the first send after the tab was hidden reads the rate again');
+  assert.equal(t.views().length, 1);
+});
+
+test('a failed refresh keeps the last known rate; when that rate is 0 nothing is ever sent', async () => {
+  const s = await setup({ pathname: '/a/', config: { rate: 2 }, random: 0.1 });
+  s.state.configOk = false;
+  await s.tick(11 * 60000);
+  await s.go('/b/'); await s.view();
+  assert.equal(s.views().length, 2);
+  assert.equal(s.views()[1].body.n, 2);
+  const z = await setup({ pathname: '/a/', config: { rate: 0 } });
+  z.state.configOk = false;
+  await z.tick(11 * 60000);
+  await z.go('/b/'); await z.view();
+  await z.pageshow(true);
+  assert.equal(z.sent.length, 0);
+  const never = await setup({ configOk: false });
+  await never.go('/b/'); await never.view();
+  assert.equal(never.sent.length, 0, 'never read: nothing');
+});
+
+test('a swap before the config arrives still counts the landing page (with its utm values), then the new address', async () => {
+  const s = await setup({ visibility: 'hidden', pathname: '/land/', search: '?utm_source=whatsapp' });
+  await s.go('/next/'); await s.view();
+  await s.show();
+  assert.deepEqual(s.views().map((v) => [v.body.p, v.body.l, v.body.u && v.body.u.s]), [['/land/', 1, 'whatsapp'], ['/next/', undefined, undefined]]);
+});
+
+test('www. and http referrers of our own site are not landings; long values are cut so the body stays under 1,000 characters', async () => {
+  assert.equal((await setup({ referrer: 'https://www.mayobebros.com/x/' })).sent[0].body.l, undefined);
+  assert.equal((await setup({ referrer: 'http://mayobebros.com/' })).sent[0].body.l, undefined);
+  const s = await setup({ search: `?utm_campaign=${'%22'.repeat(300)}` });
+  assert.equal(s.sent[0].body.u.c.length, 41);
+  s.ctx.MBStats.event('search', String.fromCharCode(1).repeat(300));
+  assert.equal(s.sent.length, 1, 'an event whose body would be too long is dropped');
+});
+
+test('loaded twice: the second copy does nothing; inside another page\'s frame: nothing', async () => {
+  const s = await setup();
+  vm.runInContext(SRC, s.ctx);
+  await flush(); await flush();
+  assert.equal(s.views().length, 1);
+  const framed = await setup({ framed: true });
+  assert.equal(framed.sent.length, 0);
+});
+
+test('MBStats.event never throws, whatever it is given', async () => {
+  const s = await setup();
+  assert.doesNotThrow(() => { s.ctx.MBStats.event(Symbol('x'), Symbol('y')); s.ctx.MBStats.event(); s.ctx.MBStats.event({}, { toString() { throw new Error('x'); } }); });
 });
 
 test('sampling: rate 4 with Math.random 0.3 sends nothing, with 0.1 sends with n: 4 (events go with the view)', async () => {
@@ -302,7 +409,7 @@ test('odd globals (no Blob, no fetch, storage that throws, MBStats taken) never 
 test('ES5 syntax and under 3 KB as sent (gzip, as GitHub Pages serves it); the plain file stays small too', () => {
   const gz = zlib.gzipSync(SRC, { level: 9 }).length;
   assert.ok(gz < 3072, `${gz} bytes gzipped`);
-  assert.ok(Buffer.byteLength(SRC) < 5120, `${Buffer.byteLength(SRC)} bytes`);
+  assert.ok(Buffer.byteLength(SRC) < 7168, `${Buffer.byteLength(SRC)} bytes`);
   assert.doesNotThrow(() => new vm.Script(SRC));
   assert.ok(!/=>|\blet\b|\bconst\b|`|\bclass\b/.test(SRC), 'no arrows, let, const, template strings or classes');
 });
