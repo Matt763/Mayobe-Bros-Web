@@ -9,9 +9,10 @@ function mem(init: Record<string, string> = {}) {
 const ALL = new Set<StatsTab>(STATS_TABS.map((t) => t.id));
 
 describe('Stats tabs: only panels that exist, only what the server gives this role', () => {
-  it('Overview, Real time and Posts are built: owner and admin see them; a publisher sees Posts only (hidden, not disabled)', () => {
-    expect([...PANELS]).toEqual(['overview', 'realtime', 'posts']);
-    for (const role of ['owner', 'admin']) expect(tabsFor(role).map((t) => t.id)).toEqual(['overview', 'realtime', 'posts']);
+  it('Overview, Real time, Posts and the six B6 panels are built: owner and admin see them; a publisher sees Posts only (hidden, not disabled)', () => {
+    const B6 = ['overview', 'realtime', 'posts', 'pages', 'sources', 'audience', 'engagement', 'search', 'notfound'];
+    expect([...PANELS]).toEqual(B6);
+    for (const role of ['owner', 'admin']) expect(tabsFor(role).map((t) => t.id)).toEqual(B6);
     expect(tabsFor('publisher').map((t) => t.id)).toEqual(['posts']);
   });
   it('a publisher gets the Posts tab only (the server refuses every other stats route)', () => {

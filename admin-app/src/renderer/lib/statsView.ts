@@ -41,8 +41,8 @@ export const STATS_TABS: readonly TabDef[] = [
   { id: 'quality', label: 'Data quality', roles: STAFF },
 ];
 
-/** The panels that exist. Each panel task (B4 to B7) adds its tab here when it builds the panel. */
-export const PANELS: ReadonlySet<StatsTab> = new Set<StatsTab>(['overview', 'realtime', 'posts']);
+/** The panels that exist. Each panel task (B4 to B7; B6 built pages, sources, audience, engagement, search and notfound) adds its tab here when it builds the panel. */
+export const PANELS: ReadonlySet<StatsTab> = new Set<StatsTab>(['overview', 'realtime', 'posts', 'pages', 'sources', 'audience', 'engagement', 'search', 'notfound']);
 
 /** The tabs this role sees: built and allowed. */
 export function tabsFor(role: string | null | undefined, built: ReadonlySet<StatsTab> = PANELS): TabDef[] {

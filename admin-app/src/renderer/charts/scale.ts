@@ -242,6 +242,8 @@ export interface BarRow {
   est?: number;
   /** The words shown in place of the number (for example "fewer than 5"); the bar still uses `value`. */
   display?: string;
+  /** The tooltip of the row (default: its label): the full text of a long label, or why a change is not shown. */
+  title?: string;
 }
 
 /** A small count says "fewer than 5" (1 to 4: a handful of people is not a figure to publish); 0 and 5 up are numbers. */

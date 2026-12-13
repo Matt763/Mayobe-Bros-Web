@@ -13,6 +13,12 @@
   import Overview from './Overview.svelte';
   import Realtime from './Realtime.svelte';
   import PostsPanel from './Posts.svelte';
+  import Pages from './Pages.svelte';
+  import Sources from './Sources.svelte';
+  import Audience from './Audience.svelte';
+  import Engagement from './Engagement.svelte';
+  import SearchTerms from './SearchTerms.svelte';
+  import NotFound from './NotFound.svelte';
 
   const tabs = $derived(tabsFor($me?.role));
   const isPublisher = $derived($me?.role === 'publisher');
@@ -98,6 +104,18 @@
           <Realtime />
         {:else if view.tab === 'posts'}
           <PostsPanel range={view.range} slug={openSlug} onopen={(s) => (openSlug = s)} onback={() => (openSlug = null)} />
+        {:else if view.tab === 'pages'}
+          <Pages range={view.range} />
+        {:else if view.tab === 'sources'}
+          <Sources range={view.range} />
+        {:else if view.tab === 'audience'}
+          <Audience range={view.range} />
+        {:else if view.tab === 'engagement'}
+          <Engagement range={view.range} />
+        {:else if view.tab === 'search'}
+          <SearchTerms range={view.range} />
+        {:else if view.tab === 'notfound'}
+          <NotFound range={view.range} />
         {/if}
       </div>
     {/key}

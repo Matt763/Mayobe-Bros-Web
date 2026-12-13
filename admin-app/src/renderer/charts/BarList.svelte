@@ -15,7 +15,7 @@
 <ul class="bar-list">
   {#each rows as r, i (r.key)}
     <li class="row">
-      <span class="label" title={r.label}>{r.label}</span>
+      <span class="label" title={r.title ?? r.label}>{r.label}</span>
       <span class="track" aria-hidden="true">
         <span class="bar" style:width="{widths[i].whole}%">
           {#if widths[i].est > 0}<span class="est" style:width="{(widths[i].est / widths[i].whole) * 100}%"></span>{/if}

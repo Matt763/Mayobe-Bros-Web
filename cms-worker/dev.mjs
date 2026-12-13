@@ -331,6 +331,13 @@ export function seedStats(db, files, now = Date.now(), total = 400) {
     browser: [['Chrome', 0.7], ['Safari', 0.12], ['Opera', 0.1], ['Firefox', 0.08]],
     os: [['Android', 0.72], ['Windows', 0.16], ['iOS', 0.12]],
     screen: [['phone', 0.8], ['desktop', 0.17], ['tablet', 0.03]],
+    ref: [['google.com', 0.4], ['l.wl.co', 0.2], ['mbagamc.blogspot.com', 0.1]],
+    utm_campaign: [['blog_move', 0.3], ['weekly_newsletter', 0.2]],
+    utm_source: [['oldblog', 0.3], ['newsletter', 0.2]],
+    utm_medium: [['referral', 0.3], ['email', 0.2]],
+    region: [['Dar es Salaam', 0.35], ['Arusha', 0.12], ['Mwanza', 0.1], ['Dodoma', 0.08], ['Nairobi Area', 0.05]],
+    city: [['Dar es Salaam', 0.3], ['Arusha', 0.1], ['Mwanza', 0.08]],
+    landing: [['/', 0.3]],
   };
   db.exec('BEGIN');
   try {
@@ -370,6 +377,14 @@ export function seedStats(db, files, now = Date.now(), total = 400) {
       if (sampled) for (let h = 14; h <= 17; h++) ins.hour.run(day, h, 0, Math.round(siteEst / 4), 4);
       ins.event.run(day, 'site', 'visitors', Math.round(siteViews * 0.62));
       ins.event.run(day, 'search', 'necta results', Math.round(3 + 5 * r()));
+      ins.event.run(day, 'search', '(number or address removed)', Math.round(1 + 3 * r()));
+      ins.event.run(day, 'search', '(rare terms)', Math.round(2 + 3 * r()));
+      ins.event.run(day, 'search_none', 'kidato cha sita', Math.round(1 + 3 * r()));
+      ins.event.run(day, 'notfound', '/old-page/', Math.round(2 + 4 * r()));
+      ins.event.run(day, 'notfound', '/post/removed-guide/', Math.round(1 + 2 * r()));
+      ins.event.run(day, 'notfound', '(other paths)', Math.round(1 + 2 * r()));
+      ins.event.run(day, 'pdf_open', 'assets/pdf/guide.pdf', Math.round(20 + 15 * r()));
+      ins.event.run(day, 'results_centre', 'csee-2025', Math.round(10 + 10 * r()));
       const partial = day === plan.partial;
       ins.quality.run(day, siteViews, Math.round(5 * r()), partial ? 9 : Math.round(2 * r()), partial ? Math.round(siteViews * 0.4) : 0);
     }

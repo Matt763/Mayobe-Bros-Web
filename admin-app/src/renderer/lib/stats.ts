@@ -257,7 +257,7 @@ export function minuteTable(minutes: unknown) {
 }
 
 let regions: Intl.DisplayNames | null = null;
-function countryName(code: string): string {
+export function countryName(code: string): string {
   if (!/^[A-Z]{2}$/.test(code)) return code || '(not known)';
   try {
     regions ??= new Intl.DisplayNames(['en'], { type: 'region' });

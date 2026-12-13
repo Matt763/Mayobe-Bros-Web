@@ -91,7 +91,7 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await nav(win, 'Stats').click();
   await expect(win.getByRole('heading', { name: 'Stats', level: 1 })).toBeVisible();
   const tabs = win.getByTestId('stats-tabs');
-  await expect(tabs.getByRole('tab')).toHaveText(['Overview', 'Real time', 'Posts']);
+  await expect(tabs.getByRole('tab')).toHaveText(['Overview', 'Real time', 'Posts', 'Pages', 'Traffic sources', 'Audience', 'Engagement', 'Site search', '404 pages']);
   const range = win.getByTestId('stats-range');
   await expect(range.getByRole('button', { name: 'Now' })).toBeVisible();
   await range.getByRole('button', { name: /^Month/ }).click();
@@ -187,18 +187,21 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await expect(rt).toHaveAttribute('aria-selected', 'true');
   await expect(rt).toBeFocused();
   await expect(rt).toHaveAttribute('tabindex', '0');
-  const pt = tabs.getByRole('tab', { name: 'Posts' });
+  const pt = tabs.getByRole('tab', { name: 'Posts', exact: true });
+  const last = tabs.getByRole('tab', { name: '404 pages' });
   await win.keyboard.press('ArrowRight');
   await expect(pt).toBeFocused();
-  await win.keyboard.press('ArrowRight'); // wraps
-  await expect(ov).toBeFocused();
-  await win.keyboard.press('ArrowLeft'); // wraps back
-  await expect(pt).toBeFocused();
+  await win.keyboard.press('ArrowLeft');
+  await expect(rt).toBeFocused();
   await win.keyboard.press('Home');
   await expect(ov).toBeFocused();
   await expect(ov).toHaveAttribute('aria-selected', 'true');
+  await win.keyboard.press('ArrowLeft'); // wraps back to the last tab
+  await expect(last).toBeFocused();
+  await win.keyboard.press('ArrowRight'); // wraps forward
+  await expect(ov).toBeFocused();
   await win.keyboard.press('End');
-  await expect(pt).toBeFocused();
+  await expect(last).toBeFocused();
   await win.keyboard.press('Home');
   await expect(ov).toHaveAttribute('aria-selected', 'true');
   await expect(win.getByTestId('stats-overview')).toBeVisible();
@@ -294,6 +297,80 @@ test('owner: Now opens Real time; it refreshes while the window has focus and st
   const closed = (await calls()).realtime;
   await win.waitForTimeout(75_000);
   expect((await calls()).realtime).toBe(closed);
+});
+
+test('owner: Pages, Traffic sources, Audience, Engagement, Site search and 404 pages: a source and a table toggle on every panel, the honest wording on each', async () => {
+  test.setTimeout(240_000);
+  const win = await apps[0].firstWindow();
+  const tabs = win.getByTestId('stats-tabs');
+  const range = win.getByTestId('stats-range');
+  await range.getByRole('button', { name: /^Month/ }).click();
+  const panels = [
+    { tab: 'Pages', id: 'pages' }, { tab: 'Traffic sources', id: 'sources' }, { tab: 'Audience', id: 'audience' },
+    { tab: 'Engagement', id: 'engagement' }, { tab: 'Site search', id: 'search' }, { tab: '404 pages', id: '404' },
+  ];
+  // every panel: a source under every chart, a table toggle for every chart, a CSV once the table is shown
+  for (const p of panels) {
+    await tabs.getByRole('tab', { name: p.tab, exact: true }).click();
+    const panel = win.getByTestId(p.id === '404' ? 'stats-panel-notfound' : `stats-panel-${p.id}`);
+    await expect(panel.locator('figure.chart-frame').first()).toBeVisible({ timeout: 30_000 });
+    const frames = panel.locator('figure.chart-frame');
+    const n = await frames.count();
+    expect(n, p.tab).toBeGreaterThan(0);
+    for (let i = 0; i < n; i++) {
+      await expect(frames.nth(i).locator('.source'), `${p.tab} ${i}`).toHaveText(/^Source: (our counter|reads count)$/);
+      await expect(frames.nth(i).getByRole('button', { name: /^Show (table|chart)$/ }), `${p.tab} ${i}`).toBeVisible();
+    }
+    await expect(win.getByTestId('panel-status')).toContainText('Last 30 days');
+    await frames.first().getByRole('button', { name: 'Show table' }).click();
+    await expect(frames.first().getByTestId('csv-download')).toBeVisible();
+    await expect(frames.first().getByRole('button', { name: 'Show chart' })).toHaveAttribute('aria-pressed', 'true');
+    await shoot(win, `stats-${p.id}`);
+  }
+
+  // Traffic sources: named rows, whole-percent shares, the vs previous column in the table
+  await tabs.getByRole('tab', { name: 'Traffic sources', exact: true }).click();
+  const channels = win.getByTestId('dim-channel');
+  await expect(channels).toContainText('WhatsApp', { timeout: 20_000 });
+  await expect(channels).toContainText('Search engines');
+  await expect(channels.locator('.value').first()).toHaveText(/^[\d,]+ \(\d+%\)$/);
+  await expect(win.getByTestId('share-note').first()).toContainText('whole percents');
+  await channels.getByRole('button', { name: 'Show table' }).click();
+  await expect(channels.getByRole('columnheader', { name: /vs previous/ })).toBeVisible();
+  await expect(win.getByTestId('dim-utm_campaign')).toContainText('blog_move');
+
+  // Audience: the sentence, a bar list (no map), places with their note
+  await tabs.getByRole('tab', { name: 'Audience', exact: true }).click();
+  await expect(win.getByTestId('dim-lead')).toHaveText(/^\d+% of views came from Tanzania\.$/, { timeout: 20_000 });
+  await expect(win.getByTestId('dim-country')).toContainText('Tanzania');
+  await expect(win.getByTestId('dim-region')).toContainText("From the network's location, often the operator's city.");
+  await expect(win.getByTestId('stats-panel-audience').locator('canvas, svg.map')).toHaveCount(0);
+  await expect(win.getByTestId('dim-screen')).toContainText('Phone');
+
+  // Engagement: two groups, two sources, no total
+  await tabs.getByRole('tab', { name: 'Engagement', exact: true }).click();
+  await expect(win.getByTestId('engagement-counter')).toContainText('Source: our counter', { timeout: 20_000 });
+  await expect(win.getByTestId('engagement-engage')).toContainText('Source: reads count');
+  await expect(win.getByTestId('stats-panel-engagement')).not.toContainText(/\btotal\b/i);
+
+  // Site search: the placeholders literally, with their explanation, and "no results" as words
+  await tabs.getByRole('tab', { name: 'Site search', exact: true }).click();
+  const terms = win.getByTestId('search-terms');
+  await expect(terms).toContainText('(number or address removed)', { timeout: 20_000 });
+  await expect(terms).toContainText('(rare terms)');
+  await expect(win.getByTestId('note-rare')).toBeVisible();
+  await expect(terms).toContainText('kidato cha sita (no results)');
+
+  // 404 pages: first and last seen, a link that opens the page on the site
+  await tabs.getByRole('tab', { name: '404 pages', exact: true }).click();
+  const row = win.getByTestId('notfound-row').filter({ hasText: '/old-page/' });
+  await expect(row).toContainText('First seen', { timeout: 20_000 });
+  await expect(row.getByRole('link')).toHaveAttribute('href', 'https://mayobebros.com/old-page/');
+  await expect(win.getByTestId('notfound-row').filter({ hasText: '(other paths)' }).getByRole('link')).toHaveCount(0);
+
+  // a change of range is announced and the lists are asked again
+  await range.getByRole('button', { name: /^Week/ }).click();
+  await expect(win.getByTestId('panel-status')).toContainText('Last 7 days', { timeout: 20_000 });
 });
 
 test('publisher: only the Posts tab (no Overview, no Real time, no Now)', async () => {
