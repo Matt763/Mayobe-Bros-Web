@@ -19,6 +19,7 @@
   import Engagement from './Engagement.svelte';
   import SearchTerms from './SearchTerms.svelte';
   import NotFound from './NotFound.svelte';
+  import DataQuality from './DataQuality.svelte';
 
   const tabs = $derived(tabsFor($me?.role));
   const isPublisher = $derived($me?.role === 'publisher');
@@ -116,6 +117,8 @@
           <SearchTerms range={view.range} />
         {:else if view.tab === 'notfound'}
           <NotFound range={view.range} />
+        {:else if view.tab === 'quality'}
+          <DataQuality range={view.range} />
         {/if}
       </div>
     {/key}

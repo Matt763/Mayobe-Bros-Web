@@ -19,6 +19,7 @@
   import { liveTotals } from '../lib/quality';
   import EXAMS from '../data/exam-dates.json';
   import { createAnswerGuard } from '../lib/freshAnswer';
+  import { createDashboardStats, dashboardCards, type StatsSet } from '../lib/dashboardStats';
   import PageHeader from '../ui/PageHeader.svelte';
   import StatCard from '../ui/StatCard.svelte';
   import Button from '../ui/Button.svelte';
@@ -91,6 +92,16 @@
   const lastLabel = $derived(last ? `Last publish, ${when(last.at)}` : lastLive ? `Last publish, ${when(lastLive.at)}` : 'Last publish');
   const lastSource = 'Publishes made from this computer; the build state is read from GitHub when this page opens.';
 
+  // ---------- site figures (B7): the counter's own numbers, only for a source that exists ----------
+  let siteSet = $state<StatsSet>({ quality: null, today: null, week: null, posts: null });
+  const siteStats = createDashboardStats({
+    call: (route, args) => safe(() => cms.call(route as 'stats.overview', args as never)) as never,
+    user: () => get(me)?.id,
+  });
+  const loadSite = () => siteStats.load(get(me)?.role, (s) => (siteSet = s));
+  const site = $derived(dashboardCards(role, siteSet));
+  const siteRetry = $derived(site.qualityFailed || site.cards.some((c) => c.retry));
+
   // ---------- recent activity (owner: the activity log) ----------
   let audit = $state<AuditItem[]>([]);
   let auditError = $state(false);
@@ -131,6 +142,7 @@
     void posts.load();
     hydrateQuality();
     void checkLastPublish();
+    void loadSite();
     if (get(me)?.role === 'owner') void loadAudit();
   });
 </script>
@@ -159,7 +171,17 @@
     {#if qDone}
       <StatCard label="Quality warnings" value={qTotals.warnings} icon="chart-column" tone="amber" source={qSource} onclick={() => onGo('quality')} />
     {/if}
+    {#each site.cards as c (c.id)}
+      <StatCard label={c.label} value={c.loading ? '…' : c.value} icon={c.id === 'visitors-7' ? 'users' : 'eye'} tone={c.id === 'visitors-7' ? 'green' : 'blue'}
+        source="Counted by {c.source}" sourceLine={c.loading ? undefined : c.source} notes={c.notes} spark={c.spark} sparkText={c.sparkText} title={c.title} />
+    {/each}
   </section>
+  {#if siteRetry}
+    <div class="err" data-testid="site-figures-error">
+      <p class="muted">{site.qualityFailed ? 'The site figures could not be loaded.' : 'Some site figures could not be loaded.'}</p>
+      <Button variant="secondary" size="sm" icon="refresh-cw" onclick={() => loadSite()}>Try again</Button>
+    </div>
+  {/if}
   {#if $postsState === 'error'}
     <div class="err">
       <p class="form-error" role="alert">{$postRows.length ? 'Posts could not be loaded again. Showing posts loaded so far.' : 'Posts could not be loaded. Check the connection and try again.'}</p>

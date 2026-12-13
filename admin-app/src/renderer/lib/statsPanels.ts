@@ -22,7 +22,7 @@ import { chipLabel } from './statsCompare';
 import { createAnswerGuard } from './freshAnswer';
 import type { StatsRange } from './statsView';
 
-export type PanelId = 'pages' | 'sources' | 'audience' | 'engagement' | 'search' | 'notfound';
+export type PanelId = 'pages' | 'sources' | 'audience' | 'engagement' | 'search' | 'notfound' | 'quality';
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const isDay = (d: unknown): d is string => typeof d === 'string' && DAY_RE.test(d) && Number.isFinite(Date.parse(`${d}T00:00:00Z`));
@@ -404,7 +404,7 @@ export function postBars(answer: unknown, cap = 10): { bars: BarRow[]; table: { 
 
 // ---------- the request plan and the loading ----------
 
-export interface PlanPart { name: string; route: 'stats.dim' | 'stats.posts' | 'stats.events' | 'stats.searchTerms' | 'stats.notfound'; args: (range: StatsRange) => Record<string, unknown> }
+export interface PlanPart { name: string; route: 'stats.dim' | 'stats.posts' | 'stats.events' | 'stats.searchTerms' | 'stats.notfound' | 'stats.quality'; args: (range: StatsRange) => Record<string, unknown> }
 const dimPart = (dim: DimName): PlanPart => ({ name: dim, route: 'stats.dim', args: (range) => ({ dim, range }) });
 const rangePart = (route: PlanPart['route']): PlanPart => ({ name: 'main', route, args: (range) => ({ range }) });
 
@@ -415,6 +415,7 @@ export const PANEL_PLAN: Record<PanelId, PlanPart[]> = {
   engagement: [rangePart('stats.events')],
   search: [rangePart('stats.searchTerms')],
   notfound: [rangePart('stats.notfound')],
+  quality: [rangePart('stats.quality')],
 };
 
 export interface PanelState { loading: boolean; parts: Record<string, Loaded | null> }

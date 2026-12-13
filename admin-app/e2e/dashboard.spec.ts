@@ -135,6 +135,11 @@ test('owner: the Dashboard is the first page; a failed publish shows in Needs yo
   await expect(published.locator('.value')).toHaveText(/^\d+$/, { timeout: 20_000 });
   await expect(win.locator('.stat', { hasText: 'Drafts' })).toHaveAttribute('title', 'CMS drafts');
   await expect(win.locator('.stat', { hasText: 'Last publish' }).locator('.value')).toHaveText('None yet');
+  // this dev server has no counter connected (no Cloudflare credentials): stats.quality says so, so the owner gets no site
+  // figure cards at all (cards only for a source that exists), and no invented zero
+  await expect(win.locator('.stat', { hasText: 'Views today' })).toHaveCount(0);
+  await expect(win.locator('.stat', { hasText: 'Average daily visitors' })).toHaveCount(0);
+  await expect(win.getByTestId('site-figures-error')).toHaveCount(0);
   // nothing waits: no Needs you, no count on the bell; Recent activity is the activity log (the owner's)
   await expect(needs(win)).toHaveCount(0);
   await expect(win.getByTestId('bell-count')).toHaveCount(0);
@@ -290,6 +295,10 @@ test("publisher: DASHBOARD, no Recent activity of others, never the owner's draf
   await expect(w.getByTestId('recent-posts')).not.toContainText(SECRET);
   await expect(w.locator('main.page')).not.toContainText(SECRET);
   await expect(w.locator('.stat', { hasText: 'Your drafts' }).locator('.value')).toHaveText('0');
+  // a publisher gets the card of their own posts and nothing site-wide
+  await expect(w.locator('.stat', { hasText: 'Views of my posts (7 days)' })).toBeVisible({ timeout: 20_000 });
+  await expect(w.locator('.stat', { hasText: 'Views today' })).toHaveCount(0);
+  await expect(w.locator('.stat', { hasText: 'Average daily visitors' })).toHaveCount(0);
   await expect(needs(w)).toHaveCount(0);
   await expect(w.getByTestId('bell-count')).toHaveCount(0);
   await shoot(w, 'publisher-dashboard');

@@ -91,7 +91,7 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await nav(win, 'Stats').click();
   await expect(win.getByRole('heading', { name: 'Stats', level: 1 })).toBeVisible();
   const tabs = win.getByTestId('stats-tabs');
-  await expect(tabs.getByRole('tab')).toHaveText(['Overview', 'Real time', 'Posts', 'Pages', 'Traffic sources', 'Audience', 'Engagement', 'Site search', '404 pages']);
+  await expect(tabs.getByRole('tab')).toHaveText(['Overview', 'Real time', 'Posts', 'Pages', 'Traffic sources', 'Audience', 'Engagement', 'Site search', '404 pages', 'Data quality']);
   const range = win.getByTestId('stats-range');
   await expect(range.getByRole('button', { name: 'Now' })).toBeVisible();
   await range.getByRole('button', { name: /^Month/ }).click();
@@ -188,7 +188,7 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await expect(rt).toBeFocused();
   await expect(rt).toHaveAttribute('tabindex', '0');
   const pt = tabs.getByRole('tab', { name: 'Posts', exact: true });
-  const last = tabs.getByRole('tab', { name: '404 pages' });
+  const last = tabs.getByRole('tab', { name: 'Data quality' });
   await win.keyboard.press('ArrowRight');
   await expect(pt).toBeFocused();
   await win.keyboard.press('ArrowLeft');
@@ -205,6 +205,9 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await win.keyboard.press('Home');
   await expect(ov).toHaveAttribute('aria-selected', 'true');
   await expect(win.getByTestId('stats-overview')).toBeVisible();
+  // wait for this Overview's own requests to finish: the next test arms a one-shot failure and must not meet them
+  await expect(win.getByTestId('card-reads')).toContainText('Counted per UTC day', { timeout: 30_000 });
+  await expect(win.getByTestId('card-views').locator('.value')).toHaveText(/^[\d,]+$/, { timeout: 30_000 });
 });
 
 test('owner: a failed request shows "Could not load this." with Retry on its own card, never zero or "Not collected yet."', async () => {
@@ -414,10 +417,116 @@ test('owner: a 404 link opens through the allow-list; a refusal shows no figure;
   await expect(win.getByTestId('panel-fail')).toHaveCount(0);
 });
 
+test('owner: Data quality shows the sources, the strip calendar, a failed day and the fixed notes; a refusal shows no figure', async () => {
+  test.setTimeout(120_000);
+  const win = await apps[0].firstWindow();
+  const tabs = win.getByTestId('stats-tabs');
+  await nav(win, 'Stats').click();
+  await win.getByTestId('stats-range').getByRole('button', { name: /^Month/ }).click();
+  await tabs.getByRole('tab', { name: 'Data quality', exact: true }).click();
+  const panel = win.getByTestId('stats-panel-quality');
+  const sources = panel.getByTestId('dq-sources');
+  await expect(sources).toBeVisible({ timeout: 30_000 });
+  await expect(sources).toContainText('Source: our counter');
+  await expect(sources.locator('li', { hasText: 'our counter' })).toContainText('Connected');
+  await expect(sources.locator('li', { hasText: 'Google Search Console' })).toContainText('Not connected');
+  // the strip calendar: a sentence, the squares, and the failed day (seed: 5 days ago) said in words as well
+  await expect(panel.getByTestId('strip-summary')).toContainText(/^30 days: \d+ with figures/);
+  await expect(panel.getByTestId('strip-summary')).toContainText('without figures');
+  await expect(panel.locator('.cell[data-kind="gap"]').first()).toBeVisible();
+  await expect(panel.getByRole('list', { name: 'Days that are not plain data' })).toContainText('no figures, counting failed');
+  // failed and lost days: the job in words, the state in words, the error in plain words
+  const jobs = panel.getByTestId('dq-jobs');
+  await expect(jobs).toContainText('Daily roll-up');
+  await expect(jobs).toContainText('Failed');
+  await expect(jobs).toContainText('The analytics query failed.');
+  // accepted and set aside by reason, counts only
+  await expect(panel.getByTestId('dq-days')).toContainText('Known bots');
+  await expect(panel.getByTestId('dq-days')).toContainText('Do Not Track or Global Privacy Control');
+  await expect(panel.getByTestId('dq-rate')).toContainText('Every view is counted.');
+  await expect(panel.getByTestId('dq-notes')).toContainText('Africa/Dar_es_Salaam');
+  await expect(panel.getByTestId('dq-notes')).toContainText('ad blockers');
+  await expect(panel.getByTestId('dq-notes')).toContainText('lower estimate');
+  await expect(panel.getByTestId('dq-notes')).toContainText('accepted the cookie notice'); // the seed has a partial day
+  await expect(win.getByTestId('panel-status')).toContainText('Last 30 days');
+  // no visitor identifier anywhere on the panel
+  await expect(panel).not.toContainText(/visitor hash|fingerprint/i);
+  await shoot(win, 'stats-quality');
+
+  // refused (403): the sentence and no figure, no Retry
+  await failNext('/v1/stats/quality', 1, 403);
+  await win.getByTestId('stats-range').getByRole('button', { name: /^Week/ }).click();
+  await expect(win.getByTestId('panel-fail')).toContainText('Your role cannot see these figures.', { timeout: 20_000 });
+  await expect(win.getByTestId('panel-fail').getByRole('button', { name: 'Retry' })).toHaveCount(0);
+  await expect(panel.getByTestId('dq-sources')).toHaveCount(0);
+});
+
+test('owner: the Dashboard shows the counter figures with their source, no percent; a failed figure says so and Try again restores it', async () => {
+  test.setTimeout(120_000);
+  const win = await apps[0].firstWindow();
+  await nav(win, 'Dashboard').click();
+  const views = win.locator('.stat', { hasText: 'Views today (so far)' });
+  const vis = win.locator('.stat', { hasText: 'Average daily visitors (7 days)' });
+  await expect(views).toBeVisible({ timeout: 30_000 });
+  await expect(views.locator('.value')).toHaveText(/^\d[\d,]*$/, { timeout: 30_000 });
+  await expect(views).toContainText('Source: our counter');
+  await expect(views).toContainText('so far, until');
+  await expect(views).toContainText('Not compared with a full day');
+  await expect(views.getByTestId('card-spark')).toBeVisible();
+  await expect(views.getByTestId('card-spark-text')).toContainText('Views per day, last 7 days');
+  await expect(vis.locator('.value')).toHaveText(/^at least \d+/, { timeout: 30_000 });
+  await expect(vis).toContainText('Source: our counter');
+  await expect(vis).toContainText('includes today so far');
+  for (const c of [views, vis]) await expect(c).not.toContainText(/%|vs previous/);
+  await shoot(win, 'dashboard-site-figures');
+
+  // the overview answers fail: no figure, no zero; Try again brings them back
+  await nav(win, 'Posts').click();
+  await failNext('/v1/stats/overview', 2);
+  await nav(win, 'Dashboard').click();
+  await expect(win.locator('.stat', { hasText: 'Views today (so far)' }).locator('.value')).toHaveText('Could not load this.', { timeout: 30_000 });
+  await expect(win.locator('.stat', { hasText: 'Average daily visitors (7 days)' }).locator('.value')).toHaveText('Could not load this.');
+  await win.getByTestId('site-figures-error').getByRole('button', { name: 'Try again' }).click();
+  await expect(win.locator('.stat', { hasText: 'Views today (so far)' }).locator('.value')).toHaveText(/^\d[\d,]*$/, { timeout: 30_000 });
+
+  // the quality answer is refused: no cards and no figure at all
+  await nav(win, 'Posts').click();
+  await failNext('/v1/stats/quality', 1, 403);
+  await nav(win, 'Dashboard').click();
+  await expect(win.locator('.stat', { hasText: 'Published posts' }).locator('.value')).toHaveText(/^\d+$/, { timeout: 20_000 });
+  await expect(win.locator('.stat', { hasText: 'Views today' })).toHaveCount(0);
+  await expect(win.locator('.stat', { hasText: 'Average daily visitors' })).toHaveCount(0);
+});
+
+test("owner: Account has \"Don't count my visits\", which opens exactly the privacy page section in the browser", async () => {
+  test.setTimeout(120_000);
+  const app = apps[0];
+  const win = await app.firstWindow();
+  await nav(win, 'Account & Security').click();
+  const box = win.getByTestId('opt-out');
+  await expect(box).toBeVisible({ timeout: 20_000 });
+  await expect(box).toContainText('Do this once in every browser you use to read the site.');
+  await app.evaluate(({ shell }) => {
+    const g = globalThis as unknown as { __opened: string[] };
+    g.__opened = [];
+    shell.openExternal = (u: string) => {
+      g.__opened.push(u);
+      return Promise.resolve();
+    };
+  });
+  await box.getByRole('link', { name: /Don't count my visits/ }).click();
+  await expect.poll(() => app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened), { timeout: 10_000 }).toEqual(['https://mayobebros.com/privacy-policy/#stats-off']);
+});
+
 test('publisher: only the Posts tab (no Overview, no Real time, no Now)', async () => {
   test.setTimeout(120_000);
   for (const a of apps.splice(0)) await a.close().catch(() => {});
   const { win } = await start(PUB.email, PUB.password, team.members[PUB.email]);
+  // the Dashboard (where the sign-in lands): their own posts' card and nothing site-wide
+  await expect(win.locator('.stat', { hasText: 'Views of my posts (7 days)' })).toBeVisible({ timeout: 30_000 });
+  await expect(win.locator('.stat', { hasText: 'Views of my posts (7 days)' })).toContainText('Source: our counter');
+  await expect(win.locator('.stat', { hasText: 'Views today' })).toHaveCount(0);
+  await expect(win.locator('.stat', { hasText: 'Average daily visitors' })).toHaveCount(0);
   await nav(win, 'Stats').click();
   await expect(win.getByRole('heading', { name: 'Stats', level: 1 })).toBeVisible();
   await expect(win.getByTestId('stats-tabs').getByRole('tab')).toHaveCount(1);

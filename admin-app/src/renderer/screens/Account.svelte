@@ -11,6 +11,7 @@
   import { backupProblem, normalise, otpMessage, totpProblem } from '../lib/otp';
   import { describedBy, focusFirstError } from '../lib/focus';
   import { backupSignIn, me, reloadMe, signedOut, syncState } from '../lib/stores';
+  import { OPT_OUT_URL, OPT_OUT_LINE, OPT_OUT_LABEL } from '../lib/optOut';
   import { TEAM_TEXT, asList, teamMessage, when, type Session, type Device } from '../lib/team';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import RecoveryStep from './setup/RecoveryStep.svelte';
@@ -313,6 +314,13 @@
             </li>
           {/each}
         </ul>
+      </section>
+
+      <section class="card" aria-labelledby="oo-title" data-testid="opt-out">
+        <h2 id="oo-title">Your own visits</h2>
+        <p class="muted">The site's counter counts the pages readers open. To keep your own visits out of it, open the privacy page and switch the counter off in this browser.</p>
+        <p><a class="btn btn-secondary" href={OPT_OUT_URL} target="_blank" rel="noopener noreferrer">{OPT_OUT_LABEL}<span class="visually-hidden"> (opens the privacy page in the browser)</span></a></p>
+        <p class="muted">{OPT_OUT_LINE}</p>
       </section>
 
       <section class="card" aria-labelledby="pw-title">

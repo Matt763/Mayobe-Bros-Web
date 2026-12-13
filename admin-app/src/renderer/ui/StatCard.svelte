@@ -4,13 +4,23 @@
   import Icon from './Icon.svelte';
   import type { IconName } from './icons';
   import type { Tone } from '../theme/tokens';
+  import Sparkline from '../charts/Sparkline.svelte';
+  import type { SparkData } from '../lib/stats';
 
-  let { label, value, icon, tone, source, onclick }: {
+  // Optional extras for the site figures: `sourceLine` (the source shown in words under the number), `notes` (short
+  // lines under it), `spark` (a sparkline) with `sparkText` (the same days in words: the picture is never the only way
+  // to read it) and `title` (a longer tooltip).
+  let { label, value, icon, tone, source, sourceLine, notes, spark, sparkText, title, onclick }: {
     label: string;
     value: string | number;
     icon: IconName;
     tone: Tone;
     source: string;
+    sourceLine?: string;
+    notes?: string[];
+    spark?: SparkData | null;
+    sparkText?: string;
+    title?: string;
     onclick?: () => void;
   } = $props();
 </script>
@@ -19,13 +29,17 @@
   <span class="tile"><Icon name={icon} size={18} /></span>
   <span class="value">{value}</span>
   <span class="label">{label}</span>
+  {#if spark}<span class="spark" data-testid="card-spark"><Sparkline points={spark.points} est={spark.est} partial={spark.partial} width={140} height={34} /></span>{/if}
+  {#if sparkText}<span class="visually-hidden" data-testid="card-spark-text">{sparkText}</span>{/if}
+  {#each notes ?? [] as n (n)}<span class="note">{n}</span>{/each}
+  {#if sourceLine}<span class="srcline">Source: {sourceLine}</span>{/if}
   <span class="visually-hidden">. {source}</span>
 {/snippet}
 
 {#if onclick}
-  <button type="button" class="stat glass" style:--tone="var(--t-tone-{tone})" title={source} {onclick}>{@render body()}</button>
+  <button type="button" class="stat glass" style:--tone="var(--t-tone-{tone})" title={title ?? source} {onclick}>{@render body()}</button>
 {:else}
-  <div class="stat glass" style:--tone="var(--t-tone-{tone})" title={source}>{@render body()}</div>
+  <div class="stat glass" style:--tone="var(--t-tone-{tone})" title={title ?? source}>{@render body()}</div>
 {/if}
 
 <style>
@@ -44,5 +58,7 @@
   }
   .value { font-size: 1.375rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; overflow-wrap: anywhere; }
   .label { font-size: 0.8125rem; font-weight: 500; color: var(--t-text-muted); overflow-wrap: anywhere; }
+  .note, .srcline { font-size: 0.8125rem; color: var(--t-text-muted); overflow-wrap: anywhere; }
+  .spark { display: block; max-width: 100%; margin-top: 0.1rem; }
   @media (prefers-reduced-motion: reduce) { .stat { transition: none; } button.stat:hover { transform: none; } }
 </style>
