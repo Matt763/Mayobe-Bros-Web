@@ -12,6 +12,22 @@ const pid = (re: RegExp) => z.coerce.string().regex(re);
 // The site's slug shape (scripts/lib/validate.mjs SLUG_RE): also keeps '.', '..' and '/' out of every path.
 const SLUG = z.string().max(200).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 
+// Stats (cms-worker/src/stats/routes.js): the server's whitelists, copied (test/routes.test.ts reads the server files
+// and fails when they differ). The renderer can send only these values; an unknown key is refused (strictObject).
+export const STATS_RANGES = Object.freeze(['today', 'week', 'month', 'year', 'all'] as const);
+export const STATS_SORTS = Object.freeze(['best', 'weakest', 'rising', 'falling', 'none'] as const);
+/** rollup.js DIMS plus 'landing' and 'section' (routes.js STAT_DIMS). */
+export const STATS_DIMS = Object.freeze([
+  'channel', 'ref', 'utm_source', 'utm_medium', 'utm_campaign', 'country', 'region', 'city', 'screen', 'browser', 'os', 'landing', 'section',
+] as const);
+const range = z.enum(STATS_RANGES).optional();
+const S = {
+  range: z.strictObject({ range }),
+  posts: z.strictObject({ range, sort: z.enum(STATS_SORTS).optional() }),
+  post: z.strictObject({ slug: SLUG, range: z.enum([...STATS_RANGES, 'since-publish']).optional() }),
+  dim: z.strictObject({ dim: z.enum(STATS_DIMS), range }),
+};
+
 const P = {
   none: z.strictObject({}),
   userId: z.strictObject({ userId: pid(/^[0-9]{1,12}$/) }),
@@ -151,6 +167,17 @@ export const ROUTES = Object.freeze({
   status: r('GET', '/v1/status/:oid', P.status),
   // AdSense readiness facts (owner and admin; the server refuses a publisher)
   'readiness.get': r('GET', '/v1/readiness', P.none),
+  // Stats (every role signs in; the server's stats/scope.js answers 403 stats_forbidden to a publisher on all but
+  // posts and post, and limits those to their own posts)
+  'stats.overview': r('GET', '/v1/stats/overview', S.range),
+  'stats.realtime': r('GET', '/v1/stats/realtime', P.none),
+  'stats.posts': r('GET', '/v1/stats/posts', S.posts),
+  'stats.post': r('GET', '/v1/stats/post/:slug', S.post),
+  'stats.dim': r('GET', '/v1/stats/dim/:dim', S.dim),
+  'stats.events': r('GET', '/v1/stats/events', S.range),
+  'stats.searchTerms': r('GET', '/v1/stats/search-terms', S.range),
+  'stats.notfound': r('GET', '/v1/stats/notfound', S.range),
+  'stats.quality': r('GET', '/v1/stats/quality', S.range),
 } satisfies Record<string, RouteDef>);
 
 export type RouteName = keyof typeof ROUTES;

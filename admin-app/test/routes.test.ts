@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { ROUTES, type RouteName } from '../src/main/routes';
+import { ROUTES, STATS_RANGES, STATS_SORTS, STATS_DIMS, type RouteName } from '../src/main/routes';
 import { createApi, cmsBaseUrl, MAX_RESPONSE } from '../src/main/api';
 
 const TOKEN = 'T'.repeat(42) + 'A';
@@ -40,7 +40,7 @@ describe('ROUTES matches the server route table', () => {
   const src = readFileSync(fileURLToPath(new URL('../../cms-worker/src/index.js', import.meta.url)), 'utf8');
   const server = [...src.matchAll(/\['(GET|POST|PUT|PATCH|DELETE)',\s*\/(.+?)\/,\s*\w+\]/g)].map(([, method, re]) => ({ method, re: new RegExp(re) }));
   const SAMPLE: Record<string, string> = {
-    userId: '12', deviceId: '7', draftId: 'abcDEF_-12', sessionId: 'sess_ID-1', slug: 'my-post', name: 'cover.webp', n: '3', oid: 'a'.repeat(40),
+    userId: '12', deviceId: '7', draftId: 'abcDEF_-12', sessionId: 'sess_ID-1', slug: 'my-post', name: 'cover.webp', n: '3', oid: 'a'.repeat(40), dim: 'country',
   };
   const fill = (path: string) => path.replace(/:(\w+)/g, (_m, k: string) => SAMPLE[k] ?? `MISSING_${k}`);
 
@@ -118,6 +118,80 @@ describe('call', () => {
       if (slug !== '') await expect(api.call('status', { oid: 'a'.repeat(40), slug })).rejects.toThrow();
     }
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("stats routes: only the server's whitelisted values, checked before any request", async () => {
+    const { api, fetch } = await signedIn();
+    const bad: [RouteName, Record<string, unknown>][] = [
+      ['stats.dim', { dim: 'ip' }],
+      ['stats.dim', { dim: 'country', range: 'x' }],
+      ['stats.dim', { dim: '../quality' }],
+      ['stats.dim', { dim: 'COUNTRY' }],
+      ['stats.dim', {}],
+      ['stats.post', { slug: '../x' }],
+      ['stats.post', { slug: 'a/b' }],
+      ['stats.post', { slug: 'my-post', range: 'forever' }],
+      ['stats.overview', { range: 'x' }],
+      ['stats.overview', { range: 'week', extra: '1' }],
+      ['stats.overview', { range: 'week&sort=best' }],
+      ['stats.overview', { range: 'since-publish' }],
+      ['stats.realtime', { range: 'today' }],
+      ['stats.posts', { sort: 'views' }],
+      ['stats.posts', { range: 'week', sort: 'best', slug: 'my-post' }],
+      ['stats.events', { range: 'since-publish' }],
+      ['stats.searchTerms', { q: 'x' }],
+      ['stats.notfound', { range: ['week'] }],
+      ['stats.quality', { range: 'month', path: '/v1/team' }],
+    ];
+    for (const [n, p] of bad) {
+      expect(ROUTES[n], n).toBeTruthy(); // refused for its value, not as an unknown route
+      await expect(api.call(n, p), `${n} ${JSON.stringify(p)}`).rejects.toThrow();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('stats routes: good values go out as the server expects them', async () => {
+    const { api, calls } = await signedIn(() => jsonRes({}));
+    await api.call('stats.overview', { range: 'today' });
+    await api.call('stats.overview', {});
+    await api.call('stats.realtime');
+    await api.call('stats.posts', { range: 'month', sort: 'rising' });
+    await api.call('stats.post', { slug: 'my-post', range: 'since-publish' });
+    await api.call('stats.dim', { dim: 'utm_campaign', range: 'year' });
+    await api.call('stats.dim', { dim: 'section', range: 'all' });
+    await api.call('stats.events', { range: 'week' });
+    await api.call('stats.searchTerms', { range: 'week' });
+    await api.call('stats.notfound', { range: 'week' });
+    await api.call('stats.quality', { range: 'month' });
+    expect(calls.map((c) => c.url.slice(BASE.length))).toEqual([
+      '/v1/stats/overview?range=today',
+      '/v1/stats/overview',
+      '/v1/stats/realtime',
+      '/v1/stats/posts?range=month&sort=rising',
+      '/v1/stats/post/my-post?range=since-publish',
+      '/v1/stats/dim/utm_campaign?range=year',
+      '/v1/stats/dim/section?range=all',
+      '/v1/stats/events?range=week',
+      '/v1/stats/search-terms?range=week',
+      '/v1/stats/notfound?range=week',
+      '/v1/stats/quality?range=month',
+    ]);
+    for (const c of calls) expect(c.init.method).toBe('GET');
+  });
+
+  it("stats whitelists equal the server's (stats/routes.js and stats/rollup.js)", () => {
+    const routesSrc = readFileSync(fileURLToPath(new URL('../../cms-worker/src/stats/routes.js', import.meta.url)), 'utf8');
+    const rollupSrc = readFileSync(fileURLToPath(new URL('../../cms-worker/src/stats/rollup.js', import.meta.url)), 'utf8');
+    const list = (text: string, name: string) => {
+      const start = text.indexOf(`export const ${name} = Object.freeze([`);
+      expect(start, name).toBeGreaterThanOrEqual(0);
+      const body = text.slice(start, text.indexOf(']', start));
+      return [...body.matchAll(/'([^']+)'/g)].map((x) => x[1]);
+    };
+    expect([...STATS_RANGES]).toEqual(list(routesSrc, 'RANGES'));
+    expect([...STATS_SORTS]).toEqual(list(routesSrc, 'SORTS'));
+    expect(routesSrc).toContain("export const STAT_DIMS = Object.freeze([...DIMS, 'landing', 'section']);");
+    expect([...STATS_DIMS]).toEqual([...list(rollupSrc, 'DIMS'), 'landing', 'section']);
   });
 
   it('refuses routes that carry password keys (only main uses those)', async () => {

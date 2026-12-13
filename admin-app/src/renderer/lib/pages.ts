@@ -1,8 +1,8 @@
 // The screens behind the menu and who may open them (pure, so the unit tests run in Node; stores.ts re-exports these).
 import type { Me } from './forms';
 
-export type Page = 'dashboard' | 'posts' | 'calendar' | 'quality' | 'readiness' | 'team' | 'activity' | 'account' | 'profile';
-export const PAGES: readonly Page[] = ['dashboard', 'posts', 'calendar', 'quality', 'readiness', 'team', 'activity', 'account', 'profile'];
+export type Page = 'dashboard' | 'posts' | 'stats' | 'calendar' | 'quality' | 'readiness' | 'team' | 'activity' | 'account' | 'profile';
+export const PAGES: readonly Page[] = ['dashboard', 'posts', 'stats', 'calendar', 'quality', 'readiness', 'team', 'activity', 'account', 'profile'];
 
 /** Team and Activity: the owner's only (main spec roles). AdSense readiness: owner and admin (spec 7a item 2). */
 const OWNER_ONLY: readonly Page[] = ['team', 'activity'];
@@ -19,7 +19,7 @@ export function mayOpen(m: Me | null, p: Page): boolean {
 
 /** The screens that exist so far. A page is in the menu (and can be opened) only once its screen is built; the plan's
  * later tasks add Dashboard, Calendar, Quality and AdSense readiness here when they build them. */
-export const BUILT: ReadonlySet<Page> = new Set<Page>(['dashboard', 'posts', 'calendar', 'quality', 'readiness', 'team', 'activity', 'account', 'profile']);
+export const BUILT: ReadonlySet<Page> = new Set<Page>(['dashboard', 'posts', 'stats', 'calendar', 'quality', 'readiness', 'team', 'activity', 'account', 'profile']);
 
 /** The first screen after sign-in: the Dashboard once it exists, Posts until then. */
 export const DEFAULT_PAGE: Page = BUILT.has('dashboard') ? 'dashboard' : 'posts';

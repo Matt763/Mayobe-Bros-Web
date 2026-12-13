@@ -27,7 +27,7 @@ describe('who may open which page', () => {
   });
   it('publisher: all but Team, Activity and AdSense readiness', () => {
     for (const p of ['team', 'activity', 'readiness'] as Page[]) expect(mayOpen(publisher, p), p).toBe(false);
-    for (const p of ['dashboard', 'posts', 'calendar', 'quality', 'account', 'profile'] as Page[]) expect(mayOpen(publisher, p), p).toBe(true);
+    for (const p of ['dashboard', 'posts', 'stats', 'calendar', 'quality', 'account', 'profile'] as Page[]) expect(mayOpen(publisher, p), p).toBe(true);
   });
   it('nobody signed in: nothing; an unknown role: none of the gated pages', () => {
     expect(mayOpen(null, 'posts')).toBe(false);
@@ -41,7 +41,7 @@ describe('who may open which page', () => {
 
 describe('navFor: the menu', () => {
   it('owner, every screen built: exactly the old panel order', () => {
-    expect(labels(owner, ALL)).toEqual(['Dashboard', 'Posts', 'Quality', 'AdSense readiness', 'Calendar', 'Team', 'Activity', 'Account & Security', 'Author profile']);
+    expect(labels(owner, ALL)).toEqual(['Dashboard', 'Posts', 'Stats', 'Quality', 'AdSense readiness', 'Calendar', 'Team', 'Activity', 'Account & Security', 'Author profile']);
     expect(navFor(owner, ALL).map((s) => s.label)).toEqual(['Main', 'Content', 'Insight', 'Configuration', 'Account']);
   });
   it('publisher: no Team, Activity or readiness, and no empty section', () => {
@@ -65,5 +65,12 @@ describe('navFor: the menu', () => {
     const items = navFor(owner, ALL).flatMap((s) => s.items);
     expect(items.map((i) => i.id).sort()).toEqual([...PAGES].sort());
     for (const i of items) expect(i.icon).toBeTruthy();
+  });
+  it('Stats: built, first in Insight for owner, admin and publisher, with the chart-line icon', () => {
+    expect(BUILT.has('stats')).toBe(true);
+    for (const m of [owner, admin, publisher]) {
+      const insight = navFor(m).find((s) => s.label === 'Insight');
+      expect(insight?.items[0], m.role).toMatchObject({ id: 'stats', label: 'Stats', icon: 'chart-line' });
+    }
   });
 });

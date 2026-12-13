@@ -1,0 +1,89 @@
+<script lang="ts">
+  // Stats (spec 9): the page header, the date range and the tab strip. A tab shows only when its panel exists and the
+  // server gives this person that data (lib/statsView.ts tabsFor: a publisher gets Posts only). Until a panel exists
+  // the page says so in one plain line; it never shows a number it did not get from the server. The range and the
+  // tab are remembered on this computer under one key (mb-admin-stats-view).
+  import { tick } from 'svelte';
+  import { me } from '../../lib/stores';
+  import { RANGE_CHOICES, tabsFor, readView, writeView, type StatsRange, type StatsTab, type StatsView } from '../../lib/statsView';
+  import { reveal } from '../../lib/reveal';
+  import PageHeader from '../../ui/PageHeader.svelte';
+
+  const tabs = $derived(tabsFor($me?.role));
+  const isPublisher = $derived($me?.role === 'publisher');
+
+  let view = $state<StatsView>({ range: 'week', tab: null });
+  $effect.pre(() => {
+    view = readView(undefined, tabs);
+  });
+
+  function setRange(range: StatsRange) {
+    view = { ...view, range };
+    writeView(view);
+  }
+  function setTab(tab: StatsTab) {
+    view = { ...view, tab };
+    writeView(view);
+  }
+
+  // the tab strip's keys (WAI-ARIA tabs pattern): Left/Right move and choose, Home/End go to the ends
+  let strip = $state<HTMLElement | null>(null);
+  async function onTabKey(e: KeyboardEvent) {
+    const i = tabs.findIndex((t) => t.id === view.tab);
+    const n = tabs.length;
+    const next = e.key === 'ArrowRight' ? (i + 1) % n : e.key === 'ArrowLeft' ? (i - 1 + n) % n : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
+    if (next < 0 || !n) return;
+    e.preventDefault();
+    setTab(tabs[next].id);
+    await tick();
+    strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+  }
+</script>
+
+<div class="stats" data-testid="stats">
+  <PageHeader eyebrow="Insight" title="Stats" subtitle={isPublisher ? 'How your own posts are read.' : 'How the site is read, from its own counter.'}>
+    {#snippet actions()}
+      <div class="ranges" role="group" aria-label="Date range" data-testid="stats-range">
+        {#each RANGE_CHOICES as r (r.id)}
+          <button type="button" class="seg" aria-pressed={view.range === r.id} onclick={() => setRange(r.id)}>{r.label}</button>
+        {/each}
+      </div>
+    {/snippet}
+  </PageHeader>
+
+  {#if tabs.length}
+    <!-- tabindex -1: the strip itself is not a Tab stop (the chosen tab is); it only takes the arrow keys -->
+    <div class="tabs" role="tablist" aria-label="Stats" tabindex="-1" bind:this={strip} onkeydown={onTabKey} data-testid="stats-tabs">
+      {#each tabs as t (t.id)}
+        <button type="button" role="tab" id="stats-tab-{t.id}" aria-selected={view.tab === t.id} aria-controls="stats-panel"
+          tabindex={view.tab === t.id ? 0 : -1} onclick={() => setTab(t.id)}>{t.label}</button>
+      {/each}
+    </div>
+    <div id="stats-panel" class="panel" role="tabpanel" tabindex="0" aria-labelledby="stats-tab-{view.tab}" use:reveal>
+      <!-- the panels (B4 to B7) render here by view.tab, with view.range -->
+    </div>
+  {:else}
+    <section class="card empty" aria-labelledby="stats-empty" use:reveal data-testid="stats-empty">
+      <h2 id="stats-empty">The charts are being added.</h2>
+      <p class="muted">{isPublisher ? 'The numbers for your posts appear here once their panel is ready.' : 'Each panel appears here once it is ready.'}</p>
+    </section>
+  {/if}
+</div>
+
+<style>
+  .ranges { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; padding: 0.2rem; border: 1px solid var(--t-border); border-radius: 999px; }
+  .seg { padding: 0.3rem 0.8rem; font: inherit; font-size: 0.875rem; font-weight: 600; color: var(--t-text-muted); background: none; border: 0; border-radius: 999px; cursor: pointer; }
+  .seg[aria-pressed='true'] { color: var(--t-text); background: var(--t-surface-strong); }
+  .seg:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--t-hairline); }
+  .tabs:focus { outline: none; }
+  .panel:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 4px; border-radius: 4px; }
+  [role='tab'] {
+    padding: 0.55rem 0.9rem; font: inherit; font-size: 0.9375rem; font-weight: 600; color: var(--t-text-muted); background: none; border: 0;
+    border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer;
+  }
+  [role='tab'][aria-selected='true'] { color: var(--t-text); border-bottom-color: var(--t-accent); }
+  [role='tab']:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+  .empty h2 { margin: 0 0 0.35rem; font-size: 1.05rem; }
+  .empty p { margin: 0; }
+</style>

@@ -22,6 +22,7 @@ const MENU: NavSection[] = [
   {
     label: 'Insight',
     items: [
+      { id: 'stats', label: 'Stats', icon: 'chart-line' },
       { id: 'quality', label: 'Quality', icon: 'chart-column' },
       { id: 'readiness', label: 'AdSense readiness', icon: 'shield-check' },
       { id: 'calendar', label: 'Calendar', icon: 'calendar-days' },
