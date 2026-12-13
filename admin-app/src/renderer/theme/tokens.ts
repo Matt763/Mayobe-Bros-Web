@@ -50,6 +50,14 @@ export interface Theme {
   /** Fill of a danger button (Delete, Unpublish) and its text. */
   dangerFill: string;
   dangerFillText: string;
+  /** Chart series colours in their fixed order (charts/palette.ts; test/chartPalette.test.ts checks them). */
+  series1: string;
+  series2: string;
+  series3: string;
+  series4: string;
+  /** Chart grid lines (recessive, decoration only) and axis lines and ticks (3:1). */
+  grid: string;
+  axis: string;
 }
 
 /** Status colours: the same in every role, never the role accent. */
@@ -81,7 +89,30 @@ const STATUS: Record<Mode, Pick<Theme, Status>> = {
   },
 };
 
-const GLASS: Record<Mode, string> = { light: 'rgba(255,255,255,0.68)', dark: 'rgba(255,255,255,0.045)' };
+/** Chart colours: blue, orange, teal, magenta in a fixed order, the same in every role (a series keeps its colour when
+ * the role changes). None is a status colour. Light: deep steps for 3:1 on the white glass; dark: light steps of the
+ * same hues for 3:1 on the near-black glass. test/chartPalette.test.ts runs the dataviz checks in all six variants. */
+type Chart = 'series1' | 'series2' | 'series3' | 'series4' | 'grid' | 'axis';
+const CHART: Record<Mode, Pick<Theme, Chart>> = {
+  light: {
+    series1: '#1d4ed8',
+    series2: '#c2410c',
+    series3: '#0f766e',
+    series4: '#a21caf',
+    grid: 'rgba(15,23,42,0.08)',
+    axis: '#5b6678',
+  },
+  dark: {
+    series1: '#60a5fa',
+    series2: '#fb923c',
+    series3: '#2dd4bf',
+    series4: '#e879f9',
+    grid: 'rgba(241,245,249,0.08)',
+    axis: '#8a94a6',
+  },
+};
+
+const GLASS: Record<Mode, string> ={ light: 'rgba(255,255,255,0.68)', dark: 'rgba(255,255,255,0.045)' };
 
 export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
   owner: {
@@ -106,6 +137,7 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
       avatar: '#d4af37', // old gradient #d4af37 > #8a6c00
       focus: '#f5e070',
       ...STATUS.dark,
+      ...CHART.dark,
     },
     light: {
       page: '#fdfbef',
@@ -128,6 +160,7 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
       avatar: '#d4af37',
       focus: '#8a6a00', // gold #d4af37 is 2:1 on cream; a ring needs 3:1
       ...STATUS.light,
+      ...CHART.light,
     },
   },
   admin: {
@@ -152,6 +185,7 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
       avatar: '#2563eb',
       focus: '#60a5fa',
       ...STATUS.dark,
+      ...CHART.dark,
     },
     light: {
       page: '#edf0f8',
@@ -174,6 +208,7 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
       avatar: '#2563eb',
       focus: '#2563eb',
       ...STATUS.light,
+      ...CHART.light,
     },
   },
   publisher: {
@@ -198,6 +233,7 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
       avatar: '#585868', // old gradient #686878 > #383848
       focus: '#a8b4c8',
       ...STATUS.dark,
+      ...CHART.dark,
     },
     light: {
       page: '#eeeef4',
@@ -220,6 +256,7 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
       avatar: '#5c5c66', // old gradient #878790 > #585860
       focus: '#475569',
       ...STATUS.light,
+      ...CHART.light,
     },
   },
 };
@@ -247,6 +284,7 @@ export const BRAND: Record<Mode, Theme> = {
     avatar: '#f1d9a2',
     focus: '#f1d9a2',
     ...STATUS.dark,
+    ...CHART.dark,
   },
   light: {
     page: '#f7f4ea',
@@ -269,6 +307,7 @@ export const BRAND: Record<Mode, Theme> = {
     avatar: '#070d2b',
     focus: '#2d6f38', // the brand green, darkened from #3f9b4d for 3:1
     ...STATUS.light,
+    ...CHART.light,
   },
 };
 

@@ -1,0 +1,95 @@
+<script lang="ts" module>
+  export interface Column {
+    key: string;
+    label: string;
+    /** Right-aligned, tabular figures, sorted as numbers. */
+    numeric?: boolean;
+  }
+  export type Cell = string | number | null;
+  export type Row = Record<string, Cell>;
+</script>
+
+<script lang="ts">
+  // The table behind a chart (and any stats table): sortable by any column (a button in each header, aria-sort on the
+  // sorted one), numbers right-aligned and tabular. A null cell is a gap day and says "No data", never 0.
+  import { formatNumber } from './scale';
+
+  let { columns, rows, caption }: { columns: Column[]; rows: Row[]; caption?: string } = $props();
+
+  let sortKey = $state<string | null>(null);
+  let dir = $state<'ascending' | 'descending'>('ascending');
+
+  const sorted = $derived.by(() => {
+    if (!sortKey) return rows;
+    const col = columns.find((c) => c.key === sortKey);
+    const k = sortKey;
+    const sign = dir === 'ascending' ? 1 : -1;
+    return [...rows].sort((a, b) => {
+      const x = a[k];
+      const y = b[k];
+      if (x === null || x === undefined) return y === null || y === undefined ? 0 : 1; // gaps always last
+      if (y === null || y === undefined) return -1;
+      if (col?.numeric) return (Number(x) - Number(y)) * sign;
+      return String(x).localeCompare(String(y)) * sign;
+    });
+  });
+
+  function sortBy(key: string) {
+    if (sortKey === key) dir = dir === 'ascending' ? 'descending' : 'ascending';
+    else {
+      sortKey = key;
+      dir = 'ascending';
+    }
+  }
+
+  const show = (c: Column, v: Cell | undefined) => (v === null || v === undefined ? 'No data' : c.numeric && typeof v === 'number' ? formatNumber(v) : String(v));
+</script>
+
+<div class="wrap" role="region" aria-label={caption ?? 'Data table'} tabindex="-1">
+  <table class="dt">
+    {#if caption}<caption>{caption}</caption>{/if}
+    <thead>
+      <tr>
+        {#each columns as c (c.key)}
+          <th scope="col" class:num={c.numeric} aria-sort={sortKey === c.key ? dir : undefined}>
+            <button type="button" class="sort" onclick={() => sortBy(c.key)}>
+              {c.label}<span class="arrow" aria-hidden="true">{sortKey === c.key ? (dir === 'ascending' ? '▲' : '▼') : ''}</span>
+            </button>
+          </th>
+        {/each}
+      </tr>
+    </thead>
+    <tbody>
+      {#each sorted as r, i (i)}
+        <tr>
+          {#each columns as c, j (c.key)}
+            {#if j === 0}
+              <th scope="row" class:num={c.numeric} class:gap={r[c.key] === null}>{show(c, r[c.key])}</th>
+            {:else}
+              <td class:num={c.numeric} class:gap={r[c.key] === null}>{show(c, r[c.key])}</td>
+            {/if}
+          {/each}
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+</div>
+
+<style>
+  .wrap { max-height: 22rem; overflow: auto; border-radius: 10px; }
+  .wrap:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+  .dt { width: 100%; border-collapse: collapse; font-size: 0.875rem; color: var(--t-text); }
+  caption { text-align: left; font-weight: 600; padding: 0 0 0.4rem; color: var(--t-text-muted); }
+  th, td { padding: 0.4rem 0.6rem; text-align: left; border-bottom: 1px solid var(--t-grid); }
+  tbody th { font-weight: 500; }
+  thead th { position: sticky; top: 0; background: var(--t-surface-strong); font-weight: 600; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .gap { color: var(--t-text-muted); font-style: italic; }
+  .sort {
+    display: inline-flex; gap: 0.25rem; align-items: center; padding: 0.1rem 0.2rem; margin: -0.1rem -0.2rem;
+    font: inherit; font-weight: 600; color: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer;
+  }
+  .num .sort { flex-direction: row-reverse; }
+  .sort:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 1px; }
+  .arrow { font-size: 0.65rem; color: var(--t-text-muted); min-width: 0.65rem; }
+</style>
