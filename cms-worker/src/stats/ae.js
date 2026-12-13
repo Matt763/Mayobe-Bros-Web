@@ -64,6 +64,8 @@ export const AGGREGATES = Object.freeze(['n', 'weighted', 'max', 'distinct']);
 export const OPS = Object.freeze(['=', '!=', '>', '>=', '<', '<=', 'IN', 'NOT IN']);
 
 const NUMERIC = new Set(['rate', 'hour']);
+// The only expression a select item may hold besides a column or an aggregate: { minute: true, as } (fixed text).
+export const MINUTE = "toStartOfInterval(timestamp, INTERVAL '1' MINUTE)";
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ALIAS_RE = /^[a-z][a-z0-9_]{0,30}$/;
 const DATASET_RE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -122,6 +124,11 @@ function selectItem(item) {
   if (!item || typeof item !== 'object') throw bad('select');
   const as = item.as ?? item.col;
   if (typeof as !== 'string' || !ALIAS_RE.test(as) || RESERVED_ALIAS.test(as)) throw bad('alias');
+  if (item.minute === true && item.col === undefined && item.agg === undefined) {
+    // the start of the data point's minute (UTC, 'YYYY-MM-DD HH:MM:SS'): the real-time screen's per-minute series
+    if (item.as === undefined) throw bad('alias');
+    return { sql: `${MINUTE} AS ${as}`, as, group: MINUTE };
+  }
   if (item.col !== undefined && item.agg === undefined) return { sql: `${column(item.col)} AS ${as}`, as, group: column(item.col) };
   switch (item.agg) {
     case 'n': return { sql: `SUM(_sample_interval) AS ${as}`, as };
@@ -152,7 +159,7 @@ function epochSeconds(ms) {
 }
 
 // Builds one SELECT over the dataset.
-//   q.select   [{ col: 'path' } | { col: 'path', as: 'p' } | { agg: 'n', as: 'views' } | { agg: 'distinct', col: 'visitor', as: 'visitors' } ...]
+//   q.select   [{ col: 'path' } | { col: 'path', as: 'p' } | { minute: true, as: 'm' } | { agg: 'n', as: 'views' } | { agg: 'distinct', col: 'visitor', as: 'visitors' } ...]
 //   q.where    [{ col: 'kind', value: 'v' }, { col: 'day', value: '2026-12-12' }, { col: 'visitor', op: '!=', value: '' }, { col: 'event', op: 'IN', value: [...] }]
 //   q.since / q.until   milliseconds; timestamp >= since AND timestamp < until (keeps the scan to a few days)
 //   q.groupBy  true = every plain column of select (the only grouping allowed)

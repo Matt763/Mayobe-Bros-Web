@@ -1,0 +1,703 @@
+// Stats routes for the admin app (Task B1). All GET, all JSON, every answer in one envelope:
+//   { source, tz: 'Africa/Dar_es_Salaam', range: { from, to }, estimated: [{ day, hours: [h...], rate }], gaps: [day...],
+//     states: [{ day, state }], partial, ...the route's own fields }
+// - source: the one source of the route's numbers ('counter', 'engage', ...). Routes that carry two sources keep them in
+//   separate objects and say which is which in `sourceOf`; numbers of two sources are never added together.
+// - Days are Dar es Salaam days. Finished days come from the rollup tables in D1 (migration 0014); today comes live from
+//   Analytics Engine (AE) on the overview, posts and post routes only (two AE questions at most per request). The other
+//   routes read D1 only, so today is listed in `gaps` with state 'not_rolled' there.
+// - A day with no finished rollup is a GAP: listed in `gaps` (and in `states` with why: pending, failed, gave_up, lost,
+//   no_points, not_rolled, live_unavailable) and left out of every series, never shown as 0. A day that was rolled but
+//   cut short is a data day with state 'trimmed'. Days before the first rolled day with points (`since`) are not gaps:
+//   the counter did not exist yet.
+// - estimated: the days with hours counted from 1 in N views (st_hour.rate_max > 1), with those hours and the highest N.
+//   `views` are exact counts and `viewsEst` estimates from those hours; the two are never added on screen.
+// - Visitors over more than one day are `avgDailyVisitors`: the MEAN of the daily visitor figures of the data days
+//   (a visitor hash lasts one day, so a multi-day unique count does not exist). A lower estimate (see `visitorsAtLeast`).
+// - partial: true when any day in the range had views from readers who accepted the cookie notice (consent mode
+//   accept: the counter then saw a different mix of readers that day).
+// - No answer carries a visitor or network hash, an IP address or a raw error text: only the sanitized reasons already
+//   stored by the cron, masked again (failureText).
+// - Lists hold at most LIST_CAP rows; `truncated: true` says there were more.
+// - Every request value is checked against a fixed list or pattern before use (400 otherwise); values reach D1 only as
+//   bound parameters and AE only through aeSelect's whitelist. Who may read what: scope.js (403 stats_forbidden).
+// Cost per request: the session check (2 or 3 D1 calls), ONE D1 batch, at most 2 AE questions, and the site catalog
+// (at most 3 GitHub/site subrequests) on posts, post, realtime (titles) and quality (the share). No per-post loops.
+import { json, error } from '../http.js';
+import { requireSession } from '../session.js';
+import { catalog } from '../catalog.js';
+import { aeSelect, aeQuery } from './ae.js';
+import { credentials } from './cf.js';
+import { eatDay, failureText } from './cron.js';
+import { FLAG_SETS, NO_POINTS, DIMS, OTHER_KEY } from './rollup.js';
+import { DEFAULT_SHARE, shareOf } from './guard.js';
+import { statsScope, assertStats } from './scope.js';
+
+export const TZ = 'Africa/Dar_es_Salaam';
+export const LIST_CAP = 200;
+export const RANGES = Object.freeze(['today', 'week', 'month', 'year', 'all']);
+export const SORTS = Object.freeze(['best', 'weakest', 'rising', 'falling', 'none']);
+export const STAT_DIMS = Object.freeze([...DIMS, 'landing', 'section']);
+export const COUNTER_EVENTS = Object.freeze(['pdf_open', 'results_centre', 'results_cand', 'search', 'search_none']);
+export const MIN_TREND_VIEWS = 20; // rising / falling: at least this many views in one of the two ranges
+export const OLD_POST_DAYS = 30; // weakest / none: published at least this long ago
+const RANGE_DAYS = { today: 1, week: 7, month: 30, year: 365 };
+const DAY_MS = 86_400_000;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const POST_PATH_RE = /^\/post\/[A-Za-z0-9._~/-]{1,199}$/;
+const MAX_DAYS = 4000; // the most days one answer walks (range 'all' over many years)
+const LIVE_LIMIT = 3000;
+
+// ---------------- small helpers ----------------
+
+const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
+const dayStartMs = (day) => Date.parse(`${day}T00:00:00Z`) - 3 * 3600e3;
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+const round1 = (x) => Math.round(x * 10) / 10;
+const mean = (sum, n) => (n > 0 ? round1(sum / n) : null);
+const hasFlag = (flags, f) => typeof flags === 'string' && flags !== '' && flags.split(',').includes(f);
+const capList = (rows) => ({ rows: rows.slice(0, LIST_CAP), truncated: rows.length > LIST_CAP });
+
+// The query string: only the named parameters, each at most once, each one of its allowed values. 400 otherwise.
+function params(request, allowed) {
+  const out = {};
+  for (const [k, v] of new URL(request.url).searchParams) {
+    if (!Object.hasOwn(allowed, k) || Object.hasOwn(out, k)) throw error(400, 'bad_query');
+    if (!allowed[k].includes(v)) throw error(400, `bad_${k === 'range' ? 'range' : k === 'sort' ? 'sort' : 'query'}`);
+    out[k] = v;
+  }
+  return out;
+}
+
+// Session and role first: a publisher is refused every route but posts/post before anything is read.
+async function begin(request, env, route) {
+  const { user } = await requireSession(env, request);
+  if (user.role !== 'owner' && user.role !== 'admin') assertStats(statsScope(user, null), route === 'post' ? 'posts' : route);
+  return user;
+}
+
+async function siteCatalog(env) {
+  try {
+    return await catalog(env);
+  } catch (e) {
+    if (e instanceof Response) throw e;
+    throw error(503, 'catalog_unavailable');
+  }
+}
+
+// The live posts with their address, title, date, category and front-matter author.
+// Authors: a post file is not read here (that would be one file per post); the author is the front matter of the
+// newest PUBLISHED draft of that slug (drafts.status 'published' keeps the front matter as it was committed). A post
+// never published through the app has author null: it is in no publisher's scope (fails closed).
+export function statsCatalog(c, authorRows) {
+  const authors = new Map();
+  for (const r of authorRows || []) if (typeof r.slug === 'string' && typeof r.author === 'string') authors.set(r.slug, r.author);
+  const posts = new Map();
+  const byPath = new Map();
+  for (const slug of c.postFiles.keys()) {
+    const t = c.titles.get(slug);
+    const path = typeof t?.u === 'string' && POST_PATH_RE.test(t.u) ? t.u : null;
+    const p = {
+      slug,
+      title: typeof t?.t === 'string' ? t.t : slug,
+      path,
+      date: typeof t?.d === 'string' && DAY_RE.test(t.d) ? t.d : null,
+      category: typeof t?.c === 'string' ? t.c : null,
+      author: authors.get(slug) ?? null,
+    };
+    posts.set(slug, p);
+    if (path) byPath.set(path, p);
+  }
+  return { posts, byPath };
+}
+const AUTHORS_SQL = `SELECT slug, json_extract(data_json, '$.author') AS author FROM drafts WHERE status = 'published'
+  ORDER BY updated_at, rowid`;
+
+// ---------------- days ----------------
+
+const JOBS_SQL = "SELECT day, status, error FROM st_jobs WHERE job = 'rollup' AND day BETWEEN ? AND ?";
+const SINCE_SQL = "SELECT MIN(day) AS since FROM st_jobs WHERE job = 'rollup' AND status = 'done' AND (error IS NULL OR error <> ?)";
+const HOURS_SQL = 'SELECT day, hour, rate_max FROM st_hour WHERE day BETWEEN ? AND ? AND rate_max > 1 ORDER BY day, hour';
+const CONSENT_SQL = 'SELECT COUNT(*) AS n FROM st_quality_day WHERE day BETWEEN ? AND ? AND consent_accept > 0';
+
+// The asked range as days. 'all' starts at `since` (known only after the batch): from null until then.
+function rangeOf(key, today) {
+  if (key === 'all') return { from: null, to: today, sqlFrom: '0000-01-01' };
+  const from = addDays(today, 1 - RANGE_DAYS[key]);
+  return { from, to: today, sqlFrom: from };
+}
+
+// Which days of [from, to] hold data. live: 'ok' (today read from AE), 'failed', or 'none' (a D1-only route).
+// -> { data: [day] (rolled data days, plus today when live is ok), rolled: [day], gaps: [day], states: [{ day, state }] }
+function frame({ from, to, today, jobs, since, live }) {
+  const byDay = new Map(jobs.map((j) => [j.day, j]));
+  const out = { data: [], rolled: [], gaps: [], states: [] };
+  let start = since ? (from && from > since ? from : since) : today;
+  if (from && start < from) start = from;
+  if (daysBetween(start, to) > MAX_DAYS) start = addDays(to, -MAX_DAYS);
+  for (let d = start; d <= to; d = addDays(d, 1)) {
+    if (d === today) {
+      if (live === 'ok') out.data.push(d);
+      else {
+        out.gaps.push(d);
+        out.states.push({ day: d, state: live === 'failed' ? 'live_unavailable' : 'not_rolled' });
+      }
+      continue;
+    }
+    const j = byDay.get(d);
+    if (j && j.status === 'done' && j.error !== NO_POINTS) {
+      out.data.push(d);
+      out.rolled.push(d);
+      if (typeof j.error === 'string' && j.error.startsWith('trimmed')) out.states.push({ day: d, state: 'trimmed' });
+      continue;
+    }
+    out.gaps.push(d);
+    out.states.push({ day: d, state: !j ? 'pending' : j.status === 'done' ? 'no_points' : j.status });
+  }
+  return out;
+}
+
+// st_hour rows (rate_max > 1) of the data days, plus today's live sampled hours -> [{ day, hours, rate }].
+function estimatedOf(hourRows, dataDays, liveHours, today) {
+  const keep = new Set(dataDays);
+  const by = new Map();
+  for (const r of hourRows) {
+    if (!keep.has(r.day)) continue;
+    const e = by.get(r.day) || { day: r.day, hours: [], rate: 1 };
+    e.hours.push(r.hour);
+    e.rate = Math.max(e.rate, r.rate_max);
+    by.set(r.day, e);
+  }
+  if (liveHours && liveHours.size) {
+    const e = { day: today, hours: [...liveHours.keys()].sort((a, b) => a - b), rate: Math.max(...liveHours.values()) };
+    by.set(today, e);
+  }
+  return [...by.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
+}
+
+function envelope(source, range, f, estimated, partial, extra) {
+  return { source, tz: TZ, range, estimated, gaps: f.gaps, states: f.states, partial, ...extra };
+}
+
+// ---------------- live (today, AE) ----------------
+
+const liveWindow = (today, now) => ({ since: dayStartMs(today) - 3600e3, until: Math.floor(now) + 60e3 });
+
+// Today's views of the whole site (or of one post path) by hour, rate and flags: views, views_est, the sampled hours
+// and whether any came from consent-accept readers. Throws on any AE problem (the caller turns it into a gap).
+async function liveHours(env, today, now, path) {
+  const where = [{ col: 'kind', value: 'v' }, { col: 'day', value: today }, { col: 'flags', op: 'IN', value: FLAG_SETS.page }];
+  if (path) where.push({ col: 'path', value: path });
+  const rows = await aeQuery(env, aeSelect(env, {
+    select: [{ col: 'hour' }, { col: 'rate' }, { col: 'flags' }, { agg: 'n', as: 'n' }, { agg: 'weighted', as: 'w' }],
+    where, ...liveWindow(today, now), groupBy: true, limit: LIVE_LIMIT,
+  }));
+  const out = { views: 0, viewsEst: 0, hours: new Map(), partial: false, byHour: new Map() };
+  for (const r of rows) {
+    const rate = num(r.rate) || 1;
+    if (rate === 1) out.views += num(r.n);
+    else {
+      out.viewsEst += num(r.w);
+      const h = Math.round(num(r.hour));
+      out.hours.set(h, Math.max(out.hours.get(h) || 1, rate));
+    }
+    if (hasFlag(r.flags, 'ca')) out.partial = true;
+  }
+  return out;
+}
+
+// Today's distinct visitors (exact views with a visitor hash) of the site or of one path. Only the count leaves AE.
+async function liveVisitors(env, today, now, path) {
+  const where = [{ col: 'kind', value: 'v' }, { col: 'day', value: today }, { col: 'flags', op: 'IN', value: FLAG_SETS.named }, { col: 'rate', value: 1 }];
+  if (path) where.push({ col: 'path', value: path });
+  const rows = await aeQuery(env, aeSelect(env, { select: [{ agg: 'distinct', col: 'visitor', as: 'dv' }], where, ...liveWindow(today, now) }));
+  return num(rows?.[0]?.dv);
+}
+
+// Today's views per path (exact and estimated). Throws on any AE problem.
+async function livePaths(env, today, now) {
+  const rows = await aeQuery(env, aeSelect(env, {
+    select: [{ col: 'path' }, { col: 'rate' }, { agg: 'n', as: 'n' }, { agg: 'weighted', as: 'w' }],
+    where: [{ col: 'kind', value: 'v' }, { col: 'day', value: today }, { col: 'flags', op: 'IN', value: FLAG_SETS.page }],
+    ...liveWindow(today, now), groupBy: true, orderBy: [{ by: 'w', dir: 'DESC' }], limit: LIVE_LIMIT,
+  }));
+  const out = new Map();
+  for (const r of rows) {
+    if (typeof r.path !== 'string') continue;
+    const o = out.get(r.path) || { v: 0, e: 0 };
+    if ((num(r.rate) || 1) === 1) o.v += num(r.n); else o.e += num(r.w);
+    out.set(r.path, o);
+  }
+  return out;
+}
+
+// Runs the live part; any failure (AE down, not configured, a refused value) -> null. The error text never leaves.
+async function tryLive(fn) {
+  try {
+    return await fn();
+  } catch {
+    return null;
+  }
+}
+
+// ---------------- GET /v1/stats/overview ----------------
+
+export async function overviewRoute(request, _m, env) {
+  await begin(request, env, 'overview');
+  const p = params(request, { range: RANGES });
+  const now = Date.now();
+  const today = eatDay(now);
+  const r = rangeOf(p.range || 'week', today);
+  const [jobs, since, pages, visitors, hours, consent] = await env.DB.batch([
+    env.DB.prepare(JOBS_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
+    env.DB.prepare('SELECT day, SUM(views) AS v, SUM(views_est) AS e FROM st_page_day WHERE day BETWEEN ? AND ? GROUP BY day').bind(r.sqlFrom, today),
+    env.DB.prepare("SELECT day, n FROM st_event_day WHERE kind = 'site' AND key = 'visitors' AND day BETWEEN ? AND ?").bind(r.sqlFrom, today),
+    env.DB.prepare(HOURS_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(CONSENT_SQL).bind(r.sqlFrom, today),
+  ]);
+  const sinceDay = since.results[0]?.since ?? null;
+  const live = await tryLive(async () => ({ ...(await liveHours(env, today, now)), visitors: await liveVisitors(env, today, now) }));
+  const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: live ? 'ok' : 'failed' });
+  const pv = new Map(pages.results.map((x) => [x.day, x]));
+  const vis = new Map(visitors.results.map((x) => [x.day, num(x.n)]));
+  const series = [];
+  let views = 0, viewsEst = 0, visSum = 0;
+  for (const d of f.data) {
+    const o = d === today ? { v: live.views, e: live.viewsEst } : pv.get(d) || { v: 0, e: 0 };
+    series.push({ day: d, views: num(o.v), viewsEst: num(o.e) });
+    views += num(o.v);
+    viewsEst += num(o.e);
+    visSum += d === today ? live.visitors : vis.get(d) || 0;
+  }
+  const estimated = estimatedOf(hours.results, f.data, live?.hours, today);
+  const partial = num(consent.results[0]?.n) > 0 || Boolean(live?.partial);
+  return json(envelope('counter', { from: r.from ?? sinceDay ?? today, to: today }, f, estimated, partial, {
+    since: sinceDay,
+    cards: { views, viewsEst, avgDailyVisitors: mean(visSum, f.data.length), visitorsAtLeast: estimated.length > 0 },
+    series,
+  }));
+}
+
+// ---------------- GET /v1/stats/realtime ----------------
+
+export async function realtimeRoute(request, _m, env) {
+  await begin(request, env, 'realtime');
+  params(request, {});
+  const now = Date.now();
+  const today = eatDay(now);
+  const since = Math.floor(now / 60e3) * 60e3 - 29 * 60e3; // the last 30 whole minutes, this one included
+  const until = Math.floor(now) + 60e3;
+  const where = [{ col: 'kind', value: 'v' }, { col: 'flags', op: 'IN', value: FLAG_SETS.page }];
+  const n = { agg: 'n', as: 'n' };
+  const w = { agg: 'weighted', as: 'w' };
+  const got = await tryLive(async () => ({
+    a: await aeQuery(env, aeSelect(env, { select: [{ minute: true, as: 'm' }, { col: 'rate' }, { col: 'channel' }, { col: 'country' }, { col: 'flags' }, n, w], where, since, until, groupBy: true, orderBy: [{ by: 'w', dir: 'DESC' }], limit: LIVE_LIMIT })),
+    b: await aeQuery(env, aeSelect(env, { select: [{ col: 'path' }, { col: 'rate' }, n, w], where, since, until, groupBy: true, orderBy: [{ by: 'w', dir: 'DESC' }], limit: LIST_CAP * 2 })),
+  }));
+  const range = { from: eatDay(since), to: today };
+  if (!got) {
+    return json({ source: 'counter', tz: TZ, range, estimated: [], gaps: [today], states: [{ day: today, state: 'live_unavailable' }], partial: false, available: false, minutes: [], pages: [], channels: [], countries: [], truncated: false });
+  }
+  const minutes = new Map();
+  for (let t = since; t < until - 60e3 + 1; t += 60e3) minutes.set(t, { at: new Date(t).toISOString(), views: 0, viewsEst: 0 });
+  const channels = new Map();
+  const countries = new Map();
+  let partial = false;
+  const add = (map, key, exact, est) => {
+    const o = map.get(key) || { key, views: 0, viewsEst: 0 };
+    o.views += exact; o.viewsEst += est;
+    map.set(key, o);
+  };
+  for (const r of got.a) {
+    const exact = (num(r.rate) || 1) === 1 ? num(r.n) : 0;
+    const est = exact ? 0 : num(r.w);
+    const t = Date.parse(`${String(r.m).replace(' ', 'T')}Z`);
+    const mo = minutes.get(t);
+    if (mo) { mo.views += exact; mo.viewsEst += est; }
+    add(channels, typeof r.channel === 'string' ? r.channel : '', exact, est);
+    add(countries, typeof r.country === 'string' ? r.country : '', exact, est);
+    if (hasFlag(r.flags, 'ca')) partial = true;
+  }
+  let titles = null;
+  try {
+    titles = statsCatalog(await catalog(env), []).byPath;
+  } catch { /* titles are a nicety: the list still answers */ }
+  const pages = new Map();
+  for (const r of got.b) {
+    if (typeof r.path !== 'string') continue;
+    const o = pages.get(r.path) || { path: r.path, title: titles?.get(r.path)?.title ?? null, views: 0, viewsEst: 0 };
+    if ((num(r.rate) || 1) === 1) o.views += num(r.n); else o.viewsEst += num(r.w);
+    pages.set(r.path, o);
+  }
+  const sortDesc = (list) => list.sort((a, b) => (b.views + b.viewsEst) - (a.views + a.viewsEst) || (String(a.key ?? a.path) < String(b.key ?? b.path) ? -1 : 1));
+  const pl = capList(sortDesc([...pages.values()]));
+  const cl = capList(sortDesc([...channels.values()]));
+  const kl = capList(sortDesc([...countries.values()]));
+  return json({
+    source: 'counter', tz: TZ, range, estimated: [], gaps: [], states: [], partial, available: true,
+    minutes: [...minutes.values()],
+    pages: pl.rows,
+    channels: cl.rows.map((o) => ({ channel: o.key, views: o.views, viewsEst: o.viewsEst })),
+    countries: kl.rows.map((o) => ({ country: o.key, views: o.views, viewsEst: o.viewsEst })),
+    truncated: pl.truncated || cl.truncated || kl.truncated || got.a.length >= LIVE_LIMIT || got.b.length >= LIST_CAP * 2,
+  });
+}
+
+// ---------------- GET /v1/stats/posts ----------------
+
+const PAGE_SUMS_SQL = `SELECT path, SUM(views) AS v, SUM(views_est) AS e, SUM(visitors) AS vis FROM st_page_day
+  WHERE day BETWEEN ? AND ? AND path LIKE '/post/%' GROUP BY path`;
+const POST_ENGAGE_SQL = `SELECT slug, kind, SUM(n) AS n FROM st_engage_day WHERE day BETWEEN ? AND ? AND slug <> ''
+  AND kind IN ('read', 'comment') GROUP BY slug, kind`;
+
+export async function postsRoute(request, _m, env) {
+  const user = await begin(request, env, 'posts');
+  const p = params(request, { range: RANGES, sort: SORTS });
+  const sort = p.sort || 'best';
+  let key = p.range || 'week';
+  if ((sort === 'rising' || sort === 'falling') && key === 'all') throw error(400, 'bad_range');
+  if (sort === 'none') key = 'month'; // "no views in the last 30 days", whatever range was asked
+  const now = Date.now();
+  const today = eatDay(now);
+  const r = rangeOf(key, today);
+  const len = r.from ? daysBetween(r.from, today) + 1 : 0;
+  const prev = r.from ? { from: addDays(r.from, -len), to: addDays(r.from, -1) } : null;
+  const c = await siteCatalog(env);
+  const trend = sort === 'rising' || sort === 'falling';
+  const [jobs, since, sums, prevSums, engage, hours, consent, authors] = await env.DB.batch([
+    env.DB.prepare(JOBS_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
+    env.DB.prepare(PAGE_SUMS_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(PAGE_SUMS_SQL).bind(trend ? prev.from : '9999-12-31', trend ? prev.to : '9999-12-31'),
+    env.DB.prepare(POST_ENGAGE_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(HOURS_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(CONSENT_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(AUTHORS_SQL),
+  ]);
+  const cat = statsCatalog(c, authors.results);
+  const scope = statsScope(user, cat);
+  assertStats(scope, 'posts');
+  const sinceDay = since.results[0]?.since ?? null;
+  const live = await tryLive(async () => ({ paths: await livePaths(env, today, now), site: await liveHours(env, today, now) }));
+  const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: live ? 'ok' : 'failed' });
+  const cur = new Map(sums.results.map((x) => [x.path, x]));
+  const before = new Map(prevSums.results.map((x) => [x.path, x]));
+  const eng = new Map();
+  for (const x of engage.results) {
+    const o = eng.get(x.slug) || { reads: 0, comments: 0 };
+    if (x.kind === 'read') o.reads += num(x.n); else o.comments += num(x.n);
+    eng.set(x.slug, o);
+  }
+  const old = addDays(today, -OLD_POST_DAYS);
+  const all = [];
+  for (const post of cat.posts.values()) {
+    if (!post.path) continue;
+    if (!scope.all && !scope.slugs.has(post.slug)) continue; // a publisher's list holds only their own posts
+    const s = cur.get(post.path);
+    const lv = live?.paths.get(post.path);
+    const views = num(s?.v) + num(lv?.v);
+    const viewsEst = num(s?.e) + num(lv?.e);
+    const e = eng.get(post.slug) || { reads: 0, comments: 0 };
+    const row = {
+      slug: post.slug, title: post.title, path: post.path, date: post.date, author: post.author,
+      views, viewsEst, avgDailyVisitors: mean(num(s?.vis), f.rolled.length), reads: e.reads, comments: e.comments,
+    };
+    const total = views + viewsEst; // only to order the list: never shown as one number
+    if (trend) {
+      const b = before.get(post.path);
+      const pv = num(b?.v), pe = num(b?.e);
+      if (Math.max(total, pv + pe) < MIN_TREND_VIEWS) continue;
+      row.previous = { views: pv, viewsEst: pe };
+      all.push({ row, total, change: total - (pv + pe) });
+    } else {
+      all.push({ row, total });
+    }
+  }
+  const bySlug = (a, b) => (a.row.slug < b.row.slug ? -1 : 1);
+  let chosen;
+  if (sort === 'best') chosen = all.filter((x) => x.total > 0).sort((a, b) => b.total - a.total || bySlug(a, b));
+  else if (sort === 'weakest') chosen = all.filter((x) => x.row.date && x.row.date <= old).sort((a, b) => a.total - b.total || bySlug(a, b));
+  else if (sort === 'rising') chosen = all.filter((x) => x.change > 0).sort((a, b) => b.change - a.change || bySlug(a, b));
+  else if (sort === 'falling') chosen = all.filter((x) => x.change < 0).sort((a, b) => a.change - b.change || bySlug(a, b));
+  else chosen = all.filter((x) => x.row.date && x.row.date <= old && x.total === 0).sort((a, b) => (a.row.date < b.row.date ? -1 : 1) || bySlug(a, b));
+  const list = capList(chosen.map((x) => x.row));
+  const estimated = estimatedOf(hours.results, f.data, live?.site.hours, today);
+  const partial = num(consent.results[0]?.n) > 0 || Boolean(live?.site.partial);
+  return json(envelope('counter', { from: r.from ?? sinceDay ?? today, to: today }, f, estimated, partial, {
+    since: sinceDay,
+    sort,
+    ...(trend ? { compare: prev } : {}),
+    sourceOf: { views: 'counter', viewsEst: 'counter', avgDailyVisitors: 'counter', reads: 'engage', comments: 'engage' },
+    readsDay: 'utc', // engaged reads are counted per UTC day
+    visitorsThrough: 'rolled', // per-post visitors are counted once a day is rolled up: today's are not in avgDailyVisitors
+    ...list,
+  }));
+}
+
+// ---------------- GET /v1/stats/post/:slug ----------------
+
+export async function postRoute(request, m, env) {
+  const user = await begin(request, env, 'post');
+  const slug = m[1];
+  if (!SLUG_RE.test(slug) || slug.length > 200) throw error(400, 'bad_slug');
+  const p = params(request, { range: [...RANGES, 'since-publish'] });
+  const key = p.range || 'week';
+  const now = Date.now();
+  const today = eatDay(now);
+  const c = await siteCatalog(env);
+  const info = c.titles.get(slug);
+  const path = c.postFiles.has(slug) && typeof info?.u === 'string' && POST_PATH_RE.test(info.u) ? info.u : '/post/-/-/';
+  const published = typeof info?.d === 'string' && DAY_RE.test(info.d) && info.d <= today ? info.d : null;
+  const r = key === 'since-publish' ? { from: published, to: today, sqlFrom: published || '0000-01-01' } : rangeOf(key, today);
+  const [jobs, since, days, sources, engage, hours, consent, authors] = await env.DB.batch([
+    env.DB.prepare(JOBS_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
+    env.DB.prepare('SELECT day, views, views_est, visitors FROM st_page_day WHERE path = ? AND day BETWEEN ? AND ?').bind(path, r.sqlFrom, today),
+    env.DB.prepare(`SELECT channel, SUM(views) AS v FROM st_page_src_day WHERE path = ? AND day BETWEEN ? AND ?
+      GROUP BY channel ORDER BY v DESC, channel LIMIT 5`).bind(path, r.sqlFrom, today),
+    env.DB.prepare('SELECT kind, SUM(n) AS n FROM st_engage_day WHERE slug = ? AND day BETWEEN ? AND ? GROUP BY kind').bind(slug, r.sqlFrom, today),
+    env.DB.prepare(HOURS_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(CONSENT_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(AUTHORS_SQL),
+  ]);
+  const cat = statsCatalog(c, authors.results);
+  assertStats(statsScope(user, cat), 'post', slug); // before any 404: a publisher learns nothing about other slugs
+  const post = cat.posts.get(slug);
+  if (!post || !post.path) throw error(404, 'not_found');
+  const sinceDay = since.results[0]?.since ?? null;
+  const live = await tryLive(async () => ({ ...(await liveHours(env, today, now, post.path)), visitors: await liveVisitors(env, today, now, post.path) }));
+  const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: live ? 'ok' : 'failed' });
+  const byDay = new Map(days.results.map((x) => [x.day, x]));
+  const series = [];
+  let views = 0, viewsEst = 0, visSum = 0;
+  for (const d of f.data) {
+    const o = d === today ? { views: live.views, views_est: live.viewsEst, visitors: live.visitors } : byDay.get(d) || {};
+    series.push({ day: d, views: num(o.views), viewsEst: num(o.views_est) });
+    views += num(o.views);
+    viewsEst += num(o.views_est);
+    visSum += num(o.visitors);
+  }
+  const eng = { reads: 0, comments: 0, reactions: 0 };
+  for (const x of engage.results) {
+    if (x.kind === 'read') eng.reads += num(x.n);
+    else if (x.kind === 'comment') eng.comments += num(x.n);
+    else if (typeof x.kind === 'string' && x.kind.startsWith('standing:reaction:')) eng.reactions += num(x.n);
+  }
+  const estimated = estimatedOf(hours.results, f.data, live?.hours, today);
+  const partial = num(consent.results[0]?.n) > 0 || Boolean(live?.partial);
+  return json(envelope('counter', { from: r.from ?? sinceDay ?? today, to: today }, f, estimated, partial, {
+    since: sinceDay,
+    post: { slug: post.slug, title: post.title, path: post.path, date: post.date },
+    cards: { views, viewsEst, avgDailyVisitors: mean(visSum, f.data.length), visitorsAtLeast: estimated.length > 0 },
+    series,
+    sources: sources.results.map((x) => ({ channel: typeof x.channel === 'string' ? x.channel : '', views: num(x.v) })),
+    engage: eng,
+    search: null, // Search Console figures arrive with Part C; null = not connected, never 0
+    sourceOf: { series: 'counter', cards: 'counter', sources: 'counter', engage: 'engage', search: 'search-console' },
+    sourcesExactOnly: true, // channels count exact (rate-1) views only
+    readsDay: 'utc',
+  }));
+}
+
+// ---------------- GET /v1/stats/dim/:dim ----------------
+
+export async function dimRoute(request, m, env) {
+  await begin(request, env, 'dim');
+  const dim = m[1];
+  if (!STAT_DIMS.includes(dim)) throw error(400, 'bad_dim');
+  const p = params(request, { range: RANGES });
+  const today = eatDay(Date.now());
+  const r = rangeOf(p.range || 'week', today);
+  const rowsSql = dim === 'section'
+    ? env.DB.prepare(`SELECT section AS key, SUM(views) AS v, SUM(views_est) AS e, 0 AS vis FROM st_page_day
+        WHERE day BETWEEN ? AND ? GROUP BY section ORDER BY SUM(views) + SUM(views_est) DESC, section LIMIT ${LIST_CAP + 1}`).bind(r.sqlFrom, today)
+    : env.DB.prepare(`SELECT key, SUM(views) AS v, SUM(views_est) AS e, SUM(visitors) AS vis FROM st_dim_day
+        WHERE dim = ? AND day BETWEEN ? AND ? GROUP BY key ORDER BY SUM(views) + SUM(views_est) DESC, key LIMIT ${LIST_CAP + 1}`).bind(dim, r.sqlFrom, today);
+  const [jobs, since, rows, hours, consent] = await env.DB.batch([
+    env.DB.prepare(JOBS_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
+    rowsSql,
+    env.DB.prepare(HOURS_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(CONSENT_SQL).bind(r.sqlFrom, today),
+  ]);
+  const sinceDay = since.results[0]?.since ?? null;
+  const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: 'none' });
+  const list = capList(rows.results.map((x) => ({
+    key: typeof x.key === 'string' ? x.key : '',
+    views: num(x.v),
+    viewsEst: num(x.e),
+    // visitors cannot be summed over grouped rows ('(other)') or over the pages of a section
+    avgDailyVisitors: dim === 'section' || x.key === OTHER_KEY ? null : mean(num(x.vis), f.rolled.length),
+  })));
+  const estimated = estimatedOf(hours.results, f.data, null, today);
+  return json(envelope('counter', { from: r.from ?? sinceDay ?? today, to: today }, f, estimated, num(consent.results[0]?.n) > 0, { since: sinceDay, dim, ...list }));
+}
+
+// ---------------- GET /v1/stats/events ----------------
+
+export async function eventsRoute(request, _m, env) {
+  await begin(request, env, 'events');
+  const p = params(request, { range: RANGES });
+  const today = eatDay(Date.now());
+  const r = rangeOf(p.range || 'week', today);
+  const [jobs, since, ev, eng, engJobs, hours, consent] = await env.DB.batch([
+    env.DB.prepare(JOBS_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
+    env.DB.prepare(`SELECT kind, SUM(n) AS n, SUM(n_est) AS e FROM st_event_day WHERE day BETWEEN ? AND ?
+      AND kind IN (${COUNTER_EVENTS.map(() => '?').join(', ')}) GROUP BY kind`).bind(r.sqlFrom, today, ...COUNTER_EVENTS),
+    env.DB.prepare('SELECT kind, SUM(n) AS n FROM st_engage_day WHERE day BETWEEN ? AND ? GROUP BY kind').bind(r.sqlFrom, today),
+    env.DB.prepare("SELECT day FROM st_jobs WHERE job = 'engage' AND status = 'done' AND day BETWEEN ? AND ?").bind(r.sqlFrom, today),
+    env.DB.prepare(HOURS_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(CONSENT_SQL).bind(r.sqlFrom, today),
+  ]);
+  const sinceDay = since.results[0]?.since ?? null;
+  const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: 'none' });
+  const counter = Object.fromEntries(COUNTER_EVENTS.map((k) => [k, 0]));
+  const counterEst = Object.fromEntries(COUNTER_EVENTS.map((k) => [k, 0]));
+  for (const x of ev.results) { counter[x.kind] = num(x.n); counterEst[x.kind] = num(x.e); }
+  const engage = { reads: 0, comments: 0, reactions: 0, signups: 0, unsubscribes: 0 };
+  for (const x of eng.results) {
+    if (x.kind === 'read') engage.reads += num(x.n);
+    else if (x.kind === 'comment') engage.comments += num(x.n);
+    else if (x.kind === 'standing:signup') engage.signups += num(x.n);
+    else if (x.kind === 'standing:unsubscribe') engage.unsubscribes += num(x.n);
+    else if (typeof x.kind === 'string' && x.kind.startsWith('standing:reaction:')) engage.reactions += num(x.n);
+  }
+  // engage days are rolled by their own job: the days of the range (before today) it has not finished
+  const engDone = new Set(engJobs.results.map((x) => x.day));
+  const engageGaps = [];
+  const from = r.from ?? sinceDay ?? today;
+  for (let d = from; d < today && engageGaps.length <= MAX_DAYS; d = addDays(d, 1)) if (!engDone.has(d)) engageGaps.push(d);
+  const estimated = estimatedOf(hours.results, f.data, null, today);
+  return json(envelope('counter', { from, to: today }, f, estimated, num(consent.results[0]?.n) > 0, {
+    since: sinceDay,
+    counter, counterEst, engage, engageGaps,
+    sourceOf: { counter: 'counter', counterEst: 'counter', engage: 'engage' },
+    readsDay: 'utc',
+  }));
+}
+
+// ---------------- GET /v1/stats/search-terms and /v1/stats/notfound ----------------
+
+async function eventList(request, env, route, kinds, shape) {
+  await begin(request, env, route);
+  const p = params(request, { range: RANGES });
+  const today = eatDay(Date.now());
+  const r = rangeOf(p.range || 'week', today);
+  const [jobs, since, rows, hours, consent] = await env.DB.batch([
+    env.DB.prepare(JOBS_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
+    env.DB.prepare(`SELECT kind, key, SUM(n) AS n, SUM(n_est) AS e FROM st_event_day WHERE day BETWEEN ? AND ?
+      AND kind IN (${kinds.map(() => '?').join(', ')}) GROUP BY kind, key ORDER BY SUM(n) + SUM(n_est) DESC, key LIMIT ${LIST_CAP + 1}`)
+      .bind(r.sqlFrom, today, ...kinds),
+    env.DB.prepare(HOURS_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(CONSENT_SQL).bind(r.sqlFrom, today),
+  ]);
+  const sinceDay = since.results[0]?.since ?? null;
+  const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: 'none' });
+  const list = capList(rows.results.map(shape));
+  const estimated = estimatedOf(hours.results, f.data, null, today);
+  return json(envelope('counter', { from: r.from ?? sinceDay ?? today, to: today }, f, estimated, num(consent.results[0]?.n) > 0, { since: sinceDay, ...list }));
+}
+
+export const searchTermsRoute = (request, _m, env) => eventList(request, env, 'search-terms', ['search', 'search_none'],
+  (x) => ({ term: String(x.key ?? ''), n: num(x.n), nEst: num(x.e), none: x.kind === 'search_none' }));
+
+export const notFoundRoute = (request, _m, env) => eventList(request, env, 'notfound', ['notfound'],
+  (x) => ({ path: String(x.key ?? ''), n: num(x.n), nEst: num(x.e) }));
+
+// ---------------- GET /v1/stats/quality ----------------
+
+const SOURCE_JOBS = { counter: ['rollup', 'guard'], engage: ['engage', 'engage_catchup'] };
+const RATE_VIEW = new Set(['committed', 'noop', 'pending', 'drift']); // guard.js: rows that say what the file held
+const rateKind = (row) => (row.commit_oid ? 'committed' : /^([a-z]+):/.exec(row.reason || '')?.[1] || '');
+const iso = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null);
+
+export async function qualityRoute(request, _m, env) {
+  await begin(request, env, 'quality');
+  const p = params(request, { range: RANGES });
+  const now = Date.now();
+  const today = eatDay(now);
+  const utcToday = new Date(now).toISOString().slice(0, 10);
+  const r = rangeOf(p.range || 'month', today);
+  const [jobs, since, qdays, failures, last, lastErr, log, current, budget, zero] = await env.DB.batch([
+    env.DB.prepare(JOBS_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
+    env.DB.prepare('SELECT * FROM st_quality_day WHERE day BETWEEN ? AND ? ORDER BY day').bind(r.sqlFrom, today),
+    env.DB.prepare(`SELECT job, day, status, tries, at, error FROM st_jobs WHERE status IN ('failed', 'lost', 'gave_up')
+      ORDER BY at DESC, job, day LIMIT ${LIST_CAP + 1}`),
+    env.DB.prepare("SELECT job, MAX(CASE WHEN status = 'done' THEN at END) AS done_at FROM st_jobs GROUP BY job"),
+    env.DB.prepare(`SELECT j.job, j.at, j.error FROM st_jobs j WHERE j.status <> 'done'
+      AND j.at = (SELECT MAX(k.at) FROM st_jobs k WHERE k.job = j.job AND k.status <> 'done')`),
+    env.DB.prepare('SELECT at, utc_day, rate, reason, commit_oid FROM st_rate_log ORDER BY at DESC, rowid DESC LIMIT 50'),
+    env.DB.prepare(`SELECT rate FROM st_rate_log WHERE commit_oid IS NOT NULL OR reason LIKE 'committed:%' OR reason LIKE 'noop:%'
+      OR reason LIKE 'pending:%' OR reason LIKE 'drift:%' ORDER BY at DESC, rowid DESC LIMIT 1`),
+    env.DB.prepare('SELECT utc_day, counter, account, at FROM st_budget ORDER BY utc_day DESC LIMIT 1'),
+    env.DB.prepare('SELECT at, reason, commit_oid FROM st_rate_log WHERE utc_day = ? AND rate = 0 ORDER BY at, rowid').bind(utcToday),
+  ]);
+  const sinceDay = since.results[0]?.since ?? null;
+  const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: 'none' });
+  const mask = (s) => (typeof s === 'string' && s ? failureText(s, env) : null);
+
+  const doneAt = new Map(last.results.map((x) => [x.job, num(x.done_at)]));
+  const errAt = new Map(lastErr.results.map((x) => [x.job, x]));
+  const sourceRow = (id, connected) => {
+    const names = SOURCE_JOBS[id] || [];
+    const sync = Math.max(0, ...names.map((n) => doneAt.get(n) || 0));
+    let err = null;
+    for (const n of names) {
+      const e = errAt.get(n);
+      if (e && num(e.at) > sync && (!err || num(e.at) > num(err.at))) err = e;
+    }
+    return { id, connected, lastSync: iso(sync), lastError: err ? mask(err.error) : null };
+  };
+  let counterOk = true;
+  try { credentials(env, 'x'); } catch { counterOk = false; }
+  const engageOk = typeof env.ENGAGE_ORIGIN === 'string' && env.ENGAGE_ORIGIN !== '' && typeof env.ENGAGE_ADMIN_TOKEN === 'string' && env.ENGAGE_ADMIN_TOKEN !== '';
+  const sources = [
+    sourceRow('counter', counterOk),
+    sourceRow('engage', engageOk),
+    // Part C: not built yet, never connected
+    { id: 'search-console', connected: false, lastSync: null, lastError: null },
+    { id: 'cloudflare', connected: false, lastSync: null, lastError: null },
+    { id: 'adsense', connected: false, lastSync: null, lastError: null },
+  ];
+
+  const days = qdays.results.map((x) => ({
+    day: x.day,
+    accepted: num(x.accepted),
+    setAside: { bot_ua: num(x.bot_ua), flood: num(x.flood), bad_body: num(x.bad_body), unknown_event: num(x.unknown_event) },
+    capped: num(x.capped),
+    dnt: num(x.dnt),
+    consentAccept: num(x.consent_accept),
+  }));
+  const jl = capList(failures.results.map((x) => ({ job: x.job, day: x.day, status: x.status, tries: num(x.tries), at: iso(num(x.at)), error: mask(x.error) })));
+
+  // the share: site.config.json stats.budget (as the guard reads it), else the default
+  let share = DEFAULT_SHARE;
+  let shareDefault = true;
+  try {
+    const s = shareOf((await catalog(env)).config);
+    if (s !== null) { share = s; shareDefault = false; }
+  } catch { /* the default stands, and says so */ }
+  const b = budget.results[0];
+  const hit = zero.results.find((x) => RATE_VIEW.has(rateKind(x)));
+  return json(envelope('counter', { from: r.from ?? sinceDay ?? today, to: today }, f, [], days.some((d) => d.consentAccept > 0), {
+    since: sinceDay,
+    sources,
+    days,
+    jobs: jl.rows,
+    truncated: jl.truncated,
+    rate: {
+      now: current.results[0] ? num(current.results[0].rate) : 1,
+      log: log.results.map((x) => ({ at: iso(num(x.at)), utcDay: x.utc_day, rate: num(x.rate), reason: mask(x.reason), commit: x.commit_oid ?? null })),
+    },
+    budget: b
+      ? { utcDay: b.utc_day, counter: num(b.counter), account: num(b.account), share, shareDefault, at: iso(num(b.at)) }
+      : { utcDay: null, counter: null, account: null, share, shareDefault, at: null },
+    capHitAt: hit ? iso(num(hit.at)) : null,
+  }));
+}

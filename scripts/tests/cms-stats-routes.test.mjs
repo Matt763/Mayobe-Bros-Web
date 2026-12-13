@@ -1,0 +1,501 @@
+// CMS Worker stats routes (Task B1): what each role may read (scope.js), gaps never shown as 0, sampled days kept
+// apart with their hours, average daily visitors as a mean, the rising rule, no visitor hash anywhere, hostile request
+// values refused, lists capped, and a bounded cost per request (D1 calls, AE questions).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { makeEnv, call, acceptInvite } from '../../cms-worker/test/helpers.mjs';
+import { FakeGitHub } from '../../cms-worker/test/fake-github.mjs';
+import { fakeAe, point, ACCOUNT } from '../../cms-worker/test/fake-ae.mjs';
+import { createInvite } from '../../cms-worker/src/auth.js';
+import { seal, newTotpSecret } from '../../cms-worker/src/crypto.js';
+import { resetCatalogCache } from '../../cms-worker/src/catalog.js';
+import { resetTokenCache, setClock } from '../../cms-worker/src/github.js';
+import { statsScope, assertStats } from '../../cms-worker/src/stats/scope.js';
+import { eatDay, eatHour } from '../../cms-worker/src/stats/cron.js';
+import { NO_POINTS } from '../../cms-worker/src/stats/rollup.js';
+import { LIST_CAP } from '../../cms-worker/src/stats/routes.js';
+
+const KEY = Buffer.alloc(32, 7).toString('base64url');
+const pair = await crypto.subtle.generateKey(
+  { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+  true, ['sign', 'verify'],
+);
+const pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', pair.privateKey)).toString('base64');
+const PEM = `-----BEGIN PRIVATE KEY-----\n${pkcs8.match(/.{1,64}/g).join('\n')}\n-----END PRIVATE KEY-----\n`;
+const TOKEN = 'cf-test-token-abcdefghijklmnop0123456789';
+const HASH = 'visitorhashsecret0123456789abcdef';
+const GROUP = 'grouphashsecret0123456789abcdef';
+
+const DAY_MS = 86_400_000;
+const NOW = Date.now();
+const TODAY = eatDay(NOW);
+const day = (n) => new Date(Date.parse(`${TODAY}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+
+const CATEGORIES = [{ name: 'Education', slug: 'educational', labels: [{ name: 'Study Tips', slug: 'study-tips' }] }];
+const POSTS = [
+  // slug, title, date, author (front matter, as published through the app)
+  ['peters-guide', 'Peter writes about revision', day(-100), 'Peter Pub'],
+  ['peters-second', 'Peter on exam timetables', day(-3), 'Peter Pub'],
+  ['owners-post', 'The owner explains HESLB loans', day(-200), 'Mclean Mbaga'],
+  ['paulas-post', 'Paula on combination choices', day(-90), 'Paula Pub'],
+  ['quiet-post', 'A quiet old post nobody reads', day(-120), 'Mclean Mbaga'],
+  ['small-post', 'A small post with few views', day(-150), 'Mclean Mbaga'],
+];
+const pathOf = (slug) => `/post/educational/study-tips/${slug}/`;
+const md = (title, date, author) => `---\ntitle: ${title}\ndate: ${date}\nauthor: ${author}\ncategory: educational\nlabel: study-tips\nexcerpt: An excerpt.\n---\n\nBody.\n`;
+
+function setup({ ae: aeRows = [], aeOff = false } = {}) {
+  setClock(() => Date.now());
+  resetTokenCache();
+  resetCatalogCache();
+  const files = new Map([
+    ['content/categories.json', JSON.stringify(CATEGORIES)],
+    ['site.config.json', JSON.stringify({ name: 'Mayobe Bros', stats: { budget: 40000 }, authors: [{ name: 'Mclean Mbaga' }, { name: 'Peter Pub' }, { name: 'Paula Pub' }] })],
+    ['data/search.json', JSON.stringify(POSTS.map(([s, t, d]) => ({ s, t, u: pathOf(s), e: 'An excerpt.', c: 'Education', l: 'Study Tips', d })))],
+    ...POSTS.map(([s, t, d, a]) => [`content/posts/${s}.md`, md(t, d, a)]),
+  ]);
+  const fake = new FakeGitHub({ files });
+  const ae = fakeAe(aeRows);
+  const env = makeEnv({
+    GITHUB: fake, GH_APP_ID: '123456', GH_INSTALLATION_ID: '987', GH_APP_KEY: PEM,
+    ...(aeOff ? {} : { CLOUDFLARE: ae, CF_ACCOUNT_ID: ACCOUNT, CF_API_TOKEN: TOKEN }),
+    STATS_DATASET: 'mayobe_hits',
+  });
+  return { env, ae, fake };
+}
+
+async function ready(env, email, name, role) {
+  const code = await createInvite(env, { email, name, role });
+  const r = await acceptInvite(env, { email, code, key: KEY });
+  assert.equal(r.status, 200);
+  const id = r.json.me.id;
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  await env.DB.prepare('UPDATE users SET profile_json = ?, totp_enc = ?, totp_on = 1, slug = ?, name_key = ? WHERE id = ?')
+    .bind(JSON.stringify({ name, slug, roleLine: 'Writer', bio: 'Writer' }), await seal(newTotpSecret(), env.TOTP_KEY), slug, name.toLowerCase(), id).run();
+  return { id, token: r.json.token };
+}
+
+async function team(env) {
+  return {
+    owner: await ready(env, 'owner@example.com', 'Mclean Mbaga', 'owner'),
+    admin: await ready(env, 'admin@example.com', 'Ana Admin', 'admin'),
+    pub: await ready(env, 'pub@example.com', 'Peter Pub', 'publisher'),
+    pub2: await ready(env, 'pub2@example.com', 'Paula Pub', 'publisher'),
+  };
+}
+
+const ins = (env, sql, ...a) => env.DB.prepare(sql).bind(...a).run();
+const done = (env, d, error = null) => ins(env, "INSERT OR REPLACE INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('rollup', ?, 'done', 1, 5, ?, ?)", d, NOW - 3600e3, error);
+const pageDay = (env, d, path, views, est = 0, visitors = 0) => ins(env, 'INSERT INTO st_page_day (day, path, section, views, views_est, visitors) VALUES (?, ?, ?, ?, ?, ?)', d, path, 'post/educational', views, est, visitors);
+const siteVisitors = (env, d, n) => ins(env, "INSERT INTO st_event_day (day, kind, key, n, n_est) VALUES (?, 'site', 'visitors', ?, 0)", d, n);
+
+// The published-draft rows that carry each post's front-matter author (the publisher scope reads these).
+async function publishedDrafts(env, t) {
+  const by = { 'Peter Pub': t.pub.id, 'Paula Pub': t.pub2.id, 'Mclean Mbaga': t.owner.id };
+  let i = 0;
+  for (const [slug, title, date, author] of POSTS) {
+    await ins(env, "INSERT INTO drafts (id, slug, author_id, data_json, body, status, updated_at) VALUES (?, ?, ?, ?, '', 'published', ?)",
+      `d${i++}`, slug, by[author], JSON.stringify({ title, date, author }), NOW - 86400e3);
+  }
+}
+
+// A week: day(-1..-6). day(-2) has no rollup row (pending gap), day(-3) failed, day(-4) gave up, day(-5) no points;
+// day(-1) is sampled in hours 9 and 10 at 1 in 4; day(-6) had consent-accept views.
+async function seedWeek(env) {
+  await done(env, day(-1));
+  await ins(env, "INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('rollup', ?, 'failed', 2, 0, ?, 'ae_failed (status 503)')", day(-3), NOW - 7200e3);
+  await ins(env, "INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('rollup', ?, 'gave_up', 3, 0, ?, 'gave up after 3 tries: x')", day(-4), NOW - 7200e3);
+  await done(env, day(-5), NO_POINTS);
+  await done(env, day(-6));
+  await done(env, day(-7));
+  for (const [d, a, b] of [[day(-1), 30, 4], [day(-6), 10, 2], [day(-7), 5, 1]]) {
+    await pageDay(env, d, pathOf('peters-guide'), a, 0, b);
+    await pageDay(env, d, pathOf('owners-post'), a * 2, d === day(-1) ? 40 : 0, b);
+    await pageDay(env, d, pathOf('paulas-post'), 3, 0, 1);
+    await pageDay(env, d, pathOf('small-post'), 2, 0, 1);
+  }
+  await siteVisitors(env, day(-1), 10);
+  await siteVisitors(env, day(-6), 20);
+  await siteVisitors(env, day(-7), 30);
+  await ins(env, 'INSERT INTO st_hour (day, hour, views, views_est, rate_max) VALUES (?, 9, 1, 20, 4)', day(-1));
+  await ins(env, 'INSERT INTO st_hour (day, hour, views, views_est, rate_max) VALUES (?, 10, 0, 20, 4)', day(-1));
+  await ins(env, 'INSERT INTO st_hour (day, hour, views, views_est, rate_max) VALUES (?, 11, 50, 0, 1)', day(-1));
+  await ins(env, 'INSERT INTO st_quality_day (day, accepted, consent_accept) VALUES (?, 100, 0)', day(-1));
+  await ins(env, 'INSERT INTO st_quality_day (day, accepted, consent_accept) VALUES (?, 50, 3)', day(-6));
+  await ins(env, "INSERT INTO st_engage_day (day, kind, slug, n) VALUES (?, 'read', 'peters-guide', 7)", day(-1));
+  await ins(env, "INSERT INTO st_engage_day (day, kind, slug, n) VALUES (?, 'comment', 'owners-post', 2)", day(-1));
+  await ins(env, "INSERT INTO st_engage_day (day, kind, slug, n) VALUES (?, 'standing:reaction:like', 'peters-guide', 3)", day(-1));
+  await ins(env, "INSERT INTO st_page_src_day (day, path, channel, views) VALUES (?, ?, 'search', 20)", day(-1), pathOf('peters-guide'));
+  await ins(env, "INSERT INTO st_event_day (day, kind, key, n, n_est) VALUES (?, 'search', 'necta results', 5, 0)", day(-1));
+  await ins(env, "INSERT INTO st_event_day (day, kind, key, n, n_est) VALUES (?, 'search_none', 'heslb fomu', 2, 0)", day(-1));
+  await ins(env, "INSERT INTO st_event_day (day, kind, key, n, n_est) VALUES (?, 'pdf_open', '', 4, 8)", day(-1));
+  await ins(env, "INSERT INTO st_event_day (day, kind, key, n, n_est) VALUES (?, 'notfound', '/old-page/', 6, 0)", day(-1));
+  await ins(env, "INSERT INTO st_dim_day (day, dim, key, views, views_est, visitors) VALUES (?, 'country', 'TZ', 40, 0, 8)", day(-1));
+  await ins(env, "INSERT INTO st_dim_day (day, dim, key, views, views_est, visitors) VALUES (?, 'country', 'TZ', 20, 0, 4)", day(-6));
+  await ins(env, "INSERT INTO st_dim_day (day, dim, key, views, views_est, visitors) VALUES (?, 'country', '(other)', 3, 0, 0)", day(-6));
+}
+
+// Today's live points: 3 exact views of peters-guide by two visitors, 2 sampled (1 in 2) views of owners-post.
+function todayPoints() {
+  const h = eatHour(NOW);
+  const ts = NOW - 5 * 60e3;
+  return [
+    point({ kind: 'v', day: TODAY, hour: h, path: pathOf('peters-guide'), visitor: HASH, group: GROUP, channel: 'search', country: 'TZ', timestamp: ts }),
+    point({ kind: 'v', day: TODAY, hour: h, path: pathOf('peters-guide'), visitor: HASH, group: GROUP, channel: 'search', country: 'TZ', timestamp: ts }),
+    point({ kind: 'v', day: TODAY, hour: h, path: pathOf('peters-guide'), visitor: `${HASH}2`, group: GROUP, channel: 'direct', country: 'KE', timestamp: ts }),
+    point({ kind: 'v', day: TODAY, hour: h, path: pathOf('owners-post'), visitor: `${HASH}3`, group: GROUP, rate: 2, timestamp: ts }),
+    point({ kind: 'v', day: TODAY, hour: h, path: pathOf('owners-post'), visitor: `${HASH}4`, group: GROUP, rate: 2, timestamp: ts }),
+  ];
+}
+
+async function world(opts) {
+  const s = setup({ ae: todayPoints(), ...opts });
+  const t = await team(s.env);
+  await publishedDrafts(s.env, t);
+  await seedWeek(s.env);
+  return { ...s, t };
+}
+
+const get = (env, who, path) => call(env, 'GET', path, { token: who.token });
+const EVERY = ['/v1/stats/overview?range=week', '/v1/stats/realtime', '/v1/stats/posts?range=week', '/v1/stats/post/peters-guide?range=week',
+  '/v1/stats/dim/country?range=week', '/v1/stats/dim/section?range=week', '/v1/stats/events?range=week', '/v1/stats/search-terms?range=week',
+  '/v1/stats/notfound?range=week', '/v1/stats/quality'];
+
+// Every key of an answer, at any depth.
+function keysOf(v, out = new Set()) {
+  if (Array.isArray(v)) v.forEach((x) => keysOf(x, out));
+  else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { out.add(k); keysOf(x, out); }
+  return out;
+}
+
+// ---------------- roles ----------------
+
+test('stats routes: owner and admin get every route, each in the common envelope', async () => {
+  const { env, t } = await world();
+  for (const who of [t.owner, t.admin]) {
+    for (const path of EVERY) {
+      const r = await get(env, who, path);
+      assert.equal(r.status, 200, `${path}: ${JSON.stringify(r.json)}`);
+      assert.equal(r.json.tz, 'Africa/Dar_es_Salaam', path);
+      assert.ok(['counter', 'engage'].includes(r.json.source), path);
+      for (const k of ['range', 'estimated', 'gaps', 'partial']) assert.ok(k in r.json, `${path} has ${k}`);
+      assert.equal(typeof r.json.partial, 'boolean', path);
+    }
+  }
+});
+
+test('stats routes: a publisher gets 403 stats_forbidden from every route but their own posts', async () => {
+  const { env, t, ae } = await world();
+  const before = ae.queries.length;
+  const refused = ['/v1/stats/overview?range=week', '/v1/stats/realtime', '/v1/stats/dim/country', '/v1/stats/dim/section', '/v1/stats/events',
+    '/v1/stats/search-terms', '/v1/stats/notfound', '/v1/stats/quality', '/v1/stats/post/owners-post', '/v1/stats/post/paulas-post',
+    '/v1/stats/post/no-such-post', // an unknown slug looks the same as someone else's
+    // passing their own slug does not open a site-wide route
+    '/v1/stats/quality?slug=peters-guide', '/v1/stats/search-terms?slug=peters-guide', '/v1/stats/overview?slug=peters-guide',
+    // hostile values on a refused route are refused the same way (nothing is parsed first)
+    "/v1/stats/overview?range=week'%20OR%201=1", '/v1/stats/dim/nonsense'];
+  for (const path of refused) {
+    const r = await get(env, t.pub, path);
+    assert.equal(r.status, 403, path);
+    assert.deepEqual(r.json, { error: 'stats_forbidden' }, path);
+  }
+  assert.equal(ae.queries.length, before, 'no AE question was asked for a refused publisher');
+});
+
+test("stats routes: a publisher's posts list holds only their own posts (deep scan: no other slug or title)", async () => {
+  const { env, t } = await world();
+  for (const sort of ['best', 'weakest', 'rising', 'falling', 'none']) {
+    const r = await get(env, t.pub, `/v1/stats/posts?range=week&sort=${sort}`);
+    assert.equal(r.status, 200, sort);
+    for (const row of r.json.rows) assert.ok(['peters-guide', 'peters-second'].includes(row.slug), `${sort}: ${row.slug}`);
+    const text = JSON.stringify(r.json);
+    for (const [slug, title] of POSTS.filter(([, , , a]) => a !== 'Peter Pub')) {
+      assert.ok(!text.includes(slug), `${sort}: ${slug} leaked`);
+      assert.ok(!text.includes(title), `${sort}: ${title} leaked`);
+      assert.ok(!text.includes(pathOf(slug)), `${sort}: path leaked`);
+    }
+  }
+  const best = await get(env, t.pub, '/v1/stats/posts?range=week&sort=best');
+  assert.deepEqual(best.json.rows.map((x) => x.slug), ['peters-guide']);
+  assert.equal(best.json.rows[0].reads, 7);
+  // their own post page, also deep-scanned
+  const own = await get(env, t.pub, '/v1/stats/post/peters-guide?range=week');
+  assert.equal(own.status, 200);
+  const text = JSON.stringify(own.json);
+  for (const [slug, title] of POSTS.filter(([, , , a]) => a !== 'Peter Pub')) {
+    assert.ok(!text.includes(slug) && !text.includes(title), `${slug} leaked into the post page`);
+  }
+  assert.deepEqual(own.json.sources, [{ channel: 'search', views: 20 }]);
+  assert.deepEqual(own.json.engage, { reads: 7, comments: 0, reactions: 3 });
+  assert.equal(own.json.search, null);
+  // Paula sees only hers
+  const p2 = await get(env, t.pub2, '/v1/stats/posts?range=week&sort=best');
+  assert.deepEqual(p2.json.rows.map((x) => x.slug), ['paulas-post']);
+  assert.equal((await get(env, t.pub2, '/v1/stats/post/peters-guide')).status, 403);
+});
+
+test('stats scope: by profile name, owner/admin all, publisher own slugs, earnings owner only', () => {
+  const cat = { posts: new Map([['a', { author: 'Peter Pub' }], ['b', { author: 'Paula Pub' }], ['c', { author: null }]]) };
+  const pub = { role: 'publisher', name: 'invite name', profile_json: JSON.stringify({ name: 'Peter Pub' }) };
+  assert.deepEqual([...statsScope(pub, cat).slugs], ['a']);
+  assert.deepEqual([...statsScope({ role: 'publisher', name: '', profile_json: '{}' }, cat).slugs], []); // no name, nothing
+  assert.deepEqual(statsScope({ role: 'admin' }, cat), { all: true, role: 'admin' });
+  const s = statsScope(pub, cat);
+  assert.doesNotThrow(() => assertStats(s, 'posts'));
+  assert.doesNotThrow(() => assertStats(s, 'post', 'a'));
+  for (const [route, slug] of [['post', 'b'], ['post', 'c'], ['post', undefined], ['overview'], ['quality'], ['earnings'], ['unknown']]) {
+    assert.throws(() => assertStats(s, route, slug), (e) => e instanceof Response && e.status === 403, `${route} ${slug}`);
+  }
+  assert.throws(() => assertStats({ all: true, role: 'admin' }, 'earnings'), (e) => e.status === 403);
+  assert.doesNotThrow(() => assertStats({ all: true, role: 'owner' }, 'earnings'));
+  assert.throws(() => assertStats({ all: true, role: 'publisher' }, 'overview'), (e) => e.status === 403); // a forged flag is not enough
+});
+
+// ---------------- gaps, estimates, means ----------------
+
+test('stats overview: gap days are listed with their state and never appear as 0 in the series', async () => {
+  const { env, t } = await world();
+  const r = await get(env, t.owner, '/v1/stats/overview?range=week');
+  assert.equal(r.status, 200);
+  const days = r.json.series.map((x) => x.day);
+  for (const g of [day(-2), day(-3), day(-4), day(-5)]) {
+    assert.ok(r.json.gaps.includes(g), `${g} is a gap`);
+    assert.ok(!days.includes(g), `${g} is not in the series`);
+  }
+  const state = Object.fromEntries(r.json.states.map((x) => [x.day, x.state]));
+  assert.equal(state[day(-2)], 'pending');
+  assert.equal(state[day(-3)], 'failed');
+  assert.equal(state[day(-4)], 'gave_up');
+  assert.equal(state[day(-5)], 'no_points');
+  assert.deepEqual(days, [day(-6), day(-1), TODAY]);
+  assert.equal(r.json.since, day(-7));
+  // today is live: 3 exact views and 4 estimated (2 points at 1 in 2)
+  assert.deepEqual(r.json.series.at(-1), { day: TODAY, views: 3, viewsEst: 4 });
+  // D1-only routes list today as a gap, not a zero
+  const ev = await get(env, t.owner, '/v1/stats/events?range=week');
+  assert.ok(ev.json.gaps.includes(TODAY));
+  assert.equal(ev.json.states.find((x) => x.day === TODAY).state, 'not_rolled');
+});
+
+test('stats overview: AE down -> today is a gap (live_unavailable), never 0, and no error text leaks', async () => {
+  const { env, t, ae } = await world();
+  ae.fail = 503;
+  const r = await get(env, t.owner, '/v1/stats/overview?range=today');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.series, []);
+  assert.deepEqual(r.json.gaps, [TODAY]);
+  assert.deepEqual(r.json.states, [{ day: TODAY, state: 'live_unavailable' }]);
+  assert.equal(r.json.cards.avgDailyVisitors, null);
+  assert.ok(!JSON.stringify(r.json).includes('failure') && !JSON.stringify(r.json).includes(TOKEN));
+});
+
+test('stats overview: a sampled day appears in estimated with its hours; partial when a day had consent accept', async () => {
+  const { env, t } = await world();
+  const r = await get(env, t.owner, '/v1/stats/overview?range=week');
+  const e = r.json.estimated.find((x) => x.day === day(-1));
+  assert.deepEqual(e, { day: day(-1), hours: [9, 10], rate: 4 });
+  const live = r.json.estimated.find((x) => x.day === TODAY);
+  assert.deepEqual(live, { day: TODAY, hours: [eatHour(NOW)], rate: 2 });
+  assert.equal(r.json.cards.visitorsAtLeast, true);
+  assert.equal(r.json.partial, true); // day(-6) had consent-accept views
+  const y = await get(env, t.owner, '/v1/stats/overview?range=today');
+  assert.equal(y.json.partial, false);
+  // exact and estimated stay apart in the series
+  assert.deepEqual(r.json.series.find((x) => x.day === day(-1)), { day: day(-1), views: 30 + 60 + 3 + 2, viewsEst: 40 });
+});
+
+test('stats overview: week avgDailyVisitors is the mean of daily visitors, not a sum', async () => {
+  const { env, t } = await world();
+  const r = await get(env, t.owner, '/v1/stats/overview?range=week');
+  // data days: day(-6) 20, day(-1) 10, today live 2 distinct visitors (exact views with a hash; sampled points never
+  // add visitors) -> mean (20 + 10 + 2) / 3
+  assert.equal(r.json.cards.avgDailyVisitors, Math.round(((20 + 10 + 2) / 3) * 10) / 10);
+  assert.notEqual(r.json.cards.avgDailyVisitors, 32);
+  const all = await get(env, t.owner, '/v1/stats/overview?range=all');
+  assert.equal(all.json.range.from, day(-7)); // 'all' starts at the first rolled day
+  assert.equal(all.json.cards.avgDailyVisitors, Math.round(((30 + 20 + 10 + 2) / 4) * 10) / 10);
+  // per post: the mean over the rolled data days of the range
+  const posts = await get(env, t.owner, '/v1/stats/posts?range=week&sort=best');
+  const pg = posts.json.rows.find((x) => x.slug === 'peters-guide');
+  assert.equal(pg.avgDailyVisitors, (4 + 2) / 2);
+  assert.equal(pg.views, 30 + 10 + 3); // two rolled days + today's live exact views
+});
+
+test('stats posts: rising excludes posts under 20 views in both ranges; best, weakest and none follow their rules', async () => {
+  const { env, t } = await world();
+  // the week before (day(-13)..day(-7)): owners-post 10 + 10, paulas-post 1 + 3, small-post 2
+  await done(env, day(-10));
+  await pageDay(env, day(-10), pathOf('owners-post'), 10);
+  await pageDay(env, day(-10), pathOf('paulas-post'), 1);
+  const rising = await get(env, t.owner, '/v1/stats/posts?range=week&sort=rising');
+  const slugs = rising.json.rows.map((x) => x.slug);
+  assert.ok(slugs.includes('owners-post') && slugs.includes('peters-guide'));
+  assert.ok(!slugs.includes('paulas-post'), 'paulas-post has 9 views now and 1 before: under 20 in both');
+  assert.ok(!slugs.includes('small-post'));
+  assert.deepEqual(rising.json.compare, { from: day(-13), to: day(-7) });
+  assert.deepEqual(rising.json.rows.find((x) => x.slug === 'owners-post').previous, { views: 20, viewsEst: 0 });
+  const best = await get(env, t.owner, '/v1/stats/posts?range=week&sort=best');
+  assert.equal(best.json.rows[0].slug, 'owners-post');
+  assert.ok(!best.json.rows.some((x) => x.slug === 'quiet-post'));
+  const weakest = await get(env, t.owner, '/v1/stats/posts?range=week&sort=weakest');
+  assert.equal(weakest.json.rows[0].slug, 'quiet-post');
+  assert.ok(!weakest.json.rows.some((x) => x.slug === 'peters-second'), 'a post under 30 days old is not "weakest"');
+  const none = await get(env, t.owner, '/v1/stats/posts?range=week&sort=none');
+  assert.deepEqual(none.json.rows.map((x) => x.slug), ['quiet-post']);
+  assert.equal(none.json.range.from, day(-29));
+  assert.equal((await get(env, t.owner, '/v1/stats/posts?range=all&sort=rising')).status, 400);
+  // sources are named per field, never added together
+  assert.deepEqual(best.json.sourceOf, { views: 'counter', viewsEst: 'counter', avgDailyVisitors: 'counter', reads: 'engage', comments: 'engage' });
+});
+
+// ---------------- privacy, hostile input, caps, cost ----------------
+
+test('stats routes: no answer contains a visitor or group hash, or a field named visitor, vid, hash or ip', async () => {
+  const { env, t } = await world();
+  for (const who of [t.owner, t.pub]) {
+    for (const path of [...EVERY, '/v1/stats/overview?range=today', '/v1/stats/post/peters-guide?range=today']) {
+      const r = await get(env, who, path);
+      if (r.status !== 200) continue;
+      const text = JSON.stringify(r.json);
+      assert.ok(!text.includes(HASH) && !text.includes(GROUP), `${path} carries a hash`);
+      for (const k of keysOf(r.json)) assert.ok(!/^(visitor|visitors|vid|hash|ip|group)$/i.test(k) && !/hash|^ip/i.test(k), `${path}: field ${k}`);
+    }
+  }
+});
+
+test('stats routes: hostile or unknown range, sort, dim, slug and parameters are refused with 400 and never reach AE', async () => {
+  const { env, t, ae } = await world();
+  const bad = [
+    ["/v1/stats/overview?range=week'%20OR%201=1", 'bad_range'],
+    ['/v1/stats/overview?range=WEEK', 'bad_range'],
+    ['/v1/stats/overview?range=week&range=all', 'bad_query'],
+    ['/v1/stats/overview?range=', 'bad_range'],
+    ['/v1/stats/overview?from=2020-01-01', 'bad_query'],
+    ['/v1/stats/posts?sort=best;DROP%20TABLE%20users', 'bad_sort'],
+    ['/v1/stats/posts?sort=views', 'bad_sort'],
+    ["/v1/stats/dim/country'%20--", 'bad_dim'],
+    ['/v1/stats/dim/visitor', 'bad_dim'],
+    ['/v1/stats/dim/foo', 'bad_dim'],
+    ['/v1/stats/dim/blob15', 'bad_dim'],
+    ["/v1/stats/post/peters-guide'--", 'bad_slug'],
+    ['/v1/stats/post/Peters-Guide', 'bad_slug'],
+    ['/v1/stats/post/a%27b', 'bad_slug'],
+    ['/v1/stats/post/peters-guide?range=forever', 'bad_range'],
+    ['/v1/stats/realtime?range=week', 'bad_query'],
+    ['/v1/stats/quality?range=1;2', 'bad_range'],
+  ];
+  const before = ae.queries.length;
+  for (const [path, code] of bad) {
+    const r = await get(env, t.owner, path);
+    assert.equal(r.status, 400, path);
+    assert.deepEqual(r.json, { error: code }, path);
+  }
+  assert.equal(ae.queries.length, before, 'no AE question for a refused request');
+  // a good request's AE text holds only fixed shapes
+  await get(env, t.owner, '/v1/stats/post/peters-guide?range=week');
+  for (const q of ae.queries.slice(before)) assert.ok(!/OR 1=1|DROP|--|;/.test(q), q);
+  assert.equal((await get(env, t.owner, '/v1/stats/nothing')).status, 404);
+  assert.equal((await call(env, 'POST', '/v1/stats/overview', { token: t.owner.token })).status, 405);
+  assert.equal((await call(env, 'GET', '/v1/stats/overview')).status, 401);
+});
+
+test('stats lists: capped at 200 rows with truncated: true', async () => {
+  const { env, t } = await world();
+  for (let i = 0; i < LIST_CAP + 30; i++) await ins(env, "INSERT INTO st_event_day (day, kind, key, n, n_est) VALUES (?, 'notfound', ?, ?, 0)", day(-1), `/gone-${i}/`, 1000 - i);
+  const r = await get(env, t.owner, '/v1/stats/notfound?range=week');
+  assert.equal(r.json.rows.length, LIST_CAP);
+  assert.equal(r.json.truncated, true);
+  assert.deepEqual(r.json.rows[0], { path: '/gone-0/', n: 1000, nEst: 0 });
+  const s = await get(env, t.owner, '/v1/stats/search-terms?range=week');
+  assert.equal(s.json.truncated, false);
+  assert.deepEqual(s.json.rows, [{ term: 'necta results', n: 5, nEst: 0, none: false }, { term: 'heslb fomu', n: 2, nEst: 0, none: true }]);
+});
+
+test('stats routes: each request uses one D1 batch after the session and at most 2 AE questions', async () => {
+  const { env, t, ae } = await world();
+  let calls = 0;
+  const db = env.DB;
+  const wrap = (s) => ({
+    bind: (...a) => wrap(s.bind(...a)),
+    first: (...a) => { calls++; return s.first(...a); },
+    all: (...a) => { calls++; return s.all(...a); },
+    run: (...a) => { calls++; return s.run(...a); },
+    _exec: (...a) => s._exec(...a),
+  });
+  env.DB = { prepare: (sql) => wrap(db.prepare(sql)), batch: (list) => { calls++; return db.batch(list); }, raw: db.raw };
+  for (const path of EVERY) {
+    calls = 0;
+    const q0 = ae.queries.length;
+    const r = await get(env, t.owner, path);
+    assert.equal(r.status, 200, path);
+    assert.ok(calls <= 4, `${path}: ${calls} D1 calls`); // session (2, or 3 when it refreshes seen_at) + 1 batch
+    assert.ok(ae.queries.length - q0 <= 2, `${path}: ${ae.queries.length - q0} AE questions`);
+  }
+});
+
+test('stats dim: rows with views and the mean of daily visitors; (other) and section carry no visitor figure', async () => {
+  const { env, t } = await world();
+  const r = await get(env, t.owner, '/v1/stats/dim/country?range=week');
+  assert.deepEqual(r.json.rows, [
+    { key: 'TZ', views: 60, viewsEst: 0, avgDailyVisitors: (8 + 4) / 2 },
+    { key: '(other)', views: 3, viewsEst: 0, avgDailyVisitors: null },
+  ]);
+  const s = await get(env, t.owner, '/v1/stats/dim/section?range=week');
+  assert.equal(s.json.rows[0].key, 'post/educational');
+  assert.equal(s.json.rows[0].avgDailyVisitors, null);
+});
+
+test('stats events: counter and engage come back as two objects, estimates apart', async () => {
+  const { env, t } = await world();
+  const r = await get(env, t.owner, '/v1/stats/events?range=week');
+  assert.deepEqual(r.json.counter, { pdf_open: 4, results_centre: 0, results_cand: 0, search: 5, search_none: 2 });
+  assert.equal(r.json.counterEst.pdf_open, 8);
+  assert.deepEqual(r.json.engage, { reads: 7, comments: 2, reactions: 3, signups: 0, unsubscribes: 0 });
+  assert.deepEqual(r.json.sourceOf, { counter: 'counter', counterEst: 'counter', engage: 'engage' });
+});
+
+test('stats realtime: the last 30 minutes per minute, pages with titles, channels and countries (two AE questions)', async () => {
+  const { env, t, ae } = await world();
+  const q0 = ae.queries.length;
+  const r = await get(env, t.owner, '/v1/stats/realtime');
+  assert.equal(r.status, 200);
+  assert.equal(ae.queries.length - q0, 2);
+  assert.equal(r.json.available, true);
+  assert.equal(r.json.minutes.length, 30);
+  assert.equal(r.json.minutes.reduce((s, m) => s + m.views, 0), 3);
+  assert.equal(r.json.minutes.reduce((s, m) => s + m.viewsEst, 0), 4);
+  assert.deepEqual(r.json.pages.find((x) => x.path === pathOf('peters-guide')), { path: pathOf('peters-guide'), title: 'Peter writes about revision', views: 3, viewsEst: 0 });
+  assert.deepEqual(r.json.channels.find((x) => x.channel === 'search'), { channel: 'search', views: 2, viewsEst: 0 });
+  assert.deepEqual(r.json.countries.find((x) => x.country === 'KE'), { country: 'KE', views: 1, viewsEst: 0 });
+  ae.fail = 'network';
+  const down = await get(env, t.owner, '/v1/stats/realtime');
+  assert.equal(down.json.available, false);
+  assert.deepEqual(down.json.gaps, [TODAY]);
+});
+
+test('stats quality: job states, rate log, budget and cap time, with secrets masked and no raw tokens', async () => {
+  const { env, t } = await world();
+  const utc = new Date(NOW).toISOString().slice(0, 10);
+  await ins(env, "INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('engage', ?, 'failed', 1, 0, ?, ?)", day(-1), NOW - 60e3, `engage_failed (status 401) ${TOKEN}`);
+  await ins(env, "INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('rollup', ?, 'lost', 1, 0, ?, 'lost')", day(-95), NOW - 5000e3);
+  await ins(env, "INSERT INTO st_rate_log (at, utc_day, rate, reason, commit_oid) VALUES (?, ?, 2, 'counter 36,000 >= 70% of the share', 'abc123')", NOW - 600e3, utc);
+  await ins(env, "INSERT INTO st_rate_log (at, utc_day, rate, reason, commit_oid) VALUES (?, ?, 0, 'pending: account 85,000 >= 85,000', NULL)", NOW - 300e3, utc);
+  await ins(env, 'INSERT INTO st_budget (utc_day, counter, account, at) VALUES (?, 36000, 86000, ?)', utc, NOW - 300e3);
+  await ins(env, 'UPDATE st_quality_day SET bot_ua = 7, capped = 3, dnt = 2 WHERE day = ?', day(-1));
+  const r = await get(env, t.owner, '/v1/stats/quality');
+  assert.equal(r.status, 200);
+  assert.ok(!JSON.stringify(r.json).includes(TOKEN), 'the token never leaves');
+  const eng = r.json.sources.find((x) => x.id === 'engage');
+  assert.equal(eng.connected, false); // no ENGAGE_ORIGIN in this env
+  assert.match(eng.lastError, /\[secret\]/);
+  assert.equal(r.json.sources.find((x) => x.id === 'counter').connected, true);
+  assert.deepEqual(r.json.sources.find((x) => x.id === 'adsense'), { id: 'adsense', connected: false, lastSync: null, lastError: null });
+  assert.ok(r.json.jobs.some((x) => x.status === 'lost') && r.json.jobs.some((x) => x.status === 'gave_up'));
+  assert.ok(r.json.jobs.every((x) => ['failed', 'lost', 'gave_up'].includes(x.status)));
+  assert.equal(r.json.rate.now, 0);
+  assert.equal(r.json.rate.log.length, 2);
+  assert.deepEqual(r.json.budget, { utcDay: utc, counter: 36000, account: 86000, share: 40000, shareDefault: false, at: new Date(NOW - 300e3).toISOString() });
+  assert.equal(r.json.capHitAt, new Date(NOW - 300e3).toISOString());
+  const d1 = r.json.days.find((x) => x.day === day(-1));
+  assert.deepEqual(d1, { day: day(-1), accepted: 100, setAside: { bot_ua: 7, flood: 0, bad_body: 0, unknown_event: 0 }, capped: 3, dnt: 2, consentAccept: 0 });
+});

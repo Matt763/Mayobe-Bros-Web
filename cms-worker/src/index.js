@@ -18,6 +18,10 @@ import { readinessRoute } from './readiness.js';
 import { myDevicesRoute, removeMyDeviceRoute, teamDevicesRoute, removeTeamDeviceRoute } from './devices.js';
 import { runCron, JOBS } from './stats/cron.js';
 import { withRollupJobs } from './stats/rollup.js';
+import {
+  overviewRoute, realtimeRoute, postsRoute as statsPostsRoute, postRoute as statsPostRoute, dimRoute, eventsRoute,
+  searchTermsRoute, notFoundRoute, qualityRoute,
+} from './stats/routes.js';
 
 export const JSON_LIMIT = 64 * 1024; // the most a JSON request body may hold
 
@@ -69,6 +73,17 @@ const ROUTES = [
   ['POST', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/publish$/, publishRoute],
   ['GET', /^\/v1\/status\/([^/]{1,100})$/, statusRoute],
   ['GET', /^\/v1\/readiness$/, readinessRoute],
+  // Stats (Phase 4): every role signs in; who may read what is decided in src/stats/scope.js (403 stats_forbidden):
+  // owner and admin every route, publisher only posts (their own) and post/:slug for one of their own posts.
+  ['GET', /^\/v1\/stats\/overview$/, overviewRoute],
+  ['GET', /^\/v1\/stats\/realtime$/, realtimeRoute],
+  ['GET', /^\/v1\/stats\/posts$/, statsPostsRoute],
+  ['GET', /^\/v1\/stats\/post\/([^/]{1,200})$/, statsPostRoute],
+  ['GET', /^\/v1\/stats\/dim\/([^/]{1,40})$/, dimRoute],
+  ['GET', /^\/v1\/stats\/events$/, eventsRoute],
+  ['GET', /^\/v1\/stats\/search-terms$/, searchTermsRoute],
+  ['GET', /^\/v1\/stats\/notfound$/, notFoundRoute],
+  ['GET', /^\/v1\/stats\/quality$/, qualityRoute],
 ];
 
 export default {
