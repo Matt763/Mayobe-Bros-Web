@@ -4,7 +4,7 @@
   // Counts under 5 say "fewer than 5". The server gives no earlier-period figure for this list, so it has no change column.
   import ChartFrame from '../../charts/ChartFrame.svelte';
   import BarList from '../../charts/BarList.svelte';
-  import { failedCard, sourceLabel, type Loaded } from '../../lib/stats';
+  import { failedCard, sourceLabel, clampedNote, type Loaded } from '../../lib/stats';
   import { termRows, TERM_NOTES, DAYS_FOOTER } from '../../lib/statsPanels';
   import type { StatsRange } from '../../lib/statsView';
   import type { BarRow } from '../../charts/scale';
@@ -20,6 +20,7 @@
   });
   const hasRare = $derived(rows.some((r) => r.term === '(rare terms)'));
   const hasRemoved = $derived(rows.some((r) => r.term === '(number or address removed)'));
+  const clamp = $derived(data ? clampedNote(data) : null);
   const src = $derived(sourceLabel(typeof data?.source === 'string' ? data.source : 'counter'));
 </script>
 
@@ -27,6 +28,7 @@
   {#if fail}
     <p class="none" role="status">{fail.value}</p>
   {:else if data}
+    {#if clamp}<p class="clamp" data-testid="part-clamp">{clamp}</p>{/if}
     <ChartFrame title="What readers searched for" source={src} footer={DAYS_FOOTER} {table}>
       <BarList rows={bars} />
       {#if rows.some((r) => r.none)}<p class="mark-note">A row that ends with "(no results)" is a search that found nothing.</p>{/if}
@@ -42,6 +44,7 @@
 
 <style>
   .card { padding: 1.25rem; border-radius: var(--radius); min-width: 0; color: var(--t-text); display: grid; gap: 0.6rem; }
+  .clamp { margin: 0; font-size: 0.8125rem; font-weight: 600; }
   .none { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--t-text-muted); }
   .notes { display: grid; gap: 0.25rem; }
   .notes p, .mark-note { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }

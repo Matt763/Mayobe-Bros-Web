@@ -3,7 +3,7 @@
   // asked for within the chosen range. A path opens on the site (the browser, through the app's allow-list: only
   // https://mayobebros.com paths, built by siteLink) so the owner can see what the reader saw; "(other paths)" has no link.
   import ChartFrame from '../../charts/ChartFrame.svelte';
-  import { failedCard, sourceLabel, type Loaded } from '../../lib/stats';
+  import { failedCard, sourceLabel, clampedNote, type Loaded } from '../../lib/stats';
   import { notFoundRows, DAYS_FOOTER } from '../../lib/statsPanels';
   import type { StatsRange } from '../../lib/statsView';
 
@@ -18,6 +18,7 @@
     ],
     rows: rows.map((r) => ({ path: r.path, n: r.n >= 5 || r.n === 0 ? r.n : r.count, est: r.est, first: r.first, last: r.last })),
   });
+  const clamp = $derived(data ? clampedNote(data) : null);
   const src = $derived(sourceLabel(typeof data?.source === 'string' ? data.source : 'counter'));
 </script>
 
@@ -25,6 +26,7 @@
   {#if fail}
     <p class="none" role="status">{fail.value}</p>
   {:else if data}
+    {#if clamp}<p class="clamp" data-testid="part-clamp">{clamp}</p>{/if}
     <ChartFrame title="Addresses that were not found" source={src} footer={DAYS_FOOTER} {table}>
       {#if rows.length === 0}
         <p class="none">No data for this range.</p>
@@ -54,6 +56,7 @@
 
 <style>
   .card { padding: 1.25rem; border-radius: var(--radius); min-width: 0; color: var(--t-text); display: grid; gap: 0.6rem; }
+  .clamp { margin: 0; font-size: 0.8125rem; font-weight: 600; }
   .none { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--t-text-muted); }
   .rows { display: grid; gap: 0.35rem; margin: 0; padding: 0; list-style: none; font-size: 0.875rem; }
   .row { display: grid; grid-template-columns: minmax(8rem, 1fr) auto; gap: 0.1rem 0.75rem; min-width: 0; align-items: center; }

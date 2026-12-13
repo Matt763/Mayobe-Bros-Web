@@ -34,6 +34,7 @@ const plural = (n: number, one: string, many: string) => `${formatNumber(n)} ${n
 
 /** The least views (or events) a period needs before a change may be said. */
 export const MIN_COMPARE = 50;
+export const NO_FINISHED_DAY = 'No finished day yet';
 export const DAYS_FOOTER = 'Days: Dar es Salaam time (UTC+3)';
 export const PLACES_NOTE = "From the network's location, often the operator's city.";
 
@@ -91,6 +92,11 @@ function windowReason(a: unknown, gapsOf: (w: Record<string, unknown>) => unknow
   return null;
 }
 
+const SINGULAR: Record<string, string> = {
+  views: 'view', opens: 'open', lookups: 'lookup', searches: 'search', reads: 'read', comments: 'comment', reactions: 'reaction',
+  'sign-ups': 'sign-up', unsubscribes: 'unsubscribe',
+};
+
 /** The change between two counts, said in words with the absolute change first and the percent after it. */
 function compareCounts(cur: number | null, before: number | null, unit: string): Vs {
   if (cur === null || before === null) return noVs(`One of the periods has no counted ${unit}.`);
@@ -100,7 +106,7 @@ function compareCounts(cur: number | null, before: number | null, unit: string):
   const n = Math.abs(d);
   const pct = Math.round((n / before) * 100);
   const up = d > 0;
-  return { show: true, text: `${up ? 'Up' : 'Down'} ${formatNumber(n)} ${n === 1 ? unit.replace(/s$/, '') : unit} (${up ? '+' : '-'}${pct}%), from ${formatNumber(before)} to ${formatNumber(cur)}`, reason: '' };
+  return { show: true, text: `${up ? 'Up' : 'Down'} ${formatNumber(n)} ${n === 1 ? (SINGULAR[unit] ?? unit) : unit} (${up ? '+' : '-'}${pct}%), from ${formatNumber(before)} to ${formatNumber(cur)}`, reason: '' };
 }
 
 /** The change of a list row: its `complete` against its `previous` (views only). */
@@ -205,14 +211,17 @@ export function tanzaniaSentence(countryAnswer: unknown): string | null {
   return pct < 1 ? 'Less than 1% of views came from Tanzania.' : `${pct}% of views came from Tanzania.`;
 }
 
-/** Regions and cities are listed only when Tanzania has the most counted views (the counter stores no country with a place). */
+/** Regions and cities are listed only when at least half of the counted views listed came from Tanzania (the counter
+ * stores no country with a place, so with fewer the lists would mostly be other countries); the share is said in words. */
 export function placesState(countryAnswer: unknown): { show: boolean; line: string } {
-  const rows = list(obj(countryAnswer).rows).map(obj).filter((r) => r.key !== '(other)');
-  let top = '';
-  let best = 0;
-  for (const r of rows) if (num(r.views) > best) { best = num(r.views); top = String(r.key); }
-  if (top === 'TZ') return { show: true, line: `${PLACES_NOTE} The counter does not store a country with each place, so places of readers in other countries can appear too.` };
-  return { show: false, line: 'Regions and cities are shown only when Tanzania is the country with the most views.' };
+  const rows = list(obj(countryAnswer).rows).map(obj);
+  const total = rows.reduce((s, r) => s + num(r.views), 0);
+  const tz = num(rows.find((r) => r.key === 'TZ')?.views);
+  const pct = total > 0 ? Math.round((tz / total) * 100) : 0;
+  if (total > 0 && tz * 2 >= total) {
+    return { show: true, line: `${PLACES_NOTE} Tanzania is ${pct}% of views, so most places below are in Tanzania; the counter does not store a country with each place.` };
+  }
+  return { show: false, line: `Regions and cities are shown only when at least half of the views came from Tanzania (now ${pct}%).` };
 }
 
 // ---------- Engagement ----------
@@ -258,6 +267,8 @@ export function engagementGroups(answerIn: unknown, _range: StatsRange, today: s
 
   // engage figures: their own days (UTC) and their own gaps; reads need at least one finished day
   const reads = engagedReads(a, today);
+  // no value at all: either no UTC day of the range has finished yet, or the finished days are not counted yet
+  const noValue = reads.missing > 0 ? NOT_COLLECTED : NO_FINISHED_DAY;
   const eng = obj(a.engage);
   const ce = obj(cw.engage);
   const pe = obj(pw.engage);
@@ -265,7 +276,7 @@ export function engagementGroups(answerIn: unknown, _range: StatsRange, today: s
   const engageCards: EventCard[] = ENGAGE_CARDS.map((k) => {
     const n = reads.n === null ? null : numOrNull(eng[k.key]);
     const vs = engageReason ? noVs(engageReason) : compareCounts(numOrNull(ce[k.key]), numOrNull(pe[k.key]), k.unit);
-    return { key: k.key, label: k.label, n, est: 0, vs, value: n === null ? NOT_COLLECTED : countText(n), note: k.key === 'reads' ? 'Counted per UTC day, not Dar es Salaam day.' : null };
+    return { key: k.key, label: k.label, n, est: 0, vs, value: n === null ? noValue : countText(n), note: reads.n === null && reads.missing === 0 ? 'Reads are counted per finished UTC day.' : k.key === 'reads' ? 'Counted per UTC day, not Dar es Salaam day.' : null };
   });
   const gaps = gapNote(a.engageGaps);
   const tableOf = (cards: EventCard[], withEst: boolean) => ({
@@ -310,7 +321,7 @@ const SITE = 'https://mayobebros.com';
 /** The address that opens a 404 path on the site: only https://mayobebros.com plus a plain path; null for anything else. */
 export function siteLink(path: unknown): string | null {
   if (typeof path !== 'string' || path.length < 1 || path.length > 500) return null;
-  if (!path.startsWith('/') || path.startsWith('//') || /[\\\s\u0000-\u001f\u007f]/.test(path)) return null;
+  if (!path.startsWith('/') || path.startsWith('//') || /[\\\s\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(path)) return null;
   try {
     const u = new URL(path, SITE);
     return u.origin === SITE && u.protocol === 'https:' ? `${SITE}${path}` : null;
@@ -318,10 +329,12 @@ export function siteLink(path: unknown): string | null {
     return null;
   }
 }
+/** A path as shown: direction-changing characters removed (they can make an address read backwards). */
+export const displayPath = (p: string): string => p.replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
 export interface NotFoundRow { key: string; path: string; count: string; n: number; est: number; first: string; last: string; href: string | null }
 export function notFoundRows(answer: unknown): NotFoundRow[] {
   return list(obj(answer).rows).map(obj).filter((r) => typeof r.path === 'string').map((r, i) => ({
-    key: `n-${i}-${String(r.path)}`, path: String(r.path), count: countText(num(r.n)), n: num(r.n), est: num(r.nEst),
+    key: `n-${i}-${String(r.path)}`, path: displayPath(String(r.path)), count: countText(num(r.n)), n: num(r.n), est: num(r.nEst),
     first: isDay(r.firstSeen) ? longDay(r.firstSeen) : '', last: isDay(r.lastSeen) ? longDay(r.lastSeen) : '', href: siteLink(r.path),
   }));
 }
@@ -340,6 +353,32 @@ export function answerNotes(answer: unknown, range: StatsRange): { rangeLine: st
     gap: gapNote(a.gaps),
     partial: a.partial === true,
   };
+}
+
+const PART_TITLES: Record<string, string> = {
+  section: 'Sections of the site', posts: 'Most read posts', channel: 'Channels', ref: 'Referring sites', utm_campaign: 'Campaigns',
+  utm_source: 'Campaign sources', utm_medium: 'Campaign mediums', landing: 'Landing pages', country: 'Countries', region: 'Regions',
+  city: 'Cities', screen: 'Screen sizes', browser: 'Browsers', os: 'Systems', main: 'This list',
+};
+const clampKey = (a: unknown): string => {
+  const c = obj(obj(a).clamped);
+  return isDay(c.from) && isDay(c.to) ? `${c.from}..${c.to}` : '';
+};
+
+/** The lines above a panel. Every part is its own request and may be shortened on its own, so the lead is the first
+ * part that was NOT shortened (else the first that answered); when the parts do not all cover the same days, `shorter`
+ * names the shortened lists (each also says so inside its own card). Null while nothing has answered. */
+export function panelNotes(state: PanelState | null, range: StatsRange): (ReturnType<typeof answerNotes> & { shorter: string | null }) | null {
+  const ok = Object.entries(state?.parts ?? {}).filter((e): e is [string, { state: 'ok'; data: Record<string, any> }] => e[1]?.state === 'ok');
+  if (!ok.length) return null;
+  const lead = ok.find(([, l]) => !clampKey(l.data)) ?? ok[0];
+  const notes = answerNotes(lead[1].data, range);
+  const keys = new Set(ok.map(([, l]) => clampKey(l.data)));
+  const cut = ok.filter(([, l]) => clampKey(l.data) !== clampKey(lead[1].data)).map(([n]) => PART_TITLES[n] ?? n);
+  const shorter = keys.size > 1
+    ? `These lists do not cover the same days: ${cut.join(', ')} ${cut.length === 1 ? 'covers' : 'cover'} a different range than the line above, as each says in its own card.`
+    : null;
+  return { ...notes, shorter };
 }
 
 // ---------- posts of the Pages panel ----------

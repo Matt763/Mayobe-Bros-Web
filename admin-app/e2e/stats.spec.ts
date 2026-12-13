@@ -47,8 +47,8 @@ async function calls(): Promise<{ realtime: number; ae: number }> {
 }
 
 /** The dev server answers the next `count` requests to `path` with a server error (dev-only, loopback control). */
-async function failNext(path: string, count: number) {
-  const res = await fetch(`${server.url}/__dev/fail`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path, count }) });
+async function failNext(path: string, count: number, status?: number) {
+  const res = await fetch(`${server.url}/__dev/fail`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path, count, ...(status ? { status } : {}) }) });
   expect(res.status).toBe(200);
 }
 
@@ -371,6 +371,47 @@ test('owner: Pages, Traffic sources, Audience, Engagement, Site search and 404 p
   // a change of range is announced and the lists are asked again
   await range.getByRole('button', { name: /^Week/ }).click();
   await expect(win.getByTestId('panel-status')).toContainText('Last 7 days', { timeout: 20_000 });
+});
+
+test('owner: a 404 link opens through the allow-list; a refusal shows no figure; a 503 says so and Retry works', async () => {
+  test.setTimeout(120_000);
+  const app = apps[0];
+  const win = await app.firstWindow();
+  const tabs = win.getByTestId('stats-tabs');
+  const range = win.getByTestId('stats-range');
+  await range.getByRole('button', { name: /^Month/ }).click();
+  await tabs.getByRole('tab', { name: '404 pages', exact: true }).click();
+
+  // the click goes through the main process's window-open handler (https://mayobebros.com only); the real browser is replaced by a recorder
+  await app.evaluate(({ shell }) => {
+    const g = globalThis as unknown as { __opened: string[] };
+    g.__opened = [];
+    shell.openExternal = (u: string) => {
+      g.__opened.push(u);
+      return Promise.resolve();
+    };
+  });
+  const link = win.getByTestId('notfound-row').filter({ hasText: '/old-page/' }).getByRole('link');
+  await expect(link).toBeVisible({ timeout: 20_000 });
+  await link.click();
+  await expect.poll(() => app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened), { timeout: 10_000 }).toEqual(['https://mayobebros.com/old-page/']);
+
+  // refused (403): the sentence and no figure, no Retry
+  await failNext('/v1/stats/notfound', 1, 403);
+  await range.getByRole('button', { name: /^Week/ }).click();
+  const fail = win.getByTestId('panel-fail');
+  await expect(fail).toContainText('Your role cannot see these figures.', { timeout: 20_000 });
+  await expect(fail.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+  await expect(win.getByTestId('stats-panel-notfound').locator('figure.chart-frame')).toHaveCount(0);
+  await expect(win.getByTestId('notfound-row')).toHaveCount(0);
+
+  // 503 rows_budget: "Could not load this." with Retry, and Retry brings the list back
+  await failNext('/v1/stats/notfound', 1, 503);
+  await range.getByRole('button', { name: /^Month/ }).click();
+  await expect(win.getByTestId('panel-fail')).toContainText('Could not load this.', { timeout: 20_000 });
+  await win.getByTestId('panel-fail').getByRole('button', { name: 'Retry' }).click();
+  await expect(win.getByTestId('notfound-row').first()).toBeVisible({ timeout: 20_000 });
+  await expect(win.getByTestId('panel-fail')).toHaveCount(0);
 });
 
 test('publisher: only the Posts tab (no Overview, no Real time, no Now)', async () => {

@@ -10,7 +10,7 @@
   import { waitFlag } from '../../lib/loading';
   import { reveal } from '../../lib/reveal';
   import type { StatsRange } from '../../lib/statsView';
-  import { createPanelController, panelFailure, answerNotes, type PanelId, type PanelState } from '../../lib/statsPanels';
+  import { createPanelController, panelFailure, panelNotes, type PanelId, type PanelState } from '../../lib/statsPanels';
   import Loader from '../../ui/Loader.svelte';
   import Button from '../../ui/Button.svelte';
 
@@ -31,8 +31,7 @@
     void load();
   });
 
-  const lead = $derived(Object.values(state.parts).find((p) => p?.state === 'ok'));
-  const notes = $derived(lead && lead.state === 'ok' ? answerNotes(lead.data, range) : null);
+  const notes = $derived(panelNotes(state, range));
   const fail = $derived(panelFailure(state));
   const status = $derived(state.loading ? '' : fail ? '' : `${title}: ${notes?.rangeLine ?? ''} loaded.`);
   const anyOk = $derived(Object.values(state.parts).some((p) => p?.state === 'ok'));
@@ -51,6 +50,7 @@
     <div class="lines" data-testid="panel-notes">
       {#if notes}
         <p>{notes.rangeLine}. Days in Dar es Salaam time.</p>
+        {#if notes.shorter}<p data-testid="shorter-note">{notes.shorter}</p>{/if}
         {#if notes.clamp}<p data-testid="clamped-note">{notes.clamp}</p>{/if}
         {#if notes.est}<p>{notes.est}</p>{/if}
         {#if notes.gap}<p>{notes.gap}</p>{/if}

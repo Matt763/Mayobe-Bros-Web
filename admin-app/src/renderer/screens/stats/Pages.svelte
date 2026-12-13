@@ -7,7 +7,7 @@
   import DimBlock from './DimBlock.svelte';
   import ChartFrame from '../../charts/ChartFrame.svelte';
   import BarList from '../../charts/BarList.svelte';
-  import { failedCard, sourceLabel, type Loaded } from '../../lib/stats';
+  import { failedCard, sourceLabel, clampedNote, type Loaded } from '../../lib/stats';
   import { postBars, DAYS_FOOTER } from '../../lib/statsPanels';
   import type { StatsRange } from '../../lib/statsView';
 
@@ -26,6 +26,7 @@
         <h3 class="t">Most read posts</h3>
         <p class="none" role="status">{f.value}</p>
       {:else if p && s.parts.posts?.state === 'ok'}
+        {#if clampedNote(s.parts.posts.data)}<p class="clamp" data-testid="part-clamp">{clampedNote(s.parts.posts.data)}</p>{/if}
         <ChartFrame title="Most read posts" source={sourceLabel(typeof s.parts.posts.data.source === 'string' ? s.parts.posts.data.source : 'counter')} note={p.estNote ?? undefined} footer={DAYS_FOOTER} table={p.table}>
           <BarList rows={p.bars} />
         </ChartFrame>
@@ -37,6 +38,7 @@
 
 <style>
   .card { padding: 1.25rem; border-radius: var(--radius); min-width: 0; color: var(--t-text); display: grid; gap: 0.6rem; }
+  .clamp { margin: 0; font-size: 0.8125rem; font-weight: 600; }
   .t { margin: 0; font-size: 1rem; font-weight: 700; }
   .none { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--t-text-muted); }
   .note { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }

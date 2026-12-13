@@ -4,7 +4,7 @@
   // A part that did not load says so in its own words; the server's refusal shows no figure at all.
   import ChartFrame from '../../charts/ChartFrame.svelte';
   import BarList from '../../charts/BarList.svelte';
-  import { failedCard, sourceLabel, type Loaded } from '../../lib/stats';
+  import { failedCard, sourceLabel, clampedNote, type Loaded } from '../../lib/stats';
   import { dimView, DAYS_FOOTER, type DimName } from '../../lib/statsPanels';
   import type { StatsRange } from '../../lib/statsView';
 
@@ -22,6 +22,7 @@
   const fail = $derived(failedCard(loaded));
   const data = $derived(loaded?.state === 'ok' ? loaded.data : null);
   const v = $derived(data ? dimView(data, dim, range) : null);
+  const clamp = $derived(data ? clampedNote(data) : null);
   const src = $derived(sourceLabel(typeof data?.source === 'string' ? data.source : 'counter'));
 </script>
 
@@ -30,6 +31,7 @@
     <h3 class="t">{title}</h3>
     <p class="none" role="status">{fail.value}</p>
   {:else if v && data}
+    {#if clamp}<p class="clamp" data-testid="part-clamp">{clamp}</p>{/if}
     {#if lead}<p class="lead" data-testid="dim-lead">{lead}</p>{/if}
     <ChartFrame {title} source={src} note={v.estNote ?? undefined} footer={DAYS_FOOTER} table={v.table}>
       <BarList rows={v.bars} />
@@ -49,6 +51,7 @@
 <style>
   .card { padding: 1.25rem; border-radius: var(--radius); min-width: 0; color: var(--t-text); display: grid; gap: 0.6rem; }
   .t { margin: 0; font-size: 1rem; font-weight: 700; }
+  .clamp { margin: 0; font-size: 0.8125rem; font-weight: 600; color: var(--t-text); }
   .lead { margin: 0; font-size: 1.125rem; font-weight: 700; }
   .none { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--t-text-muted); }
   .notes { display: grid; gap: 0.25rem; }

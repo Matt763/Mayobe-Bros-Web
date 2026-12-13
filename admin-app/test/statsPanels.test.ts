@@ -4,8 +4,10 @@ import { describe, it, expect, vi } from 'vitest';
 import { render } from 'svelte/server';
 import {
   channelLabel, dimLabel, sectionLabel, vsPrevious, vsNote, dimView, tanzaniaSentence, placesState, PLACES_NOTE, engagementGroups, termRows, TERM_NOTES,
-  notFoundRows, siteLink, PANEL_PLAN, createPanelController, type PanelState, panelFailure,
+  notFoundRows, siteLink, PANEL_PLAN, createPanelController, type PanelState, panelFailure, panelNotes, displayPath,
 } from '../src/renderer/lib/statsPanels';
+import { countText } from '../src/renderer/charts/scale';
+import { rankRow } from '../src/renderer/lib/statsPosts';
 import DimBlock from '../src/renderer/screens/stats/DimBlock.svelte';
 import EngagementView from '../src/renderer/screens/stats/EngagementView.svelte';
 import SearchTermsView from '../src/renderer/screens/stats/SearchTermsView.svelte';
@@ -118,7 +120,8 @@ describe('Audience: the Tanzania sentence, places only when Tanzania leads', () 
   it('regions and cities show only when Tanzania has the most views, with the network-location note', () => {
     expect(placesState(c([['TZ', 820], ['KE', 70]])).show).toBe(true);
     expect(placesState(c([['KE', 820], ['TZ', 70]])).show).toBe(false);
-    expect(placesState(c([['KE', 820], ['TZ', 70]])).line).toMatch(/only when Tanzania/);
+    expect(placesState(c([['KE', 820], ['TZ', 70]])).line).toMatch(/at least half/);
+    expect(placesState(c([['KE', 820], ['TZ', 70]])).line).toMatch(/now 8%/);
     expect(PLACES_NOTE).toBe("From the network's location, often the operator's city.");
   });
 });
@@ -296,5 +299,110 @@ describe('createPanelController: late answers, refusals, failures', () => {
     expect(last.parts.region).toEqual({ state: 'failed' });
     expect((last.parts.country as { state: string }).state).toBe('ok');
     expect(panelFailure(last)).toBeNull(); // some figures exist: the failed part says so itself
+  });
+});
+
+describe('fix round 1: plurals, boundaries, places, engagement reasons, bidi, per-part clamp', () => {
+  const r = (c: number, p: number) => row('x', 500, { complete: { views: c, viewsEst: 0 }, previous: { views: p, viewsEst: 0 } });
+  it('boundary: exactly 50 on both sides shows; 50 against 49 (either way) does not; the percent stays for 50 against 5000', () => {
+    expect(vsPrevious(r(50, 50), dim([]), 'week').show).toBe(true);
+    expect(vsPrevious(r(50, 49), dim([]), 'week').show).toBe(false);
+    expect(vsPrevious(r(49, 50), dim([]), 'week').show).toBe(false);
+    expect(vsPrevious(r(5000, 50), dim([]), 'week').text).toBe('Up 4,950 views (+9900%), from 50 to 5,000');
+  });
+  it('boundary of the engage and counter cards at exactly 50', () => {
+    const mk = (c: number, p: number) => ({
+      source: 'counter', range: { from: '2026-12-06', to: '2026-12-13' }, estimated: [], gaps: [], readsDay: 'utc', engageGaps: [],
+      counter: { pdf_open: 5 }, counterEst: {}, engage: { reads: 500 },
+      complete: { ...win('2026-12-06', '2026-12-12'), counter: { search: c }, engage: { reads: c, gaps: [] } },
+      previous: { ...win('2026-11-29', '2026-12-05'), counter: { search: p }, engage: { reads: p, gaps: [] } },
+    });
+    const at = (c: number, p: number) => engagementGroups(mk(c, p), 'week', '2026-12-13');
+    expect(at(50, 50).counter.cards[3].vs.show).toBe(true);
+    expect(at(50, 49).counter.cards[3].vs.show).toBe(false);
+    expect(at(50, 50).engage.cards[0].vs.show).toBe(true);
+    expect(at(49, 50).engage.cards[0].vs.show).toBe(false);
+  });
+  it('plurals: one search is "search", one view is "view", never "searche"', () => {
+    expect(at1()).toBe('Up 1 search (+2%), from 50 to 51');
+    expect(vsPrevious(r(51, 50), dim([]), 'week').text).toBe('Up 1 view (+2%), from 50 to 51');
+    expect(vsPrevious(r(50, 51), dim([]), 'week').text).toBe('Down 1 view (-2%), from 51 to 50');
+  });
+  function at1() {
+    const a = {
+      source: 'counter', range: { from: '2026-12-06', to: '2026-12-13' }, estimated: [], gaps: [], engageGaps: [], counter: {}, counterEst: {}, engage: { reads: 5 },
+      complete: { ...win('2026-12-06', '2026-12-12'), counter: { search: 51, search_none: 51, results_cand: 51, pdf_open: 51, results_centre: 51 }, engage: { gaps: [], reads: 51, comments: 51, reactions: 51, signups: 51, unsubscribes: 51 } },
+      previous: { ...win('2026-11-29', '2026-12-05'), counter: { search: 50, search_none: 50, results_cand: 50, pdf_open: 50, results_centre: 50 }, engage: { gaps: [], reads: 50, comments: 50, reactions: 50, signups: 50, unsubscribes: 50 } },
+    };
+    const g = engagementGroups(a, 'week', '2026-12-13');
+    const all = [...g.counter.cards, ...g.engage.cards].map((c) => c.vs.text);
+    for (const t of all) expect(t).toMatch(/^Up 1 [a-z-]+ \(\+2%\), from 50 to 51$/);
+    expect(all.join('|')).not.toMatch(/searche\b/);
+    return g.counter.cards[3].vs.text;
+  }
+  it('small counts: 4 is "fewer than 5", 5 is a number; the "not enough data" gate is 20', () => {
+    expect(countText(4)).toBe('fewer than 5');
+    expect(countText(5)).toBe('5');
+    const v = dimView(dim([row('a', 4), row('b', 5)]), 'channel', 'week');
+    expect(v.bars[0].display).toBe('fewer than 5');
+    expect(v.bars[1].display).toMatch(/^5 \(/);
+    const t = termRows({ rows: [{ term: 'a', n: 4 }, { term: 'b', n: 5 }] });
+    expect([t[0].count, t[1].count]).toEqual(['fewer than 5', '5']);
+    expect(rankRow({ slug: 'a', views: 19 }, 'best', '2026-12-13').notEnough).toBe(true);
+    expect(rankRow({ slug: 'a', views: 20 }, 'best', '2026-12-13').notEnough).toBe(false);
+  });
+  it('places need at least half of the listed views from Tanzania, and say the share', () => {
+    const c = (rows: [string, number][]) => dim(rows.map(([k, v]) => row(k, v)));
+    expect(placesState(c([['TZ', 400], ['KE', 300], ['US', 300]])).show).toBe(false); // top, but 40%
+    expect(placesState(c([['TZ', 500], ['KE', 500]])).show).toBe(true); // exactly half
+    expect(placesState(c([['TZ', 499], ['KE', 501]])).show).toBe(false);
+    expect(placesState(c([['TZ', 300], ['(other)', 700]])).show).toBe(false);
+    const on = placesState(c([['TZ', 820], ['KE', 180]]));
+    expect(on.line).toMatch(/82% of views/);
+    expect(on.line).toContain(PLACES_NOTE);
+  });
+  it('engagement: a range with no finished UTC day says so, not "Not collected yet."', () => {
+    const base = { source: 'counter', range: { from: '2026-12-13', to: '2026-12-13' }, estimated: [], gaps: [], engage: { reads: 0, comments: 0 }, engageGaps: [], counter: {}, counterEst: {}, complete: null, previous: null };
+    const g = engagementGroups(base, 'today', '2026-12-13');
+    expect(g.engage.cards.every((c) => c.value === 'No finished day yet')).toBe(true);
+    expect(g.engage.cards[0].note).toMatch(/finished UTC day/);
+    // finished days that the job has not counted: the other reason
+    const lost = { ...base, range: { from: '2026-12-10', to: '2026-12-13' }, engageGaps: ['2026-12-10', '2026-12-11', '2026-12-12'] };
+    expect(engagementGroups(lost, 'week', '2026-12-13').engage.cards[0].value).toBe('Not collected yet.');
+  });
+  it('bidi controls are refused in a link and removed from a shown path', () => {
+    expect(siteLink('/a\u202Eb')).toBeNull();
+    expect(siteLink('/a\u2066b')).toBeNull();
+    expect(displayPath('/a\u202Eb\u2069c')).toBe('/abc');
+  });
+  const clampedAns = (asked: string, from: string) => dim([row('a', 100)], { since: '2026-01-01', clamped: { from, to: '2026-12-13', reason: 'rows_budget', asked } });
+  it('each part states its own clamp: a clamped list under a Year header says so, and the panel names which lists are shorter', () => {
+    const state: PanelState = {
+      loading: false,
+      parts: {
+        country: { state: 'ok', data: dim([row('TZ', 100)], { since: '2026-01-01' }) },
+        landing: { state: 'ok', data: clampedAns('year', '2026-11-14') },
+        region: { state: 'failed' },
+      },
+    };
+    const n = panelNotes(state, 'year');
+    expect(n?.rangeLine).toBe('Last 365 days');
+    expect(n?.shorter).toMatch(/Landing pages/);
+    expect(n?.shorter).not.toMatch(/Countries/);
+    // the lead is the first part that was NOT shortened, even when a shortened part answered first
+    const first: PanelState = { loading: false, parts: { landing: state.parts.landing, country: state.parts.country } };
+    expect(panelNotes(first, 'year')?.rangeLine).toBe('Last 365 days');
+    expect(panelNotes(first, 'year')?.clamp).toBeNull();
+    // every part shortened differently: no list is claimed to be whole
+    const mixed: PanelState = { loading: false, parts: { a: { state: 'ok', data: clampedAns('year', '2026-11-14') }, b: { state: 'ok', data: clampedAns('year', '2026-12-01') } } };
+    expect(panelNotes(mixed, 'year')?.shorter).toBeTruthy();
+    const h = html(DimBlock, { title: 'Landing pages', loaded: state.parts.landing, dim: 'landing', range: 'year' });
+    expect(text(h)).toMatch(/Showing the last 30 days; the server shortened the last 365 days/);
+    expect(html(DimBlock, { title: 'Countries', loaded: state.parts.country, dim: 'country', range: 'year' })).not.toContain('part-clamp');
+  });
+  it('the other parts show their own clamp too', () => {
+    const c = { state: 'ok' as const, data: { ...clampedAns('year', '2026-11-14'), seenWithin: 'range', rows: [], term: [] } };
+    expect(text(html(NotFoundView, { loaded: c, range: 'year' }))).toMatch(/server shortened the last 365 days/);
+    expect(text(html(SearchTermsView, { loaded: c, range: 'year' }))).toMatch(/server shortened the last 365 days/);
   });
 });

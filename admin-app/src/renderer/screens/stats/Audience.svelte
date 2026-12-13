@@ -16,8 +16,8 @@
     <DimBlock title="Countries" loaded={s.parts.country} dim="country" {range} lead={tanzaniaSentence(country(s))} />
     {@const places = placesState(country(s))}
     {#if places.show}
-      <DimBlock title="Regions" loaded={s.parts.region} dim="region" {range} note={places.line} />
-      <DimBlock title="Cities" loaded={s.parts.city} dim="city" {range} note={places.line} />
+      <DimBlock title="Regions (network location)" loaded={s.parts.region} dim="region" {range} note={places.line} />
+      <DimBlock title="Cities (network location)" loaded={s.parts.city} dim="city" {range} note={places.line} />
     {:else if country(s)}
       <p class="note" data-testid="places-hidden">{places.line}</p>
     {/if}

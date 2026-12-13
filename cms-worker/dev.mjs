@@ -27,7 +27,7 @@
 //   POST /__dev/delay {ms: 0..15000, path?: "/v1/..."}  every later request whose path starts with `path` (every
 //        request when it is left out) is answered `ms` later: for the app's loaders (e2e/loading.spec.ts); 0 ends it
 //   POST /__dev/fail {path: "/v1/...", count: 0..20}  the next `count` requests whose path starts with `path` are
-//        answered 500 server_error without reaching the Worker: for the Stats failure cards and Retry
+//        answered 500 server_error (or `status`: 403 stats_forbidden, 503 rows_budget) without reaching the Worker: for the Stats failure cards and Retry
 //        (e2e/stats.spec.ts); count 0 ends it
 //   GET  /__dev/stats/calls  with --seed-stats: { realtime, ae }, the real-time questions (the ones by minute) and all
 //        Analytics Engine questions asked so far (e2e/stats.spec.ts proves Real time stops asking without focus)
@@ -221,9 +221,11 @@ export async function devControl(fake, method, url, body = {}, failing = null, s
   if (method === 'POST' && path === '/__dev/fail' && fail) {
     if (!Number.isInteger(input.count) || input.count < 0 || input.count > 20) return bad('count');
     if (typeof input.path !== 'string' || !/^\/v1\/[a-z0-9/._-]+$/.test(input.path)) return bad('path');
+    if (input.status !== undefined && ![403, 500, 503].includes(input.status)) return bad('status');
     fail.count = input.count;
     fail.path = input.path;
-    return { status: 200, json: { count: fail.count, path: fail.path } };
+    fail.status = input.status ?? 500;
+    return { status: 200, json: { count: fail.count, path: fail.path, status: fail.status } };
   }
   if (method === 'POST' && path === '/__dev/github/move-head') {
     const files = input.files ?? {};
@@ -485,7 +487,7 @@ async function main() {
   const fake = new FakeGitHub({ files });
   const failing = failingGitHub(fake);
   const slow = { ms: 0, path: '' }; // the delay control (dev only)
-  const fail = { count: 0, path: '' }; // the failure control (dev only)
+  const fail = { count: 0, path: '', status: 500 }; // the failure control (dev only)
   const env = {
     DB: wrapD1(db),
     MEDIA: makeR2(),
@@ -531,8 +533,8 @@ async function main() {
       }
       if (fail.count > 0 && fail.path && new URL(req.url || '/', 'http://dev').pathname.startsWith(fail.path)) {
         fail.count -= 1;
-        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
-        res.end('{"error":"server_error"}');
+        res.writeHead(fail.status, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: ({ 403: 'stats_forbidden', 503: 'rows_budget' })[fail.status] ?? 'server_error' }));
         return;
       }
       if (slow.ms > 0 && new URL(req.url || '/', 'http://dev').pathname.startsWith(slow.path)) {
