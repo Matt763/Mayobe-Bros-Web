@@ -90,29 +90,29 @@ const STATUS: Record<Mode, Pick<Theme, Status>> = {
 };
 
 /** Chart colours: blue, orange, teal, magenta in a fixed order, the same in every role (a series keeps its colour when
- * the role changes). None is a status colour. Light: deep steps for 3:1 on the white glass; dark: light steps of the
- * same hues for 3:1 on the near-black glass. test/chartPalette.test.ts runs the dataviz checks in all six variants. */
+ * the role changes). Each is at least 10 (OKLab x100) from every status colour. Light: deep steps for 3:1 on the white
+ * glass; dark: mid steps inside the dataviz dark lightness band (OKLCH L 0.48-0.70) that still keep 3:1 on the dark glass. test/chartPalette.test.ts runs the dataviz checks in all six variants. */
 type Chart = 'series1' | 'series2' | 'series3' | 'series4' | 'grid' | 'axis';
 const CHART: Record<Mode, Pick<Theme, Chart>> = {
   light: {
-    series1: '#1d4ed8',
-    series2: '#c2410c',
-    series3: '#0f766e',
+    series1: '#4f46e5', // was #1d4ed8: 7.3 from info #1e40af; indigo is 10.7 from it (B3 review)
+    series2: '#c2570c', // was #c2410c: 6.1 from dangerFill #b91c1c; a step toward amber, 10.3 from every status colour
+    series3: '#0d9488', // was #0f766e: OKLCH chroma 0.086 under the dataviz floor 0.10; teal-600 has 0.11 and 3.46:1
     series4: '#a21caf',
     grid: 'rgba(15,23,42,0.08)',
     axis: '#5b6678',
   },
   dark: {
-    series1: '#60a5fa',
-    series2: '#fb923c',
-    series3: '#2dd4bf',
-    series4: '#e879f9',
+    series1: '#3b82f6', // was #60a5fa: OKLCH L 0.71 above the dataviz dark band 0.48-0.70 (and equal to admin focus)
+    series2: '#d97706', // was #fb923c: L 0.79 above the band; amber-600 is L 0.67, 11.0 from dangerFill #f87171
+    series3: '#0d9488', // was #2dd4bf: L 0.79 above the band; L 0.60, 4.1:1 on the brightest dark card
+    series4: '#d946ef', // was #e879f9: L 0.75 above the band; fuchsia-500 is L 0.67
     grid: 'rgba(241,245,249,0.08)',
     axis: '#8a94a6',
   },
 };
 
-const GLASS: Record<Mode, string> ={ light: 'rgba(255,255,255,0.68)', dark: 'rgba(255,255,255,0.045)' };
+const GLASS: Record<Mode, string> = { light: 'rgba(255,255,255,0.68)', dark: 'rgba(255,255,255,0.045)' };
 
 export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
   owner: {

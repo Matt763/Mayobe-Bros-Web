@@ -1,13 +1,17 @@
 <script lang="ts">
   // Horizontal bars (countries, sources, pages): the label, a bar in the first series colour, and the value as text in
   // the text colour. An estimated part sits hatched at the end of the bar and is named in words ("of which N
-  // estimated"): never colour alone. A plain list, so it reads in order without the table.
-  import { formatNumber, barWidths, type BarRow } from './scale';
+  // estimated"): never colour alone. A plain list, so it reads in order without the table. No rows: "No data for this
+  // range." Keys must be distinct (Svelte throws on a repeated key): give "(other pages)" rows their section in the key.
+  import { formatNumber, barWidths, isEmptyBars, type BarRow } from './scale';
 
   let { rows, max }: { rows: BarRow[]; max?: number } = $props();
   const widths = $derived(barWidths(rows, max));
 </script>
 
+{#if isEmptyBars(rows)}
+  <p class="empty">No data for this range.</p>
+{:else}
 <ul class="bar-list">
   {#each rows as r, i (r.key)}
     <li class="row">
@@ -18,11 +22,12 @@
         </span>
       </span>
       <span class="value">
-        {formatNumber(r.value)}{#if r.est && r.est > 0}<span class="est-note"> (of which {formatNumber(Math.min(r.est, r.value))} estimated)</span>{/if}
+        {formatNumber(r.value)}{#if r.est && r.est > 0}{' '}<span class="est-note">(of which {formatNumber(Math.min(r.est, r.value))} estimated)</span>{/if}
       </span>
     </li>
   {/each}
 </ul>
+{/if}
 
 <style>
   .bar-list { display: grid; gap: 0.45rem; margin: 0; padding: 0; list-style: none; font-size: 0.875rem; color: var(--t-text); }
@@ -39,6 +44,7 @@
   }
   .value { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   .est-note { color: var(--t-text-muted); }
+  .empty { margin: 0; padding: 1rem 0; color: var(--t-text-muted); font-size: 0.875rem; }
   @keyframes mbc-bar { from { opacity: 0; } to { opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { .bar { animation: none; } }
 </style>

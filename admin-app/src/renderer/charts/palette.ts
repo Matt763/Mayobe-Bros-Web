@@ -1,7 +1,8 @@
 // Series colours of the chart kit and the checks that keep them readable (the `dataviz` skill's colour checks,
 // re-implemented here on theme/contrast.ts, not copied): each colour at least 3:1 against the chart's card; adjacent
 // series apart under simulated protanopia, deuteranopia and tritanopia (Machado, Oliveira and Fernandes 2009,
-// severity 1, OKLab distance x100 >= 8); adjacent series apart for full colour vision (>= 15); never a status colour.
+// severity 1, OKLab distance x100 >= 8); adjacent series apart for full colour vision (>= 15); at least 10 from every status colour; inside the dataviz
+// lightness band of the mode with chroma >= 0.10 (the six dataviz checks; the fixed order is seriesColors itself).
 // The values live in theme/tokens.ts (series1..series4 per role x mode); test/chartPalette.test.ts runs these checks
 // on all six variants.
 import { parse, ratio } from '../theme/contrast';
@@ -64,11 +65,22 @@ export function deltaE(a: string, b: string, kind?: Vision): number {
 }
 
 const STATUS_KEYS: (keyof Theme)[] = ['ok', 'warn', 'danger', 'info', 'dangerFill'];
-const norm = (c: string) => parse(c).slice(0, 3).join(',');
+/** A series colour stays this far (OKLab x100, full colour vision) from every status colour, so a series line never
+ * reads as success, warning, danger or info (an orange spike beside a red Delete button reads as an alarm). */
+export const STATUS_MIN = 10;
+/** The dataviz lightness band (OKLCH L) per mode and its chroma floor (below it a hue reads as grey). */
+export const BAND: Record<Mode, [number, number]> = { light: [0.43, 0.78], dark: [0.48, 0.7] };
+export const CHROMA_MIN = 0.1;
 
-/** The checks for one palette on one opaque surface. `theme` adds the status-colour check (its ok, warn, danger, info);
- * without one only the colour maths runs. Every failure names the colours. */
-export function checkPalette(colors: string[], surface: string, theme?: Theme): { pass: boolean; failures: string[] } {
+/** OKLCH lightness and chroma of a colour. */
+export function lch(c: string): { l: number; c: number } {
+  const [l, a, b] = oklab(linear(c));
+  return { l, c: Math.hypot(a, b) };
+}
+
+/** The checks for one palette on one opaque surface. `theme` adds the status-colour floor (ok, warn, danger, info and the
+ * danger button fill); `mode` adds the dataviz lightness band and chroma floor. Every failure names the colours. */
+export function checkPalette(colors: string[], surface: string, theme?: Theme, mode?: Mode): { pass: boolean; failures: string[] } {
   const failures: string[] = [];
   if (colors.length > MAX_SERIES) failures.push(`${colors.length} colours: at most ${MAX_SERIES}, the rest fold into Other`);
   for (const c of colors) {
@@ -85,10 +97,19 @@ export function checkPalette(colors: string[], surface: string, theme?: Theme): 
     }
   }
   if (theme) {
-    const status = new Map(STATUS_KEYS.map((k) => [norm(theme[k] as string), k]));
     for (const c of colors) {
-      const k = status.get(norm(c));
-      if (k) failures.push(`${c} is the status colour ${k}`);
+      for (const k of STATUS_KEYS) {
+        const d = deltaE(c, theme[k] as string);
+        if (d < STATUS_MIN) failures.push(`${c} is ${d.toFixed(1)} from the status colour ${k} (${theme[k]}), needs ${STATUS_MIN}`);
+      }
+    }
+  }
+  if (mode) {
+    const [lo, hi] = BAND[mode];
+    for (const c of colors) {
+      const v = lch(c);
+      if (v.l < lo || v.l > hi) failures.push(`${c} has lightness ${v.l.toFixed(3)}, outside the ${mode} band ${lo}-${hi}`);
+      if (v.c < CHROMA_MIN) failures.push(`${c} has chroma ${v.c.toFixed(3)}, under ${CHROMA_MIN} (reads grey)`);
     }
   }
   return { pass: failures.length === 0, failures };

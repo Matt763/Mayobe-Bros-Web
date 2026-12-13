@@ -2,7 +2,7 @@
 // chart's card, adjacent pairs apart under simulated protanopia, deuteranopia and tritanopia (OKLab x100 >= 8), apart
 // for full colour vision (>= 15), never a status colour. All six role x mode variants.
 import { describe, it, expect } from 'vitest';
-import { checkPalette, seriesColors, deltaE, MAX_SERIES } from '../src/renderer/charts/palette';
+import { checkPalette, seriesColors, deltaE, lch, MAX_SERIES, STATUS_MIN } from '../src/renderer/charts/palette';
 import { ROLE_THEMES, type Role, type Mode, type Theme } from '../src/renderer/theme/tokens';
 import { over, parse, ratio } from '../src/renderer/theme/contrast';
 
@@ -29,10 +29,11 @@ describe('seriesColors', () => {
 });
 
 describe('checkPalette passes for all six variants', () => {
+  it('there are six role x mode variants', () => expect(variants.map((v) => v.join(' '))).toEqual(['owner light', 'owner dark', 'admin light', 'admin dark', 'publisher light', 'publisher dark']));
   for (const [role, mode] of variants) {
     it(`${role} ${mode}`, () => {
       const t = ROLE_THEMES[role][mode];
-      const res = checkPalette(seriesColors(role, mode), brightestSurface(t), t);
+      const res = checkPalette(seriesColors(role, mode), brightestSurface(t), t, mode);
       expect(res.failures).toEqual([]);
       expect(res.pass).toBe(true);
     });
@@ -67,6 +68,24 @@ describe('checkPalette fails what it should', () => {
     const res = checkPalette([t.ok, '#a21caf'], white, t);
     expect(res.pass).toBe(false);
     expect(res.failures.join(' ')).toMatch(/status/);
+  });
+  it(`a colour closer than ${STATUS_MIN} to a status colour (the old orange beside the danger button red)`, () => {
+    const t = ROLE_THEMES.admin.light;
+    expect(deltaE('#c2410c', t.dangerFill)).toBeLessThan(STATUS_MIN);
+    const res = checkPalette(['#c2410c'], white, t);
+    expect(res.pass).toBe(false);
+    expect(res.failures.join(' ')).toMatch(/dangerFill/);
+  });
+  it('every series colour is at least 10 from ok, warn, danger, info and the danger fill in every variant', () => {
+    for (const [role, mode] of variants) {
+      const t = ROLE_THEMES[role][mode];
+      for (const c of seriesColors(role, mode)) for (const k of ['ok', 'warn', 'danger', 'info', 'dangerFill'] as const) expect(deltaE(c, t[k]), `${role} ${mode} ${c} ${k}`).toBeGreaterThanOrEqual(10);
+    }
+  });
+  it('a colour outside the lightness band, and a greyish one, when the mode is given', () => {
+    expect(checkPalette(['#e879f9'], '#000000', undefined, 'dark').failures.join(' ')).toMatch(/band/);
+    expect(checkPalette(['#0f766e'], white, undefined, 'light').failures.join(' ')).toMatch(/chroma/);
+    expect(lch('#0f766e').c).toBeLessThan(0.1);
   });
   it('an orange and green pair that red-green colour blindness merges', () => {
     const res = checkPalette(['#b45309', '#4d7c0f'], white);

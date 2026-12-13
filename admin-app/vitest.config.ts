@@ -1,9 +1,12 @@
 import { defineConfig } from 'vitest/config';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { fileURLToPath } from 'node:url';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
 export default defineConfig({
+  // .svelte files compile for server rendering (svelte/server render) in the chart kit's component tests
+  plugins: [svelte()],
   // the preload reads the version that electron-vite sets at build time
   define: { __APP_VERSION__: JSON.stringify('0.0.0-test') },
   // the same aliases as the renderer (electron.vite.config.ts): the site's own rules and its stylesheet

@@ -1,38 +1,73 @@
 <script lang="ts">
   // A line chart by hand in SVG (no chart library): 2 px lines, one y-axis from 0, a recessive grid, a gap day drawn as
   // a gap (never 0), estimated days drawn dashed over a hatched band and named "estimated" in the legend (dashes AND a
-  // texture AND a word: never colour alone), exam seasons as labelled bands ("Approximate"), at most 4 series (more
-  // fold into "Other"), a legend plus direct labels at the line ends. The plot is focusable: arrow keys (and the
-  // pointer) move a crosshair whose tooltip is also read out in a polite live region; its aria-label sums the chart
-  // up and the table is one press away in ChartFrame. Draws in with opacity only, nothing moves under reduced motion.
-  import { niceTicks, splitPath, runs, foldSeries, lineSummary, formatNumber, longDay, shortDay, type Series } from './scale';
+  // texture AND a word: never colour alone), exam seasons as labelled bands ("Approximate"), at most 4 lines (counts
+  // fold into "Other", measures marked `fold: 'none'` are never added: the rest are listed in the table only), a
+  // legend plus direct labels at the line ends (cut to fit inside the card, or left to the legend when they would
+  // collide). With no number at all it says "No data for this range." instead of an empty frame.
+  // The plot is focusable: arrow keys (and the pointer) move a crosshair. A screen reader in browse mode keeps the arrow
+  // keys, so its path is the aria-label summary and the table (one press away in ChartFrame); the crosshair serves
+  // sighted keyboard users, and its short sentence goes to a polite live region at once for a key, and only after the
+  // pointer rests 600 ms for the mouse (createAnnouncer). Loading and error states belong to the screens.
+  // Draws in with opacity only; nothing moves under reduced motion.
+  import { onDestroy } from 'svelte';
+  import {
+    niceTicks, splitPath, runs, foldSeries, hasData, lineSummary, daySentence, createAnnouncer, endLabels, guessWidth,
+    formatNumber, formatTick, longDay, shortDay, type Series,
+  } from './scale';
   import type { ExamMarker } from './markers';
 
-  let { series, days, estimatedDays = [], markers = [], height = 240 }: {
+  let { series, days, estimatedDays = [], markers = [], height = 240, integer = true }: {
     series: Series[];
     days: string[];
     estimatedDays?: string[];
     markers?: ExamMarker[];
     height?: number;
+    /** Whole-number y ticks (counts); false for rates and averages. */
+    integer?: boolean;
   } = $props();
 
   const id = $props.id();
   let width = $state(640);
   let active = $state<number | null>(null);
   let live = $state('');
+  const announcer = createAnnouncer((t) => (live = t));
+  onDestroy(() => announcer.dispose());
 
-  const shown = $derived(foldSeries(series));
+  const folded = $derived(foldSeries(series));
+  const shown = $derived(folded.shown);
+  const any = $derived(hasData(series) && days.length > 0);
   const est = $derived(new Set(estimatedDays));
   const estFlags = $derived(days.map((d) => est.has(d)));
   const summary = $derived(lineSummary(shown, days, estimatedDays));
 
-  const PAD = { top: 22, bottom: 26, left: 48 };
-  const padRight = $derived(shown.length > 1 ? 104 : 16);
+  const LABEL_PX = 12;
+  const GAP = 15;
+  /** Label widths measured with the chart's own font (canvas measureText); the estimate is used until it is known and
+   * where there is no canvas (server rendering in the tests). */
+  let root = $state<HTMLElement | null>(null);
+  let font = $state<string | null>(null);
+  $effect(() => {
+    if (root) font = getComputedStyle(root).fontFamily || null;
+  });
+  const ctx = $derived.by(() => {
+    if (!font || typeof document === 'undefined') return null;
+    const c = document.createElement('canvas').getContext('2d');
+    if (c) c.font = `${LABEL_PX}px ${font}`;
+    return c;
+  });
+  const measure = (t: string) => (ctx ? Math.ceil(ctx.measureText(t).width) + 1 : guessWidth(t, LABEL_PX));
+  const markerRows = $derived(markers.length > 1 ? 2 : 1);
+  const PAD = $derived({ top: markers.length ? 10 + markerRows * 13 : 12, bottom: 26, left: 48 });
+  /** The right margin: room for the longest line-end name (at most 30% of the card), or just a little air. */
+  const padRight = $derived(
+    shown.length > 1 ? Math.min(Math.max(...shown.map((s) => measure(s.name))) + 14, Math.max(60, width * 0.3)) : 16,
+  );
   const plotW = $derived(Math.max(40, width - PAD.left - padRight));
   const plotH = $derived(Math.max(40, height - PAD.top - PAD.bottom));
 
   const maxVal = $derived(Math.max(0, ...shown.flatMap((s) => s.points.filter((v): v is number => v !== null && Number.isFinite(v)))));
-  const ticks = $derived(niceTicks(0, maxVal, 4));
+  const ticks = $derived(niceTicks(0, maxVal, 4, { integer }));
   const yMax = $derived(ticks[ticks.length - 1] || 1);
 
   const step = $derived(days.length > 1 ? plotW / (days.length - 1) : plotW);
@@ -49,60 +84,65 @@
     return { x: a, w: Math.max(1, b - a) };
   };
   const estBands = $derived(runs(days, est).map((r) => bandX(r.from, r.to)));
-  const markerBands = $derived(
-    markers
-      .map((m) => {
-        const a = days.findIndex((d) => d >= m.from);
-        let b = -1;
-        for (let i = days.length - 1; i >= 0; i--) if (days[i] <= m.to) { b = i; break; }
-        return a < 0 || b < a ? null : { ...m, ...bandX(a, b) };
-      })
-      .filter((m): m is ExamMarker & { x: number; w: number } => m !== null),
-  );
+  /** Exam bands; a label that would run into the one before it goes on the second row. */
+  const markerBands = $derived.by(() => {
+    const out: (ExamMarker & { x: number; w: number; row: number })[] = [];
+    const ends = [-Infinity, -Infinity];
+    for (const m of markers) {
+      const a = days.findIndex((d) => d >= m.from);
+      let b = -1;
+      for (let i = days.length - 1; i >= 0; i--) if (days[i] <= m.to) { b = i; break; }
+      if (a < 0 || b < a) continue;
+      const band = bandX(a, b);
+      const row = band.x >= ends[0] || markerRows === 1 ? 0 : 1;
+      ends[row] = band.x + guessWidth(m.name, 11) + 8;
+      out.push({ ...m, ...band, row });
+    }
+    return out;
+  });
 
+  const crossesYear = $derived(days.length > 1 && days[0].slice(0, 4) !== days[days.length - 1].slice(0, 4));
   const xLabels = $derived.by(() => {
     const n = days.length;
     if (n === 0) return [];
     const want = Math.max(2, Math.min(7, Math.floor(plotW / 90)));
-    if (n <= want) return days.map((_, i) => i);
-    const out: number[] = [];
-    for (let k = 0; k < want; k++) out.push(Math.round((k * (n - 1)) / (want - 1)));
-    return [...new Set(out)];
+    const idx: number[] = [];
+    if (n <= want) days.forEach((_, i) => idx.push(i));
+    else for (let k = 0; k < want; k++) idx.push(Math.round((k * (n - 1)) / (want - 1)));
+    // across New Year the first label and the first label of each new year carry the year
+    return [...new Set(idx)].map((i, k, all) => ({
+      i,
+      text: shortDay(days[i]) + (crossesYear && (k === 0 || days[all[k - 1]].slice(0, 4) !== days[i].slice(0, 4)) ? ` ${days[i].slice(0, 4)}` : ''),
+    })).map((l) => {
+      // a label at either end that would run past the card is anchored to its edge instead of centred
+      const w = measure(l.text);
+      const at = x(l.i);
+      return { ...l, anchor: at - w / 2 < 2 ? 'start' : at + w / 2 > width - 2 ? 'end' : 'middle' };
+    });
   });
 
-  /** Direct labels at the last day with data, pushed apart so they never overlap (at most 4). */
+  /** Direct labels at the last day with data: inside the plot's height (never on the x labels), cut to the margin. */
   const ends = $derived.by(() => {
     if (shown.length < 2) return [];
     const items = shown
       .map((s, i) => {
         let last = -1;
         s.points.forEach((v, j) => { if (v !== null && Number.isFinite(v) && j < days.length) last = j; });
-        return last < 0 ? null : { i, name: s.name, ty: y(s.points[last] as number) };
+        return last < 0 ? null : { i, name: s.name, y: y(s.points[last] as number) };
       })
-      .filter((v): v is { i: number; name: string; ty: number } => v !== null)
-      .sort((a, b) => a.ty - b.ty);
-    for (let k = 1; k < items.length; k++) if (items[k].ty - items[k - 1].ty < 14) items[k].ty = items[k - 1].ty + 14;
-    return items;
+      .filter((v): v is { i: number; name: string; y: number } => v !== null);
+    return endLabels(items, { top: PAD.top + 6, bottom: PAD.top + plotH - 6, gap: GAP, maxWidth: padRight - 10, width: measure });
   });
 
-  function describe(i: number): string {
-    const d = days[i];
-    const parts = [longDay(d) + (est.has(d) ? ', estimated' : '')];
-    for (const s of shown) {
-      const v = s.points[i];
-      parts.push(`${s.name}: ${v === null || v === undefined ? 'no data' : (est.has(d) ? 'about ' : '') + formatNumber(v)}`);
-    }
-    for (const m of markers) if (d >= m.from && d <= m.to) parts.push(`${m.name} (approximate)`);
-    return parts.join('. ') + '.';
-  }
-
-  function setActive(i: number | null) {
+  function setActive(i: number | null, how: 'key' | 'pointer' | 'leave') {
     active = i;
-    live = i === null ? '' : describe(i);
+    if (i === null || how === 'leave') announcer.leave();
+    else if (how === 'key') announcer.key(daySentence(shown, days, i, est.has(days[i])));
+    else announcer.pointer(daySentence(shown, days, i, est.has(days[i])));
   }
 
   function onKey(e: KeyboardEvent) {
-    if (days.length === 0) return;
+    if (!any) return;
     const last = days.length - 1;
     const cur = active ?? -1;
     let next: number | null = null;
@@ -111,149 +151,156 @@
     else if (e.key === 'Home') next = 0;
     else if (e.key === 'End') next = last;
     else if (e.key === 'Escape' && active !== null) {
-      setActive(null);
+      setActive(null, 'leave');
       e.preventDefault();
       return;
     } else return;
     e.preventDefault();
-    setActive(next);
+    setActive(next, 'key');
   }
 
   function onMove(e: PointerEvent) {
-    if (days.length === 0) return;
+    if (!any) return;
     const box = (e.currentTarget as Element).getBoundingClientRect();
     const px = ((e.clientX - box.left) / Math.max(1, box.width)) * width;
-    const i = days.length > 1 ? Math.round((px - PAD.left) / step) : 0;
-    setActive(Math.max(0, Math.min(days.length - 1, i)));
+    const i = Math.max(0, Math.min(days.length - 1, days.length > 1 ? Math.round((px - PAD.left) / step) : 0));
+    if (i !== active) setActive(i, 'pointer');
   }
 
   const tipLeft = $derived(active === null ? 0 : x(active));
   const tipFlip = $derived(active !== null && x(active) > width / 2);
 </script>
 
-<div class="line-chart" bind:clientWidth={width}>
-  <!-- the plot is an image with a crosshair the keys move (the brief: role="img", focusable, arrow keys) -->
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-  <div
-    class="plot"
-    role="img"
-    aria-label={summary}
-    tabindex="0"
-    onkeydown={onKey}
-    onpointermove={onMove}
-    onpointerleave={() => setActive(null)}
-    onblur={() => setActive(null)}
-  >
-    <svg class="svg" {width} {height} viewBox="0 0 {width} {height}" aria-hidden="true" focusable="false">
-      <defs>
-        <pattern id="{id}-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <line x1="0" y1="0" x2="0" y2="6" class="hatch" />
-        </pattern>
-      </defs>
+<div class="line-chart" bind:clientWidth={width} bind:this={root}>
+  {#if !any}
+    <p class="empty">No data for this range.</p>
+  {:else}
+    <!-- the plot is an image with a crosshair the keys move (the brief: role="img", focusable, arrow keys) -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <div
+      class="plot"
+      role="img"
+      aria-label={summary}
+      tabindex="0"
+      onkeydown={onKey}
+      onpointermove={onMove}
+      onpointerleave={() => setActive(null, 'leave')}
+      onblur={() => setActive(null, 'leave')}
+    >
+      <svg class="svg" {width} {height} viewBox="0 0 {width} {height}" aria-hidden="true" focusable="false">
+        <defs>
+          <pattern id="{id}-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line x1="0" y1="0" x2="0" y2="6" class="hatch" />
+          </pattern>
+        </defs>
 
-      {#each markerBands as m (m.name + m.from)}
-        <g class="marker">
-          <title>{m.name}. {m.note}</title>
-          <rect x={m.x} y={PAD.top} width={m.w} height={plotH} class="marker-band" />
-          <line x1={m.x} x2={m.x} y1={PAD.top - 4} y2={PAD.top + plotH} class="marker-edge" />
-          <text x={m.x + 3} y={PAD.top - 8} class="marker-label">{m.name}</text>
-        </g>
-      {/each}
+        {#each markerBands as m (m.name + m.from)}
+          <g class="marker">
+            <title>{m.name}. {m.note}</title>
+            <rect x={m.x} y={PAD.top} width={m.w} height={plotH} class="marker-band" />
+            <line x1={m.x} x2={m.x} y1={PAD.top - 4 - m.row * 13} y2={PAD.top + plotH} class="marker-edge" />
+            <text x={m.x + 3} y={PAD.top - 6 - m.row * 13} class="marker-label">{m.name}</text>
+          </g>
+        {/each}
 
-      {#each estBands as b (b.x)}
-        <rect x={b.x} y={PAD.top} width={b.w} height={plotH} fill="url(#{id}-hatch)" class="est-band" />
-      {/each}
+        {#each estBands as b (b.x)}
+          <rect x={b.x} y={PAD.top} width={b.w} height={plotH} fill="url(#{id}-hatch)" class="est-band" />
+        {/each}
 
-      {#each ticks as t (t)}
-        <line x1={PAD.left} x2={PAD.left + plotW} y1={y(t)} y2={y(t)} class={t === 0 ? 'axis' : 'grid'} />
-        <text x={PAD.left - 6} y={y(t)} class="tick tick-y">{formatNumber(t)}</text>
-      {/each}
+        {#each ticks as t (t)}
+          <line x1={PAD.left} x2={PAD.left + plotW} y1={y(t)} y2={y(t)} class={t === 0 ? 'axis' : 'grid'} />
+          <text x={PAD.left - 6} y={y(t)} class="tick tick-y">{formatTick(t)}</text>
+        {/each}
 
-      {#each xLabels as i (i)}
-        <text x={x(i)} y={PAD.top + plotH + 17} class="tick tick-x">{shortDay(days[i])}</text>
-      {/each}
+        {#each xLabels as l (l.i)}
+          <text x={x(l.i)} y={PAD.top + plotH + 17} class="tick tick-x" text-anchor={l.anchor}>{l.text}</text>
+        {/each}
 
-      {#each shown as s, si (s.name)}
-        <g stroke={colour(s, si)} fill={colour(s, si)}>
-          <path d={paths[si].solid} class="line" />
-          <path d={paths[si].dashed} class="line dashed" />
-          {#each paths[si].dots as d (d.i)}
-            <circle cx={d.x} cy={d.y} r="3" class:est-dot={d.est} />
+        {#each shown as s, si (s.name)}
+          <g stroke={colour(s, si)} fill={colour(s, si)}>
+            <path d={paths[si].solid} class="line" />
+            <path d={paths[si].dashed} class="line dashed" />
+            {#each paths[si].dots as d (d.i)}
+              <circle cx={d.x} cy={d.y} r="3" class:est-dot={d.est} />
+            {/each}
+          </g>
+        {/each}
+
+        {#each ends as e (e.i)}
+          <text x={PAD.left + plotW + 8} y={e.y} class="end-label">{#if e.text !== e.full}<title>{e.full}</title>{/if}{e.text}</text>
+        {/each}
+
+        {#if active !== null}
+          <line x1={x(active)} x2={x(active)} y1={PAD.top} y2={PAD.top + plotH} class="crosshair" />
+          {#each shown as s, si (s.name)}
+            {@const v = s.points[active]}
+            {#if v !== null && v !== undefined}
+              <circle cx={x(active)} cy={y(v)} r="4.5" fill={colour(s, si)} class="ring" />
+            {/if}
           {/each}
-        </g>
-      {/each}
-
-      {#each ends as e (e.i)}
-        <text x={PAD.left + plotW + 8} y={e.ty} class="end-label">{e.name}</text>
-      {/each}
+        {/if}
+      </svg>
 
       {#if active !== null}
-        <line x1={x(active)} x2={x(active)} y1={PAD.top} y2={PAD.top + plotH} class="crosshair" />
+        <div class="tip" class:flip={tipFlip} style:left="{tipLeft}px" aria-hidden="true">
+          <strong>{longDay(days[active])}</strong>
+          {#if est.has(days[active])}<span class="tip-est">Estimated</span>{/if}
+          {#each shown as s, si (s.name)}
+            {@const v = s.points[active]}
+            <span class="tip-row">
+              <span class="sw" style:background={colour(s, si)}></span>
+              {s.name}: <b>{v === null || v === undefined ? 'no data' : (est.has(days[active]) ? 'about ' : '') + formatNumber(v)}</b>
+            </span>
+          {/each}
+          {#each markers.filter((m) => days[active!] >= m.from && days[active!] <= m.to) as m (m.name + m.from)}
+            <span class="tip-mark">{m.name} (approximate)</span>
+          {/each}
+        </div>
+      {/if}
+    </div>
+
+    <ul class="legend">
+      {#if shown.length > 1}
         {#each shown as s, si (s.name)}
-          {@const v = s.points[active]}
-          {#if v !== null && v !== undefined}
-            <circle cx={x(active)} cy={y(v)} r="4.5" fill={colour(s, si)} class="ring" />
-          {/if}
+          <li><svg width="22" height="10" aria-hidden="true"><line x1="1" x2="21" y1="5" y2="5" stroke={colour(s, si)} class="key-line" /></svg>{s.name}</li>
         {/each}
       {/if}
-    </svg>
-
-    {#if active !== null}
-      <div class="tip" class:flip={tipFlip} style:left="{tipLeft}px" aria-hidden="true">
-        <strong>{longDay(days[active])}</strong>
-        {#if est.has(days[active])}<span class="tip-est">Estimated</span>{/if}
-        {#each shown as s, si (s.name)}
-          {@const v = s.points[active]}
-          <span class="tip-row">
-            <span class="sw" style:background={colour(s, si)}></span>
-            {s.name}: <b>{v === null || v === undefined ? 'no data' : (est.has(days[active]) ? 'about ' : '') + formatNumber(v)}</b>
-          </span>
-        {/each}
-        {#each markers.filter((m) => days[active!] >= m.from && days[active!] <= m.to) as m (m.name + m.from)}
-          <span class="tip-mark">{m.name} (approximate)</span>
-        {/each}
-      </div>
+      {#if estimatedDays.length}
+        <li>
+          <svg width="22" height="12" aria-hidden="true">
+            <rect x="0" y="0" width="22" height="12" fill="url(#{id}-hatch)" class="est-band" />
+            <line x1="1" x2="21" y1="6" y2="6" stroke="var(--t-text-muted)" class="key-line dashed" />
+          </svg>
+          Dashed over hatching: estimated
+        </li>
+      {/if}
+      {#if markerBands.length}
+        <li><span class="key-band" aria-hidden="true"></span>Exam seasons: approximate. Check the official date.</li>
+      {/if}
+    </ul>
+    {#if folded.hidden.length}
+      <p class="hidden-note">In the table only (not added together): {folded.hidden.map((s) => s.name).join(', ')}.</p>
     {/if}
-  </div>
-
-  <ul class="legend">
-    {#if shown.length > 1}
-      {#each shown as s, si (s.name)}
-        <li><svg width="22" height="10" aria-hidden="true"><line x1="1" x2="21" y1="5" y2="5" stroke={colour(s, si)} class="key-line" /></svg>{s.name}</li>
-      {/each}
-    {/if}
-    {#if estimatedDays.length}
-      <li>
-        <svg width="22" height="12" aria-hidden="true">
-          <rect x="0" y="0" width="22" height="12" fill="url(#{id}-hatch)" class="est-band" />
-          <line x1="1" x2="21" y1="6" y2="6" stroke="var(--t-text-muted)" class="key-line dashed" />
-        </svg>
-        Dashed over hatching: estimated
-      </li>
-    {/if}
-    {#if markerBands.length}
-      <li><span class="key-band" aria-hidden="true"></span>Exam seasons: approximate. Check the official date.</li>
-    {/if}
-  </ul>
+  {/if}
   <p class="visually-hidden" aria-live="polite">{live}</p>
 </div>
 
 <style>
   .line-chart { position: relative; min-width: 0; }
+  .empty { margin: 0; padding: 1.5rem 0; color: var(--t-text-muted); font-size: 0.875rem; }
   .plot { position: relative; border-radius: 8px; outline: none; }
   .plot:focus-visible { box-shadow: 0 0 0 2px var(--t-focus); }
-  .svg { display: block; overflow: visible; animation: mbc-in 0.32s ease-out both; }
+  .svg { display: block; overflow: hidden; animation: mbc-in 0.32s ease-out both; }
   .grid { stroke: var(--t-grid); stroke-width: 1; }
   .axis { stroke: var(--t-axis); stroke-width: 1; }
   .tick { fill: var(--t-text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
   .tick-y { text-anchor: end; dominant-baseline: middle; }
-  .tick-x { text-anchor: middle; }
   .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .dashed { stroke-dasharray: 5 4; stroke-linecap: butt; }
   circle { stroke: none; }
   .est-dot { fill: var(--t-surface-strong); stroke: inherit; stroke-width: 2; stroke-dasharray: 2 2; }
   .ring { stroke: var(--t-surface-strong); stroke-width: 2; }
-  .hatch { stroke: var(--t-text-muted); stroke-width: 1; stroke-opacity: 0.35; }
+  .hatch { stroke: var(--t-text-muted); stroke-width: 1; stroke-opacity: 0.5; }
   .est-band { stroke: none; }
   .marker-band { fill: color-mix(in srgb, var(--t-text) 6%, transparent); }
   .marker-edge { stroke: var(--t-axis); stroke-width: 1; stroke-dasharray: 2 3; }
@@ -275,6 +322,7 @@
   .legend li { display: inline-flex; align-items: center; gap: 0.4rem; }
   .key-line { stroke-width: 2; }
   .key-band { width: 22px; height: 12px; border-radius: 2px; background: color-mix(in srgb, var(--t-text) 10%, transparent); border-left: 1px dashed var(--t-axis); }
+  .hidden-note { margin: 0.4rem 0 0; font-size: 0.8125rem; color: var(--t-text-muted); }
   @keyframes mbc-in { from { opacity: 0; } to { opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { .svg { animation: none; } }
 </style>

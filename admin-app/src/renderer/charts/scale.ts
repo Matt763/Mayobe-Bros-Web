@@ -11,14 +11,15 @@ function niceStep(raw: number): number {
 }
 
 /** Round ticks that cover min..max in about `count` steps (both ends included). A flat range still gets an axis. */
-export function niceTicks(min: number, max: number, count: number): number[] {
+export function niceTicks(min: number, max: number, count: number, opts: { integer?: boolean } = {}): number[] {
   if (!Number.isFinite(min) || !Number.isFinite(max)) return [0, 1];
   if (max < min) [min, max] = [max, min];
   if (max === min) {
     if (min === 0) return [0, 1];
-    return min > 0 ? niceTicks(0, min * 1.2, count) : niceTicks(min * 1.2, 0, count);
+    return min > 0 ? niceTicks(0, min * 1.2, count, opts) : niceTicks(min * 1.2, 0, count, opts);
   }
-  const step = niceStep((max - min) / Math.max(1, count));
+  const raw = niceStep((max - min) / Math.max(1, count));
+  const step = opts.integer ? Math.max(1, raw) : raw; // counts (views) have no half views
   const lo = Math.floor(round(min / step)) * step;
   const hi = Math.ceil(round(max / step)) * step;
   const out: number[] = [];
@@ -104,15 +105,27 @@ export function runs(days: string[], marked: Set<string>): { from: number; to: n
 export interface Series {
   name: string;
   points: (number | null)[];
+  /** How the series may be merged when there are more than 4: 'sum' (counts: views, clicks; the default) may be added
+   * into "Other"; 'none' (average position, a rate, average daily visitors) is never added to anything. */
+  fold?: 'sum' | 'none';
   other?: boolean;
 }
 
-/** At most 4 series keep their own colour; from the 4th on they are added into one "Other" line (never a new hue).
- * A day on which any folded series has no data is a gap in Other (its total is not known). */
-export function foldSeries(series: Series[], max = 4): Series[] {
-  if (series.length <= max) return series;
-  const keep = series.slice(0, max - 1);
+export interface Folded {
+  /** What the chart draws: at most `max` lines. */
+  shown: Series[];
+  /** Series not drawn (only when one of them may not be added): the table lists them, a note under the legend says so. */
+  hidden: Series[];
+}
+
+/** At most 4 lines (never a fifth hue). When every series from the 4th on is a count ('sum'), they are added into one
+ * "Other" line that takes the 4th colour slot (drawn in the muted text colour); a day on which any of them has no data is
+ * a gap in Other (its total is not known). When any of them is a measure that may not be added ('none'), nothing is
+ * added: the first 4 are drawn and the rest are listed in the table only. */
+export function foldSeries(series: Series[], max = 4): Folded {
+  if (series.length <= max) return { shown: series, hidden: [] };
   const rest = series.slice(max - 1);
+  if (rest.some((s) => s.fold === 'none')) return { shown: series.slice(0, max), hidden: series.slice(max) };
   const len = Math.max(...rest.map((s) => s.points.length));
   const points: (number | null)[] = [];
   for (let i = 0; i < len; i++) {
@@ -125,7 +138,31 @@ export function foldSeries(series: Series[], max = 4): Series[] {
     }
     points.push(gap ? null : sum);
   }
-  return [...keep, { name: 'Other', points, other: true }];
+  return { shown: [...series.slice(0, max - 1), { name: 'Other', points, other: true }], hidden: [] };
+}
+
+/** True when at least one series has at least one number (otherwise the chart says "No data for this range."). */
+export function hasData(series: Series[]): boolean {
+  return series.some((s) => s.points.some((v) => v !== null && v !== undefined && Number.isFinite(v)));
+}
+
+/** The table behind a line chart: one row per day (the day in words), one column per series (every series, also the
+ * ones the chart could not draw), and "Estimated" (Yes / No) so an estimate is never read as a count. A gap is null
+ * (the table says "No data"). */
+export function lineTable(series: Series[], days: string[], estimatedDays: string[] = []): { columns: { key: string; label: string; numeric?: boolean }[]; rows: Record<string, string | number | null>[] } {
+  const est = new Set(estimatedDays);
+  const columns: { key: string; label: string; numeric?: boolean }[] = [{ key: 'day', label: 'Day' }, ...series.map((s, i) => ({ key: `s${i}`, label: s.name, numeric: true }))];
+  if (est.size) columns.push({ key: 'est', label: 'Estimated' });
+  const rows = days.map((d, j) => {
+    const row: Record<string, string | number | null> = { day: longDay(d) };
+    series.forEach((s, i) => {
+      const v = s.points[j];
+      row[`s${i}`] = v === null || v === undefined || !Number.isFinite(v) ? null : v;
+    });
+    if (est.size) row.est = est.has(d) ? 'Yes' : 'No';
+    return row;
+  });
+  return { columns, rows };
 }
 
 const NF0 = new Intl.NumberFormat('en', { maximumFractionDigits: 0 });
@@ -133,6 +170,12 @@ const NF2 = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 /** 1,234 for counts; small fractions (axis ticks like 0.2) keep up to 2 digits. */
 export function formatNumber(v: number): string {
   return Math.abs(v) >= 100 ? NF0.format(v) : NF2.format(v);
+}
+
+const NFC = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+/** Axis ticks: 9,500 in full, 12K and 1.5M from 10,000 up (they must fit the 42 px left of the plot). */
+export function formatTick(v: number): string {
+  return Math.abs(v) >= 10_000 ? NFC.format(v) : formatNumber(v);
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -185,6 +228,11 @@ export interface BarRow {
   est?: number;
 }
 
+/** No rows: the list says "No data for this range." (a row whose value is 0 is a real 0 and is drawn). */
+export function isEmptyBars(rows: BarRow[]): boolean {
+  return rows.length === 0;
+}
+
 /** Widths in percent of `max` (the largest value when not given): the whole bar and its estimated end. */
 export function barWidths(rows: BarRow[], max?: number): { whole: number; est: number }[] {
   const top = max && max > 0 ? max : Math.max(0, ...rows.map((r) => r.value));
@@ -194,4 +242,119 @@ export function barWidths(rows: BarRow[], max?: number): { whole: number; est: n
     const est = Math.min(whole, (Math.max(0, Math.min(r.est ?? 0, r.value)) / top) * 100);
     return { whole, est };
   });
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** '2027-02-14' as 'Sun 14 Feb' (the live-region sentence). */
+export function weekDay(d: string): string {
+  const t = new Date(`${d}T00:00:00Z`);
+  return `${WEEKDAYS[t.getUTCDay()]} ${shortDay(d)}`;
+}
+
+/** The short sentence a screen reader hears for one day: 'Tue 14 Feb: 120 Views, estimated' (one series) or
+ * 'Tue 14 Feb: Search 120, Direct no data' (several). */
+export function daySentence(series: Series[], days: string[], i: number, estimated: boolean): string {
+  const vals = series.map((s) => {
+    const v = s.points[i];
+    const n = v === null || v === undefined || !Number.isFinite(v) ? null : formatNumber(v);
+    if (series.length === 1) return n === null ? `${s.name}: no data` : `${n} ${s.name}`;
+    return `${s.name} ${n ?? 'no data'}`;
+  });
+  return `${weekDay(days[i])}: ${vals.join(', ')}${estimated ? ', estimated' : ''}`;
+}
+
+export interface Announcer {
+  /** The day moved by keyboard: said at once (a waiting pointer sentence is dropped). */
+  key(text: string): void;
+  /** The pointer is over a day: said only after it rests there `delay` ms (a later move restarts the wait). */
+  pointer(text: string): void;
+  /** The pointer left the plot (or focus went): a waiting sentence is dropped, nothing is said. */
+  leave(): void;
+  dispose(): void;
+}
+
+/** Writes the polite live region so a pointer sweep over 90 days is not 90 sentences: keyboard moves at once, pointer
+ * moves only once the pointer settles (600 ms), never the same sentence twice in a row. Timers are injected for the
+ * tests. */
+export function createAnnouncer(
+  say: (text: string) => void,
+  delay = 600,
+  timers: { set: (f: () => void, ms: number) => unknown; clear: (h: unknown) => void } = {
+    set: (f, ms) => setTimeout(f, ms),
+    clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+  },
+): Announcer {
+  let pending: unknown = null;
+  let last = '';
+  const cancel = () => {
+    if (pending !== null) timers.clear(pending);
+    pending = null;
+  };
+  const emit = (text: string) => {
+    if (text === last) return;
+    last = text;
+    say(text);
+  };
+  return {
+    key(text) {
+      cancel();
+      emit(text);
+    },
+    pointer(text) {
+      cancel();
+      pending = timers.set(() => {
+        pending = null;
+        emit(text);
+      }, delay);
+    },
+    leave() {
+      cancel();
+      last = '';
+    },
+    dispose: cancel,
+  };
+}
+
+export interface EndLabel {
+  i: number;
+  text: string;
+  full: string;
+  y: number;
+}
+
+/** Direct labels at the line ends, kept inside the plot's height (so never on the x-axis labels under it) and inside
+ * `maxWidth` (names cut with an ellipsis; the full name is in the legend). `width(text)` measures a label. When the
+ * labels cannot all sit `gap` apart inside the plot, or a name would be cut to under 4 letters, there are none (the
+ * legend names the lines). */
+export function endLabels(
+  items: { i: number; name: string; y: number }[],
+  opts: { top: number; bottom: number; gap: number; maxWidth: number; width: (t: string) => number },
+): EndLabel[] {
+  const { top, bottom, gap, maxWidth, width } = opts;
+  if (items.length === 0 || (items.length - 1) * gap > bottom - top) return [];
+  const out: EndLabel[] = [];
+  for (const it of [...items].sort((a, b) => a.y - b.y)) {
+    let text = it.name;
+    if (width(text) > maxWidth) {
+      let n = text.length;
+      while (n > 0 && width(text.slice(0, n).trimEnd() + '…') > maxWidth) n--;
+      if (n < 4) return [];
+      text = text.slice(0, n).trimEnd() + '…';
+    }
+    out.push({ i: it.i, text, full: it.name, y: Math.min(Math.max(it.y, top), bottom) });
+  }
+  for (let k = 1; k < out.length; k++) if (out[k].y - out[k - 1].y < gap) out[k].y = out[k - 1].y + gap;
+  if (out[out.length - 1].y > bottom) {
+    out[out.length - 1].y = bottom;
+    for (let k = out.length - 2; k >= 0; k--) if (out[k + 1].y - out[k].y < gap) out[k].y = out[k + 1].y - gap;
+  }
+  return out;
+}
+
+/** About how wide a label is at `px` (system UI font): wide letters count more, narrow ones less. Errs on the wide side,
+ * so the right margin reserved before the browser lays the text out is never too small. */
+export function guessWidth(text: string, px = 12): number {
+  let w = 0;
+  for (const ch of text) w += /[MW@%]/.test(ch) ? 0.95 : /[A-Z0-9mw]/.test(ch) ? 0.7 : /[iljtfr.,:;' ]/.test(ch) ? 0.34 : 0.58;
+  return w * px;
 }

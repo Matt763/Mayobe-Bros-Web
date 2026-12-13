@@ -11,7 +11,8 @@
 
 <script lang="ts">
   // The table behind a chart (and any stats table): sortable by any column (a button in each header, aria-sort on the
-  // sorted one), numbers right-aligned and tabular. A null cell is a gap day and says "No data", never 0.
+  // sorted one), numbers right-aligned and tabular. A null cell is a gap day and says "No data", never 0; no rows at
+  // all is one row "No data for this range.". The scroll box is focusable (Tab to it, then the arrow keys scroll it).
   import { formatNumber } from './scale';
 
   let { columns, rows, caption }: { columns: Column[]; rows: Row[]; caption?: string } = $props();
@@ -45,7 +46,9 @@
   const show = (c: Column, v: Cell | undefined) => (v === null || v === undefined ? 'No data' : c.numeric && typeof v === 'number' ? formatNumber(v) : String(v));
 </script>
 
-<div class="wrap" role="region" aria-label={caption ?? 'Data table'} tabindex="-1">
+<!-- the scroll box is in the Tab order so a keyboard can scroll past the rows that fit (90 days do not) -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<div class="wrap" role="region" aria-label={caption ?? 'Data table'} tabindex="0">
   <table class="dt">
     {#if caption}<caption>{caption}</caption>{/if}
     <thead>
@@ -60,6 +63,9 @@
       </tr>
     </thead>
     <tbody>
+      {#if rows.length === 0}
+        <tr><td class="empty" colspan={columns.length}>No data for this range.</td></tr>
+      {/if}
       {#each sorted as r, i (i)}
         <tr>
           {#each columns as c, j (c.key)}
@@ -85,6 +91,7 @@
   thead th { position: sticky; top: 0; background: var(--t-surface-strong); font-weight: 600; }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   .gap { color: var(--t-text-muted); font-style: italic; }
+  .empty { color: var(--t-text-muted); padding: 1rem 0.6rem; }
   .sort {
     display: inline-flex; gap: 0.25rem; align-items: center; padding: 0.1rem 0.2rem; margin: -0.1rem -0.2rem;
     font: inherit; font-weight: 600; color: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer;
