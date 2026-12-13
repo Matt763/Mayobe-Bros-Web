@@ -1,0 +1,201 @@
+// Stats > Overview and Real time (Stats phase Task B4), on this spec's OWN dev server started with --seed-stats:
+// 400 made-up days in the stats tables (a failed rollup day 5 days ago = a gap, sampled days 3 and 12 days ago, a
+// consent-accept day 7 days ago) and a fake Analytics Engine for today and the last 30 minutes (cms-worker/dev.mjs;
+// /__dev/stats/calls counts the real-time questions it was asked).
+// Owner: Overview > Month shows a source under every card and the chart; "Show table" lists one row per day and the
+// gap day says "No data" (never 0); the tab strip takes Left/Right/Home/End; Now opens Real time; Real time asks
+// again within about 60 s while the window has focus and asks nothing while it does not. The view is remembered per
+// person (mb-admin-stats-view-<id>) and the call count is the one key mb-admin-stats-calls.
+// Publisher: no Overview, no Real time, no Now (the server refuses them anyway).
+// Pictures (E2E_SHOTS=<folder>): Overview and Real time, light and dark, 1440 x 900.
+import { test, expect, type Page, type ElectronApplication } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { launch, userDir } from './support/app';
+import { signInApp } from './support/signin';
+import { outboxOf } from './support/mail';
+import { startDevServer, type DevServer } from './support/global-setup';
+import { setupTeam, OWNER_EMAIL } from './support/owner';
+
+test.describe.configure({ mode: 'serial' });
+
+const BIO =
+  'Writes and checks guides on study, careers and small business for readers in Tanzania. Every fact is compared with an official source before it goes out.';
+const OWNER_PW = 'saffron-delta-orchard-47';
+const PUB = { email: 'zawadi.stats@dev.local', name: 'Zawadi Publisher', role: 'publisher' as const, password: 'meadow-copper-lantern-83' };
+const SHOTS = process.env.E2E_SHOTS;
+
+let server: DevServer;
+let outbox = '';
+let team: Awaited<ReturnType<typeof setupTeam>>;
+const apps: ElectronApplication[] = [];
+
+const eatDay = (ms: number) => new Date(ms + 3 * 3600e3).toISOString().slice(0, 10);
+const plusDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const longDay = (d: string) => {
+  const [y, m, day] = d.split('-').map(Number);
+  return `${day} ${MONTHS[m - 1]} ${y}`;
+};
+const nav = (win: Page, name: string) => win.getByRole('navigation', { name: 'Main' }).getByRole('button', { name, exact: true });
+
+async function calls(): Promise<{ realtime: number; ae: number }> {
+  const res = await fetch(`${server.url}/__dev/stats/calls`);
+  expect(res.status).toBe(200);
+  return res.json();
+}
+
+async function start(email: string, password: string, who: { secret: string; clock: { lastStep: number } }) {
+  const app = await launch(userDir(), server.url);
+  apps.push(app);
+  const win = await app.firstWindow();
+  await expect(win.getByRole('heading', { name: 'Sign in' })).toBeVisible({ timeout: 20_000 });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 900));
+  await signInApp(win, email, password, who, outbox, 'dashboard');
+  return { app, win };
+}
+
+async function shoot(win: Page, name: string) {
+  if (!SHOTS) return;
+  mkdirSync(SHOTS, { recursive: true });
+  for (const scheme of ['light', 'dark'] as const) {
+    await win.emulateMedia({ colorScheme: scheme });
+    await win.waitForTimeout(450);
+    await win.screenshot({ path: join(SHOTS, `${name}-1440-${scheme}.png`), fullPage: true });
+  }
+  await win.emulateMedia({ colorScheme: 'light' });
+}
+
+test.beforeAll(async () => {
+  test.setTimeout(180_000);
+  server = await startDevServer(join(process.env.E2E_DIR!, 'cms-stats'), {}, ['--seed-stats']);
+  outbox = outboxOf(server.dataDir);
+  team = await setupTeam(server, { password: OWNER_PW, name: 'Baraka Stats Owner', bio: BIO }, [PUB]);
+});
+
+test.afterAll(async () => {
+  for (const a of apps) await a.close().catch(() => {});
+  await server?.stop();
+});
+
+test('owner: Overview > Month labels every number with its source; the table leaves the gap day empty; tabs take the arrow keys', async () => {
+  test.setTimeout(180_000);
+  const { win } = await start(OWNER_EMAIL, OWNER_PW, team.owner);
+  await nav(win, 'Stats').click();
+  await expect(win.getByRole('heading', { name: 'Stats', level: 1 })).toBeVisible();
+  const tabs = win.getByTestId('stats-tabs');
+  await expect(tabs.getByRole('tab')).toHaveText(['Overview', 'Real time']);
+  const range = win.getByTestId('stats-range');
+  await expect(range.getByRole('button', { name: 'Now' })).toBeVisible();
+  await range.getByRole('button', { name: /^Month/ }).click();
+  await expect(range.getByRole('button', { name: /^Month/ })).toHaveAttribute('aria-pressed', 'true');
+
+  const overview = win.getByTestId('stats-overview');
+  await expect(win.getByTestId('stats-range-label')).toContainText('Last 30 days', { timeout: 20_000 });
+  // every card and the chart carry a source line, in the server's words
+  const cards = win.getByTestId('stats-cards').locator('section.card');
+  await expect(cards).toHaveCount(4);
+  for (const testId of ['card-views', 'card-visitors', 'card-reads', 'card-newest']) {
+    await expect(win.getByTestId(testId).locator('.source')).toHaveText(/^Source: (our counter|reads count)$/);
+  }
+  await expect(win.getByTestId('card-views').locator('.source')).toHaveText('Source: our counter');
+  await expect(win.getByTestId('card-reads').locator('.source')).toHaveText('Source: reads count');
+  await expect(win.getByTestId('card-visitors').locator('.value')).toHaveText(/^at least [\d,.]+$/);
+  await expect(win.getByTestId('card-reads')).toContainText('Counted per UTC day');
+  await expect(win.getByTestId('card-views').locator('.value')).toHaveText(/^[\d,]+$/);
+  await expect(win.getByTestId('card-views')).toContainText(/estimated from 1 in 4 views.*14:00 to 18:00/);
+  await expect(win.getByTestId('card-newest').locator('.value')).toHaveText(/^[\d,]+$/, { timeout: 20_000 });
+  await expect(overview).toContainText('Some days counted only readers who accepted the cookie notice.');
+  const chart = win.getByTestId('chart-views');
+  await expect(chart.locator('.source')).toHaveText('Source: our counter');
+  await expect(chart).toContainText('1 day has no figures yet');
+  await shoot(win, 'stats-overview-month');
+
+  // the table: one row per day of the range; the gap day is "No data", never 0
+  await chart.getByRole('button', { name: 'Show table' }).click();
+  const rows = chart.locator('tbody tr');
+  await expect(rows).toHaveCount(30);
+  const today = eatDay(Date.now());
+  const gap = rows.filter({ has: win.getByRole('rowheader', { name: longDay(plusDays(today, -5)), exact: true }) });
+  await expect(gap).toHaveCount(1);
+  const gapCells = gap.locator('td');
+  const n = await gapCells.count();
+  expect(n).toBeGreaterThanOrEqual(2);
+  for (let i = 0; i < n - 1; i++) await expect(gapCells.nth(i)).toHaveText('No data'); // the last column is Estimated Yes/No
+  const normal = rows.filter({ has: win.getByRole('rowheader', { name: longDay(plusDays(today, -2)), exact: true }) });
+  await expect(normal.locator('td').first()).toHaveText(/^[\d,]+$/);
+
+  // the view is remembered for this person only
+  const keys = await win.evaluate(() => Object.keys(localStorage));
+  expect(keys.filter((k) => k.startsWith('mb-admin-stats-view'))).toEqual([expect.stringMatching(/^mb-admin-stats-view-\d+$/)]);
+
+  // the tab strip: roving tabindex, Left/Right/Home/End
+  const ov = tabs.getByRole('tab', { name: 'Overview' });
+  const rt = tabs.getByRole('tab', { name: 'Real time' });
+  await expect(ov).toHaveAttribute('tabindex', '0');
+  await expect(rt).toHaveAttribute('tabindex', '-1');
+  await ov.focus();
+  await win.keyboard.press('ArrowRight');
+  await expect(rt).toHaveAttribute('aria-selected', 'true');
+  await expect(rt).toBeFocused();
+  await expect(rt).toHaveAttribute('tabindex', '0');
+  await win.keyboard.press('ArrowRight'); // wraps
+  await expect(ov).toBeFocused();
+  await win.keyboard.press('ArrowLeft');
+  await expect(rt).toBeFocused();
+  await win.keyboard.press('Home');
+  await expect(ov).toBeFocused();
+  await expect(ov).toHaveAttribute('aria-selected', 'true');
+  await win.keyboard.press('End');
+  await expect(rt).toBeFocused();
+  await win.keyboard.press('Home');
+  await expect(ov).toHaveAttribute('aria-selected', 'true');
+  await expect(win.getByTestId('stats-overview')).toBeVisible();
+});
+
+test('owner: Now opens Real time; it refreshes while the window has focus and stops asking when it loses focus', async () => {
+  test.setTimeout(330_000);
+  const app = apps[0];
+  const win = await app.firstWindow();
+  await win.getByTestId('stats-range').getByRole('button', { name: 'Now' }).click();
+  await expect(win.getByTestId('stats-tabs').getByRole('tab', { name: 'Real time' })).toHaveAttribute('aria-selected', 'true');
+  const rt = win.getByTestId('stats-realtime');
+  await expect(rt.getByTestId('chart-minutes')).toBeVisible({ timeout: 20_000 });
+  await expect(rt.getByTestId('chart-minutes').locator('.bar-list li')).toHaveCount(30);
+  for (const id of ['chart-minutes', 'chart-pages', 'chart-channels', 'chart-countries']) {
+    await expect(rt.getByTestId(id).locator('.source')).toHaveText('Source: our counter');
+  }
+  await expect(rt.getByTestId('chart-countries')).toContainText('Tanzania');
+  await expect(rt.getByTestId('realtime-status')).toContainText('Last 30 minutes');
+  expect(await win.evaluate(() => localStorage.getItem('mb-admin-stats-calls'))).toMatch(/^\{"\d+":\{"day":"\d{4}-\d{2}-\d{2}","n":\d+\}\}$/);
+  await shoot(win, 'stats-realtime');
+
+  // focused: another question within about 60 s
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
+  await win.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const before = (await calls()).realtime;
+  await expect.poll(async () => (await calls()).realtime, { timeout: 80_000, intervals: [2000] }).toBeGreaterThan(before);
+
+  // not focused: nothing for well over a minute
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].blur());
+  await win.evaluate(() => window.dispatchEvent(new Event('blur'))); // also when the system gave the window no focus to lose
+  const still = (await calls()).realtime;
+  await win.waitForTimeout(75_000);
+  expect((await calls()).realtime).toBe(still);
+
+  // Refresh still works by hand
+  await rt.getByTestId('realtime-refresh').click();
+  await expect.poll(async () => (await calls()).realtime, { timeout: 10_000 }).toBeGreaterThan(still);
+});
+
+test('publisher: no Overview, no Real time, no Now', async () => {
+  test.setTimeout(120_000);
+  for (const a of apps.splice(0)) await a.close().catch(() => {});
+  const { win } = await start(PUB.email, PUB.password, team.members[PUB.email]);
+  await nav(win, 'Stats').click();
+  await expect(win.getByRole('heading', { name: 'Stats', level: 1 })).toBeVisible();
+  await expect(win.getByTestId('stats-empty')).toBeVisible();
+  await expect(win.getByRole('tab')).toHaveCount(0);
+  await expect(win.getByTestId('stats-range').getByRole('button', { name: 'Now' })).toHaveCount(0);
+  await expect(win.getByTestId('stats-overview')).toHaveCount(0);
+});

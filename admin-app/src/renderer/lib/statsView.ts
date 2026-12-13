@@ -1,5 +1,6 @@
 // The Stats screen's frame (pure, unit tested): which tabs exist, which ones this person may see, the date ranges,
-// and the one remembered choice (localStorage key mb-admin-stats-view: { range, tab }; nothing else is stored).
+// and the one remembered choice per person (localStorage key mb-admin-stats-view-<userId>: { range, tab }; nothing else
+// is stored; the old shared key mb-admin-stats-view is not read or migrated).
 // A tab shows only when its panel is built (PANELS, filled by the tasks that build the panels) AND the server gives
 // this role that data: a publisher gets Posts only (cms-worker/src/stats/scope.js refuses every other stats route
 // with 403 stats_forbidden). Hidden, not disabled; the server refuses the rest anyway.
@@ -9,7 +10,9 @@ export type StatsTab = 'overview' | 'realtime' | 'posts' | 'pages' | 'sources' |
 export type StatsView = { range: StatsRange; tab: StatsTab | null };
 export type TabDef = { id: StatsTab; label: string; roles: readonly string[] };
 
-export const STATS_VIEW_KEY = 'mb-admin-stats-view';
+/** One key per signed-in person, so a second person on this computer starts from their own choice. */
+export const STATS_VIEW_PREFIX = 'mb-admin-stats-view-';
+export const viewKey = (userId: number | string) => `${STATS_VIEW_PREFIX}${userId}`;
 
 /** The server's ranges (src/main/routes.ts STATS_RANGES; a test keeps them equal), in the order shown. */
 export const RANGE_CHOICES: readonly { id: StatsRange; label: string }[] = [
@@ -39,7 +42,7 @@ export const STATS_TABS: readonly TabDef[] = [
 ];
 
 /** The panels that exist. Each panel task (B4 to B7) adds its tab here when it builds the panel. */
-export const PANELS: ReadonlySet<StatsTab> = new Set<StatsTab>([]);
+export const PANELS: ReadonlySet<StatsTab> = new Set<StatsTab>(['overview', 'realtime']);
 
 /** The tabs this role sees: built and allowed. */
 export function tabsFor(role: string | null | undefined, built: ReadonlySet<StatsTab> = PANELS): TabDef[] {
@@ -51,11 +54,14 @@ type KeyStore = { getItem(k: string): string | null; setItem(k: string, v: strin
 const store = (s?: KeyStore): KeyStore | undefined => s ?? (typeof localStorage === 'undefined' ? undefined : localStorage);
 const isRange = (v: unknown): v is StatsRange => RANGE_CHOICES.some((r) => r.id === v);
 
-/** The remembered range and tab; a tab this person cannot see (or a broken value) falls back to their first tab. */
-export function readView(s: KeyStore | undefined, tabs: readonly TabDef[]): StatsView {
+const okId = (id: unknown): id is number | string => (typeof id === 'number' && Number.isInteger(id) && id > 0) || (typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id));
+
+/** The remembered range and tab of this person; a tab they cannot see (or a broken value, or no person) falls back to
+ * their first tab and Week. */
+export function readView(s: KeyStore | undefined, tabs: readonly TabDef[], userId?: number | string | null): StatsView {
   let raw: unknown = null;
   try {
-    raw = JSON.parse(store(s)?.getItem(STATS_VIEW_KEY) ?? 'null');
+    raw = okId(userId) ? JSON.parse(store(s)?.getItem(viewKey(userId)) ?? 'null') : null;
   } catch {
     raw = null;
   }
@@ -65,9 +71,10 @@ export function readView(s: KeyStore | undefined, tabs: readonly TabDef[]): Stat
   return { range, tab };
 }
 
-export function writeView(v: StatsView, s?: KeyStore): void {
+export function writeView(v: StatsView, s?: KeyStore, userId?: number | string | null): void {
+  if (!okId(userId)) return; // nobody signed in: nothing is remembered
   try {
-    store(s)?.setItem(STATS_VIEW_KEY, JSON.stringify({ range: v.range, tab: v.tab }));
+    store(s)?.setItem(viewKey(userId), JSON.stringify({ range: v.range, tab: v.tab }));
   } catch {
     /* storage off: the choice lasts until the screen closes */
   }

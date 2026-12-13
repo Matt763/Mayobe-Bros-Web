@@ -1,0 +1,305 @@
+// The Stats panels' shaping (pure, unit tested): the text of a card and its note, the "estimated from 1 in N views"
+// note built from the server's `estimated` list, the range words, the source names, the Overview chart (one point per
+// day of the range: a gap day is null, never 0), the Real time lists, the real-time call budget and when real time
+// may refresh by itself.
+// Rulings kept here: every number carries its source (sourceLabel names the server's source id); counted and
+// estimated views are never added together (two lines, two columns, a separate sentence); "average daily visitors" is
+// a mean of daily figures and always "at least" (a visitor is counted per day); a missing figure says "Not collected
+// yet.", never 0 or a dash; days are Dar es Salaam days (UTC+3) except engaged reads (UTC days, named on screen).
+import { xDays, longDay, weekDay, formatNumber, lineTable, type Series, type BarRow } from '../charts/scale';
+import type { StatsRange } from './statsView';
+
+export type Estimated = { day: string; hours: number[]; rate: number }[];
+export type CardKind = 'views' | 'visitors' | 'reads' | 'count';
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const isDay = (d: unknown): d is string => typeof d === 'string' && DAY_RE.test(d) && Number.isFinite(Date.parse(`${d}T00:00:00Z`));
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+
+/** The day in Dar es Salaam (UTC+3, no daylight saving) of a moment. */
+export const eatDay = (ms: number): string => new Date(ms + 3 * 3600e3).toISOString().slice(0, 10);
+
+export const NOT_COLLECTED = 'Not collected yet.';
+/** The tooltip of "Average daily visitors". */
+export const LOWER_ESTIMATE =
+  'A lower estimate: people sharing a mobile network address with the same kind of browser count as one, and a visitor is counted per day, so this is the mean of the daily figures, not a number of different people.';
+
+// ---------- sources ----------
+
+const SOURCES: Record<string, string> = {
+  counter: 'our counter',
+  engage: 'reads count',
+  'search-console': 'Google Search Console',
+  cloudflare: 'Cloudflare Web Analytics',
+  adsense: 'AdSense',
+};
+/** The words for a source id of the server ("Source: our counter"); an unknown id is shown as it came. */
+export function sourceLabel(id: string): string {
+  return Object.hasOwn(SOURCES, id) ? SOURCES[id] : String(id);
+}
+
+// ---------- estimated hours ----------
+
+const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
+/** [14, 15, 16, 17] -> '14:00 to 18:00'; neighbouring hours join, others are listed with commas. */
+export function hourSpans(hours: number[]): string {
+  const hs = [...new Set(hours.filter((h) => Number.isInteger(h) && h >= 0 && h <= 23))].sort((a, b) => a - b);
+  const out: string[] = [];
+  let i = 0;
+  while (i < hs.length) {
+    let j = i;
+    while (j + 1 < hs.length && hs[j + 1] === hs[j] + 1) j++;
+    out.push(`${hh(hs[i])} to ${hh(hs[j] + 1)}`);
+    i = j + 1;
+  }
+  return out.join(', ');
+}
+
+const clean = (est: Estimated | null | undefined): Estimated =>
+  (Array.isArray(est) ? est : []).filter((e) => e && isDay(e.day) && Array.isArray(e.hours) && e.hours.length > 0 && num(e.rate) > 1);
+
+/** "estimated from 1 in 4 views, 14:00 to 18:00 on Thu 10 Dec" (the rate and the hours, from the server's list);
+ * null when no hour of the range was sampled. Several days: "on 3 days" when they share the hours, else each day is
+ * named (three at most, then "and N more days"). */
+export function estimatedNote(est: Estimated | null | undefined): string | null {
+  const list = clean(est);
+  if (!list.length) return null;
+  const rates = list.map((e) => e.rate);
+  const lo = Math.min(...rates);
+  const hi = Math.max(...rates);
+  const rate = lo === hi ? `1 in ${hi} views` : `1 in ${lo} to 1 in ${hi} views`;
+  const spans = list.map((e) => hourSpans(e.hours));
+  if (list.length === 1) return `estimated from ${rate}, ${spans[0]} on ${weekDay(list[0].day)}`;
+  if (spans.every((s) => s === spans[0])) return `estimated from ${rate}, ${spans[0]} on ${list.length} days`;
+  const shown = list.slice(0, 3).map((e, i) => `${weekDay(e.day)} ${spans[i]}`);
+  const more = list.length - 3;
+  if (more > 0) shown.push(`and ${more} more ${more === 1 ? 'day' : 'days'}`);
+  return `estimated from ${rate} on ${list.length} days: ${shown.join('; ')}`;
+}
+
+/** A card's number and its note. `n` null (nothing collected for the range) says so in words. Views: the counted
+ * number, and the estimated views of sampled hours in the note, apart ("Plus about 300 views estimated from ...").
+ * Visitors: "at least", with the sampled hours named as left out (visitors count exact views only). */
+export function cardText(n: number | null, est: Estimated | null | undefined, kind: CardKind = 'count', estViews = 0): { value: string; note: string | null } {
+  if (n === null || n === undefined || !Number.isFinite(n)) return { value: NOT_COLLECTED, note: null };
+  const value = kind === 'visitors' ? `at least ${formatNumber(n)}` : formatNumber(n);
+  const e = estimatedNote(est);
+  if (!e) return { value, note: null };
+  if (kind === 'visitors') return { value, note: `Not in this figure: views ${e}.` };
+  if (kind === 'views') return { value, note: num(estViews) > 0 ? `Plus about ${formatNumber(num(estViews))} views ${e}.` : `Some hours were ${e}.` };
+  return { value, note: null };
+}
+
+// ---------- ranges ----------
+
+const RANGE_WORDS: Record<StatsRange, string> = { today: 'Today', week: 'Last 7 days', month: 'Last 30 days', year: 'Last 365 days', all: 'All time' };
+/** "Last 30 days"; All time with the first counted day: "All time, since 17 November 2025". */
+export function rangeLabel(range: StatsRange, since: string | null | undefined): string {
+  const w = RANGE_WORDS[range] ?? '';
+  return range === 'all' && isDay(since) ? `${w}, since ${longDay(since)}` : w;
+}
+/** The small line of the All time pill: "since 17 Nov 2025" ('' until the server said). */
+export function sinceLabel(since: string | null | undefined): string {
+  if (!isDay(since)) return '';
+  const [d, month, y] = longDay(since).split(' ');
+  return `since ${d} ${month.slice(0, 3)} ${y}`;
+}
+
+// ---------- Overview ----------
+
+type Point = { day: string; views: number; viewsEst: number };
+
+/** The Overview line chart: every day of the range (from..to), counted views and, when any hour was sampled, the
+ * estimated views as a second line (never added to the first: fold 'none'); a gap day is null in both. */
+export function overviewChart(answer: unknown): {
+  days: string[];
+  series: Series[];
+  estimatedDays: string[];
+  table: ReturnType<typeof lineTable>;
+} {
+  const a = obj(answer);
+  const range = obj(a.range);
+  const days = isDay(range.from) && isDay(range.to) ? xDays(range.from, range.to) : [];
+  const gaps = new Set(Array.isArray(a.gaps) ? a.gaps.filter(isDay) : []);
+  const byDay = new Map<string, Point>();
+  for (const p of Array.isArray(a.series) ? a.series : []) {
+    const o = obj(p);
+    if (isDay(o.day)) byDay.set(o.day, { day: o.day, views: num(o.views), viewsEst: num(o.viewsEst) });
+  }
+  const estimatedDays = clean(a.estimated as Estimated).map((e) => e.day).filter((d) => days.includes(d));
+  const at = (d: string, k: 'views' | 'viewsEst') => (gaps.has(d) || !byDay.has(d) ? null : byDay.get(d)![k]);
+  const series: Series[] = [{ name: 'Counted views', points: days.map((d) => at(d, 'views')), fold: 'none' }];
+  if (estimatedDays.length || [...byDay.values()].some((p) => p.viewsEst > 0)) {
+    series.push({ name: 'Estimated views', points: days.map((d) => at(d, 'viewsEst')), fold: 'none' });
+  }
+  return { days, series, estimatedDays, table: lineTable(series, days, estimatedDays) };
+}
+
+/** Engaged reads of the range from the events answer (source engage, UTC days): the number when at least one day of
+ * the range before today was counted, else null ("Not collected yet."); `missing` = days not counted yet. */
+export function engagedReads(answer: unknown, today: string): { n: number | null; missing: number } {
+  const a = obj(answer);
+  const range = obj(a.range);
+  if (!isDay(range.from) || !isDay(today)) return { n: null, missing: 0 };
+  const before = xDays(range.from, today).filter((d) => d < today); // today is never finished
+  const missing = (Array.isArray(a.engageGaps) ? a.engageGaps.filter(isDay) : []).filter((d) => d >= range.from! && d < today).length;
+  if (before.length - missing <= 0) return { n: null, missing };
+  return { n: num(obj(a.engage).reads), missing };
+}
+
+/** The newest post that is live and dated today or earlier (the "Newest post" card). */
+export function newestPublished<T extends { slug: string; status: string; date: string | null }>(rows: T[], today: string): T | null {
+  let best: T | null = null;
+  for (const r of rows) {
+    if (!r.slug || (r.status !== 'live' && r.status !== 'live+draft') || !isDay(r.date) || r.date > today) continue;
+    if (!best || r.date! > best.date!) best = r;
+  }
+  return best;
+}
+
+// ---------- Real time ----------
+
+/** True when there is nothing honest to draw: the server said unavailable, or the answer is not a real-time answer. */
+export function isRealtimeUnavailable(answer: unknown): boolean {
+  const a = obj(answer);
+  if (a.available !== true) return true;
+  if (obj(a.realtime).unavailable !== false) return true;
+  return !Array.isArray(a.minutes);
+}
+
+/** '2026-12-12T11:05:00.000Z' as '14:05' (Dar es Salaam time). */
+export function minuteLabel(iso: string): string {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) && typeof iso === 'string' && /T/.test(iso) ? new Date(t + 3 * 3600e3).toISOString().slice(11, 16) : '';
+}
+
+/** One bar per minute the server listed: counted views only (the estimated part is said apart). */
+export function minuteRows(minutes: unknown): BarRow[] {
+  const out: BarRow[] = [];
+  for (const m of Array.isArray(minutes) ? minutes : []) {
+    const o = obj(m);
+    const label = typeof o.at === 'string' ? minuteLabel(o.at) : '';
+    if (!label) continue;
+    out.push({ key: o.at as string, label, value: num(o.views) });
+  }
+  return out;
+}
+
+export function minuteTable(minutes: unknown) {
+  const rows = (Array.isArray(minutes) ? minutes : []).map(obj).filter((o) => typeof o.at === 'string' && minuteLabel(o.at as string));
+  return {
+    columns: [{ key: 'name', label: 'Minute' }, { key: 'views', label: 'Counted views', numeric: true }, { key: 'est', label: 'Estimated views', numeric: true }],
+    rows: rows.map((o) => ({ name: minuteLabel(o.at as string), views: num(o.views), est: num(o.viewsEst) })),
+  };
+}
+
+let regions: Intl.DisplayNames | null = null;
+function countryName(code: string): string {
+  if (!/^[A-Z]{2}$/.test(code)) return code || '(not known)';
+  try {
+    regions ??= new Intl.DisplayNames(['en'], { type: 'region' });
+    return regions.of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+export type ListKind = 'page' | 'channel' | 'country';
+const LIST_HEAD: Record<ListKind, string> = { page: 'Page', channel: 'Channel', country: 'Country' };
+
+/** A real-time list (pages, channels, countries): bars of counted views, the estimated views in their own column
+ * and in one total said apart (never added to the bars). */
+export function listRows(list: unknown, kind: ListKind) {
+  const bars: BarRow[] = [];
+  const rows: { name: string; views: number; est: number }[] = [];
+  let estimated = 0;
+  (Array.isArray(list) ? list : []).forEach((x, i) => {
+    const o = obj(x);
+    let name: string;
+    if (kind === 'page') name = typeof o.title === 'string' && o.title ? o.title : typeof o.path === 'string' ? o.path : '';
+    else if (kind === 'country') name = countryName(typeof o.country === 'string' ? o.country : '');
+    else name = typeof o.channel === 'string' && o.channel ? o.channel : '(direct or not known)';
+    if (!name) return;
+    const key = kind === 'page' ? String(o.path ?? i) : `${kind}-${i}-${name}`;
+    bars.push({ key, label: name, value: num(o.views) });
+    rows.push({ name, views: num(o.views), est: num(o.viewsEst) });
+    estimated += num(o.viewsEst);
+  });
+  return {
+    bars,
+    estimated,
+    table: {
+      columns: [{ key: 'name', label: LIST_HEAD[kind] }, { key: 'views', label: 'Counted views', numeric: true }, { key: 'est', label: 'Estimated views', numeric: true }],
+      rows,
+    },
+  };
+}
+
+// ---------- refreshing ----------
+
+export const REFRESH_MS = 60_000;
+export const IDLE_STOP_MS = 30 * 60_000;
+export const DAILY_CALLS = 600;
+/** localStorage: { "<userId>": { day: 'YYYY-MM-DD' (Dar es Salaam), n } }, today's counts only. */
+export const CALLS_KEY = 'mb-admin-stats-calls';
+
+/** Real time refreshes by itself only while the page is visible, the window has focus and someone used the app in
+ * the last 30 minutes. */
+export function mayAutoRefresh(s: { visible: boolean; focused: boolean; lastInput: number; now: number }): boolean {
+  return s.visible && s.focused && s.now - s.lastInput < IDLE_STOP_MS;
+}
+
+type KeyStore = { getItem(k: string): string | null; setItem(k: string, v: string): void };
+type Count = { day: string; n: number };
+
+/** The app's own limit on real-time calls: DAILY_CALLS per person per Dar es Salaam day, counted in memory (shared by
+ * every budget made with the same `memory`) and in one localStorage key, so a reload or a second window does not
+ * start the count again. `take(id)` counts one call and says whether it may be made. */
+export function createCallBudget(opts: { storage?: KeyStore; now?: () => number; memory?: Map<string, Count>; limit?: number } = {}) {
+  const now = opts.now ?? (() => Date.now());
+  const memory = opts.memory ?? SHARED;
+  const limit = opts.limit ?? DAILY_CALLS;
+  const storage = () => opts.storage ?? (typeof localStorage === 'undefined' ? undefined : localStorage);
+  const okId = (id: unknown) => (typeof id === 'number' && Number.isInteger(id) && id > 0) || (typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id));
+
+  function stored(): Record<string, Count> {
+    try {
+      const raw = JSON.parse(storage()?.getItem(CALLS_KEY) ?? 'null');
+      const o = obj(raw);
+      const out: Record<string, Count> = {};
+      for (const [k, v] of Object.entries(o)) {
+        const c = obj(v);
+        if (isDay(c.day) && typeof c.n === 'number' && Number.isInteger(c.n) && c.n >= 0) out[k] = { day: c.day, n: Math.min(c.n, 100_000) };
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+  function used(id: number | string | null | undefined): number {
+    if (!okId(id)) return 0;
+    const day = eatDay(now());
+    const m = memory.get(String(id));
+    const s = stored()[String(id)];
+    return Math.max(m && m.day === day ? m.n : 0, s && s.day === day ? s.n : 0);
+  }
+  function take(id: number | string | null | undefined): boolean {
+    if (!okId(id)) return false;
+    const day = eatDay(now());
+    const n = used(id);
+    if (n >= limit) return false;
+    memory.set(String(id), { day, n: n + 1 });
+    const keep: Record<string, Count> = {};
+    for (const [k, v] of Object.entries(stored())) if (v.day === day) keep[k] = v; // other days are dropped
+    keep[String(id)] = { day, n: n + 1 };
+    try {
+      storage()?.setItem(CALLS_KEY, JSON.stringify(keep));
+    } catch {
+      /* storage off: the memory count still holds for this run */
+    }
+    return true;
+  }
+  return { take, used };
+}
+const SHARED = new Map<string, Count>();

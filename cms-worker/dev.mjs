@@ -8,7 +8,12 @@
 //     one JSON line {to, subject, text, at}) and an email OTP is printed: "[mail] to=<address> code=<code>".
 //     MAYOBE_CMS_DEV_MAIL_FAIL=1 makes every send throw E_RECIPIENT_NOT_ALLOWED (to try mail_unavailable).
 // Secrets (PEPPER, TOTP_KEY) are made once and kept in ~/.cache/mayobe-cms-dev/secrets.json (mode 600), never printed.
-//   node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset]
+//   node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset] [--seed-stats]
+// --seed-stats (development only): fills the stats tables of migration 0014 with 400 made-up days ending yesterday
+//   (Dar es Salaam days; three sampled days, one failed rollup day = a gap, one day with consent-accept and Do Not
+//   Track readers) and answers Analytics Engine with a fake (cms-worker/test/fake-ae.mjs) holding today's views and
+//   the last 30 minutes, made afresh on every question. Without it there is no Analytics Engine: the stats routes say
+//   today and real time are unavailable. Nothing here is reachable from the Worker's own code (src/ never imports it).
 // --reset deletes the dev files first (users, drafts, sessions, secrets); it refuses a folder holding anything else.
 // MAYOBE_CMS_DEV_DIR overrides the folder. Needs Node 22.5 or newer (node:sqlite).
 // Dev-only controls of the fake GitHub, for the app's end-to-end tests (answered here, before the Worker; the Worker
@@ -21,6 +26,8 @@
 //        error) until it is called again with another path or null: for the app's Retry of a quality report row
 //   POST /__dev/delay {ms: 0..15000, path?: "/v1/..."}  every later request whose path starts with `path` (every
 //        request when it is left out) is answered `ms` later: for the app's loaders (e2e/loading.spec.ts); 0 ends it
+//   GET  /__dev/stats/calls  with --seed-stats: { realtime, ae }, the real-time questions (the ones by minute) and all
+//        Analytics Engine questions asked so far (e2e/stats.spec.ts proves Real time stops asking without focus)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,6 +40,7 @@ import worker from './src/index.js';
 import { wrapD1 } from '../scripts/lib/d1-shim.mjs';
 import { makeR2 } from './test/helpers.mjs';
 import { FakeGitHub } from './test/fake-github.mjs';
+import { fakeAe, point, ACCOUNT } from './test/fake-ae.mjs';
 import { ownerInviteSql } from './scripts/owner-invite.mjs';
 
 const HOST = '127.0.0.1'; // this machine only
@@ -43,7 +51,7 @@ const DEV_FILES = new Set(['cms.sqlite', 'cms.sqlite-wal', 'cms.sqlite-shm', 'cm
 const CODE_LINE = /^ *([23456789A-HJKMNP-Z]{3}) ([23456789A-HJKMNP-Z]{2}) *$/m; // the code line of a sign-in email
 const BODY_MAX =32 * 1024 * 1024; // the Worker applies its own, smaller limits
 
-const USAGE = `Usage: node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset]
+const USAGE = `Usage: node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset] [--seed-stats]
 Local development server for the CMS Worker. It listens on ${HOST} only and talks to a fake GitHub
 loaded from the local repository: nothing is committed to the real repository or sent anywhere.`;
 
@@ -54,6 +62,7 @@ function args() {
         port: { type: 'string', default: '8790' },
         repo: { type: 'string', default: path.resolve(HERE, '..') },
         reset: { type: 'boolean', default: false },
+        'seed-stats': { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -195,7 +204,7 @@ export function failingGitHub(fake) {
 export const isLoopback = (addr) => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 
 // The dev-only controls of the fake GitHub (see the top of this file). Answers {status, json}.
-export async function devControl(fake, method, url, body = {}, failing = null, slow = null) {
+export async function devControl(fake, method, url, body = {}, failing = null, slow = null, stats = null) {
   const path = new URL(url, 'http://dev').pathname;
   const bad = (msg) => ({ status: 400, json: { error: 'bad_request', message: msg } });
   const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -230,6 +239,9 @@ export async function devControl(fake, method, url, body = {}, failing = null, s
     failing.state.path = input.path;
     return { status: 200, json: { failing: input.path } };
   }
+  if (method === 'GET' && path === '/__dev/stats/calls' && stats) {
+    return { status: 200, json: { realtime: stats.counts.realtime, ae: stats.counts.ae } };
+  }
   if (method === 'GET' && path === '/__dev/github/commits') {
     const commits = fake.commits.map((c) => ({
       headline: c.message?.headline ?? '',
@@ -246,6 +258,162 @@ export async function devControl(fake, method, url, body = {}, failing = null, s
     return { status: 200, json: { head: fake.head, commits } };
   }
   return { status: 404, json: { error: 'not_found' } };
+}
+
+// ---------------- --seed-stats (development only) ----------------
+
+const DAY_MS = 86_400_000;
+const eatDayOf = (ms) => new Date(ms + 3 * 3600e3).toISOString().slice(0, 10);
+const plusDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+
+// A small fixed pseudo-random stream, so the same day always gets the same made-up figures.
+function stream(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// The pages the made-up figures are spread over: the home page and the 12 newest live posts of the local search.json.
+function seedPages(files, today) {
+  let list = [];
+  try {
+    list = JSON.parse(files.get('data/search.json') || '[]');
+  } catch { /* no posts: the home page only */ }
+  const posts = (Array.isArray(list) ? list : [])
+    .filter((p) => p && typeof p.s === 'string' && typeof p.u === 'string' && /^\/post\//.test(p.u) && typeof p.d === 'string' && p.d <= today)
+    .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : 0))
+    .slice(0, 12)
+    .map((p) => ({ slug: p.s, path: p.u, date: p.d, section: `post/${p.u.split('/')[2] || ''}` }));
+  return [{ slug: '', path: '/', date: '0000-01-01', section: 'home' }, ...posts];
+}
+
+/** The days the seed marks (relative to today, Dar es Salaam): gap = a failed rollup, sampled = 1 in 4 from 14:00 to
+ * 18:00, partial = consent-accept and Do Not Track readers. */
+export function seedPlan(today, total = 400) {
+  return { first: plusDays(today, -total), gap: plusDays(today, -5), sampled: [plusDays(today, -3), plusDays(today, -12), plusDays(today, -60)], partial: plusDays(today, -7) };
+}
+
+/** Fills the 0014 stats tables of the DEV database with `total` made-up days ending yesterday. Returns the day count. */
+export function seedStats(db, files, now = Date.now(), total = 400) {
+  const today = eatDayOf(now);
+  const plan = seedPlan(today, total);
+  const pages = seedPages(files, today);
+  const tables = ['st_page_day', 'st_dim_day', 'st_page_src_day', 'st_event_day', 'st_engage_day', 'st_hour', 'st_quality_day', 'st_jobs'];
+  const ins = {
+    job: db.prepare('INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES (?, ?, ?, 1, 0, ?, ?)'),
+    page: db.prepare('INSERT INTO st_page_day (day, path, section, views, views_est, visitors, entries) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    dim: db.prepare('INSERT INTO st_dim_day (day, dim, key, views, views_est, visitors) VALUES (?, ?, ?, ?, ?, ?)'),
+    src: db.prepare('INSERT INTO st_page_src_day (day, path, channel, views) VALUES (?, ?, ?, ?)'),
+    event: db.prepare('INSERT INTO st_event_day (day, kind, key, n, n_est) VALUES (?, ?, ?, ?, 0)'),
+    engage: db.prepare('INSERT INTO st_engage_day (day, kind, slug, n) VALUES (?, ?, ?, ?)'),
+    hour: db.prepare('INSERT INTO st_hour (day, hour, views, views_est, rate_max) VALUES (?, ?, ?, ?, ?)'),
+    quality: db.prepare(`INSERT INTO st_quality_day (day, accepted, bot_ua, flood, bad_body, unknown_event, capped, dnt, consent_accept)
+      VALUES (?, ?, ?, 0, 0, 0, 0, ?, ?)`),
+  };
+  const DIMS = {
+    channel: [['search', 0.45], ['direct', 0.25], ['whatsapp', 0.18], ['social', 0.12]],
+    country: [['TZ', 0.82], ['KE', 0.07], ['UG', 0.05], ['US', 0.06]],
+    browser: [['Chrome', 0.7], ['Safari', 0.12], ['Opera', 0.1], ['Firefox', 0.08]],
+    os: [['Android', 0.72], ['Windows', 0.16], ['iOS', 0.12]],
+    screen: [['phone', 0.8], ['desktop', 0.17], ['tablet', 0.03]],
+  };
+  db.exec('BEGIN');
+  try {
+    for (const t of tables) db.exec(`DELETE FROM ${t}`);
+    for (let i = total; i >= 1; i--) {
+      const day = plusDays(today, -i);
+      const r = stream(Number(day.replaceAll('-', '')));
+      if (day === plan.gap) {
+        ins.job.run('rollup', day, 'failed', now, 'ae_failed');
+        ins.job.run('engage', day, 'failed', now, 'engage_failed');
+        continue;
+      }
+      ins.job.run('rollup', day, 'done', now, null);
+      ins.job.run('engage', day, 'done', now, null);
+      const sampled = plan.sampled.includes(day);
+      const wave = 1 + 0.35 * Math.sin((total - i) / 9) + 0.25 * (r() - 0.5);
+      let siteViews = 0;
+      let siteEst = 0;
+      for (const p of pages) {
+        if (p.date > day) continue;
+        const base = Math.round((p.path === '/' ? 140 : 25 + 60 * r()) * wave);
+        const est = sampled ? Math.round(base * 0.25) : 0; // 14:00 to 18:00 sampled: those views are estimates
+        const views = base - (sampled ? Math.round(base * 0.2) : 0);
+        siteViews += views;
+        siteEst += est;
+        ins.page.run(day, p.path, p.section, views, est, Math.round(views * 0.7), Math.round(views * 0.4));
+        if (p.slug) {
+          ins.src.run(day, p.path, 'search', Math.round(views * 0.5));
+          ins.src.run(day, p.path, 'whatsapp', Math.round(views * 0.3));
+          ins.engage.run(day, 'read', p.slug, Math.round(views * 0.3));
+          if (r() < 0.2) ins.engage.run(day, 'comment', p.slug, 1);
+        }
+      }
+      for (const [dim, shares] of Object.entries(DIMS)) {
+        for (const [key, share] of shares) ins.dim.run(day, dim, key, Math.round(siteViews * share), Math.round(siteEst * share), Math.round(siteViews * share * 0.7));
+      }
+      if (sampled) for (let h = 14; h <= 17; h++) ins.hour.run(day, h, 0, Math.round(siteEst / 4), 4);
+      ins.event.run(day, 'site', 'visitors', Math.round(siteViews * 0.62));
+      ins.event.run(day, 'search', 'necta results', Math.round(3 + 5 * r()));
+      const partial = day === plan.partial;
+      ins.quality.run(day, siteViews, Math.round(5 * r()), partial ? 9 : Math.round(2 * r()), partial ? Math.round(siteViews * 0.4) : 0);
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+  return total;
+}
+
+/** A fake Analytics Engine for the dev server (env.CLOUDFLARE): today's views by hour and the last 30 minutes, made
+ * afresh from the clock on every question; `counts` holds the questions asked (realtime = the ones by minute). */
+export function liveStatsAe(files, now = () => Date.now()) {
+  const ae = fakeAe([]);
+  const counts = { realtime: 0, ae: 0 };
+  function points() {
+    const t = now();
+    const today = eatDayOf(t);
+    const hourNow = new Date(t + 3 * 3600e3).getUTCHours();
+    const list = seedPages(files, today);
+    const r = stream(Number(today.replaceAll('-', '')));
+    const rows = [];
+    for (let h = 0; h < hourNow; h++) {
+      for (const [i, p] of list.entries()) {
+        if (r() < 0.4) continue;
+        rows.push(point({ kind: 'v', day: today, path: p.path, hour: h, visitor: `dev-${h}-${i}`, channel: 'search', country: 'TZ', sample: 1 + Math.floor(r() * 4) }));
+      }
+    }
+    const minute0 = Math.floor(t / 60e3) * 60e3;
+    const CH = ['search', 'direct', 'whatsapp', 'social'];
+    const CO = ['TZ', 'TZ', 'TZ', 'KE', 'UG'];
+    for (let m = 0; m < 30; m++) {
+      const ts = Math.min(minute0 - m * 60e3 + 1000, t);
+      const hour = new Date(ts + 3 * 3600e3).getUTCHours();
+      const k = 1 + ((m * 7) % 4);
+      for (let j = 0; j < k; j++) {
+        const p = list[(m + j) % list.length];
+        const f = { kind: 'v', day: eatDayOf(ts), path: p.path, hour, visitor: `dev-m${m}-${j}`, channel: CH[(m + j) % CH.length], country: CO[(m * 3 + j) % CO.length], timestamp: ts, sample: 1 + (j % 3) };
+        if (m === 4 && j === 0) f.rate = 4; // one sampled point: an estimated part in the lists
+        rows.push(point(f));
+      }
+    }
+    return rows;
+  }
+  return {
+    counts,
+    fetch(url, init = {}) {
+      counts.ae++;
+      if (typeof init.body === 'string' && init.body.includes('toStartOfInterval')) counts.realtime++;
+      ae.rows = points();
+      return ae.fetch(url, init);
+    },
+  };
 }
 
 async function readBody(req) {
@@ -307,6 +475,13 @@ async function main() {
     MAIL_FROM: 'Mayobe Bros Admin <admin@dev.local>',
     ...secrets(dir),
   };
+  let stats = null;
+  if (opt['seed-stats']) {
+    const days = seedStats(db, files);
+    stats = liveStatsAe(files);
+    Object.assign(env, { CLOUDFLARE: stats, CF_ACCOUNT_ID: ACCOUNT, CF_API_TOKEN: 'dev-only-not-a-token', STATS_DATASET: 'mayobe_hits' });
+    console.log(`Stats seeded (development only): ${days} days of made-up figures, a fake Analytics Engine for today and real time.`);
+  }
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -322,7 +497,7 @@ async function main() {
           } catch {
             input = null;
           }
-          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input, failing, slow);
+          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input, failing, slow, stats);
         }
         res.writeHead(out.status, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(out.json));

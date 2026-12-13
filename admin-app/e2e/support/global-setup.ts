@@ -40,13 +40,14 @@ export type DevServer = {
   restart: () => Promise<DevServer>;
 };
 
-/** One dev server with its data in `dataDir` (made fresh with --reset). `env` is added to its environment. */
-export async function startDevServer(dataDir: string, env: Record<string, string> = {}): Promise<DevServer> {
-  return run(dataDir, env, await freePort(), true, { code: '', name: '' });
+/** One dev server with its data in `dataDir` (made fresh with --reset). `env` is added to its environment; `extra` are
+ * more dev.mjs options (e2e/stats.spec.ts passes --seed-stats). */
+export async function startDevServer(dataDir: string, env: Record<string, string> = {}, extra: string[] = []): Promise<DevServer> {
+  return run(dataDir, env, await freePort(), true, { code: '', name: '' }, extra);
 }
 
-async function run(dataDir: string, env: Record<string, string>, port: number, reset: boolean, known: { code: string; name: string }): Promise<DevServer> {
-  const args = ['--no-warnings', DEV, ...(reset ? ['--reset'] : []), '--port', String(port)];
+async function run(dataDir: string, env: Record<string, string>, port: number, reset: boolean, known: { code: string; name: string }, extra: string[] = []): Promise<DevServer> {
+  const args = ['--no-warnings', DEV, ...(reset ? ['--reset'] : []), '--port', String(port), ...extra];
   const child = spawn(nodeBin(), args, {
     env: { ...process.env, ...env, MAYOBE_CMS_DEV_DIR: dataDir },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -81,7 +82,7 @@ async function run(dataDir: string, env: Record<string, string>, port: number, r
         await exited;
       }
     },
-    restart: () => run(dataDir, env, port, false, invite),
+    restart: () => run(dataDir, env, port, false, invite, extra),
   };
 }
 
