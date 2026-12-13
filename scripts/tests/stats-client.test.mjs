@@ -188,13 +188,40 @@ test('rate 0 or an unreadable config: nothing is sent', async () => {
   }
 });
 
-test('only the rates the Worker weighs are used: 1, 2, 4; any other value counts as 1 (never above 4)', async () => {
+test('only the rates the Worker weighs are used: 1, 2, 4; a file that loads with any other value means off (fail safe)', async () => {
   for (const r of [1, 2, 4]) assert.equal((await setup({ config: { rate: r }, random: 0.1 })).sent[0].body.n, r, String(r));
-  for (const r of [8, 3, -1, '4', NaN, 64, 1.5, undefined, null]) {
-    const s = await setup({ config: { rate: r }, random: 0.9 });
-    assert.equal(s.sent.length, 1, String(r));
-    assert.equal(s.sent[0].body.n, 1, String(r));
+  const bad = [{}, [], { rate: '4' }, { rate: 8 }, { rate: null }, { rate: -1 }, { rate: 1.5 }, { rate: NaN }, { rate: 3 }, { rate: 64 }, { rate: undefined }];
+  for (const config of bad) {
+    const s = await setup({ config, random: 0 });
+    await s.go('/b/'); await s.view();
+    s.ctx.MBStats.event('search', 'x');
+    assert.equal(s.sent.length, 0, JSON.stringify(config));
   }
+});
+
+test('a bad value read later switches a counting page off until the next good read', async () => {
+  const s = await setup({ pathname: '/a/', random: 0 });
+  s.state.config = { rate: '4' };
+  await s.tick(11 * 60000);
+  await s.go('/b/'); await s.view();
+  assert.equal(s.views().length, 1, 'off');
+  s.state.config = { rate: 1 };
+  await s.tick(11 * 60000);
+  await s.go('/c/'); await s.view();
+  assert.equal(s.views().length, 2, 'a good read turns it back on');
+});
+
+test('a failed read is tried again after a minute, not on every send', async () => {
+  const s = await setup({ pathname: '/a/' });
+  s.state.configOk = false;
+  await s.tick(11 * 60000);
+  await s.go('/b/'); await s.view();
+  await s.go('/c/'); await s.view();
+  assert.equal(s.configReads(), 2, 'one failed read, then the last rate for a minute');
+  assert.equal(s.views().length, 3);
+  await s.tick(61000);
+  await s.go('/d/'); await s.view();
+  assert.equal(s.configReads(), 3);
 });
 
 test('the rate is read again once it is 10 minutes old: a page left open follows the guard down to 0', async () => {

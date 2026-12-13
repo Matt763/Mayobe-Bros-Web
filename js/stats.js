@@ -31,16 +31,17 @@
       setOff(h === '#stats-off');
       try { w.history.replaceState(w.history.state, '', loc.pathname + loc.search); } catch (e) {}
     };
-    // only the rates the Worker weighs (1, 2, 4); 0 = off; anything else counts as 1
-    var norm = function (r) { return r === 0 || r === 2 || r === 4 ? r : 1; };
+    // only the rates the Worker weighs (1, 2, 4); 0 and anything else = off (fail safe)
+    var norm = function (r) { return r === 1 || r === 2 || r === 4 ? r : 0; };
     var fresh = function (cb) {
       if (rate >= 0 && Date.now() - at < AGE) return cb();
       if (busy) return busy.push(cb);
       busy = [cb];
       var done = function (c) {
-        if (c && typeof c === 'object') { rate = norm(c.rate); acc = c.consent === 'accept'; at = Date.now(); } // a failed read keeps the last rate
+        if (c && typeof c === 'object') { rate = norm(c.rate); acc = c.consent === 'accept'; at = Date.now(); }
+        else at = Date.now() - AGE + 60000; // a failed read keeps the last rate and tries again after a minute
         var l = busy; busy = null;
-        for (var i = 0; i < l.length; i++) l[i]();
+        for (var i = 0; i < l.length; i++) try { l[i](); } catch (e) {}
       };
       try {
         w.fetch((d.documentElement.getAttribute('data-base') || '') + '/data/stats.json').then(function (r) { return r.json(); }).then(done, function () { done(); });
@@ -101,10 +102,8 @@
     show();
     w.addEventListener('hashchange', hash);
     if (!api || nav.webdriver || off()) return;
-    var hidden = d.visibilityState !== 'visible';
     d.addEventListener('visibilitychange', function () {
-      if (d.visibilityState !== 'visible') hidden = true;
-      else if (hidden) { hidden = false; at = 0; } // read the rate again before the next send
+      if (d.visibilityState === 'visible') at = 0; // shown again: read the rate again before the next send
       view();
     });
     d.addEventListener('prerenderingchange', view);
