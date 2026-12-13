@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../../worker/src/index.js';
 import { makeD1 } from '../lib/d1-shim.mjs';
-import { hitRoute, daySalt, purgeSalts, FLOOD_MAX, FLOOD_KEYS, BODY_MAX, _resetHitMemory, _floodSize } from '../../worker/src/hit.js';
+import { hitRoute, daySalt, purgeSalts, FLOOD_MAX, FLOOD_KEYS, BODY_MAX, RATES, _resetHitMemory, _floodSize } from '../../worker/src/hit.js';
 import { eatDay, eatHour } from '../../worker/src/stats.js';
 
 const ORIGIN = 'https://mayobebros.com';
@@ -19,8 +19,8 @@ test.beforeEach(() => {
 
 const VIEW = { k: 'v', p: '/post/guides/alpha-post/', r: 'https://www.google.com/', w: 390, n: 1 };
 
-function req(body, { origin = ORIGIN, ip = '41.59.1.2', ua = PHONE, cf, raw } = {}) {
-  const headers = { 'CF-Connecting-IP': ip, 'User-Agent': ua, 'Content-Type': 'text/plain;charset=UTF-8' };
+function req(body, { origin = ORIGIN, ip = '41.59.1.2', ua = PHONE, cf, raw, extra = {} } = {}) {
+  const headers = { 'CF-Connecting-IP': ip, 'User-Agent': ua, 'Content-Type': 'text/plain;charset=UTF-8', ...extra };
   if (origin) headers.Origin = origin;
   const r = new Request('https://api.test/v1/hit', { method: 'POST', headers, body: raw !== undefined ? raw : JSON.stringify(body) });
   if (cf) Object.defineProperty(r, 'cf', { value: cf });
@@ -122,6 +122,26 @@ test('two first calls at once in one isolate agree on one salt', async () => {
   assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM stats_salt').get().n, 1);
 });
 
+test('two isolates racing on the first hit of the day converge on the one row that won', async () => {
+  const day = '2026-12-13';
+  const realPrepare = env.DB.prepare;
+  let raced = false;
+  // isolate B writes its own salt between isolate A's first SELECT (no row) and A's INSERT OR IGNORE
+  env.DB.prepare = (sql) => {
+    if (!raced && /^INSERT OR IGNORE INTO stats_salt/.test(sql)) {
+      raced = true;
+      env.DB.raw.prepare('INSERT INTO stats_salt(day, salt) VALUES(?, ?)').run(day, 'salt-of-isolate-b');
+    }
+    return realPrepare(sql);
+  };
+  assert.equal(await daySalt(env, day), 'salt-of-isolate-b');
+  assert.ok(raced);
+  env.DB.prepare = realPrepare;
+  _resetHitMemory();
+  assert.equal(await daySalt(env, day), 'salt-of-isolate-b', 'and isolate B (fresh memory) reads the same');
+  assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM stats_salt').get().n, 1);
+});
+
 test('purgeSalts removes every finished Dar es Salaam day and keeps today', async () => {
   // the cron runs 04:00-04:50 UTC = 07:00-07:50 in Dar es Salaam
   const cron = Date.parse('2026-12-13T04:00:00Z');
@@ -146,13 +166,48 @@ test('the day turns at 21:00 UTC (midnight in Dar es Salaam)', async () => {
   assert.notEqual(pts()[0].blobs[14], pts()[1].blobs[14], 'a new day, a new salt, a new hash');
 });
 
-test('Do Not Track / GPC counts the view with no visitor or group hash and the dnt flag', async () => {
-  await call({ ...VIEW, d: 1, f: 1 });
-  const b = last().blobs;
-  assert.deepEqual(last().indexes, ['v']);
-  assert.equal(b[14], '');
-  assert.equal(b[15], '', 'the group hash is an identity too, so it is not kept either');
-  assert.equal(b[18], '404,dnt');
+test('Do Not Track / GPC comes from the request headers: no visitor or group hash and the dnt flag', async () => {
+  for (const extra of [{ DNT: '1' }, { 'Sec-GPC': '1' }, { DNT: '1', 'Sec-GPC': '1' }]) {
+    await call({ ...VIEW, f: 1 }, { extra });
+    const b = last().blobs;
+    assert.deepEqual(last().indexes, ['v']);
+    assert.equal(b[14], '');
+    assert.equal(b[15], '', 'the group hash is an identity too, so it is not kept either');
+    assert.equal(b[18], '404,dnt');
+  }
+});
+
+test('a body field d=1 alone changes nothing (a script cannot claim DNT to drop its group hash); header and field together = DNT', async () => {
+  await call({ ...VIEW, d: 1 });
+  assert.match(last().blobs[14], /^[0-9a-f]{16}$/);
+  assert.match(last().blobs[15], /^[0-9a-f]{12}$/);
+  assert.equal(last().blobs[18], '');
+  await call({ ...VIEW, d: 1 }, { extra: { 'Sec-GPC': '1' } });
+  assert.deepEqual([last().blobs[14], last().blobs[15], last().blobs[18]], ['', '', 'dnt']);
+  await call(VIEW, { extra: { DNT: '0', 'Sec-GPC': '0' } });
+  assert.match(last().blobs[14], /^[0-9a-f]{16}$/, 'DNT: 0 is not a request to be left out');
+});
+
+test('the rate: only 1, 2 or 4 are taken; anything else counts as 1 and the view still counts', async () => {
+  assert.deepEqual(RATES, [1, 2, 4]);
+  for (const n of [1, 2, 4]) { await call({ ...VIEW, n }); assert.deepEqual([last().indexes[0], last().doubles[0]], ['v', n]); }
+  for (const n of [64, 0, 3, '4', NaN, -1, 1.5, 1e9, null, true, [4], { n: 4 }]) {
+    await call({ ...VIEW, n });
+    assert.deepEqual([last().indexes[0], last().doubles[0]], ['v', 1], `n=${JSON.stringify(n)}`);
+  }
+  await call(VIEW, { raw: '{"k":"v","p":"/","n":NaN}' });
+  assert.equal(last().blobs[16], 'bad_body', 'NaN is not JSON at all');
+  assert.equal(last().doubles[0], 1);
+});
+
+test('set-aside points never carry the client\'s rate', async () => {
+  await call({ ...VIEW, n: 4 }, { ua: 'curl/8.5.0' });
+  await call({ k: 'e', p: '/', ev: 'nope', n: 4 });
+  await call({ k: 'z', p: '/', n: 4 });
+  assert.deepEqual(pts().map((p) => [p.indexes[0], p.doubles[0]]), [['x', 1], ['x', 1], ['x', 1]]);
+  const at = Date.parse('2026-12-13T10:00:00Z');
+  for (let i = 0; i <= FLOOD_MAX; i++) await hitRoute(req({ ...VIEW, n: 4 }), env, {}, at + i);
+  assert.deepEqual([last().blobs[16], last().doubles[0]], ['flood', 1]);
 });
 
 test('bots and bare scripts are set aside as x/bot_ua and still answered 204', async () => {
@@ -176,8 +231,7 @@ test('bad bodies are set aside as x/bad_body: too long, not JSON, not an object,
   const bodies = [
     { raw: long }, { raw: 'not json' }, { raw: '[1,2]' }, { raw: 'null' }, { raw: '"text"' }, { raw: '' },
     { body: { ...VIEW, k: 'z' } }, { body: { ...VIEW, p: 'https://evil.example/' } }, { body: { ...VIEW, p: '//evil.example/x' } },
-    { body: { ...VIEW, p: 12 } }, { body: { ...VIEW, n: 0 } }, { body: { ...VIEW, n: 65 } }, { body: { ...VIEW, n: 1.5 } },
-    { body: { ...VIEW, n: '2' } }, { body: { ...VIEW, u: 'x' } },
+    { body: { ...VIEW, p: 12 } }, { body: { ...VIEW, u: 'x' } },
     { raw: '{"k":"v","p":"/","__proto__":{"polluted":1}}' },
   ];
   for (const b of bodies) {

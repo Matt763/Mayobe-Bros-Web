@@ -152,11 +152,13 @@ const INVISIBLE = /[\p{Cc}\p{Cf}]/gu;
 // "matokeo 2024 2025") is hidden too; one year ("csee 2024") stays.
 const DIGIT = /\p{Nd}/gu;
 const MAX_DIGITS = 4;
-// NFKC, lowercase, control and invisible characters out, spaces collapsed, trimmed; 2 to 60 characters, otherwise null. Anything that
+const TRAILING_PUNCT = /[\s?!.,;]+$/;
+// NFKC, lowercase, control and invisible characters out, spaces collapsed, trimmed, trailing ? ! . , ; removed; 2 to 60 characters, otherwise null. Anything that
 // looks like a number of a person (5+ digits in a row, a phone number) or an email address (@) becomes one fixed marker.
 export function cleanTerm(raw) {
   if (typeof raw !== 'string' || raw.length > 1000) return null;
-  const s = raw.normalize('NFKC').toLowerCase().replace(/[\t\n\r\f\v]/g, ' ').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
+  let s = raw.normalize('NFKC').toLowerCase().replace(/[\t\n\r\f\v]/g, ' ').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
+  s = s.replace(TRAILING_PUNCT, '').trim(); // "necta?" and "necta" are one term
   if (!s) return null;
   if (s.includes('@') || (s.match(DIGIT) || []).length > MAX_DIGITS) return REMOVED_TERM;
   return s.length >= 2 && s.length <= 60 ? s : null;

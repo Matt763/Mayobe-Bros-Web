@@ -206,6 +206,11 @@ test('cleanTerm', () => {
   assert.equal(cleanTerm('0712-345-678'), REMOVED_TERM);
   assert.equal(cleanTerm('+255 712 345 678'), REMOVED_TERM);
   assert.equal(cleanTerm('csee 2025'), 'csee 2025');
+  assert.equal(cleanTerm('necta?'), 'necta', 'trailing punctuation does not make a new term');
+  assert.equal(cleanTerm('What is NECTA ?! '), 'what is necta');
+  assert.equal(cleanTerm('results, 2025.'), 'results, 2025', 'only the end is trimmed');
+  assert.equal(cleanTerm('?!.'), null);
+  assert.equal(cleanTerm('a?'), null, 'still at least 2 characters after trimming');
   assert.equal(cleanTerm('matokeo 2024 2025'), REMOVED_TERM); // 8 digits in total: hidden on purpose
   assert.equal(cleanTerm('Ｎｅｃｔａ'), 'necta'); // NFKC folds full-width letters
   assert.equal(cleanTerm('a'), null);

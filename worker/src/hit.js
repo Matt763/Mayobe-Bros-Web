@@ -3,7 +3,8 @@
 //
 // Request (sent by js/stats.js with navigator.sendBeacon as text/plain JSON, at most BODY_MAX characters):
 //   { k: 'v'|'e', p: path, r: referrer, w: innerWidth, u: { s, m, c, t } (utm source, medium, campaign, content), n: rate denominator
-//     (integer 1-64, default 1), d: 1 when Do Not Track or Global Privacy Control, f: 1 on the 404 page, l: 1 when landing, ev: event kind,
+//     (only 1, 2 or 4 are taken, the guard's published values; anything else counts as 1), d: ignored (Do Not Track and Global Privacy
+//     Control are read from the request headers, see below), f: 1 on the 404 page, l: 1 when landing, ev: event kind,
 //     ek: event key, c: 'a' when consent mode is accept }
 // Answer: always 204 with no body for a request from our own origin (the visitor never learns whether it counted). Another origin is
 // refused by the Origin check in index.js (403) before this code runs, and is not written anywhere.
@@ -25,20 +26,38 @@
 //     b12 country      request.cf.country, '' when absent (max 64 chars, control characters removed; same for b13, b14)
 //     b13 region       request.cf.region
 //     b14 city         request.cf.city
-//     b15 visitorHash  sha(day|net|os-browser|salt).slice(0,16); '' when d=1, when the salt could not be had, and on every x point
+//     b15 visitorHash  sha(day|net|os-browser|salt).slice(0,16); '' when the request carries DNT: 1 or Sec-GPC: 1, when the salt could
+//                      not be had, and on every x point
 //     b16 groupHash    sha('g'|day|net|os-browser|salt).slice(0,12); '' in the same cases as b15 (it is an identity of the same reach)
 //     b17 event        e: the event kind (stats.js EVENTS); x: the reason bot_ua | flood | bad_body | unknown_event; v: ''
 //     b18 eventKey     e: eventKey(ev, ek); otherwise ''
-//     b19 flags        comma list in this order of: 404 (f=1), land (l=1), dnt (d=1), ca (c='a'), nosalt (the salt store failed:
+//     b19 flags        comma list in this order of: 404 (f=1), land (l=1), dnt (header DNT: 1 or Sec-GPC: 1), ca (c='a'), nosalt (the salt store failed:
 //                      the view still counts, with no hashes); '' when none. On x points: ''.
 //     b20 spare        ''
-//   doubles: [d1 rate, d2 hour]   rate = n (the hit stands for n views; 1 on a bad body); hour = Dar es Salaam hour 0-23 (eatHour)
+//   doubles: [d1 rate, d2 hour]   rate = n when n is 1, 2 or 4, else 1 (the hit stands for that many views); always 1 on an x point; hour = Dar es Salaam hour 0-23 (eatHour)
 //   On an x point only b1, b2 (when clean), b17 and the doubles are filled; every other blob is ''.
 //   net = visitorNet(CF-Connecting-IP) (an IPv6 /64 is one network); os-browser = browserClass(ua) from reads.js.
 //
 // Set aside (kind x, so the data-quality panel can count them): bot_ua (isBotUa: crawler names, headless tools, bare scripts), flood
 // (one network + browser kind sent more than FLOOD_MAX hits within FLOOD_WINDOW_MS to this isolate), bad_body (over BODY_MAX, not a JSON
-// object, unknown k, unclean path, rate outside 1-64, u not an object), unknown_event (k='e' with an unknown kind or an unacceptable key).
+// object, unknown k, unclean path, u not an object), unknown_event (k='e' with an unknown kind or an unacceptable key).
+//
+// Do Not Track / Global Privacy Control: decided by the SERVER from the request headers (DNT: 1 or Sec-GPC: 1), never from a body field,
+// so a script cannot claim it to drop its group hash. Such a view is counted with no visitor hash and no group hash (privacy first), which
+// puts DNT/GPC views OUTSIDE the rollup's 200-views-a-day cap per path + network + browser kind (ruling 3): they are limited only by the
+// flood brake below and by the WAF rule named next.
+//
+// Abuse limits, stated plainly:
+//   (a) The Origin check in index.js stops only browsers on other sites. A script can send any Origin header it likes.
+//   (b) The flood brake is soft: it counts per isolate (one Cloudflare location can run many) and per network + browser kind, so many
+//       locations, rotating browser kinds or many IPv6 /64s multiply it.
+//   (c) Nothing in this code protects the account's 100,000 Worker requests a day (shared with comments, results and papers): every hit,
+//       counted, set aside or bad, uses one request and writes one AE point. The only hard protection is a Cloudflare WAF rate-limiting
+//       rule on /v1/hit that the OWNER creates in the dashboard. The Free plan allows 1 such rule, matching on Path only (no method),
+//       counting by IP, period 10 s, block for 10 s (https://developers.cloudflare.com/waf/rate-limiting-rules/, checked 2026-12-13):
+//         (http.request.uri.path eq "/v1/hit")     20 requests per 10 seconds per IP -> Block 10 s
+//       A blocked beacon only goes uncounted (no page is blocked); readers behind one carrier address on a results day may be
+//       under-counted, which is the price of a hard cap.
 //
 // Workers Analytics Engine limits and free allowance, checked 2026-12-13 on
 //   https://developers.cloudflare.com/analytics/analytics-engine/pricing/  (Workers Free: 100,000 data points written a day,
@@ -50,7 +69,7 @@ import { browserClass } from './reads.js';
 import { eatDay, eatHour, cleanPath, refHost, utm, channel, screenClass, uaFamily, isBotUa, eventKey, EVENTS } from './stats.js';
 
 export const BODY_MAX = 1000;
-export const RATE_MAX = 64;
+export const RATES = Object.freeze([1, 2, 4]); // the only rates the budget guard (content/stats-rate.json) ever publishes
 export const FLOOD_MAX = 60; // hits a window from one network + browser kind, in one isolate
 export const FLOOD_WINDOW_MS = 60000;
 export const FLOOD_KEYS = 5000; // the brake's memory never holds more networks than this
@@ -70,6 +89,8 @@ function newSalt() {
 
 // The salt of a Dar es Salaam day. Memory first; then D1 (SELECT; only when the row is missing, INSERT OR IGNORE and SELECT again, so two
 // isolates racing on the first hit of the day still agree on the one row that won). A failure is not remembered: the next hit tries again.
+// This relies on the SELECT after the INSERT reading the primary: if D1 read replication (the Sessions API) is ever switched on for this
+// database, run these two statements in one session that starts with the primary, or the SELECT could miss the winning row.
 export function daySalt(env, day) {
   if (saltPromise && saltDay === day) return saltPromise;
   const p = (async () => {
@@ -134,12 +155,12 @@ const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 function write(env, point) {
   try { env.STATS.writeDataPoint(point); } catch (err) { console.error('stats write failed', err && err.message ? err.message : err); }
 }
-function setAside(env, day, hour, path, reason, rate = 1) {
+function setAside(env, day, hour, path, reason) {
   const blobs = new Array(20).fill('');
   blobs[0] = day;
   blobs[1] = path || '';
   blobs[16] = reason;
-  write(env, { indexes: ['x'], blobs, doubles: [rate, hour] });
+  write(env, { indexes: ['x'], blobs, doubles: [1, hour] });
 }
 
 // Parses and checks the body. Returns { ok: false, path } or { ok: true, b, path, rate, u }.
@@ -149,8 +170,7 @@ async function readBody(request) {
   if (!isPlainObject(b)) return { ok: false, path: '' };
   const path = cleanPath(b.p);
   if ((b.k !== 'v' && b.k !== 'e') || !path) return { ok: false, path: path || '' };
-  const rate = b.n === undefined || b.n === null ? 1 : b.n;
-  if (!Number.isInteger(rate) || rate < 1 || rate > RATE_MAX) return { ok: false, path };
+  const rate = RATES.includes(b.n) ? b.n : 1; // a number only: '4' or 64 count as 1
   const u = b.u === undefined || b.u === null ? {} : b.u;
   if (!isPlainObject(u)) return { ok: false, path };
   return { ok: true, b, path, rate, u };
@@ -168,13 +188,13 @@ export async function hitRoute(request, env, ctx, opts = {}) {
   const { b, path, rate, u } = body;
 
   const ua = request.headers.get('User-Agent') || '';
-  if (isBotUa(ua)) { setAside(env, day, hour, path, 'bot_ua', rate); return done; }
+  if (isBotUa(ua)) { setAside(env, day, hour, path, 'bot_ua'); return done; }
 
   let ev = '';
   let ek = '';
   if (b.k === 'e') {
     const key = EVENTS.includes(b.ev) ? eventKey(b.ev, b.ek) : null;
-    if (key === null) { setAside(env, day, hour, path, 'unknown_event', rate); return done; }
+    if (key === null) { setAside(env, day, hour, path, 'unknown_event'); return done; }
     ev = b.ev;
     ek = key;
   }
@@ -185,9 +205,9 @@ export async function hitRoute(request, env, ctx, opts = {}) {
   try { salt = await daySalt(env, day); } catch (err) { console.error('stats salt failed', err && err.message ? err.message : err); }
   // the brake's key is the group hash (with no salt, an unsalted hash that only lives in this isolate's memory)
   const groupHash = (await sha(`g|${day}|${net}|${kind}|${salt}`)).slice(0, 12);
-  if (flooded(groupHash, at)) { setAside(env, day, hour, path, 'flood', rate); return done; }
+  if (flooded(groupHash, at)) { setAside(env, day, hour, path, 'flood'); return done; }
 
-  const dnt = b.d === 1;
+  const dnt = request.headers.get('DNT') === '1' || request.headers.get('Sec-GPC') === '1';
   const keepIds = !dnt && !!salt;
   const visitorHash = keepIds ? (await sha(`${day}|${net}|${kind}|${salt}`)).slice(0, 16) : '';
 
