@@ -162,6 +162,20 @@ async function userByName(env, name) {
   return env.DB.prepare('SELECT * FROM users WHERE name_key = ? AND active = 1').bind(key).first();
 }
 
+// The post's author as published: a blank front-matter author is the draft's owner (the name is written into the
+// file); a named author is the active team member with that name, or nobody. -> { name, user } (both may be null).
+// The stats routes key a publisher's posts on user.id (drafts.published_author_id), never on the name.
+async function publishedAuthor(env, row, data) {
+  let user = null;
+  let name = typeof data.author === 'string' && data.author.trim() ? data.author : null;
+  if (!name) {
+    user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(row.author_id).first();
+    if (user) name = displayName(user);
+  }
+  if (name) user = await userByName(env, name);
+  return { name, user };
+}
+
 // The live blob the person saw in a conflict and chose to publish over ("Use my version"): undefined when not sent.
 // THROWS 400 bad_data for anything but a 40-hex blob id.
 function baseOf(input) {
@@ -178,7 +192,7 @@ function asNewOf(input) {
   return true;
 }
 
-// One publish try against the current head. Returns { commit, url, slug } or THROWS a ready Response or HeadMoved.
+// One publish try against the current head. Returns { commit, url, slug, authorId, authorName } or THROWS a ready Response or HeadMoved.
 // ack: the live blob the person accepted after a 409 live_changed; when it is the live file now, it becomes the draft's
 // base (kept, so a later try that fails for another reason does not show the same conflict again).
 // asNew: the person chose "Publish as a new post" after a 409 with live: null; honoured only while the live file is
@@ -252,12 +266,9 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
     if (!SLUG_RE.test(a) || APP_SLUG_RE.test(a) || draftSlugs.has(a)
       || (c.postFiles.has(a) && a !== row.live_slug) || (holder !== undefined && holder !== row.live_slug)) throw aliasUsed();
   }
-  let authorUser = null;
-  if (typeof data.author !== 'string' || !data.author.trim()) {
-    authorUser = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(row.author_id).first();
-    if (authorUser) data.author = displayName(authorUser);
-  }
-  if (typeof data.author === 'string' && data.author.trim()) authorUser = await userByName(env, data.author);
+  const author = await publishedAuthor(env, row, data);
+  if (author.name) data.author = author.name;
+  const authorUser = author.user;
 
   // 4. the build's checks
   const media = new Map((await env.DB.prepare('SELECT name FROM draft_media WHERE draft_id = ?').bind(row.id).all()).results.map((m) => [m.name, true]));
@@ -359,7 +370,7 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
   await env.DB.prepare('UPDATE drafts SET pending_blob = ? WHERE id = ?').bind(await blobOid(enc.encode(text)), row.id).run();
   const commit = await guardedCommit(env, c, message('Publish', data.title, user, reason), additions, deletions, files);
   const url = `${env.SITE_ORIGIN}/post/${checked.cat.slug}/${checked.label ? `${checked.label.slug}/` : ''}${slug}/`;
-  return { commit, url, slug };
+  return { commit, url, slug, authorId: authorUser?.id ?? null, authorName: author.name };
 }
 
 // { commit, url, slug } when content/posts/<slug>.md at the head is the pending_blob written just before an earlier
@@ -371,7 +382,11 @@ async function alreadyCommitted(env, row) {
   const data = JSON.parse(row.data_json);
   const cat = typeof data.category === 'string' ? data.category : '';
   const label = typeof data.label === 'string' && data.label ? `${data.label}/` : '';
-  return { commit: c.headOid, url: `${env.SITE_ORIGIN}/post/${cat}/${label}${row.slug}/`, slug: row.slug, recovered: true };
+  const author = await publishedAuthor(env, row, data);
+  return {
+    commit: c.headOid, url: `${env.SITE_ORIGIN}/post/${cat}/${label}${row.slug}/`, slug: row.slug, recovered: true,
+    authorId: author.user?.id ?? null, authorName: author.name,
+  };
 }
 
 // POST /v1/drafts/:id/publish {reason?, baseBlob?, asNew?} -> {commit, url}. Owner and admin only. asNew: true = put the
@@ -410,8 +425,9 @@ export async function publishRoute(request, m, env) {
         .bind(before.updated_at, id).run();
     }
   }
-  await env.DB.prepare("UPDATE drafts SET status = 'published', commit_oid = ?, updated_at = ? WHERE id = ?")
-    .bind(done.commit, Date.now(), id).run();
+  // published_author_id: the stats routes' publisher scope (by id, never by name); published_author: display only
+  await env.DB.prepare("UPDATE drafts SET status = 'published', commit_oid = ?, updated_at = ?, published_author_id = ?, published_author = ? WHERE id = ?")
+    .bind(done.commit, Date.now(), done.authorId ?? null, done.authorName ?? null, id).run();
   const detail = { commit: done.commit, slug: done.slug };
   if (reason) detail.reason = reason;
   if (done.recovered) detail.recovered = true;

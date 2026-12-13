@@ -89,14 +89,28 @@ const done = (env, d, error = null) => ins(env, "INSERT OR REPLACE INTO st_jobs 
 const pageDay = (env, d, path, views, est = 0, visitors = 0) => ins(env, 'INSERT INTO st_page_day (day, path, section, views, views_est, visitors) VALUES (?, ?, ?, ?, ?, ?)', d, path, 'post/educational', views, est, visitors);
 const siteVisitors = (env, d, n) => ins(env, "INSERT INTO st_event_day (day, kind, key, n, n_est) VALUES (?, 'site', 'visitors', ?, 0)", d, n);
 
-// The published-draft rows that carry each post's front-matter author (the publisher scope reads these).
+// The published-draft rows as publish.js writes them: the author's user id (scope) and name (display).
 async function publishedDrafts(env, t) {
   const by = { 'Peter Pub': t.pub.id, 'Paula Pub': t.pub2.id, 'Mclean Mbaga': t.owner.id };
   let i = 0;
-  for (const [slug, title, date, author] of POSTS) {
-    await ins(env, "INSERT INTO drafts (id, slug, author_id, data_json, body, status, updated_at) VALUES (?, ?, ?, ?, '', 'published', ?)",
-      `d${i++}`, slug, by[author], JSON.stringify({ title, date, author }), NOW - 86400e3);
+  for (const [slug, title, date, author] of POSTS) await published(env, `d${i++}`, slug, by[author], author, NOW - 86400e3, { title, date, author });
+}
+const published = (env, id, slug, uid, name, at, data = {}) => ins(env,
+  "INSERT INTO drafts (id, slug, author_id, data_json, body, status, updated_at, published_author_id, published_author) VALUES (?, ?, ?, ?, '', 'published', ?, ?, ?)",
+  id, slug, uid ?? 1, JSON.stringify(data), at, uid, name);
+// The posts a person may read, asked post by post (post/:slug answers 200 or 403), checked against the weakest list.
+async function slugsFor(env, who) {
+  const out = [];
+  for (const [slug] of POSTS) {
+    const r = await get(env, who, `/v1/stats/post/${slug}?range=today`);
+    assert.ok(r.status === 200 || r.json?.error === 'stats_forbidden', `${slug}: ${JSON.stringify(r.json)}`);
+    if (r.status === 200) out.push(slug);
   }
+  const lr = await get(env, who, '/v1/stats/posts?range=all&sort=weakest');
+  assert.equal(lr.status, 200, JSON.stringify(lr.json));
+  const listed = lr.json.rows.map((x) => x.slug);
+  for (const s of listed) assert.ok(out.includes(s), `${s} listed but not readable`);
+  return out.sort();
 }
 
 // A week: day(-1..-6). day(-2) has no rollup row (pending gap), day(-3) failed, day(-4) gave up, day(-5) no points;
@@ -234,11 +248,12 @@ test("stats routes: a publisher's posts list holds only their own posts (deep sc
   assert.equal((await get(env, t.pub2, '/v1/stats/post/peters-guide')).status, 403);
 });
 
-test('stats scope: by profile name, owner/admin all, publisher own slugs, earnings owner only', () => {
-  const cat = { posts: new Map([['a', { author: 'Peter Pub' }], ['b', { author: 'Paula Pub' }], ['c', { author: null }]]) };
-  const pub = { role: 'publisher', name: 'invite name', profile_json: JSON.stringify({ name: 'Peter Pub' }) };
-  assert.deepEqual([...statsScope(pub, cat).slugs], ['a']);
-  assert.deepEqual([...statsScope({ role: 'publisher', name: '', profile_json: '{}' }, cat).slugs], []); // no name, nothing
+test('stats scope: by user id (never by name), owner/admin all, publisher own slugs, earnings owner only', () => {
+  const cat = { posts: new Map([['a', { authorId: 7, author: 'Peter Pub' }], ['b', { authorId: 8, author: 'Peter Pub' }], ['c', { authorId: null, author: 'Peter Pub' }]]) };
+  const pub = { id: 7, role: 'publisher', name: 'Someone Else', profile_json: JSON.stringify({ name: 'Someone Else' }) };
+  assert.deepEqual([...statsScope(pub, cat).slugs], ['a']); // the name on b and c does not matter
+  assert.deepEqual([...statsScope({ id: '7', role: 'publisher' }, cat).slugs], []); // only an integer id counts
+  assert.deepEqual([...statsScope({ role: 'publisher' }, cat).slugs], []);
   assert.deepEqual(statsScope({ role: 'admin' }, cat), { all: true, role: 'admin' });
   const s = statsScope(pub, cat);
   assert.doesNotThrow(() => assertStats(s, 'posts'));
@@ -498,4 +513,78 @@ test('stats quality: job states, rate log, budget and cap time, with secrets mas
   assert.equal(r.json.capHitAt, new Date(NOW - 300e3).toISOString());
   const d1 = r.json.days.find((x) => x.day === day(-1));
   assert.deepEqual(d1, { day: day(-1), accepted: 100, setAside: { bot_ua: 7, flood: 0, bad_body: 0, unknown_event: 0 }, capped: 3, dnt: 2, consentAccept: 0 });
+});
+
+// ---------------- fix round 1: scope by id, post mean, trimmed, realtime format ----------------
+
+test('stats scope: a renamed publisher keeps their posts; a new publisher who takes the old name gets none of them', async () => {
+  const { env, t } = await world();
+  assert.deepEqual(await slugsFor(env, t.pub), ['peters-guide', 'peters-second']);
+  // Peter renames himself, the name "Peter Pub" is free, and a new publisher takes it
+  await ins(env, 'UPDATE users SET profile_json = ?, name = ?, name_key = ?, slug = ? WHERE id = ?', JSON.stringify({ name: 'Peter Renamed', slug: 'peter-renamed', roleLine: 'Writer', bio: 'Writer' }), 'Peter Renamed', 'peter renamed', 'peter-renamed', t.pub.id);
+  const thief = await ready(env, 'thief@example.com', 'Peter Pub', 'publisher');
+  assert.deepEqual(await slugsFor(env, thief), []);
+  assert.equal((await get(env, thief, '/v1/stats/post/peters-guide')).status, 403);
+  assert.deepEqual(await slugsFor(env, t.pub), ['peters-guide', 'peters-second']);
+  assert.equal((await get(env, t.pub, '/v1/stats/post/peters-guide')).status, 200);
+});
+
+test('stats scope: no author id, an unpublished draft, or an older published draft never grants scope', async () => {
+  const { env, t } = await world();
+  // quiet-post: newest published draft names Peter but carries no user id (published before 0015, or not a member)
+  await published(env, 'q1', 'quiet-post', null, 'Peter Pub', NOW - 60e3, { author: 'Peter Pub' });
+  // small-post: an open draft by Peter that claims the post (a publisher controls drafts: never scope)
+  await ins(env, "INSERT INTO drafts (id, slug, live_slug, author_id, data_json, body, status, updated_at, published_author_id, published_author) VALUES ('s1', 'small-post', 'small-post', ?, ?, '', 'draft', ?, ?, 'Peter Pub')",
+    t.pub.id, JSON.stringify({ author: 'Peter Pub' }), NOW, t.pub.id);
+  // paulas-post: an OLDER published draft with Peter's id; the newest (Paula's, from publishedDrafts) wins
+  await published(env, 'p0', 'paulas-post', t.pub.id, 'Peter Pub', NOW - 900 * 86400e3);
+  assert.deepEqual(await slugsFor(env, t.pub), ['peters-guide', 'peters-second']);
+  for (const slug of ['quiet-post', 'small-post', 'paulas-post']) assert.equal((await get(env, t.pub, `/v1/stats/post/${slug}`)).status, 403, slug);
+  // and the newest published draft decides when it moves a post TO someone
+  await published(env, 'p2', 'paulas-post', t.pub.id, 'Peter Pub', NOW);
+  assert.deepEqual(await slugsFor(env, t.pub), ['paulas-post', 'peters-guide', 'peters-second']);
+  assert.deepEqual(await slugsFor(env, t.pub2), []);
+  // owner and admin see the display name of the newest published draft, null when none is known
+  const rows = (await get(env, t.owner, '/v1/stats/posts?range=all&sort=weakest')).json.rows;
+  assert.equal(rows.find((x) => x.slug === 'quiet-post').author, 'Peter Pub');
+  assert.equal(rows.find((x) => x.slug === 'owners-post').author, 'Mclean Mbaga');
+});
+
+test('stats post: avgDailyVisitors is the mean over the data days, and a trimmed day is named', async () => {
+  const { env, t } = await world();
+  await ins(env, "UPDATE st_jobs SET error = 'trimmed (answers over 300 KB after events)' WHERE job = 'rollup' AND day = ?", day(-6));
+  const r = await get(env, t.owner, '/v1/stats/post/peters-guide?range=week');
+  // data days day(-6) 2 visitors, day(-1) 4, today live 2 (HASH and HASH2) -> (2 + 4 + 2) / 3
+  assert.equal(r.json.cards.avgDailyVisitors, Math.round(((2 + 4 + 2) / 3) * 10) / 10);
+  assert.notEqual(r.json.cards.avgDailyVisitors, 8);
+  assert.ok(r.json.states.some((x) => x.day === day(-6) && x.state === 'trimmed'));
+  assert.ok(r.json.series.some((x) => x.day === day(-6)), 'a trimmed day is data, not a gap');
+  assert.ok(!r.json.gaps.includes(day(-6)));
+  const o = await get(env, t.owner, '/v1/stats/overview?range=week');
+  assert.deepEqual(o.json.states.find((x) => x.day === day(-6)), { day: day(-6), state: 'trimmed' });
+});
+
+test('stats realtime: an AE answer whose minute is in another shape is refused, visibly, never as zeros', async () => {
+  const { env, t, ae } = await world();
+  const real = ae.fetch.bind(ae);
+  for (const shape of [(m) => m.replace(' ', 'T'), (m) => `${Date.parse(`${m.replace(' ', 'T')}Z`) / 1000}`, (m) => `${m}.000`, () => '1999-01-01 00:00:00']) {
+    ae.fetch = async (url, init) => {
+      const res = await real(url, init);
+      if (!String(init?.body).includes('toStartOfInterval')) return res;
+      const body = await res.json();
+      body.data = body.data.map((x) => ({ ...x, m: shape(x.m) }));
+      return new Response(JSON.stringify(body), { status: 200 });
+    };
+    const r = await get(env, t.owner, '/v1/stats/realtime');
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json.realtime, { unavailable: true, reason: 'unexpected_ae_format' });
+    assert.equal(r.json.available, false);
+    assert.deepEqual(r.json.minutes, []);
+    assert.deepEqual(r.json.gaps, [TODAY]);
+  }
+  ae.fetch = real;
+  const ok = await get(env, t.owner, '/v1/stats/realtime');
+  assert.deepEqual(ok.json.realtime, { unavailable: false });
+  ae.fail = 503;
+  assert.deepEqual((await get(env, t.owner, '/v1/stats/realtime')).json.realtime, { unavailable: true, reason: 'ae_unavailable' });
 });

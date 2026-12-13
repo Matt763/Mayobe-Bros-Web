@@ -11,6 +11,8 @@ import { seal, newTotpSecret } from '../../cms-worker/src/crypto.js';
 import { resetCatalogCache } from '../../cms-worker/src/catalog.js';
 import { resetTokenCache, setClock } from '../../cms-worker/src/github.js';
 import { guardChange, authorsSpan, mergeAuthor, resolveAuthor } from '../../cms-worker/src/guards.js';
+import { statsCatalog } from '../../cms-worker/src/stats/routes.js';
+import { statsScope } from '../../cms-worker/src/stats/scope.js';
 import { postRefs, postIndexJson } from '../../scripts/lib/post-index.mjs';
 import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
 import worker from '../../cms-worker/src/index.js';
@@ -297,6 +299,31 @@ test('cms publish: a publisher gets 403; a publisher\'s draft is published by an
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.equal(fake.commits[0].message.body, 'Published-by: Ana Admin (admin)\nReason: Checked by the editor.');
   assert.deepEqual(JSON.parse((await audits(env, 'post.published'))[0].detail_json), { commit: fake.head, slug: 'habari-za-leo', reason: 'Checked by the editor.' });
+});
+
+test('cms publish: the published draft keeps the author user id (stats scope), also when the author was blank', async () => {
+  const { env } = setup();
+  const { admin, pub, owner } = await team(env);
+  const d = await newDraft(env, pub); // DATA has no author: the publish fills it from the draft's owner
+  assert.equal((await publish(env, admin, d.id)).status, 200);
+  const row = await env.DB.prepare('SELECT data_json, published_author_id, published_author FROM drafts WHERE id = ?').bind(d.id).first();
+  assert.equal(JSON.parse(row.data_json).author, undefined, 'the stored front matter stays as written');
+  assert.equal(row.published_author_id, pub.id);
+  assert.equal(row.published_author, 'Peter Pub');
+  // the stats scope reads the id: the publisher owns this post, the owner's scope is "all", the name is display only
+  const authorRows = (await env.DB.prepare("SELECT slug, published_author_id AS uid, published_author AS author FROM drafts WHERE status = 'published' ORDER BY updated_at, rowid").all()).results;
+  const cat = statsCatalog({ postFiles: new Map([['habari-za-leo', 'x']]), titles: new Map() }, authorRows);
+  assert.equal(cat.posts.get('habari-za-leo').author, 'Peter Pub');
+  const pubUser = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(pub.id).first();
+  assert.deepEqual([...statsScope(pubUser, cat).slugs], ['habari-za-leo']);
+  // a named author resolves to that team member
+  const d2 = await newDraft(env, owner, { slug: 'second-plan', data: { ...DATA, title: 'A second study plan for the week', image: 'assets/posts/second-cover.webp', author: 'Mclean Mbaga' }, picture: null });
+  assert.equal((await raw(env, 'PUT', `/v1/drafts/${d2.id}/media/second-cover.webp`, { token: owner.token, bytes: pic(11) })).status, 200);
+  const r2 = await publish(env, admin, d2.id);
+  assert.equal(r2.status, 200, JSON.stringify(r2.json));
+  const row2 = await env.DB.prepare('SELECT published_author_id, published_author FROM drafts WHERE id = ?').bind(d2.id).first();
+  assert.equal(row2.published_author_id, owner.id);
+  assert.equal(row2.published_author, 'Mclean Mbaga');
 });
 
 test('cms publish: a new author\'s first post adds exactly one authors entry and nothing else in site.config.json', async () => {

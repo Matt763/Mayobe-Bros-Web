@@ -48,6 +48,7 @@ const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const POST_PATH_RE = /^\/post\/[A-Za-z0-9._~/-]{1,199}$/;
 const MAX_DAYS = 4000; // the most days one answer walks (range 'all' over many years)
 const LIVE_LIMIT = 3000;
+const MINUTE_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:00$/;
 
 // ---------------- small helpers ----------------
 
@@ -87,32 +88,42 @@ async function siteCatalog(env) {
   }
 }
 
-// The live posts with their address, title, date, category and front-matter author.
-// Authors: a post file is not read here (that would be one file per post); the author is the front matter of the
-// newest PUBLISHED draft of that slug (drafts.status 'published' keeps the front matter as it was committed). A post
-// never published through the app has author null: it is in no publisher's scope (fails closed).
+// The live posts with their address, title, date, category, author (display) and author id (scope).
+// Both come from the post's NEWEST published draft (drafts.status 'published', migration 0015): published_author_id is
+// the user the author resolved to at publish time (scope.js uses only this), published_author the name written into the
+// file (display only). A post never published through the app since 0015 has author and authorId null: shown to owner
+// and admin with no author, in no publisher's scope (fails closed). Reading every post file instead would cost one
+// file per post per request.
 export function statsCatalog(c, authorRows) {
-  const authors = new Map();
-  for (const r of authorRows || []) if (typeof r.slug === 'string' && typeof r.author === 'string') authors.set(r.slug, r.author);
+  const owners = new Map(); // slug -> { authorId, author } of the newest published draft (rows come oldest first)
+  for (const r of authorRows || []) {
+    if (typeof r.slug !== 'string') continue;
+    owners.set(r.slug, {
+      authorId: Number.isInteger(r.uid) && r.uid > 0 ? r.uid : null,
+      author: typeof r.author === 'string' && r.author.trim() ? r.author : null,
+    });
+  }
   const posts = new Map();
   const byPath = new Map();
   for (const slug of c.postFiles.keys()) {
     const t = c.titles.get(slug);
     const path = typeof t?.u === 'string' && POST_PATH_RE.test(t.u) ? t.u : null;
+    const o = owners.get(slug);
     const p = {
       slug,
       title: typeof t?.t === 'string' ? t.t : slug,
       path,
       date: typeof t?.d === 'string' && DAY_RE.test(t.d) ? t.d : null,
       category: typeof t?.c === 'string' ? t.c : null,
-      author: authors.get(slug) ?? null,
+      author: o?.author ?? null,
+      authorId: o?.authorId ?? null,
     };
     posts.set(slug, p);
     if (path) byPath.set(path, p);
   }
   return { posts, byPath };
 }
-const AUTHORS_SQL = `SELECT slug, json_extract(data_json, '$.author') AS author FROM drafts WHERE status = 'published'
+const AUTHORS_SQL = `SELECT slug, published_author_id AS uid, published_author AS author FROM drafts WHERE status = 'published'
   ORDER BY updated_at, rowid`;
 
 // ---------------- days ----------------
@@ -289,7 +300,7 @@ export async function realtimeRoute(request, _m, env) {
   const now = Date.now();
   const today = eatDay(now);
   const since = Math.floor(now / 60e3) * 60e3 - 29 * 60e3; // the last 30 whole minutes, this one included
-  const until = Math.floor(now) + 60e3;
+  const until = since + 30 * 60e3; // the end of the current minute: every point asked for falls in one of the 30
   const where = [{ col: 'kind', value: 'v' }, { col: 'flags', op: 'IN', value: FLAG_SETS.page }];
   const n = { agg: 'n', as: 'n' };
   const w = { agg: 'weighted', as: 'w' };
@@ -298,11 +309,15 @@ export async function realtimeRoute(request, _m, env) {
     b: await aeQuery(env, aeSelect(env, { select: [{ col: 'path' }, { col: 'rate' }, n, w], where, since, until, groupBy: true, orderBy: [{ by: 'w', dir: 'DESC' }], limit: LIST_CAP * 2 })),
   }));
   const range = { from: eatDay(since), to: today };
-  if (!got) {
-    return json({ source: 'counter', tz: TZ, range, estimated: [], gaps: [today], states: [{ day: today, state: 'live_unavailable' }], partial: false, available: false, minutes: [], pages: [], channels: [], countries: [], truncated: false });
-  }
+  // Not available: AE down or not configured, or an answer whose minute column is not in the expected shape. Never
+  // silent zeros: the screen says the real-time figures are unavailable and why.
+  const unavailable = (reason) => json({
+    source: 'counter', tz: TZ, range, estimated: [], gaps: [today], states: [{ day: today, state: 'live_unavailable' }], partial: false,
+    available: false, realtime: { unavailable: true, reason }, minutes: [], pages: [], channels: [], countries: [], truncated: false,
+  });
+  if (!got) return unavailable('ae_unavailable');
   const minutes = new Map();
-  for (let t = since; t < until - 60e3 + 1; t += 60e3) minutes.set(t, { at: new Date(t).toISOString(), views: 0, viewsEst: 0 });
+  for (let t = since; t < until; t += 60e3) minutes.set(t, { at: new Date(t).toISOString(), views: 0, viewsEst: 0 });
   const channels = new Map();
   const countries = new Map();
   let partial = false;
@@ -314,9 +329,12 @@ export async function realtimeRoute(request, _m, env) {
   for (const r of got.a) {
     const exact = (num(r.rate) || 1) === 1 ? num(r.n) : 0;
     const est = exact ? 0 : num(r.w);
-    const t = Date.parse(`${String(r.m).replace(' ', 'T')}Z`);
+    // toStartOfInterval comes back as 'YYYY-MM-DD HH:MM:SS' (UTC) on a whole minute of the window; anything else means
+    // the answer is not what this code reads (not checked against live AE yet): refuse the whole answer
+    const t = typeof r.m === 'string' && MINUTE_RE.test(r.m) ? Date.parse(`${r.m.replace(' ', 'T')}Z`) : NaN;
     const mo = minutes.get(t);
-    if (mo) { mo.views += exact; mo.viewsEst += est; }
+    if (!mo) return unavailable('unexpected_ae_format');
+    mo.views += exact; mo.viewsEst += est;
     add(channels, typeof r.channel === 'string' ? r.channel : '', exact, est);
     add(countries, typeof r.country === 'string' ? r.country : '', exact, est);
     if (hasFlag(r.flags, 'ca')) partial = true;
@@ -337,7 +355,7 @@ export async function realtimeRoute(request, _m, env) {
   const cl = capList(sortDesc([...channels.values()]));
   const kl = capList(sortDesc([...countries.values()]));
   return json({
-    source: 'counter', tz: TZ, range, estimated: [], gaps: [], states: [], partial, available: true,
+    source: 'counter', tz: TZ, range, estimated: [], gaps: [], states: [], partial, available: true, realtime: { unavailable: false },
     minutes: [...minutes.values()],
     pages: pl.rows,
     channels: cl.rows.map((o) => ({ channel: o.key, views: o.views, viewsEst: o.viewsEst })),

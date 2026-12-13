@@ -2,8 +2,11 @@
 //   owner, admin  every stats route (Earnings routes, Part C: owner only)
 //   publisher     GET /v1/stats/posts (only their own posts) and GET /v1/stats/post/:slug for one of their own posts;
 //                 every other stats route answers 403 stats_forbidden
-// A publisher's own posts: the live posts whose front-matter `author` equals the user's profile NAME (the same name
-// matching the app uses for "Mine"; matching is by name, not by user id, because a post file carries only the name).
+// A publisher's own posts: the live posts whose NEWEST PUBLISHED draft carries the publisher's user id in
+// drafts.published_author_id (set at publish time from the user the author resolved to; migration 0015). Never by name:
+// a name can be freed by a rename and taken by someone else, and an author changed in git keeps no link. A post with no
+// such row (every post published before 0015, or outside the app) or with a NULL id is in nobody's publisher scope.
+// Unpublished drafts never grant scope. Owner and admin see every post.
 // No dependencies.
 import { error } from '../http.js';
 
@@ -11,27 +14,18 @@ export const PUBLISHER_ROUTES = Object.freeze(new Set(['posts', 'post']));
 export const OWNER_ONLY_ROUTES = Object.freeze(new Set(['earnings']));
 export const ROUTES = Object.freeze(new Set(['overview', 'realtime', 'posts', 'post', 'dim', 'events', 'search-terms', 'notfound', 'quality', 'earnings']));
 
-/** The user's author name: profile name, else the invite name ('' when neither is set). */
-export function profileName(user) {
-  try {
-    const p = JSON.parse(user?.profile_json || '{}');
-    if (p && typeof p.name === 'string' && p.name.trim()) return p.name.trim();
-  } catch { /* fall back to the invite name */ }
-  return typeof user?.name === 'string' ? user.name.trim() : '';
-}
-
 /**
- * The scope of a user. `cat` = { posts: Map<slug, { author }> } (the live posts and their front-matter authors, see
- * routes.js statsCatalog), or null when it was not read (then a publisher's slugs are empty: nothing of theirs is shown).
+ * The scope of a user. `cat` = { posts: Map<slug, { authorId }> } (the live posts and the user id of their newest
+ * published draft, see routes.js statsCatalog), or null when it was not read (then a publisher's slugs are empty).
  * -> { all: true, role } | { slugs: Set<string>, role }
  */
 export function statsScope(user, cat) {
   const role = user?.role;
   if (role === 'owner' || role === 'admin') return { all: true, role };
   const slugs = new Set();
-  const name = profileName(user);
-  if (role === 'publisher' && name && cat?.posts) {
-    for (const [slug, p] of cat.posts) if (typeof p?.author === 'string' && p.author.trim() === name) slugs.add(slug);
+  const id = user?.id;
+  if (role === 'publisher' && Number.isInteger(id) && id > 0 && cat?.posts) {
+    for (const [slug, p] of cat.posts) if (Number.isInteger(p?.authorId) && p.authorId === id) slugs.add(slug);
   }
   return { slugs, role };
 }

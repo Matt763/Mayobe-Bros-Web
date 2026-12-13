@@ -29,7 +29,8 @@ const ctx = { waitUntil() {}, passThroughOnException() {} };
 test('cms stats: migration 0014 applies after 0001-0013 and again without harm', () => {
   const db = new DatabaseSync(':memory:');
   const names = fs.readdirSync(MIGRATIONS).filter((n) => n.endsWith('.sql')).sort();
-  assert.equal(names.at(-1), '0014_stats.sql');
+  assert.ok(names.includes('0014_stats.sql'));
+  assert.ok(names.indexOf('0014_stats.sql') === names.indexOf('0013_login_update.sql') + 1);
   for (const n of names) db.exec(fs.readFileSync(new URL(n, MIGRATIONS), 'utf8'));
   db.exec(SQL_0014); // a second time
   const tables = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name LIKE 'st\\_%' ESCAPE '\\' ORDER BY name").all();
