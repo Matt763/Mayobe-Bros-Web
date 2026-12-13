@@ -39,6 +39,8 @@ export const paletteOpen = writable(false);
 /** A request from the palette to the Posts screen: open this row in the editor, or start a new post. */
 export type PostRequest = { kind: 'edit'; row: PostRow } | { kind: 'new' };
 export const postRequest = writable<PostRequest | null>(null);
+/** A request from the Posts screen's "Stats" action to the Stats screen: open this post's own numbers (the slug), once. */
+export const statsPostRequest = writable<string | null>(null);
 
 /** Shows the screen this user belongs on: sign-in without a user, setup until it is done, then the menu's page that
  * was open (the first screen at first, or when the page is not this user's). */
@@ -61,6 +63,7 @@ export function signedOut(message = ''): void {
   publishAlert.set(null);
   paletteOpen.set(false);
   postRequest.set(null);
+  statsPostRequest.set(null);
   notice.set(message);
   route(null);
 }

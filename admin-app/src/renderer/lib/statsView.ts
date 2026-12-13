@@ -42,7 +42,7 @@ export const STATS_TABS: readonly TabDef[] = [
 ];
 
 /** The panels that exist. Each panel task (B4 to B7) adds its tab here when it builds the panel. */
-export const PANELS: ReadonlySet<StatsTab> = new Set<StatsTab>(['overview', 'realtime']);
+export const PANELS: ReadonlySet<StatsTab> = new Set<StatsTab>(['overview', 'realtime', 'posts']);
 
 /** The tabs this role sees: built and allowed. */
 export function tabsFor(role: string | null | undefined, built: ReadonlySet<StatsTab> = PANELS): TabDef[] {

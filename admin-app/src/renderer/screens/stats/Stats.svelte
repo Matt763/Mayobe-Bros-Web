@@ -5,13 +5,14 @@
   // tab are remembered on this computer per person (mb-admin-stats-view-<userId>). Owner and admin also get a "Now"
   // pill before the ranges: it opens Real time (a publisher never sees it, nor the Overview and Real time tabs).
   import { tick } from 'svelte';
-  import { me } from '../../lib/stores';
+  import { me, statsPostRequest } from '../../lib/stores';
   import { RANGE_CHOICES, tabsFor, readView, writeView, type StatsRange, type StatsTab, type StatsView } from '../../lib/statsView';
   import { reveal } from '../../lib/reveal';
   import { sinceLabel } from '../../lib/stats';
   import PageHeader from '../../ui/PageHeader.svelte';
   import Overview from './Overview.svelte';
   import Realtime from './Realtime.svelte';
+  import PostsPanel from './Posts.svelte';
 
   const tabs = $derived(tabsFor($me?.role));
   const isPublisher = $derived($me?.role === 'publisher');
@@ -26,6 +27,19 @@
   /** The first counted day (from the Overview answer), for the All time pill. */
   let since = $state<string | null>(null);
 
+  /** The post whose own numbers are open on the Posts tab (null: the rankings). */
+  let openSlug = $state<string | null>(null);
+  // the Posts screen's "Stats" action: open that post's numbers on the Posts tab, once
+  $effect(() => {
+    const s = $statsPostRequest;
+    if (!s) return;
+    statsPostRequest.set(null);
+    if (tabs.some((t) => t.id === 'posts')) {
+      openSlug = s;
+      setTab('posts');
+    }
+  });
+
   function setRange(range: StatsRange) {
     // a range belongs to Overview: from Real time a range pill goes back to it
     view = { range, tab: view.tab === 'realtime' && tabs.some((t) => t.id === 'overview') ? 'overview' : view.tab };
@@ -33,6 +47,7 @@
   }
   function setTab(tab: StatsTab) {
     view = { ...view, tab };
+    if (tab !== 'posts') openSlug = null;
     writeView(view, undefined, userId);
   }
 
@@ -81,6 +96,8 @@
           <Overview range={view.range} onsince={(s) => (since = s)} />
         {:else if view.tab === 'realtime'}
           <Realtime />
+        {:else if view.tab === 'posts'}
+          <PostsPanel range={view.range} slug={openSlug} onopen={(s) => (openSlug = s)} onback={() => (openSlug = null)} />
         {/if}
       </div>
     {/key}

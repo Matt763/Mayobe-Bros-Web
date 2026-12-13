@@ -8,7 +8,8 @@
   // remembered on this computer (mb-admin-density).
   import { onMount, tick } from 'svelte';
   import { cms, safe } from '../lib/cms';
-  import { me, posts, postRows, postsState, postRequest } from '../lib/stores';
+  import { me, posts, postRows, postsState, postRequest, statsPostRequest, openPage } from '../lib/stores';
+  import { canSeeStats } from '../lib/statsPosts';
   import { get } from 'svelte/store';
   import {
     asSite, asDraft, filterPosts, today, statusChip, readOnlyReason, loadDensity, saveDensity,
@@ -63,6 +64,13 @@
 
   const myName = $derived($me?.profile?.name ?? $me?.name ?? '');
   const canRemove = $derived($me?.role === 'owner' || $me?.role === 'admin');
+
+  /** "Stats" on a published row: that post's own numbers on the Stats screen (owner and admin on any post, a publisher
+   * only on their own; the server refuses the rest). */
+  function openStats(r: PostRow) {
+    statsPostRequest.set(r.slug);
+    openPage('stats');
+  }
 
   function setDensity(d: Density) {
     density = d;
@@ -412,6 +420,10 @@
                     <div class="acts">
                       {#if !r.readOnly}
                         <Button variant="ghost" size="sm" icon="pen-line" disabled={busy} aria-label="Edit {nameOf(r)}" onclick={() => open(r)}>Edit</Button>
+                      {/if}
+                      {#if canSeeStats($me?.role, r, myName)}
+                        <button type="button" class="icon-btn" data-testid="row-stats" aria-label="Stats for {nameOf(r)}" title="Stats"
+                          onclick={() => openStats(r)}><Icon name="chart-column" size={16} /></button>
                       {/if}
                       {#if !r.readOnly && r.status !== 'draft' && r.url}
                         <button type="button" class="icon-btn" aria-label="Share pack for {nameOf(r)}" title="Share pack" aria-haspopup="dialog"

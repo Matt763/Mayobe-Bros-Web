@@ -6,7 +6,8 @@
 // gap day says "No data" (never 0); the tab strip takes Left/Right/Home/End; Now opens Real time; Real time asks
 // again within about 60 s while the window has focus and asks nothing while it does not. The view is remembered per
 // person (mb-admin-stats-view-<id>) and the call count is the one key mb-admin-stats-calls.
-// Publisher: no Overview, no Real time, no Now (the server refuses them anyway).
+// Publisher: only the Posts tab, no Overview, no Real time, no Now (the server refuses them anyway).
+// Posts (B5): the five rankings with their rules; Rising on All time explains itself; the Posts row's Stats action opens a post's numbers. Not yet run (no display here).
 // Pictures (E2E_SHOTS=<folder>): Overview and Real time, light and dark, 1440 x 900.
 import { test, expect, type Page, type ElectronApplication } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
@@ -271,14 +272,50 @@ test('owner: Now opens Real time; it refreshes while the window has focus and st
   expect((await calls()).realtime).toBe(closed);
 });
 
-test('publisher: no Overview, no Real time, no Now', async () => {
+test('publisher: only the Posts tab (no Overview, no Real time, no Now)', async () => {
   test.setTimeout(120_000);
   for (const a of apps.splice(0)) await a.close().catch(() => {});
   const { win } = await start(PUB.email, PUB.password, team.members[PUB.email]);
   await nav(win, 'Stats').click();
   await expect(win.getByRole('heading', { name: 'Stats', level: 1 })).toBeVisible();
-  await expect(win.getByTestId('stats-empty')).toBeVisible();
-  await expect(win.getByRole('tab')).toHaveCount(0);
+  await expect(win.getByTestId('stats-tabs').getByRole('tab')).toHaveCount(1);
+  await expect(win.getByTestId('stats-tabs').getByRole('tab', { name: 'Posts' })).toBeVisible();
   await expect(win.getByTestId('stats-range').getByRole('button', { name: 'Now' })).toHaveCount(0);
   await expect(win.getByTestId('stats-overview')).toHaveCount(0);
+  await expect(win.getByTestId('stats-posts')).toBeVisible();
+});
+
+test('posts: owner sees the five rankings, each with its rule; Rising on All time explains itself; the arrow keys move between them', async () => {
+  test.setTimeout(120_000);
+  for (const a of apps.splice(0)) await a.close().catch(() => {});
+  const { win } = await start(OWNER_EMAIL, OWNER_PW, team.owner);
+  await nav(win, 'Stats').click();
+  await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Posts', exact: true }).click();
+  const sub = win.getByRole('tablist', { name: 'Post rankings' });
+  await expect(sub.getByRole('tab')).toHaveCount(5);
+  await expect(win.getByTestId('posts-rule')).toContainText('most views');
+  await sub.getByRole('tab', { name: 'Best' }).focus();
+  await win.keyboard.press('ArrowRight');
+  await expect(sub.getByRole('tab', { name: 'Weakest' })).toHaveAttribute('aria-selected', 'true');
+  await expect(win.getByTestId('posts-rule')).toContainText('older than 30 days');
+  await sub.getByRole('tab', { name: 'Rising' }).click();
+  await expect(win.getByTestId('posts-rule')).toContainText('at least 20 views');
+  await win.getByTestId('stats-range').getByRole('button', { name: 'All time' }).click();
+  await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Posts', exact: true }).click();
+  await sub.getByRole('tab', { name: 'Rising' }).click();
+  await expect(win.getByTestId('posts-empty')).toContainText('Week, Month or Year');
+  await shoot(win, 'stats-posts');
+});
+
+test('posts: the Stats action on a Posts row opens that post\'s numbers, with a way back', async () => {
+  test.setTimeout(120_000);
+  for (const a of apps.splice(0)) await a.close().catch(() => {});
+  const { win } = await start(OWNER_EMAIL, OWNER_PW, team.owner);
+  await nav(win, 'Posts').click();
+  const action = win.getByTestId('row-stats').first();
+  await expect(action).toBeVisible({ timeout: 20_000 });
+  await action.click();
+  await expect(win.getByTestId('stats-post')).toBeVisible();
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await expect(win.getByTestId('stats-posts')).toBeVisible();
 });
