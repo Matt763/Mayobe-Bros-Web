@@ -296,7 +296,7 @@ test("main's saved choice wins when this computer's copy differs: no switch of m
     const native = await app.evaluate(({ nativeTheme, BrowserWindow }) => ({ source: nativeTheme.themeSource, bg: BrowserWindow.getAllWindows()[0].getBackgroundColor().toLowerCase() }));
     expect(native.source).toBe(pref);
     expect(native.bg).toBe(pref === 'dark' ? '#070d2b' : '#f4f7fc');
-    expect(await win.evaluate(() => [localStorage.getItem('mb-admin-theme'), new URLSearchParams(location.search).get('theme')])).toEqual([pref, pref]);
+    expect(await win.evaluate(() => [localStorage.getItem('mb-admin-theme'), (window as unknown as { mayobe: { theme: string } }).mayobe.theme, new URLSearchParams(location.search).get('theme')])).toEqual([pref, pref, null]);
     expect(JSON.parse(readFileSync(join(dir, 'theme.json'), 'utf8'))).toEqual({ pref });
     console.log(`computer dark ${osDark}; saved ${pref}: the app stayed ${pref}`);
   } finally {

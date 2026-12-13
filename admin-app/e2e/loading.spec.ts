@@ -387,11 +387,17 @@ test('a remembered session starts locked: the splash plays, then gives way to th
   expect(await win.evaluate(() => !!document.getElementById('splash'))).toBe(true);
   const remembered = (await win.evaluate(() => (window as unknown as { cms: { state(): Promise<{ signedIn: boolean }> } }).cms.state())).signedIn;
   if (!remembered) {
-    // this computer keeps no session (Linux with no real keyring: lib vault writes nothing), so the app starts on
-    // sign-in. Stand-in with the same path through App.svelte: main locks the app while the splash is still up (the
-    // event a remembered session's start and the idle lock both end in: `locked` set, Unlock over the screen).
-    console.log('locked start: no session kept on this computer (no keyring); the lock is sent while the splash is up');
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('app:locked'));
+    // this computer keeps no session (Linux with no real keyring: the vault writes nothing), so the app would start on
+    // sign-in. Stand-in on the REAL start path: main's state answer is replaced by a remembered, locked session
+    // ({signedIn: true, locked: true}, what api.restore gives after a start with a kept session) and the page is
+    // loaded again, so App.svelte starts locked with its screen still 'loading' (the case the boot loader is about).
+    console.log('locked start: no session kept on this computer (no keyring); main answers a locked session, page reloaded');
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('cms:state');
+      ipcMain.handle('cms:state', () => ({ signedIn: true, locked: true, canRemember: true }));
+    });
+    await win.reload();
+    await win.waitForLoadState('domcontentloaded');
     expect(await win.evaluate(() => !!document.getElementById('splash'))).toBe(true);
   }
   await expect(win.locator('#splash')).toHaveCount(0, { timeout: 8_500 });

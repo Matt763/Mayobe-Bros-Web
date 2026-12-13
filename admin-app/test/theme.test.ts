@@ -164,15 +164,19 @@ describe('effectiveMode', () => {
 });
 
 describe('where Light / Dark / System starts (theme/apply.ts startPref)', () => {
-  it("main's saved choice (?theme=, what painted the first frame) wins over this computer's copy", () => {
-    expect(startPref('?theme=light', 'dark')).toEqual({ pref: 'light', mainHas: 'light' });
-    expect(startPref('?splash=off&theme=system', 'light')).toEqual({ pref: 'system', mainHas: 'system' });
-    expect(startPref('?theme=dark', null)).toEqual({ pref: 'dark', mainHas: 'dark' });
+  it("main's current choice (window.mayobe.theme, asked on every load) wins over this computer's copy", () => {
+    expect(startPref('light', 'dark')).toEqual({ pref: 'light', mainHas: 'light' });
+    expect(startPref('system', 'light')).toEqual({ pref: 'system', mainHas: 'system' });
+    expect(startPref('dark', null)).toEqual({ pref: 'dark', mainHas: 'dark' });
   });
   it("without one, this computer's copy, and main is told (it has none)", () => {
-    expect(startPref('', 'dark')).toEqual({ pref: 'dark', mainHas: null });
-    expect(startPref('?theme=purple', 'light')).toEqual({ pref: 'light', mainHas: null });
-    expect(startPref('?splash=off', 'nonsense')).toEqual({ pref: 'system', mainHas: null });
-    expect(startPref('', null)).toEqual({ pref: 'system', mainHas: null });
+    expect(startPref(null, 'dark')).toEqual({ pref: 'dark', mainHas: null });
+    expect(startPref('purple', 'light')).toEqual({ pref: 'light', mainHas: null });
+    expect(startPref(undefined, 'nonsense')).toEqual({ pref: 'system', mainHas: null });
+    expect(startPref(null, null)).toEqual({ pref: 'system', mainHas: null });
+  });
+  it('never reads the address: a reload keeps the same address, so it could only bring back an older choice', () => {
+    const src = readFileSync(fileURLToPath(new URL('../src/renderer/theme/apply.ts', import.meta.url)), 'utf8');
+    expect(src).not.toMatch(/location\??\.search/);
   });
 });

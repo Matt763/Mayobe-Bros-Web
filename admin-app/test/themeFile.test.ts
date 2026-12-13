@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { readThemeFile, readThemeChoice, rendererQuery, writeThemeFile, windowBackground, isThemePref } from '../src/main/theme';
+import { readThemeFile, readThemeChoice, rendererQuery, saveThemeChoice, writeThemeFile, windowBackground, isThemePref } from '../src/main/theme';
 
 let dir: string;
 let file: string;
@@ -84,11 +84,21 @@ describe('readThemeChoice and the renderer query', () => {
     writeFileSync(file, '{"pref":"light"}');
     expect(readThemeChoice(file)).toBe('light');
   });
-  it('gives the renderer the saved choice in the address, and splash=off for the tests', () => {
-    expect(rendererQuery({ splashOff: false, theme: null })).toEqual({});
-    expect(rendererQuery({ splashOff: true, theme: null })).toEqual({ splash: 'off' });
-    expect(rendererQuery({ splashOff: false, theme: 'dark' })).toEqual({ theme: 'dark' });
-    expect(rendererQuery({ splashOff: true, theme: 'system' })).toEqual({ splash: 'off', theme: 'system' });
-    expect(rendererQuery({ splashOff: false, theme: 'purple' as never })).toEqual({});
+  it('puts only splash=off (the tests) in the address, never the theme', () => {
+    expect(rendererQuery({ splashOff: false })).toEqual({});
+    expect(rendererQuery({ splashOff: true })).toEqual({ splash: 'off' });
+  });
+  it('saveThemeChoice: tries a failed write once more, then reports it', () => {
+    const log: string[] = [];
+    let n = 0;
+    expect(saveThemeChoice(file, 'dark', (m) => log.push(m), () => ++n === 2)).toBe(true);
+    expect([n, log.length]).toEqual([2, 0]);
+    n = 0;
+    expect(saveThemeChoice(file, 'light', (m) => log.push(m), () => (++n, false))).toBe(false);
+    expect(n).toBe(2);
+    expect(log).toHaveLength(1);
+    expect(log[0]).toContain('light');
+    expect(saveThemeChoice(file, 'system', (m) => log.push(m))).toBe(true);
+    expect(readThemeChoice(file)).toBe('system');
   });
 });

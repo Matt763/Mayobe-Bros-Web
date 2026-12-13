@@ -41,4 +41,15 @@ const cms = Object.freeze({
 });
 
 contextBridge.exposeInMainWorld('cms', cms);
-contextBridge.exposeInMainWorld('mayobe', Object.freeze({ version: VERSION }));
+/** Main's CURRENT Light / Dark / System, asked on every load (a reload included), so the page always starts from the
+ * latest choice: main is the one source of truth (theme/apply.ts). Null when main has none yet. */
+function themeNow(): 'light' | 'dark' | 'system' | null {
+  try {
+    const v: unknown = ipcRenderer.sendSync(CHANNELS.themeNow);
+    return v === 'light' || v === 'dark' || v === 'system' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+contextBridge.exposeInMainWorld('mayobe', Object.freeze({ version: VERSION, theme: themeNow() }));

@@ -48,26 +48,21 @@ function storage(): Storage | null {
 
 const isPref = (v: unknown): v is Pref => v === 'light' || v === 'dark' || v === 'system';
 
-/** Where the choice starts. Main's copy (userData/theme.json), given in the address as `?theme=`, wins: it is what
- * painted the window and the splash, so the app never switches mode after the first frame, and main needs no answer.
- * Without it (no file yet, as on the first launch after this update, or a file main could not read) this computer's
- * copy (`stored`, localStorage) is used and main is told once. Pure. */
-export function startPref(search: string, stored: string | null): { pref: Pref; mainHas: Pref | null } {
-  let fromMain: string | null = null;
-  try {
-    fromMain = new URLSearchParams(search).get('theme');
-  } catch {
-    /* no address to read */
-  }
+/** Where the choice starts. Main's CURRENT choice (`fromMain`, asked by the preload on every load of the page, a reload
+ * included: window.mayobe.theme) wins: main is the one source of truth, it painted the window and the splash, and it
+ * hears every change, so the app never switches mode after the first frame and a reload never brings back an older
+ * choice. Without one (no file yet, as on the first launch after this update, or a file main could not read) this
+ * computer's copy (`stored`, localStorage) is used and main is told once. Pure. */
+export function startPref(fromMain: unknown, stored: string | null): { pref: Pref; mainHas: Pref | null } {
   if (isPref(fromMain)) return { pref: fromMain, mainHas: fromMain };
   return { pref: isPref(stored) ? stored : 'system', mainHas: null };
 }
 
 function startOf(): { pref: Pref; mainHas: Pref | null } {
-  let search = '';
+  let fromMain: unknown = null;
   let stored: string | null = null;
   try {
-    search = globalThis.location?.search ?? '';
+    fromMain = (globalThis as { mayobe?: { theme?: unknown } }).mayobe?.theme ?? null;
   } catch {
     /* no window (the tests) */
   }
@@ -76,7 +71,7 @@ function startOf(): { pref: Pref; mainHas: Pref | null } {
   } catch {
     /* storage off */
   }
-  return startPref(search, stored);
+  return startPref(fromMain, stored);
 }
 
 /** Tells main the choice (fire and forget), so the window and the splash wear it on the next launch's first frame.

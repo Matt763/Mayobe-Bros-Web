@@ -14,6 +14,7 @@ vi.mock('electron', () => ({
       listeners.get(ch)!.add(fn);
     },
     removeListener: (ch: string, fn: (...a: unknown[]) => void) => listeners.get(ch)?.delete(fn),
+    sendSync: (ch: string) => (ch === 'cms:theme-now' ? 'dark' : undefined),
   },
 }));
 
@@ -25,7 +26,10 @@ describe('preload', () => {
     const cms = exposed.get('cms');
     expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'cancelSignIn', 'changePassword', 'copyText', 'deriveAndLogin', 'on', 'pickImage', 'pickPhoto', 'resendCode', 'saveText', 'setThemePref', 'state', 'submitCodes', 'unlock']);
     expect(Object.isFrozen(cms)).toBe(true);
-    expect(Object.keys(exposed.get('mayobe'))).toEqual(['version']);
+    expect(Object.keys(exposed.get('mayobe'))).toEqual(['version', 'theme']);
+    expect(Object.isFrozen(exposed.get('mayobe'))).toBe(true);
+    // main's current choice, asked synchronously on load
+    expect(exposed.get('mayobe').theme).toBe('dark');
     for (const v of Object.values(cms)) expect(typeof v).toBe('function');
   });
 

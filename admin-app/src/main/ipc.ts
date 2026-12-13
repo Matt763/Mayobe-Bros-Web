@@ -20,6 +20,8 @@ export const DEFAULT_TEXT_NAME = 'mayobe-backup-otps.txt';
 
 type FrameLike = { url: string; parent: unknown } | null | undefined;
 type EventLike = { senderFrame?: FrameLike };
+/** A sync IPC event: the answer goes in returnValue (the asking page waits for it). */
+type SyncEventLike = EventLike & { returnValue: unknown };
 
 /** A check that an IPC event comes from the app's own top frame. */
 export function senderCheck({ rendererFile, devUrl }: { rendererFile: string; devUrl: string | null }) {
@@ -54,7 +56,7 @@ export interface IpcApi {
 type Handler = (event: IpcMainInvokeEvent | EventLike, ...args: unknown[]) => unknown;
 
 export interface IpcDeps {
-  ipcMain: { handle(channel: string, fn: Handler): void };
+  ipcMain: { handle(channel: string, fn: Handler): void; on(channel: string, fn: (event: SyncEventLike) => void): void };
   api: IpcApi;
   pickImage: (event: IpcMainInvokeEvent | EventLike) => Promise<PickResult>;
   pickPhoto: (event: IpcMainInvokeEvent | EventLike) => Promise<PhotoPick>;
@@ -63,6 +65,8 @@ export interface IpcDeps {
   copyText: (text: string) => void;
   /** Keeps the Light / Dark / System choice (userData/theme.json) and applies it to nativeTheme. */
   setThemePref: (pref: ThemePref) => void;
+  /** Main's current choice (null when it has none yet), answered to the preload on every load of the page. */
+  themeNow: () => ThemePref | null;
   isTrusted: (event: EventLike) => boolean;
 }
 
@@ -91,7 +95,7 @@ function args<T>(schema: z.ZodType<T>, a: unknown[]): T {
   return r.data;
 }
 
-export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copyText, setThemePref, isTrusted }: IpcDeps): void {
+export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copyText, setThemePref, themeNow, isTrusted }: IpcDeps): void {
   const guard = (fn: (event: IpcMainInvokeEvent | EventLike, a: unknown[]) => unknown): Handler => (event, ...a) => {
     if (!isTrusted(event as EventLike)) throw new Error('forbidden');
     return fn(event, a);
@@ -156,6 +160,10 @@ export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copy
     setThemePref(pref);
     return undefined;
   }));
+  // sync (the page must not start before it knows the choice); a stranger gets null, never an error (it would wait)
+  ipcMain.on(CHANNELS.themeNow, (event) => {
+    event.returnValue = isTrusted(event) ? themeNow() : null;
+  });
 }
 
 /** Asks for one .webp file and reads it (at most MAX_PICK bytes). Null when the reader cancels. */

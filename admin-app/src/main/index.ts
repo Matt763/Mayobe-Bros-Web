@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, safeStorage, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, powerMonitor, safeStorage, screen, shell } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { createApi, cmsBaseUrl } from './api';
 import { registerIpc, senderCheck, pickWebp, pickPhotoFile, saveTextFile } from './ipc';
 import { startIdleLock } from './idle';
 import { deviceIdStore, deviceName } from './device';
-import { readThemeChoice, rendererQuery, writeThemeFile, windowBackground } from './theme';
+import { readThemeChoice, rendererQuery, saveThemeChoice, windowBackground, type ThemePref } from './theme';
 import { EVENTS, type AppEvent } from '../shared/ipc';
 
 declare const __CMS_URL__: string; // set at build time from CMS_URL by electron.vite.config.ts ('' when unset)
@@ -37,6 +37,9 @@ let cancelSignIn: () => void = () => {};
 const boundsFile = () => join(app.getPath('userData'), 'window.json');
 /** Light / Dark / System for the first paint (the renderer tells main through setThemePref). */
 const themeFile = () => join(app.getPath('userData'), 'theme.json');
+/** The CURRENT choice (the one source of truth): the file's at launch, then every setThemePref. The preload asks for
+ * it on every load of the page, so a reload starts from the latest choice. Null until main has one. */
+let themeNow: ThemePref | null = null;
 
 function createWindow(): void {
   // the last size and place, brought onto a display that is still there (the primary one's work area first)
@@ -46,8 +49,8 @@ function createWindow(): void {
   const b = saved ? clampToDisplays(saved, areas) : null;
   // the person's Light / Dark / System before anything paints: the window's own colour, and prefers-color-scheme for
   // the splash (System follows the computer)
-  const savedTheme = readThemeChoice(themeFile());
-  nativeTheme.themeSource = savedTheme ?? 'system';
+  if (themeNow === null) themeNow = readThemeChoice(themeFile());
+  nativeTheme.themeSource = themeNow ?? 'system';
   const backgroundColor = windowBackground(nativeTheme.shouldUseDarkColors);
   // the circle logo as the window and taskbar icon (admin-app/build/icon.png, made by scripts/tools/make-admin-icon.mjs)
   const iconFile = join(app.getAppPath(), 'build', 'icon.png');
@@ -58,8 +61,8 @@ function createWindow(): void {
   });
   win.on('close', () => writeBounds(boundsFile(), { ...win.getNormalBounds(), maximized: win.isMaximized() }));
   cancelSignInWith(win, () => cancelSignIn());
-  // the renderer starts from the choice that painted the first frame (theme/apply.ts), so it never switches mode
-  const query = rendererQuery({ splashOff: SPLASH_OFF, theme: savedTheme });
+  // the renderer starts from main's current choice, asked by the preload on every load (theme/apply.ts)
+  const query = rendererQuery({ splashOff: SPLASH_OFF });
   if (devUrl) {
     const u = new URL(devUrl);
     for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
@@ -92,13 +95,15 @@ async function start(): Promise<void> {
     saveText: (event, name, text) => saveTextFile(dialog, windowOf(event), name, text),
     copyText: (text) => clipboard.writeText(text),
     setThemePref: (pref) => {
-      writeThemeFile(themeFile(), pref);
+      themeNow = pref;
+      saveThemeChoice(themeFile(), pref, (msg) => console.error(msg));
       // only a real change (the renderer reports its choice as soon as it starts; that same value needs nothing)
       if (nativeTheme.themeSource === pref) return;
       nativeTheme.themeSource = pref;
       const bg = windowBackground(nativeTheme.shouldUseDarkColors);
       for (const w of BrowserWindow.getAllWindows()) w.setBackgroundColor(bg);
     },
+    themeNow: () => themeNow,
     isTrusted: senderCheck({ rendererFile: RENDERER_FILE, devUrl }),
   });
   cancelSignIn = () => api.cancelSignIn();
@@ -126,6 +131,9 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   app.whenReady().then(async () => {
+    // no default menu on Windows and Linux (the app has its own): it held Reload and the developer tools' shortcuts.
+    // macOS keeps it, because Cut, Copy and Paste in text fields need its Edit menu there.
+    if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
     await start();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

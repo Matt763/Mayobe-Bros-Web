@@ -13,6 +13,8 @@ export const CHANNELS = Object.freeze({
   saveText: 'cms:save-text',
   copyText: 'cms:copy-text',
   setTheme: 'cms:set-theme',
+  /** Sync, asked by the preload on every load: main's current Light / Dark / System (or null when it has none). */
+  themeNow: 'cms:theme-now',
   state: 'cms:state',
 } as const);
 

@@ -10,6 +10,7 @@ test('the app opens on the sign-in screen', async () => {
     expect(await win.evaluate(() => typeof (globalThis as any).require)).toBe('undefined');
     expect(await win.evaluate(() => typeof (globalThis as any).process)).toBe('undefined');
     expect(await win.evaluate(() => Object.isFrozen((window as any).mayobe))).toBe(true);
+    expect(await win.evaluate(() => Object.keys((window as any).mayobe))).toEqual(['version', 'theme']);
     // window.cms is the only way to main: frozen, the agreed keys, closed route table, no token without a sign-in
     expect(await win.evaluate(() => Object.isFrozen((window as any).cms))).toBe(true);
     expect(await win.evaluate(() => Object.keys((window as any).cms).sort())).toEqual(

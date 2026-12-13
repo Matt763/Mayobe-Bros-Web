@@ -6,7 +6,7 @@
 // menu button, Tab stays inside, Esc closes it and focus returns to the menu button. Admin and publisher: their badge
 // and menu. Pictures (light and dark at 1440 x 900, the drawer at 1000 x 700) go to E2E_SHOTS when it is set.
 import { test, expect, type Page, type ElectronApplication } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, userDir } from './support/app';
 import { signInApp, dashboardHeading } from './support/signin';
@@ -127,6 +127,34 @@ test('owner: the rail (64 px, names kept) survives a reload, then opens again', 
   await nav(win, 'Author profile').click();
   await expect(win.getByRole('heading', { name: 'Author profile', level: 1 })).toBeFocused();
   await expect(win.getByLabel('Name', { exact: true })).toHaveValue(LONG_NAME);
+});
+
+test('owner: a theme choice survives a reload (main is the one source of truth): renderer, theme.json and window agree', async () => {
+  const win = ownerWin;
+  const app = ownerApp;
+  const file = join(await app.evaluate(({ app: a }) => a.getPath('userData')), 'theme.json');
+  const radio = (n: string) => side(win).getByRole('radio', { name: n, exact: true });
+  const native = () => app.evaluate(({ nativeTheme, BrowserWindow }) => ({ source: nativeTheme.themeSource, bg: BrowserWindow.getAllWindows()[0].getBackgroundColor().toLowerCase() }));
+  // Light first (so the launch's own choice, whatever it was, is not what we switch to), then a reload, then Dark
+  for (const pref of ['light', 'dark'] as const) {
+    // the label is what a person clicks (the radio itself sits under its words)
+    await side(win).locator('fieldset.seg label', { hasText: pref === 'light' ? 'Light' : 'Dark' }).click();
+    await expect(win.locator('html')).toHaveAttribute('data-mode', pref);
+    await expect.poll(() => readFileSync(file, 'utf8')).toBe(JSON.stringify({ pref }));
+    await win.reload();
+    await expect(dashboardHeading(win).or(win.getByRole('heading', { level: 1 }).first())).toBeVisible({ timeout: 20_000 });
+    // the renderer started from main's CURRENT choice, not from what the window was opened with
+    await expect(win.locator('html')).toHaveAttribute('data-mode', pref);
+    await expect(radio(pref === 'light' ? 'Light' : 'Dark')).toBeChecked();
+    expect(await win.evaluate(() => [localStorage.getItem('mb-admin-theme'), (window as unknown as { mayobe: { theme: string } }).mayobe.theme])).toEqual([pref, pref]);
+    expect(readFileSync(file, 'utf8')).toBe(JSON.stringify({ pref }));
+    expect(await native()).toEqual({ source: pref, bg: pref === 'dark' ? '#070d2b' : '#f4f7fc' });
+  }
+  // the default menu (Reload, the developer tools) is gone on Windows and Linux
+  expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu() === null)).toBe(process.platform !== 'darwin');
+  // back to System for the tests after this one
+  await side(win).locator('fieldset.seg label', { hasText: 'System' }).click();
+  await expect.poll(() => readFileSync(file, 'utf8')).toBe(JSON.stringify({ pref: 'system' }));
 });
 
 test('owner at 1000 x 700: the drawer keeps focus inside, Esc closes it, focus returns to the menu button', async () => {

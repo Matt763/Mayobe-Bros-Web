@@ -35,7 +35,8 @@ describe('senderCheck', () => {
 describe('registerIpc', () => {
   type H = (e: any, ...a: unknown[]) => unknown;
   const handlers = new Map<string, H>();
-  const ipcMain = { handle: (ch: string, fn: H) => void handlers.set(ch, fn) };
+  const syncs = new Map<string, (e: any) => void>();
+  const ipcMain = { handle: (ch: string, fn: H) => void handlers.set(ch, fn), on: (ch: string, fn: (e: any) => void) => void syncs.set(ch, fn) };
   const api = {
     call: vi.fn(async () => ({ ok: true as const, data: 1 })),
     login: vi.fn(async () => ({ ok: true as const, data: {} })),
@@ -52,18 +53,36 @@ describe('registerIpc', () => {
   const saveText = vi.fn(async () => ({ saved: true }));
   const copyText = vi.fn(() => undefined);
   const setThemePref = vi.fn(() => undefined);
+  const themeNow = vi.fn((): 'light' | 'dark' | 'system' | null => 'dark');
   const own = { senderFrame: frame('app://own') };
   const foreign = { senderFrame: frame('https://evil.example/') };
 
   beforeEach(() => {
     handlers.clear();
+    syncs.clear();
     vi.clearAllMocks();
-    registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copyText, setThemePref, isTrusted: (e) => (e as typeof own).senderFrame?.url === 'app://own' });
+    registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copyText, setThemePref, themeNow, isTrusted: (e) => (e as typeof own).senderFrame?.url === 'app://own' });
   });
 
   it('registers exactly the agreed channels, all with the fixed prefix', () => {
-    expect([...handlers.keys()].sort()).toEqual(Object.values(CHANNELS).sort());
+    expect([...handlers.keys(), ...syncs.keys()].sort()).toEqual(Object.values(CHANNELS).sort());
+    expect([...syncs.keys()]).toEqual([CHANNELS.themeNow]);
     for (const ch of handlers.keys()) expect(ch.startsWith('cms:')).toBe(true);
+  });
+
+  it("the sync theme question answers main's current choice to the app's own frame, and null to a stranger", () => {
+    const fn = syncs.get(CHANNELS.themeNow)!;
+    const mine: any = { ...own, returnValue: undefined };
+    fn(mine);
+    expect(mine.returnValue).toBe('dark');
+    themeNow.mockReturnValueOnce(null);
+    const again: any = { ...own, returnValue: undefined };
+    fn(again);
+    expect(again.returnValue).toBeNull();
+    const stranger: any = { ...foreign, returnValue: undefined };
+    fn(stranger);
+    expect(stranger.returnValue).toBeNull();
+    expect(themeNow).toHaveBeenCalledTimes(2);
   });
 
   it('a foreign frame is rejected and nothing runs', async () => {
