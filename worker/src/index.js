@@ -6,6 +6,7 @@
 //   POST /v1/hit                            text/plain JSON (at most 1,000 characters) one page view or event for the Stats counter: one Analytics Engine data point, no D1 write (src/hit.js has the body and the data-point layout). Always 204 with no body
 //   POST /v1/read                           { slug, p? }  one engaged read of an article (the browser sends it after 20 s on screen and 40% scrolled; p = it arrived from /popular/). Always answers { ok: true }; counted once per visitor per article per day (src/reads.js)
 //   GET  /v1/admin/popular                  (Authorization: Bearer ADMIN_TOKEN)  the most-read order { ready, ranked: [slug...], rows: [{ slug, reads, days, score }] }; the numbers are for the owner only, the site shows the order
+//   GET  /v1/admin/stats-day?day=YYYY-MM-DD (Authorization: Bearer ADMIN_TOKEN)  one Dar es Salaam day's engagement for the CMS rollup: { source: 'engage', day, tz, comments: [{slug, n}], reactions: [{slug, type, n}], signups: { confirmed, unsubscribed }, reads: { utcDay, rows: [{slug, n}] } } (reads are a UTC day); counts and slugs only
 //   POST /v1/posts/:slug/react              { cid, type: "like"|"amazed"|"sad"|"angry"|null }
 //   POST /v1/posts/:slug/comments           { name, email?, body, parent?, cid, website (honeypot), ts }  -> { ok, status, comment, id, token }
 //                                           `token` is the commenter's secret to edit or delete this comment; it is shown once (only its SHA-256 is stored)
@@ -129,6 +130,42 @@ async function isAdmin(request, env) {
   const t = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   if (!env.ADMIN_TOKEN || env.ADMIN_TOKEN.length < 16) return false;
   return same(await sha(t), await sha(env.ADMIN_TOKEN));
+}
+
+// One day's engagement figures for the CMS rollup (GET /v1/admin/stats-day?day=YYYY-MM-DD). Counts and slugs only: never a name, email,
+// comment text, address or visitor id. `day` is a Dar es Salaam day (UTC+3, no daylight saving): comments, reactions and sign-ups count the
+// rows whose time falls in [day 00:00 EAT, next day 00:00 EAT) = [day-1 21:00 UTC, day 21:00 UTC). Engaged reads are different and say so:
+// post_reads is kept per UTC day (src/reads.js), so `reads` holds the UTC day with the same date string. Comments: published ones only
+// (status approved), not the team's own replies. Reactions: what stands now and was set that day (a changed reaction moves to the day of
+// the change, a removed one is gone). Sign-ups: confirmations and unsubscribes whose time falls in the day (a later re-subscribe clears
+// both times on its row). Today is allowed (a running day); a future or impossible day is refused.
+const STATS_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+function statsDayBounds(day, at = now()) {
+  if (typeof day !== 'string' || !STATS_DAY_RE.test(day)) return null;
+  const midnightUtc = Date.parse(`${day}T00:00:00.000Z`);
+  if (!Number.isFinite(midnightUtc) || new Date(midnightUtc).toISOString().slice(0, 10) !== day) return null; // 2026-02-30 and the like
+  if (day > new Date(at + 3 * 3600e3).toISOString().slice(0, 10)) return null; // after today in Dar es Salaam
+  const start = midnightUtc - 3 * 3600e3;
+  return { start, end: start + 86400e3 };
+}
+async function statsDay(env, day, { start, end }) {
+  const [comments, reactions, signups, reads] = await env.DB.batch([
+    env.DB.prepare("SELECT slug, COUNT(*) AS n FROM comments WHERE status = 'approved' AND team = 0 AND created >= ? AND created < ? GROUP BY slug ORDER BY n DESC, slug").bind(start, end),
+    env.DB.prepare('SELECT slug, type, COUNT(*) AS n FROM reactions WHERE created >= ? AND created < ? GROUP BY slug, type ORDER BY slug, n DESC, type').bind(start, end),
+    env.DB.prepare('SELECT (SELECT COUNT(*) FROM newsletter_subscribers WHERE confirmed >= ? AND confirmed < ?) AS confirmed, (SELECT COUNT(*) FROM newsletter_subscribers WHERE unsubscribed >= ? AND unsubscribed < ?) AS unsubscribed').bind(start, end, start, end),
+    env.DB.prepare('SELECT slug, n FROM post_reads WHERE day = ? AND n > 0 ORDER BY n DESC, slug').bind(day),
+  ]);
+  const rows = (r) => (r && r.results) || [];
+  const s = rows(signups)[0] || {};
+  return {
+    source: 'engage',
+    day,
+    tz: 'Africa/Dar_es_Salaam',
+    comments: rows(comments).map((r) => ({ slug: String(r.slug), n: Number(r.n) || 0 })),
+    reactions: rows(reactions).map((r) => ({ slug: String(r.slug), type: String(r.type), n: Number(r.n) || 0 })),
+    signups: { confirmed: Number(s.confirmed) || 0, unsubscribed: Number(s.unsubscribed) || 0 },
+    reads: { utcDay: day, rows: rows(reads).map((r) => ({ slug: String(r.slug), n: Number(r.n) || 0 })) },
+  };
 }
 
 // Resend webhooks are signed with Svix: HMAC-SHA256 over `${svix-id}.${svix-timestamp}.${rawBody}`, keyed with the base64-decoded part of
@@ -672,6 +709,12 @@ async function handle(request, env, ctx) {
     const nla = await newsletterAdmin(request, env, ctx, path, url, cors);
     if (nla) return nla;
     if (method === 'GET' && path === '/v1/admin/popular') return reply(await popularNow(env), 200, cors);
+    if (method === 'GET' && path === '/v1/admin/stats-day') {
+      const days = url.searchParams.getAll('day');
+      const bounds = days.length === 1 ? statsDayBounds(days[0]) : null;
+      if (!bounds) return fail('day must be one YYYY-MM-DD date, not after today in Dar es Salaam.', 400, cors);
+      return reply(await statsDay(env, days[0], bounds), 200, cors);
+    }
     if (method === 'GET' && path === '/v1/admin/comments') {
       const status = ['pending', 'approved', 'spam'].includes(url.searchParams.get('status')) ? url.searchParams.get('status') : 'pending';
       const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 50));
