@@ -9,13 +9,22 @@ import { BOT_PATTERN, looksTooBare, uaFamily } from './reads.js';
 export { uaFamily };
 
 // ---- Days and hours in Dar es Salaam (Africa/Dar_es_Salaam = UTC+3 all year, no daylight saving) ----
+// Both take a time in milliseconds. A value that is not a finite number inside the Date range (NaN, Infinity, a string, null) throws a
+// TypeError whose message starts with "stats: bad time"; callers that take a time from outside catch it. Valid input never throws.
 const EAT_MS = 3 * 3600e3;
-export const eatDay = (ms) => new Date(ms + EAT_MS).toISOString().slice(0, 10);
-export const eatHour = (ms) => new Date(ms + EAT_MS).getUTCHours();
+function eatDate(ms) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || Math.abs(ms) > 8.64e15 - EAT_MS) throw new TypeError('stats: bad time (a finite number of milliseconds is needed)');
+  return new Date(ms + EAT_MS);
+}
+export const eatDay = (ms) => eatDate(ms).toISOString().slice(0, 10);
+export const eatHour = (ms) => eatDate(ms).getUTCHours();
 
 // ---- Paths ----
 const PATH_MAX = 200;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+// Control, format (bidirectional marks, zero-width characters) and line/paragraph separators: never allowed in a path, raw or decoded,
+// so a path shown in the app cannot be spoofed.
+const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 // Pathname only: whatever follows the first ? or # is dropped before anything else is looked at. The path must be site-relative
 // ("/..." but not "//host"), at most 200 characters, free of spaces, backslashes and control characters (also when percent-decoded), and
 // must percent-decode cleanly. Returned as given (still encoded), so one page always has one key.
@@ -24,10 +33,10 @@ export function cleanPath(raw) {
   const cut = raw.search(/[?#]/);
   const p = cut === -1 ? raw : raw.slice(0, cut);
   if (!p.startsWith('/') || p.startsWith('//') || p.length > PATH_MAX) return null;
-  if (/[\s\\]/.test(p) || CONTROL.test(p)) return null;
+  if (/[\s\\]/.test(p) || UNSAFE.test(p)) return null;
   let decoded;
   try { decoded = decodeURIComponent(p); } catch { return null; }
-  if (CONTROL.test(decoded)) return null;
+  if (UNSAFE.test(decoded)) return null;
   return p;
 }
 
@@ -136,18 +145,20 @@ export function isBotUa(ua) {
 
 // ---- Search terms ----
 export const REMOVED_TERM = '(number or address removed)';
-const INVISIBLE = /[\u0000-\u001f\u007f-\u009f­​-‏‪-‮⁠-⁤﻿]/g;
-// Candidate numbers (S0101/0045/2025), phone numbers with dashes or dots: 5+ digits joined by nothing or by / . - _ ( ) +
-const NUMBERISH = /\d(?:[/.\-_()+]?\d){4,}/;
-// Phone numbers written with spaces (0712 345 678, +255 712 345 678): 9+ digits with single spaces between groups
-const PHONEISH = /\d(?:\s?\d){8,}/;
+const INVISIBLE = /[\p{Cc}\p{Cf}]/gu;
+// Every decimal digit of any script (ASCII, Arabic-Indic, Devanagari...; full-width ones are already ASCII after NFKC). The term is
+// redacted when it holds 5 or more digits IN TOTAL, wherever they are: digits split by spaces or separators ("07 12-34.56.78",
+// "1 2 3 4 5") cannot slip a candidate or phone number through. Accepted cost: a term with several years ("2023 2024 2025",
+// "matokeo 2024 2025") is hidden too; one year ("csee 2024") stays.
+const DIGIT = /\p{Nd}/gu;
+const MAX_DIGITS = 4;
 // NFKC, lowercase, control and invisible characters out, spaces collapsed, trimmed; 2 to 60 characters, otherwise null. Anything that
 // looks like a number of a person (5+ digits in a row, a phone number) or an email address (@) becomes one fixed marker.
 export function cleanTerm(raw) {
   if (typeof raw !== 'string' || raw.length > 1000) return null;
   const s = raw.normalize('NFKC').toLowerCase().replace(/[\t\n\r\f\v]/g, ' ').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
   if (!s) return null;
-  if (s.includes('@') || NUMBERISH.test(s) || PHONEISH.test(s)) return REMOVED_TERM;
+  if (s.includes('@') || (s.match(DIGIT) || []).length > MAX_DIGITS) return REMOVED_TERM;
   return s.length >= 2 && s.length <= 60 ? s : null;
 }
 

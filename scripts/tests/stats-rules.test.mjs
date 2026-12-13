@@ -206,7 +206,7 @@ test('cleanTerm', () => {
   assert.equal(cleanTerm('0712-345-678'), REMOVED_TERM);
   assert.equal(cleanTerm('+255 712 345 678'), REMOVED_TERM);
   assert.equal(cleanTerm('csee 2025'), 'csee 2025');
-  assert.equal(cleanTerm('matokeo 2024 2025'), 'matokeo 2024 2025');
+  assert.equal(cleanTerm('matokeo 2024 2025'), REMOVED_TERM); // 8 digits in total: hidden on purpose
   assert.equal(cleanTerm('Ｎｅｃｔａ'), 'necta'); // NFKC folds full-width letters
   assert.equal(cleanTerm('a'), null);
   assert.equal(cleanTerm('ab'), 'ab');
@@ -214,11 +214,11 @@ test('cleanTerm', () => {
   assert.equal(cleanTerm('a'.repeat(61)), null);
   assert.equal(cleanTerm('   '), null);
   assert.equal(cleanTerm('pcb\u0000\u0007 jobs\n\r\t'), 'pcb jobs');
-  assert.equal(cleanTerm('kazi​ za‮abc'), 'kazi zaabc');
+  assert.equal(cleanTerm('kazi\u200b za\u202eabc'), 'kazi zaabc');
 });
 
 test('cleanTerm: hostile input', () => {
-  for (const raw of [null, undefined, 42, {}, [], 'x'.repeat(100000), '\u0000\u0000', '​​']) assert.equal(cleanTerm(raw), null, String(raw).slice(0, 20));
+  for (const raw of [null, undefined, 42, {}, [], 'x'.repeat(100000), '\u0000\u0000', '\u200b\u200b']) assert.equal(cleanTerm(raw), null, String(raw).slice(0, 20));
   const out = cleanTerm('<script>alert(1)</script>');
   assert.equal(out, '<script>alert(1)</script>'); // stored as text; escaping is the screen's job
 });
@@ -267,4 +267,29 @@ test('cleaners are fast on huge input', () => {
   const t0 = performance.now();
   for (let i = 0; i < 50; i++) { cleanPath('/' + big); refHost('https://' + big, SITE); utm(big); cleanTerm(big); isBotUa(big); eventKey('search', big); }
   assert.ok(performance.now() - t0 < 500, 'cleaners took too long on huge input');
+});
+
+test('fix round 1: split and non-ASCII digits are redacted, short numbers stay', () => {
+  for (const raw of ['12 34 5', '07 12-34.56.78', '1 2 3 4 5', 'S 0101 / 0045', '0712 345 678', '\u0660\u0667\u0661\u0662\u0663', 'namba \u0966\u0967\u0968\u0969\u096a',
+    '\uff11\uff12\uff13\uff14\uff15', 'csee 2023 2024', 's0101-0045', 'a1b2c3d4e5']) assert.equal(cleanTerm(raw), REMOVED_TERM, raw);
+  assert.equal(cleanTerm('form 4 results'), 'form 4 results');
+  assert.equal(cleanTerm('csee 2024'), 'csee 2024');
+  assert.equal(cleanTerm('pcb 12 34'), 'pcb 12 34');
+  assert.equal(cleanTerm('ab@'), REMOVED_TERM);
+  assert.equal(eventKey('search', '1 2 3 4 5'), REMOVED_TERM);
+});
+
+test('fix round 1: bidi and format characters are refused in paths', () => {
+  for (const raw of ['/post/\u202ex/', '/post/%E2%80%AEx/', '/a\u200bb', '/a%E2%80%8Bb', '/a\u2066b', '/a%E2%81%A6b', '/a\u2028b', '/a%E2%80%A8b', '/a%C2%85b', '/a\ufeffb', '/a%EF%BB%BFb'])
+    assert.equal(cleanPath(raw), null, raw);
+  assert.equal(cleanPath('/tag/caf%C3%A9/'), '/tag/caf%C3%A9/');
+});
+
+test('fix round 1: eatDay and eatHour throw a TypeError on bad times', () => {
+  for (const v of [NaN, Infinity, -Infinity, '1700000000000', null, undefined, {}, 8.64e15]) {
+    assert.throws(() => eatDay(v), (e) => e instanceof TypeError && e.message.startsWith('stats: bad time'), String(v));
+    assert.throws(() => eatHour(v), (e) => e instanceof TypeError && e.message.startsWith('stats: bad time'), String(v));
+  }
+  assert.equal(eatDay(0), '1970-01-01');
+  assert.equal(eatHour(0), 3);
 });
