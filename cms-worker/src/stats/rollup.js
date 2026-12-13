@@ -62,16 +62,24 @@ const DAY_MS = 86_400_000;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export const BACK_DAYS = 85; // days looked at, counted back from the last final day
-export const LOST_AFTER_DAYS = 90; // a day older than this that never rolled up is 'lost'
+export const LOST_AFTER_DAYS = 90; // a failed day older than this is 'lost' (AE keeps raw points 3 months)
 export const MAX_DAYS_PER_RUN = 3;
 export const GRACE_MS = 30 * 60e3; // a day is final 30 minutes after its Dar es Salaam midnight
+export const GIVE_UP_TRIES = 3; // failed or interrupted attempts before a day is 'gave_up'
+export const RETRY_WAIT_MS = Object.freeze([0, 3600e3, 6 * 3600e3]); // wait before a retry, by attempts so far
+export const ATTEMPT_MARK = 'started'; // st_jobs.error of an attempt that has not finished (or was killed)
+export const NO_POINTS = 'no points received'; // st_jobs.error of a done day without any point (a gap, not a zero)
+export const INPUT_MAX = 300 * 1024; // the most answer bytes read for one day; past it the day is stored 'trimmed'
 export const PATH_KEEP = 500;
+export const PAGE_LIMIT = 1500; // the pages answer: the kept 500 plus a tail for the per-section remainders (slim rows)
 export const CAP_PER_GROUP = 200;
-export const DIM_KEEP = 200; // keys kept per dimension and day; the rest are summed into '(other)'
-export const NOTFOUND_KEEP = 500;
+export const DIM_KEEP = 100; // keys kept per dimension and day; the rest are summed into '(other)'
+export const NOTFOUND_KEEP = 200;
 export const TOP_SOURCES = 5;
-export const ROW_LIMIT = 3000; // LIMIT of the grouped page, event and dimension answers
-export const SRC_LIMIT = 5000;
+export const SRC_LIMIT = 1000; // sources of the most read pages (5 x 200)
+export const EVENT_LIMIT = 500;
+export const TERM_LIMIT = 300;
+export const ANON_LIMIT = 300;
 export const CAP_LIMIT = 100;
 export const MIN_TERM_VISITORS = 2;
 export const OTHER_PAGES = '(other pages)';
@@ -80,10 +88,10 @@ export const OTHER_PATHS = '(other paths)';
 export const RARE_TERMS = '(rare terms)';
 export const DIMS = Object.freeze(['channel', 'ref', 'utm_source', 'utm_medium', 'utm_campaign', 'country', 'region', 'city', 'screen', 'browser', 'os']);
 export const REASONS = Object.freeze(['bot_ua', 'flood', 'bad_body', 'unknown_event']);
-// AE questions per day: pages, landings, cap groups, sources, anonymous views, events, search visitors, 404 pages,
-// quality and hours, site visitors, and one per dimension (distinct visitors cannot be added up over dimensions).
-export const DAY_QUERIES = 10 + DIMS.length;
-export const DAY_COST = DAY_QUERIES + 1; // + the D1 batch
+// AE questions per day: quality+hours, site visitors, pages, page visitors, landings, cap groups, sources, events,
+// search visitors, 404 pages, anonymous views by dimension, and one per dimension.
+export const DAY_QUERIES = 11 + DIMS.length;
+export const DAY_COST = DAY_QUERIES + 2; // + the attempt row + the D1 batch
 
 export const ENGAGE_MAX_CALLS = 3;
 export const ENGAGE_REROLL_DAYS = 3; // yesterday and the two days before it are rolled again every night
@@ -155,15 +163,28 @@ function insertJson(env, table, cols, day, rows) {
   return env.DB.prepare(`INSERT OR REPLACE INTO ${table} (day, ${cols.join(', ')}) SELECT ?, ${pick} FROM json_each(?)`).bind(day, JSON.stringify(rows));
 }
 
-// The st_jobs upsert of cron.js recordJob(), as a statement for a batch.
-function jobStatement(env, job, day, rows, at) {
+// The st_jobs upsert of cron.js recordJob(), as a statement for a batch. addTry: false when the rollup's attempt row has
+// already counted this try. note: st_jobs.error of a done day ('trimmed (...)', NO_POINTS) or null.
+function jobStatement(env, job, day, rows, at, { addTry = true, note = null } = {}) {
   return env.DB.prepare(
-    `INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES (?, ?, 'done', 1, ?, ?, NULL)
-     ON CONFLICT (job, day) DO UPDATE SET status = 'done', tries = st_jobs.tries + 1, rows = excluded.rows, at = excluded.at, error = NULL`,
-  ).bind(job, day, rows, at);
+    `INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES (?, ?, 'done', 1, ?, ?, ?)
+     ON CONFLICT (job, day) DO UPDATE SET status = 'done', tries = st_jobs.tries + ?, rows = excluded.rows, at = excluded.at, error = excluded.error`,
+  ).bind(job, day, rows, at, note, addTry ? 1 : 0);
 }
 
 const ROLLUP_TABLES = ['st_page_day', 'st_dim_day', 'st_page_src_day', 'st_event_day', 'st_hour', 'st_quality_day'];
+
+// The attempt row, written BEFORE any heavy work: a run killed by the CPU limit records nothing afterwards, so this row
+// (status 'failed', error ATTEMPT_MARK, tries + 1) is what the next run finds and counts as a failed attempt.
+function attemptStatement(env, day, at) {
+  return env.DB.prepare(
+    `INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('rollup', ?, 'failed', 1, 0, ?, ?)
+     ON CONFLICT (job, day) DO UPDATE SET status = 'failed', tries = st_jobs.tries + 1, at = excluded.at, error = excluded.error`,
+  ).bind(day, at, ATTEMPT_MARK);
+}
+
+// Rough size of an answer in bytes (one row's JSON times the row count): enough for the INPUT_MAX ceiling.
+const answerBytes = (rows) => (rows.length ? JSON.stringify(rows[0]).length * rows.length : 2);
 
 // ---------------- rollupDay ----------------
 
@@ -171,85 +192,59 @@ export async function rollupDay(env, day, { at = Date.now() } = {}) {
   const start = dayStart(day);
   const since = start - 3600e3;
   const until = start + DAY_MS + 2 * 3600e3;
-  const ask = (q) => aeQuery(env, aeSelect(env, { ...q, since, until }));
+  await attemptStatement(env, day, at).run();
+
+  // The questions, most important first. After each answer the bytes read so far are added up; past INPUT_MAX the rest
+  // is not asked and the day is stored from what was read, marked 'trimmed (...)' in st_jobs.error.
+  let bytes = 0;
+  let trimmed = null;
+  const skipped = new Set(); // questions not asked after the ceiling: their tables get no '(other)' guess
+  const ask = async (name, q) => {
+    if (trimmed) { skipped.add(name); return []; }
+    const rows = await aeQuery(env, aeSelect(env, { ...q, since, until }));
+    bytes += answerBytes(rows);
+    if (bytes > INPUT_MAX) trimmed = `trimmed (answers over ${Math.round(INPUT_MAX / 1024)} KB after ${name})`;
+    return rows;
+  };
   const V = (more = []) => [{ col: 'kind', value: 'v' }, { col: 'day', value: day }, ...more];
   const n = { agg: 'n', as: 'n' };
   const w = { agg: 'weighted', as: 'w' };
   const dv = { agg: 'distinct', col: 'visitor', as: 'dv' };
   const byW = [{ by: 'w', dir: 'DESC' }];
+  const byN = [{ by: 'n', dir: 'DESC' }];
+  const page = { col: 'flags', op: 'IN', value: FLAG_SETS.page };
+  const named = { col: 'flags', op: 'IN', value: FLAG_SETS.named };
 
-  // 1. quality and hours: every point of the day, grouped by kind, event/reason, flags, hour and rate (small).
-  const qh = await ask({
-    select: [{ col: 'kind' }, { col: 'event' }, { col: 'flags' }, { col: 'hour' }, { col: 'rate' }, n, w],
-    where: [{ col: 'day', value: day }],
-    groupBy: true,
-  });
-  // 2. pages, viewers with a hash
-  const named = await ask({
-    select: [{ col: 'path' }, { col: 'rate' }, n, w, dv],
-    where: V([{ col: 'flags', op: 'IN', value: FLAG_SETS.named }]),
-    groupBy: true, orderBy: byW, limit: ROW_LIMIT,
-  });
-  // 3. landings of viewers with a hash
-  const land = await ask({
-    select: [{ col: 'path' }, { col: 'rate' }, n, w, dv],
-    where: V([{ col: 'flags', op: 'IN', value: FLAG_SETS.landNamed }]),
-    groupBy: true, orderBy: byW, limit: ROW_LIMIT,
-  });
-  // 4. anonymous views with every dimension (no visitor to count, so they can be grouped together)
-  const anon = await ask({
-    select: [{ col: 'path' }, { col: 'flags' }, { col: 'rate' }, ...DIMS.map((d) => ({ col: d })), n, w],
-    where: V([{ col: 'flags', op: 'IN', value: FLAG_SETS.anon }]),
-    groupBy: true, orderBy: byW, limit: ROW_LIMIT,
-  });
-  // 5. the network groups with the most views of one path (the cap)
-  const cap = await ask({
-    select: [{ col: 'path' }, { col: 'group', as: 'grp' }, n, w],
-    where: V([{ col: 'flags', op: 'IN', value: FLAG_SETS.named }, { col: 'group', op: '!=', value: '' }]),
-    groupBy: true, orderBy: byW, limit: CAP_LIMIT,
-  });
-  // 6. sources per page (exact views)
-  const src = await ask({
-    select: [{ col: 'path' }, { col: 'channel' }, n],
-    where: V([{ col: 'flags', op: 'IN', value: FLAG_SETS.page }, { col: 'rate', value: 1 }]),
-    groupBy: true, orderBy: [{ by: 'n', dir: 'DESC' }], limit: SRC_LIMIT,
-  });
-  // 7. events
-  const events = await ask({
-    select: [{ col: 'event' }, { col: 'event_key', as: 'ekey' }, { col: 'rate' }, n, w],
-    where: [{ col: 'kind', value: 'e' }, { col: 'day', value: day }],
-    groupBy: true, orderBy: byW, limit: ROW_LIMIT,
-  });
-  // 8. visitors per search term
-  const terms = await ask({
-    select: [{ col: 'event' }, { col: 'event_key', as: 'ekey' }, dv],
-    where: [{ col: 'kind', value: 'e' }, { col: 'day', value: day }, { col: 'event', op: 'IN', value: ['search', 'search_none'] }, { col: 'visitor', op: '!=', value: '' }],
-    groupBy: true, orderBy: [{ by: 'dv', dir: 'DESC' }], limit: ROW_LIMIT,
-  });
-  // 9. 404 views
-  const nf = await ask({
-    select: [{ col: 'path' }, { col: 'rate' }, n, w],
-    where: V([{ col: 'flags', op: 'IN', value: FLAG_SETS.notfound }]),
-    groupBy: true, orderBy: byW, limit: NOTFOUND_KEEP * 2,
-  });
-  // 10. site-wide visitors
-  const site = await ask({
-    select: [dv],
-    where: V([{ col: 'flags', op: 'IN', value: FLAG_SETS.named }, { col: 'rate', value: 1 }]),
-  });
-  // 11.. one per dimension
+  // 1. quality and hours: every point of the day by kind, event/reason, flags, hour and rate (a few hundred rows at most)
+  const qh = await ask('quality', { select: [{ col: 'kind' }, { col: 'event' }, { col: 'flags' }, { col: 'hour' }, { col: 'rate' }, n, w], where: [{ col: 'day', value: day }], groupBy: true });
+  // 2. site-wide visitors (one row)
+  const site = await ask('site', { select: [dv], where: V([named, { col: 'rate', value: 1 }]) });
+  // 3. views per page (slim rows: path, rate, n, w). The only answer longer than what is kept: the tail past PATH_KEEP
+  //    is what sums each section's '(other pages)' row.
+  const pv = await ask('pages', { select: [{ col: 'path' }, { col: 'rate' }, n, w], where: V([page]), groupBy: true, orderBy: byW, limit: PAGE_LIMIT });
+  // 4. visitors per page (viewers with a hash, exact views), the most viewed first
+  const pvis = await ask('page visitors', { select: [{ col: 'path' }, n, dv], where: V([named, { col: 'rate', value: 1 }]), groupBy: true, orderBy: byN, limit: PATH_KEEP + 100 });
+  // 5. landings of viewers with a hash (entries and the 'landing' dimension)
+  const land = await ask('landings', { select: [{ col: 'path' }, { col: 'rate' }, n, w, dv], where: V([{ col: 'flags', op: 'IN', value: FLAG_SETS.landNamed }]), groupBy: true, orderBy: byW, limit: PATH_KEEP + 100 });
+  // 6. the network groups with the most views of one path (the cap)
+  const cap = await ask('cap', { select: [{ col: 'path' }, { col: 'group', as: 'grp' }, n, w], where: V([named, { col: 'group', op: '!=', value: '' }]), groupBy: true, orderBy: byW, limit: CAP_LIMIT });
+  // 7. sources per page (exact views)
+  const src = await ask('sources', { select: [{ col: 'path' }, { col: 'channel' }, n], where: V([page, { col: 'rate', value: 1 }]), groupBy: true, orderBy: byN, limit: SRC_LIMIT });
+  // 8. events
+  const events = await ask('events', { select: [{ col: 'event' }, { col: 'event_key', as: 'ekey' }, { col: 'rate' }, n, w], where: [{ col: 'kind', value: 'e' }, { col: 'day', value: day }], groupBy: true, orderBy: byW, limit: EVENT_LIMIT });
+  // 9. visitors per search term
+  const terms = await ask('terms', { select: [{ col: 'event' }, { col: 'event_key', as: 'ekey' }, dv], where: [{ col: 'kind', value: 'e' }, { col: 'day', value: day }, { col: 'event', op: 'IN', value: ['search', 'search_none'] }, { col: 'visitor', op: '!=', value: '' }], groupBy: true, orderBy: [{ by: 'dv', dir: 'DESC' }], limit: TERM_LIMIT });
+  // 10. 404 views
+  const nf = await ask('notfound', { select: [{ col: 'path' }, { col: 'rate' }, n, w], where: V([{ col: 'flags', op: 'IN', value: FLAG_SETS.notfound }]), groupBy: true, orderBy: byW, limit: NOTFOUND_KEEP * 2 });
+  // 11. anonymous views by every dimension (no path; no visitor to count, so the dimensions may share one answer)
+  const anon = await ask('anonymous', { select: [{ col: 'rate' }, ...DIMS.map((d) => ({ col: d })), n, w], where: V([{ col: 'flags', op: 'IN', value: FLAG_SETS.anon }]), groupBy: true, orderBy: byW, limit: ANON_LIMIT });
+  // 12.. one per dimension (distinct visitors cannot be added up over dimensions)
   const dimRows = {};
-  for (const d of DIMS) {
-    dimRows[d] = await ask({
-      select: [{ col: d, as: 'k' }, { col: 'rate' }, n, w, dv],
-      where: V([{ col: 'flags', op: 'IN', value: FLAG_SETS.named }]),
-      groupBy: true, orderBy: byW, limit: ROW_LIMIT,
-    });
-  }
+  for (const d of DIMS) dimRows[d] = await ask(d, { select: [{ col: d, as: 'k' }, { col: 'rate' }, n, w, dv], where: V([named]), groupBy: true, orderBy: byW, limit: DIM_KEEP * 2 });
 
   // ---- totals, quality, hours (from 1) ----
   const quality = { accepted: 0, bot_ua: 0, flood: 0, bad_body: 0, unknown_event: 0, capped: 0, dnt: 0, consent_accept: 0 };
-  const tot = { namedV: 0, namedE: 0, anonV: 0, anonE: 0, landV: 0, landE: 0, nfV: 0, nfE: 0 };
+  const tot = { V: 0, E: 0, landV: 0, landE: 0, nfV: 0, nfE: 0 };
   const eventTot = new Map();
   const hours = new Map();
   let points = 0;
@@ -263,27 +258,25 @@ export async function rollupDay(env, day, { at = Date.now() } = {}) {
     if (r.kind !== 'v' && r.kind !== 'e') continue;
     quality.accepted += pts;
     const exact = r.rate === 1;
+    const x = exact ? int(r.n) : 0;
+    const e = exact ? 0 : int(r.w);
     if (r.kind === 'e') {
       const ev = str(r.event);
       if (!ev) continue;
       const t = eventTot.get(ev) || { n: 0, e: 0 };
-      if (exact) t.n += int(r.n); else t.e += int(r.w);
+      t.n += x; t.e += e;
       eventTot.set(ev, t);
       continue;
     }
     const flags = typeof r.flags === 'string' ? r.flags : '';
     if (has(flags, 'dnt')) quality.dnt += pts;
     if (has(flags, 'ca')) quality.consent_accept += pts;
-    if (has(flags, '404')) {
-      if (exact) tot.nfV += int(r.n); else tot.nfE += int(r.w);
-      continue;
-    }
-    const a = anonCombo(flags) ? 'anon' : 'named';
-    if (exact) tot[`${a}V`] += int(r.n); else tot[`${a}E`] += int(r.w);
-    if (has(flags, 'land')) { if (exact) tot.landV += int(r.n); else tot.landE += int(r.w); }
+    if (has(flags, '404')) { tot.nfV += x; tot.nfE += e; continue; }
+    tot.V += x; tot.E += e;
+    if (!anonCombo(flags) && has(flags, 'land')) { tot.landV += x; tot.landE += e; }
     if (Number.isInteger(r.hour) && r.hour >= 0 && r.hour <= 23) {
       const h = hours.get(r.hour) || { views: 0, est: 0, rateMax: 1 };
-      if (exact) h.views += int(r.n); else h.est += int(r.w);
+      h.views += x; h.est += e;
       if (num(r.rate) > h.rateMax) h.rateMax = Math.round(r.rate);
       hours.set(r.hour, h);
     }
@@ -300,41 +293,28 @@ export async function rollupDay(env, day, { at = Date.now() } = {}) {
   if (points > 0) {
     // ---- pages ----
     const pages = new Map();
-    const page = (p) => {
+    let gotV = 0, gotE = 0;
+    for (const r of pv) {
+      const p = str(r.path);
+      if (!p) continue;
       let o = pages.get(p);
       if (!o) pages.set(p, (o = { views: 0, est: 0, visitors: 0, entries: 0 }));
-      return o;
-    };
-    let gotNamedV = 0, gotNamedE = 0, gotAnonV = 0, gotAnonE = 0;
-    for (const r of named) {
-      const p = str(r.path);
-      if (!p) continue;
-      const o = page(p);
-      if (r.rate === 1) { o.views += int(r.n); o.visitors = int(r.dv); gotNamedV += int(r.n); } else { o.est += int(r.w); gotNamedE += int(r.w); }
+      if (r.rate === 1) { o.views += int(r.n); gotV += int(r.n); } else { o.est += int(r.w); gotE += int(r.w); }
     }
-    for (const r of anon) {
-      const p = str(r.path);
-      if (!p) continue;
-      const o = page(p);
-      if (r.rate === 1) {
-        o.views += int(r.n);
-        gotAnonV += int(r.n);
-        if (has(r.flags, 'land')) o.entries += int(r.n);
-      } else { o.est += int(r.w); gotAnonE += int(r.w); }
+    for (const r of pvis) {
+      const o = pages.get(str(r.path));
+      if (o) o.visitors = int(r.dv); // a distinct count is set, never added
     }
     for (const r of land) {
-      const p = str(r.path);
-      if (p && r.rate === 1) page(p).entries += int(r.n);
+      const o = pages.get(str(r.path));
+      if (o && r.rate === 1) o.entries += int(r.n);
     }
-    // the cap
-    let capCut = false;
     for (const r of cap) {
-      const p = str(r.path);
       const W = int(r.w);
-      if (!p || !r.grp || W <= CAP_PER_GROUP) continue;
+      if (!r.grp || W <= CAP_PER_GROUP) continue;
       let excess = W - CAP_PER_GROUP;
       quality.capped += excess;
-      const o = pages.get(p);
+      const o = pages.get(str(r.path));
       if (!o) continue;
       if (int(r.n) === W) { // every point exact
         const t = Math.min(excess, o.views); o.views -= t; excess -= t;
@@ -344,8 +324,9 @@ export async function rollupDay(env, day, { at = Date.now() } = {}) {
         o.views = Math.max(0, o.views - excess);
       }
     }
-    if (cap.length >= CAP_LIMIT && int(cap[cap.length - 1].w) > CAP_PER_GROUP) capCut = true;
-    if (capCut) console.warn(`stats rollup ${day}: more than ${CAP_LIMIT} network groups over the cap; the capped count is a lower figure`);
+    if (cap.length >= CAP_LIMIT && int(cap[cap.length - 1].w) > CAP_PER_GROUP) {
+      console.warn(`stats rollup ${day}: more than ${CAP_LIMIT} network groups over the cap; the capped count is a lower figure`);
+    }
 
     const ranked = [...pages.entries()].sort((a, b) => (b[1].views + b[1].est) - (a[1].views + a[1].est) || (a[0] < b[0] ? -1 : 1));
     const kept = new Set();
@@ -363,10 +344,9 @@ export async function rollupDay(env, day, { at = Date.now() } = {}) {
         rest.set(section, g);
       }
     }
-    // views that did not fit an answer's LIMIT
-    const missV = Math.max(0, tot.namedV - gotNamedV) + Math.max(0, tot.anonV - gotAnonV);
-    const missE = Math.max(0, tot.namedE - gotNamedE) + Math.max(0, tot.anonE - gotAnonE);
-    if (missV || missE) {
+    const missV = Math.max(0, tot.V - gotV);
+    const missE = Math.max(0, tot.E - gotE);
+    if (missV || missE) { // views past the pages answer's LIMIT (a very large day)
       const g = rest.get('other') || { views: 0, est: 0, entries: 0 };
       g.views += missV; g.est += missE;
       rest.set('other', g);
@@ -391,29 +371,18 @@ export async function rollupDay(env, day, { at = Date.now() } = {}) {
     // ---- dimensions ----
     const dimOut = [];
     const keep = (dim, map, totV, totE) => {
-      let gotV = 0, gotE = 0;
-      for (const o of map.values()) { gotV += o.views; gotE += o.est; }
+      let sV = 0, sE = 0;
+      for (const o of map.values()) { sV += o.views; sE += o.est; }
       const list = [...map.entries()].sort((a, b) => (b[1].views + b[1].est) - (a[1].views + a[1].est) || (a[0] < b[0] ? -1 : 1));
-      const other = { views: Math.max(0, totV - gotV), est: Math.max(0, totE - gotE) };
+      const other = { views: Math.max(0, totV - sV), est: Math.max(0, totE - sE) };
       list.forEach(([k, o], i) => {
         if (i < DIM_KEEP && k !== OTHER_KEY) dimOut.push([dim, k, o.views, o.est, o.visitors]);
         else { other.views += o.views; other.est += o.est; }
       });
       if (other.views || other.est) dimOut.push([dim, OTHER_KEY, other.views, other.est, 0]);
     };
-    const anonByDim = Object.fromEntries(DIMS.map((d) => [d, new Map()]));
-    for (const r of anon) {
-      const exact = r.rate === 1;
-      for (const d of DIMS) {
-        const k = str(r[d]);
-        if (k === null) continue;
-        const m = anonByDim[d];
-        const o = m.get(k) || { views: 0, est: 0 };
-        if (exact) o.views += int(r.n); else o.est += int(r.w);
-        m.set(k, o);
-      }
-    }
     for (const d of DIMS) {
+      if (skipped.has(d)) continue;
       const map = new Map();
       for (const r of dimRows[d]) {
         const k = str(r.k);
@@ -422,12 +391,14 @@ export async function rollupDay(env, day, { at = Date.now() } = {}) {
         if (r.rate === 1) { o.views += int(r.n); o.visitors = int(r.dv); } else o.est += int(r.w);
         map.set(k, o);
       }
-      for (const [k, a] of anonByDim[d]) {
+      for (const r of anon) {
+        const k = str(r[d]);
+        if (k === null) continue;
         const o = map.get(k) || { views: 0, est: 0, visitors: 0 };
-        o.views += a.views; o.est += a.est;
+        if (r.rate === 1) o.views += int(r.n); else o.est += int(r.w);
         map.set(k, o);
       }
-      keep(d, map, tot.namedV + tot.anonV, tot.namedE + tot.anonE);
+      keep(d, map, tot.V, tot.E);
     }
     const landing = new Map();
     for (const r of land) {
@@ -437,18 +408,11 @@ export async function rollupDay(env, day, { at = Date.now() } = {}) {
       if (r.rate === 1) { o.views += int(r.n); o.visitors = int(r.dv); } else o.est += int(r.w);
       landing.set(p, o);
     }
-    for (const r of anon) {
-      const p = str(r.path);
-      if (!p || !has(r.flags, 'land')) continue;
-      const o = landing.get(p) || { views: 0, est: 0, visitors: 0 };
-      if (r.rate === 1) o.views += int(r.n); else o.est += int(r.w);
-      landing.set(p, o);
-    }
-    keep('landing', landing, tot.landV, tot.landE);
+    if (!skipped.has('landings')) keep('landing', landing, tot.landV, tot.landE);
     add('st_dim_day', ['dim', 'key', 'views', 'views_est', 'visitors'], dimOut);
 
     // ---- events, search terms, 404 pages, site visitors ----
-    const evMap = new Map(); // `${kind}\n${key}` -> [kind, key, n, n_est]
+    const evMap = new Map();
     const evAdd = (kind, key, nn, ee) => {
       const id = `${kind}\n${key}`;
       const o = evMap.get(id) || [kind, key, 0, 0];
@@ -461,13 +425,13 @@ export async function rollupDay(env, day, { at = Date.now() } = {}) {
       const k = str(r.ekey);
       if (ev && k !== null && int(r.dv) >= MIN_TERM_VISITORS) popular.add(`${ev}\n${k}`);
     }
+    const isTerm = (ev) => ev === 'search' || ev === 'search_none';
     const gotEv = new Map();
     for (const r of events) {
       const ev = str(r.event);
       const k0 = str(r.ekey);
       if (!ev || k0 === null) continue;
-      const isTerm = ev === 'search' || ev === 'search_none';
-      const k = isTerm && !popular.has(`${ev}\n${k0}`) ? RARE_TERMS : k0;
+      const k = isTerm(ev) && !popular.has(`${ev}\n${k0}`) ? RARE_TERMS : k0;
       const nn = r.rate === 1 ? int(r.n) : 0;
       const ee = r.rate === 1 ? 0 : int(r.w);
       evAdd(ev, k, nn, ee);
@@ -479,7 +443,7 @@ export async function rollupDay(env, day, { at = Date.now() } = {}) {
       const g = gotEv.get(ev) || { n: 0, e: 0 };
       const mn = Math.max(0, t.n - g.n);
       const me = Math.max(0, t.e - g.e);
-      if (mn || me) evAdd(ev, ev === 'search' || ev === 'search_none' ? RARE_TERMS : OTHER_KEY, mn, me);
+      if (mn || me) evAdd(ev, isTerm(ev) ? RARE_TERMS : OTHER_KEY, mn, me);
     }
     const nfMap = new Map();
     for (const r of nf) {
@@ -490,14 +454,13 @@ export async function rollupDay(env, day, { at = Date.now() } = {}) {
       nfMap.set(p, o);
     }
     const nfList = [...nfMap.entries()].sort((a, b) => (b[1].n + b[1].e) - (a[1].n + a[1].e) || (a[0] < b[0] ? -1 : 1));
-    let nfGotN = 0, nfGotE = 0;
+    let nfN = 0, nfE = 0;
     nfList.forEach(([p, o], i) => {
-      nfGotN += o.n; nfGotE += o.e;
-      if (i < NOTFOUND_KEEP) evAdd('notfound', p, o.n, o.e);
-      else evAdd('notfound', OTHER_PATHS, o.n, o.e);
+      nfN += o.n; nfE += o.e;
+      evAdd('notfound', i < NOTFOUND_KEEP ? p : OTHER_PATHS, o.n, o.e);
     });
-    if (tot.nfV > nfGotN || tot.nfE > nfGotE) evAdd('notfound', OTHER_PATHS, Math.max(0, tot.nfV - nfGotN), Math.max(0, tot.nfE - nfGotE));
-    evAdd('site', 'visitors', int(site[0]?.dv), 0);
+    if (tot.nfV > nfN || tot.nfE > nfE) evAdd('notfound', OTHER_PATHS, Math.max(0, tot.nfV - nfN), Math.max(0, tot.nfE - nfE));
+    if (site.length) evAdd('site', 'visitors', int(site[0].dv), 0);
     add('st_event_day', ['kind', 'key', 'n', 'n_est'], [...evMap.values()]);
 
     // ---- hours, quality ----
@@ -506,38 +469,58 @@ export async function rollupDay(env, day, { at = Date.now() } = {}) {
       [[quality.accepted, quality.bot_ua, quality.flood, quality.bad_body, quality.unknown_event, quality.capped, quality.dnt, quality.consent_accept]]);
   }
 
-  stmts.push(jobStatement(env, 'rollup', day, rowCount, at));
+  if (trimmed) console.warn(`stats rollup ${day}: ${trimmed}`);
+  const note = trimmed || (points > 0 ? null : NO_POINTS);
+  stmts.push(jobStatement(env, 'rollup', day, rowCount, at, { addTry: false, note }));
   await env.DB.batch(stmts); // one atomic write: the old day stays whole if anything fails
-  return { rows: rowCount };
+  return { rows: rowCount, trimmed: !!trimmed, bytes };
 }
 
 // ---------------- rollupPending ----------------
+
+const giveUpReason = (error) => (!error || error === ATTEMPT_MARK
+  ? `gave up after ${GIVE_UP_TRIES} tries: interrupted (no result recorded; CPU or time limit likely)`
+  : `gave up after ${GIVE_UP_TRIES} tries: ${error}`).slice(0, 300);
 
 export async function rollupPending(env, now = Date.now()) {
   const last = lastFinalDay(now);
   const first = addDays(last, -(BACK_DAYS - 1));
   const lostBefore = eatDay(now - LOST_AFTER_DAYS * DAY_MS); // days before this are more than 90 days old
   const { results = [] } = await env.DB.prepare(
-    "SELECT day, status FROM st_jobs WHERE job = 'rollup' AND (day >= ? OR status = 'failed')",
+    "SELECT day, status, tries, at, error FROM st_jobs WHERE job = 'rollup' AND (day >= ? OR status = 'failed')",
   ).bind(first).all();
-  const done = new Set();
-  let lostDue = false;
+  const rows = new Map(results.map((r) => [r.day, r]));
+  const out = { days: [], rows: 0, lost: 0, gaveUp: [] };
+
+  // Bookkeeping in one call: failed days past AE's retention become 'lost'; days with GIVE_UP_TRIES failed or
+  // interrupted attempts become 'gave_up' (with the reason) and are skipped until reopenDay().
+  const marks = [];
+  const lost = results.filter((r) => r.status === 'failed' && r.day < lostBefore);
+  if (lost.length) {
+    marks.push(env.DB.prepare("UPDATE st_jobs SET status = 'lost', at = ? WHERE job = 'rollup' AND status = 'failed' AND day < ?").bind(now, lostBefore));
+    out.lost = lost.length;
+    for (const r of lost) r.status = 'lost';
+  }
   for (const r of results) {
-    if (r.status === 'done' || r.status === 'lost') done.add(r.day);
-    else if (r.status === 'failed' && r.day < lostBefore) lostDue = true;
+    if (r.status === 'failed' && r.tries >= GIVE_UP_TRIES) {
+      marks.push(env.DB.prepare("UPDATE st_jobs SET status = 'gave_up', error = ? WHERE job = 'rollup' AND day = ? AND status = 'failed'").bind(giveUpReason(r.error), r.day));
+      r.status = 'gave_up';
+      out.gaveUp.push(r.day);
+    }
   }
-  const out = { days: [], rows: 0, lost: 0 };
-  if (lostDue) {
-    const r = await env.DB.prepare(
-      "UPDATE st_jobs SET status = 'lost', at = ? WHERE job = 'rollup' AND status = 'failed' AND day < ?",
-    ).bind(now, lostBefore).run();
-    out.lost = r?.meta?.changes ?? 0;
-  }
+  if (marks.length) await env.DB.batch(marks);
+
+  // Candidates, NEWEST first: no 'done', 'lost' or 'gave_up' row, and a failed day only after its wait.
   const pending = [];
-  for (let d = first; d <= last && pending.length < MAX_DAYS_PER_RUN; d = addDays(d, 1)) if (!done.has(d)) pending.push(d);
+  for (let d = last; d >= first && pending.length < MAX_DAYS_PER_RUN; d = addDays(d, -1)) {
+    const r = rows.get(d);
+    if (r && r.status !== 'failed') continue;
+    if (r && now - r.at < (RETRY_WAIT_MS[r.tries] ?? RETRY_WAIT_MS[RETRY_WAIT_MS.length - 1])) continue;
+    pending.push(d);
+  }
   for (const day of pending) {
     if (left(env) < DAY_COST + 1) {
-      out.waiting = 'budget'; // the rest waits for the next run (not a failure: nothing was started)
+      out.waiting = 'budget'; // the rest waits for the next run (nothing was started)
       console.warn(`stats rollup: ${pending.length - out.days.length} day(s) wait for the next run (budget)`);
       break;
     }
@@ -549,11 +532,28 @@ export async function rollupPending(env, now = Date.now()) {
       const error = failureText(e, env);
       console.error(`stats rollup: ${day} failed: ${error}`);
       out.days.push({ day, error });
-      await recordJob(env, 'rollup', day, 'failed', { error, at: now });
-      break; // the same cause would most likely fail the next day too; the next run tries again
+      const tries = (rows.get(day)?.tries ?? 0) + 1; // the attempt row counted this try
+      const status = tries >= GIVE_UP_TRIES ? 'gave_up' : 'failed';
+      if (status === 'gave_up') out.gaveUp.push(day);
+      // record the cause without counting the try again (the attempt row did)
+      await env.DB.prepare(
+        `INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('rollup', ?, ?, 1, 0, ?, ?)
+         ON CONFLICT (job, day) DO UPDATE SET status = excluded.status, error = excluded.error`,
+      ).bind(day, status, now, status === 'gave_up' ? giveUpReason(error) : error).run();
+      // a failed day never blocks the days after it: go on while the budget lasts
     }
   }
   return out;
+}
+
+// The owner's way back for a day the rollup gave up on (or one marked lost): the next run tries it again, with a fresh
+// count of attempts. True when a row was reopened. No route calls this yet (Task B).
+export async function reopenDay(env, day) {
+  checkDay(day);
+  const r = await env.DB.prepare(
+    "UPDATE st_jobs SET status = 'failed', tries = 0, at = 0, error = 'reopened' WHERE job = 'rollup' AND day = ? AND status IN ('gave_up', 'lost')",
+  ).bind(day).run();
+  return (r?.meta?.changes ?? 0) > 0;
 }
 
 // ---------------- engage ----------------
@@ -719,6 +719,9 @@ export const ROLLUP_JOB = Object.freeze({
   record: false,
   run: (env, now) => rollupPending(env, now),
 });
+// The engage job's declared cost: the due() read, yesterday's route call and batch, and the rows read. The two re-rolls
+// (2 calls each) run only while the budget lasts.
+export const ENGAGE_COST = 4;
 export const ENGAGE_RUN = (env, now) => engageNight(env, now);
 export const ENGAGE_CATCHUP_JOB = Object.freeze({
   name: 'engage_catchup',
@@ -733,7 +736,7 @@ export function withRollupJobs(base) {
   const out = [];
   for (const j of base) {
     if (j.name === 'rollup') out.push({ ...j, ...ROLLUP_JOB });
-    else if (j.name === 'engage') out.push({ ...j, run: ENGAGE_RUN }, ENGAGE_CATCHUP_JOB);
+    else if (j.name === 'engage') out.push({ ...j, cost: Math.max(j.cost ?? 0, ENGAGE_COST), run: ENGAGE_RUN }, ENGAGE_CATCHUP_JOB);
     else out.push(j);
   }
   return out;

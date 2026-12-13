@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS st_page_src_day (
 CREATE INDEX IF NOT EXISTS st_page_src_day_path ON st_page_src_day (path, day);
 
 -- Named events (pdf_open, results_centre, results_cand, search, search_none) and kind 'notfound' (404 views keyed by
--- path). Search terms with fewer than 2 visitors are summed into key '(rare terms)'.
+-- path). Search terms with fewer than 2 visitors are summed into key '(rare terms)'. Kind 'site', key 'visitors' holds the
+-- site-wide daily visitors (n), not an event: event lists must leave kind 'site' out.
 CREATE TABLE IF NOT EXISTS st_event_day (
   day   TEXT    NOT NULL,
   kind  TEXT    NOT NULL,
@@ -86,7 +87,7 @@ CREATE TABLE IF NOT EXISTS st_hour (
 ) WITHOUT ROWID;
 
 -- Data quality per day: points accepted, points set aside by reason (bot_ua, flood, bad_body, unknown_event), views
--- removed by the rollup's 200-a-day cap per path and network group (capped), views sent with Do Not Track / GPC (dnt),
+-- removed by the rollup's 200-a-day cap per path and network group (capped: views, weighted by the rate, not points), views sent with Do Not Track / GPC (dnt),
 -- and views whose reader had accepted the cookie notice (consent_accept).
 CREATE TABLE IF NOT EXISTS st_quality_day (
   day            TEXT    NOT NULL,
@@ -105,10 +106,13 @@ CREATE TABLE IF NOT EXISTS st_quality_day (
 -- other jobs: the Dar es Salaam day of the run). tries counts every run that worked on it; error holds the last
 -- failure's message (never a token or key); rows the number of rows written by the last success.
 -- 'lost' = a day older than Analytics Engine's 3-month retention that was never rolled up (shown as a gap, never zero).
+-- 'gave_up' = a rollup day with 3 failed or interrupted attempts (error holds the reason); skipped until the owner
+-- reopens it (rollup.js reopenDay). A rollup attempt writes 'failed' with error 'started' before its work, so a run
+-- killed by the CPU limit still leaves a trace. A done day's error may say 'trimmed (...)' or 'no points received'.
 CREATE TABLE IF NOT EXISTS st_jobs (
   job    TEXT    NOT NULL,
   day    TEXT    NOT NULL,
-  status TEXT    NOT NULL CHECK (status IN ('done', 'failed', 'lost')),
+  status TEXT    NOT NULL CHECK (status IN ('done', 'failed', 'lost', 'gave_up')),
   tries  INTEGER NOT NULL DEFAULT 0,
   rows   INTEGER NOT NULL DEFAULT 0,
   at     INTEGER NOT NULL,

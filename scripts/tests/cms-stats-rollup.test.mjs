@@ -8,6 +8,7 @@ import { subrequestBudget } from '../../cms-worker/src/stats/cf.js';
 import {
   rollupDay, rollupPending, engageDay, engageNight, engageCatchup, engageCatchupList, sectionOf, lastFinalDay,
   withRollupJobs, ROLLUP_JOB, ENGAGE_CATCHUP_JOB, DAY_QUERIES, DAY_COST, PATH_KEEP, RARE_TERMS, ENGAGE_KINDS, FLAG_SETS,
+  reopenDay, INPUT_MAX, DIM_KEEP, PAGE_LIMIT, ENGAGE_COST,
 } from '../../cms-worker/src/stats/rollup.js';
 
 const TOKEN = 'cf-test-token-abcdefghijklmnop0123456789';
@@ -51,6 +52,7 @@ const dump = async (env) => {
   return out;
 };
 const jobRow = (env, job, day) => env.DB.prepare('SELECT * FROM st_jobs WHERE job = ? AND day = ?').bind(job, day).first();
+const day = (offset) => new Date(Date.parse(`${D}T00:00:00Z`) + offset * DAY_MS).toISOString().slice(0, 10);
 const many = (k, f) => Array.from({ length: k }, (_, i) => f(i));
 
 // ---------------- rollupDay ----------------
@@ -92,7 +94,7 @@ test('rollup: a visitor on three paths counts once site-wide; Do Not Track views
   const b = await pageRow(env, '/b/');
   assert.equal(b.views, 4);
   assert.equal(b.visitors, 1);
-  assert.equal(b.entries, 1);
+  assert.equal(b.entries, 0); // entries count viewers with a hash only (the landing here was Do Not Track)
   assert.equal((await pageRow(env, '/')).section, 'home');
   const tz = await env.DB.prepare("SELECT * FROM st_dim_day WHERE day = ? AND dim = 'country' AND key = 'TZ'").bind(D).first();
   assert.deepEqual([tz.views, tz.visitors], [4, 1]);
@@ -295,7 +297,8 @@ test('rollup: an Analytics Engine failure writes no rows, records failed without
   assert.doesNotMatch(job.error, new RegExp(TOKEN));
   assert.match(job.error, /\[secret\]/);
   assert.equal((await dump(env)).st_page_day.length, 0);
-  const r2 = await rollupPending(env, at + 15 * 60e3);
+  assert.deepEqual((await rollupPending(env, at + 15 * 60e3)).days, []); // a failed day waits an hour before its next try
+  const r2 = await rollupPending(env, at + 61 * 60e3);
   assert.deepEqual(r2.days, [{ day: D, rows: r2.rows }]);
   const job2 = await jobRow(env, 'rollup', D);
   assert.equal(job2.status, 'done');
@@ -315,17 +318,13 @@ test('rollup: a failure never leaves half a day: the batch is all or nothing', a
   assert.deepEqual(await dump(env), before);
 });
 
-test('rollup: pending days oldest first, at most 3 per run; the rest wait for the next run', async () => {
+test('rollup: pending days newest first, at most 3 per run; the rest wait for the next run', async () => {
   const { env } = setup([]);
-  const at = NOW;
-  const r1 = await rollupPending(env, at);
-  assert.equal(r1.days.length, 3);
-  const days = r1.days.map((d) => d.day);
-  assert.deepEqual(days, [...days].sort());
-  assert.equal(days[0], new Date(Date.parse(`${D}T00:00:00Z`) - 84 * DAY_MS).toISOString().slice(0, 10)); // 85 days back from the 12th
-  const r2 = await rollupPending(env, at + 15 * 60e3);
-  assert.equal(r2.days.length, 3);
-  assert.ok(r2.days[0].day > days[2]);
+  const r1 = await rollupPending(env, NOW);
+  assert.deepEqual(r1.days.map((d) => d.day), [D, day(-1), day(-2)]); // yesterday first
+  const r2 = await rollupPending(env, NOW + 15 * 60e3);
+  assert.deepEqual(r2.days.map((d) => d.day), [day(-3), day(-4), day(-5)]);
+  assert.equal((await jobRow(env, 'rollup', D)).error, 'no points received'); // a gap, said so
 });
 
 test('rollup: a failed day older than 90 days becomes lost; one 90 days old stays failed', async () => {
@@ -385,8 +384,6 @@ test('rollup: sections of paths', () => {
 });
 
 // ---------------- engage ----------------
-
-const day = (offset) => new Date(Date.parse(`${D}T00:00:00Z`) + offset * DAY_MS).toISOString().slice(0, 10);
 
 test('engage: one call per day; snapshot kinds are labelled standing; reads stay when an old day comes back empty', async () => {
   const engage = fakeEngage({
@@ -507,4 +504,134 @@ test('engage: catch-up rolls at most 3 missing days per run, newest first, never
   assert.deepEqual(await engageCatchupList(env, at + 15 * 60e3), [day(-4), day(-5), day(-6)]);
   assert.equal(ENGAGE_CATCHUP_JOB.name, 'engage_catchup');
   assert.equal(await ENGAGE_CATCHUP_JOB.due(env, Date.parse(`${D}T21:30:00Z`)), false); // 00:30: before 01:00
+});
+
+// ---------------- fix round 1: newest first, the give-up rule, smaller answers ----------------
+
+test('rollup: one poisoned day never blocks nine good ones; it gives up after 3 tries and is skipped', async () => {
+  const days = Array.from({ length: 10 }, (_, i) => day(-i)); // the 12th back to the 3rd
+  const poison = day(-4);
+  const { env, ae } = setup(days.map((d) => point({ kind: 'v', day: d, path: '/a/', visitor: 'h', group: 'g' })));
+  const real = ae.fetch.bind(ae);
+  let poisoned = 0;
+  ae.fetch = async (url, init) => {
+    if (String(init.body).includes(`'${poison}'`)) { poisoned++; return new Response('boom', { status: 500 }); }
+    return real(url, init);
+  };
+  const runs = [0, 15, 30, 45, 60, 135, 600, 1200].map((m) => NOW + m * 60e3);
+  for (const at of runs) await rollupPending(env, at);
+  for (const d of days) {
+    if (d === poison) continue;
+    assert.equal((await jobRow(env, 'rollup', d)).status, 'done', d);
+    assert.equal((await pageRow(env, '/a/', d)).views, 1, d);
+  }
+  const p = await jobRow(env, 'rollup', poison);
+  assert.equal(p.status, 'gave_up');
+  assert.equal(p.tries, 3);
+  assert.match(p.error, /^gave up after 3 tries: ae_failed \(status 500\)/);
+  assert.equal(poisoned, 3); // one question per try, then never again
+  await rollupPending(env, NOW + 2 * DAY_MS);
+  assert.equal(poisoned, 3);
+  assert.equal((await dump(env)).st_page_day.filter((r) => r.day === poison).length, 0); // a gap, never zero
+});
+
+test('rollup: an interrupted attempt (attempt row, no result) counts as a failed try; reopenDay brings a day back', async () => {
+  const { env } = setup([v({ path: '/a/', visitor: 'h', group: 'g' })]);
+  await env.DB.prepare("INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('rollup', ?, 'failed', 1, 0, ?, 'started')").bind(D, NOW - 2 * 3600e3).run(); // a run killed while working on the 12th
+  await rollupPending(env, NOW);
+  const r = await jobRow(env, 'rollup', D);
+  assert.equal(r.status, 'done');
+  assert.equal(r.tries, 2);
+  // three interrupted tries: gave up, with the reason, and skipped
+  const { env: env2, ae } = setup([v({ path: '/a/', visitor: 'h', group: 'g' })]);
+  for (let i = 1; i < 85; i++) await recordJob(env2, 'rollup', day(-i), 'done', { at: NOW });
+  await env2.DB.prepare("INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('rollup', ?, 'failed', 3, 0, ?, 'started')").bind(D, NOW - 9 * 3600e3).run();
+  const out = await rollupPending(env2, NOW);
+  assert.deepEqual(out.gaveUp, [D]);
+  assert.deepEqual(out.days, []);
+  assert.equal(ae.queries.length, 0);
+  const g = await jobRow(env2, 'rollup', D);
+  assert.equal(g.status, 'gave_up');
+  assert.match(g.error, /interrupted/);
+  assert.equal(await reopenDay(env2, D), true);
+  assert.equal(await reopenDay(env2, D), false); // only a gave_up or lost day
+  await rollupPending(env2, NOW + 60e3);
+  assert.equal((await jobRow(env2, 'rollup', D)).status, 'done');
+  assert.equal((await pageRow(env2, '/a/')).views, 1);
+});
+
+test('rollup: the attempt row is written before any Analytics Engine question', async () => {
+  const { env, ae } = setup([v({ path: '/a/', visitor: 'h', group: 'g' })]);
+  let seen = null;
+  const real = ae.fetch.bind(ae);
+  ae.fetch = async (url, init) => {
+    seen ??= { ...(await jobRow(env, 'rollup', D)) };
+    return real(url, init);
+  };
+  await rollupDay(env, D, { at: NOW });
+  assert.equal(seen.status, 'failed');
+  assert.equal(seen.error, 'started');
+  assert.equal(seen.tries, 1);
+  const done = await jobRow(env, 'rollup', D);
+  assert.deepEqual([done.status, done.tries, done.error], ['done', 1, null]);
+});
+
+test('rollup: past the input ceiling the day is stored from what was read and marked trimmed', async () => {
+  const long = 'x'.repeat(180);
+  const pts = many(1500, (i) => v({ path: `/post/educational/${long}${i}/`, visitor: `h${i}`, group: `g${i}`, country: 'TZ' }));
+  const { env, ae } = setup(pts);
+  const r = await rollupDay(env, D, { at: NOW });
+  assert.equal(r.trimmed, true);
+  assert.ok(r.bytes > INPUT_MAX);
+  assert.ok(ae.queries.length < DAY_QUERIES); // the rest was not asked
+  const job = await jobRow(env, 'rollup', D);
+  assert.equal(job.status, 'done');
+  assert.equal(job.error, 'trimmed (answers over 300 KB after pages)');
+  const rows = await all(env, 'SELECT * FROM st_page_day WHERE day = ?', D);
+  assert.equal(rows.reduce((s, x) => s + x.views, 0), 1500);
+  assert.ok(await env.DB.prepare('SELECT 1 FROM st_quality_day WHERE day = ?').bind(D).first());
+  assert.equal((await dump(env)).st_dim_day.length, 0);
+});
+
+test('rollup: answers are limited to what is kept (pages: a slim tail for the sections)', async () => {
+  const { env, ae } = setup([v({ path: '/a/', visitor: 'h', group: 'g' })]);
+  await rollupDay(env, D, { at: NOW });
+  const limits = ae.queries.map((q) => Number((/LIMIT (\d+)/.exec(q) || [])[1] || 0));
+  assert.ok(Math.max(...limits) <= PAGE_LIMIT);
+  assert.ok(PAGE_LIMIT <= 3 * PATH_KEEP);
+  for (const q of ae.queries) if (/blob(\d+) AS k/.test(q)) assert.match(q, new RegExp(`LIMIT ${DIM_KEEP * 2} `));
+  assert.ok(!ae.queries.some((q) => /blob2 AS path/.test(q) && /blob12 AS country/.test(q))); // no path x dimension answer
+});
+
+test('rollup: a distinct-visitor figure is set, never added, even if an answer repeats a key', async () => {
+  const { env, ae } = setup([
+    v({ path: '/a/', visitor: 'h1', group: 'g1', country: 'TZ' }),
+    v({ path: '/a/', visitor: 'h2', group: 'g2', country: 'TZ' }),
+    v({ path: '/a/', visitor: 'h3', group: 'g3', country: 'TZ', flags: 'land' }),
+  ]);
+  const real = ae.fetch.bind(ae);
+  ae.fetch = async (url, init) => {
+    const res = await real(url, init);
+    if (!String(init.body).includes('COUNT(DISTINCT')) return res;
+    const body = await res.json();
+    body.data = body.data.flatMap((r) => [r, r]); // the same grouped row twice
+    return Response.json(body);
+  };
+  await rollupDay(env, D, { at: NOW });
+  assert.equal((await pageRow(env, '/a/')).visitors, 3);
+  const tz = await env.DB.prepare("SELECT visitors FROM st_dim_day WHERE day = ? AND dim = 'country' AND key = 'TZ'").bind(D).first();
+  assert.equal(tz.visitors, 3);
+  const land = await env.DB.prepare("SELECT visitors FROM st_dim_day WHERE day = ? AND dim = 'landing' AND key = '/a/'").bind(D).first();
+  assert.equal(land.visitors, 1);
+  const site = await env.DB.prepare("SELECT n FROM st_event_day WHERE day = ? AND kind = 'site'").bind(D).first();
+  assert.equal(site.n, 3);
+});
+
+test('rollup: the jobs declare their real costs for the shared 40-call budget', () => {
+  const by = Object.fromEntries(withRollupJobs(JOBS).map((j) => [j.name, j]));
+  assert.equal(DAY_COST, DAY_QUERIES + 2);
+  assert.equal(by.rollup.cost, DAY_COST + 2);
+  assert.equal(ENGAGE_COST, 4);
+  assert.ok(by.engage.cost >= ENGAGE_COST);
+  assert.equal(typeof by.engage.due, 'function'); // A6's due is kept
 });
