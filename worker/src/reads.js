@@ -21,18 +21,23 @@ export const SEEN_KEEP_DAYS = 1; // visitor codes older than yesterday go (each 
 export const PER_NETWORK_ARTICLE = 4; // distinct visitors one network can add to one article in a day (a household or an office can share an address)
 export const READS_KEEP_DAYS = 60;
 
-const BOT_RE = /(?:google|bing|yandex|baidu|ahrefs|semrush|duckduck|apple|petal|dot|twitter|linkedin|slack|telegram|discord|whatsapp|facebook)\w*bot|\bbot\b|\+https?:|spider|crawl|slurp|headless|lighthouse|pagespeed|phantomjs|python-|curl\/|wget\/|axios|node-fetch|go-http|java\//i;
-export const looksLikeBot = (ua) => BOT_RE.test(String(ua || ''));
+// Exported so the Stats counter (worker/src/stats.js) uses the same list.
+export const BOT_PATTERN = /(?:google|bing|yandex|baidu|ahrefs|semrush|duckduck|apple|petal|dot|twitter|linkedin|slack|telegram|discord|whatsapp|facebook)\w*bot|\bbot\b|\+https?:|spider|crawl|slurp|headless|lighthouse|pagespeed|phantomjs|python-|curl\/|wget\/|axios|node-fetch|go-http|java\//i;
+export const looksLikeBot = (ua) => BOT_PATTERN.test(String(ua || ''));
 
 const dayString = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 // Only the kind of browser matters here (system + browser family), not the exact string: a script that changes its User-Agent on every request
 // must not become a new "visitor" each time.
-export function browserClass(ua) {
+export function uaFamily(ua) {
   const u = String(ua || '').toLowerCase();
   const os = /android/.test(u) ? 'android' : /iphone|ipad|ipod/.test(u) ? 'ios' : /windows/.test(u) ? 'windows' : /mac os|macintosh/.test(u) ? 'mac' : /cros/.test(u) ? 'cros' : /linux/.test(u) ? 'linux' : 'other';
   const br = /edg\//.test(u) ? 'edge' : /opr\/|opera/.test(u) ? 'opera' : /firefox|fxios/.test(u) ? 'firefox' : /samsungbrowser/.test(u) ? 'samsung' : /chrome|crios|chromium/.test(u) ? 'chrome' : /safari/.test(u) ? 'safari' : 'other';
-  return `${os}-${br}`;
+  return { os, browser: br };
+}
+export function browserClass(ua) {
+  const f = uaFamily(ua);
+  return `${f.os}-${f.browser}`;
 }
 // A browser always names itself; an empty or tiny User-Agent is a script.
 export const looksTooBare = (ua) => String(ua || '').trim().length < 20;
