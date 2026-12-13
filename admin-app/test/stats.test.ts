@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,6 +6,7 @@ import {
   cardText, estimatedNote, rangeLabel, sinceLabel, sourceLabel, hourSpans, eatDay, overviewChart, engagedReads,
   isRealtimeUnavailable, minuteLabel, minuteRows, listRows, createCallBudget, mayAutoRefresh, newestPublished,
   CALLS_KEY, DAILY_CALLS, REFRESH_MS, IDLE_STOP_MS, LOWER_ESTIMATE, type Estimated,
+  loadedOf, failedCard, readsCard, gapNote, msToNextDay, createDayClock, LOAD_FAILED, STATS_REFUSED,
 } from '../src/renderer/lib/stats';
 
 const EST: Estimated = [{ day: '2026-12-10', hours: [14, 15, 16, 17], rate: 4 }];
@@ -243,6 +244,96 @@ describe('the dev seed stays out of the Worker', () => {
       const specifiers = [...text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)['"]([^'"]+)['"]/g)].map((m) => m[1]);
       for (const sp of specifiers) expect(sp, f).not.toMatch(/dev\.mjs|(^|\/)test\/|fake-/);
       expect(text, f).not.toMatch(/seedStats|liveStatsAe|__dev\/stats/);
+    }
+  });
+});
+
+describe('fix round 1: failures, refusals, gap days and the day', () => {
+  const RANGE = { from: '2026-12-01', to: '2026-12-10' };
+  const today = '2026-12-10';
+  function xs(from: string, to: string) {
+    const out: string[] = [];
+    for (let t = Date.parse(`${from}T00:00:00Z`); t < Date.parse(`${to}T00:00:00Z`); t += 86_400_000) out.push(new Date(t).toISOString().slice(0, 10));
+    return out;
+  }
+  const notRolled = {
+    ok: true as const,
+    data: { range: RANGE, engage: { reads: 0 }, engageGaps: xs(RANGE.from, today), states: [{ day: '2026-12-01', state: 'not_rolled' }] },
+  };
+
+  it('loadedOf: data, 403 refusal, any other failure (network included)', () => {
+    expect(loadedOf({ ok: true, data: { a: 1 } })).toEqual({ state: 'ok', data: { a: 1 } });
+    expect(loadedOf({ ok: false, status: 403, error: 'stats_forbidden' })).toEqual({ state: 'refused' });
+    expect(loadedOf({ ok: false, status: 0, error: 'network' })).toEqual({ state: 'failed' });
+    expect(loadedOf({ ok: false, status: 500, error: 'server' })).toEqual({ state: 'failed' });
+  });
+
+  it('Engaged reads: not_rolled says Not collected yet; a failure never does', () => {
+    const nr = readsCard(loadedOf(notRolled), today);
+    expect(nr.value).toBe('Not collected yet.');
+    expect(nr.retry).toBe(false);
+
+    const net = readsCard(loadedOf({ ok: false, status: 0, error: 'network' }), today);
+    expect(net).toEqual({ value: LOAD_FAILED, retry: true, missing: 0 });
+    expect(net.value).not.toBe('Not collected yet.');
+
+    const refused = readsCard(loadedOf({ ok: false, status: 403, error: 'stats_forbidden' }), today);
+    expect(refused).toEqual({ value: STATS_REFUSED, retry: false, missing: 0 });
+
+    const good = readsCard(loadedOf({ ok: true, data: { range: RANGE, engage: { reads: 1234 }, engageGaps: [] } }), today);
+    expect(good).toEqual({ value: '1,234', retry: false, missing: 0 });
+  });
+
+  it('failedCard: nothing to say while there is data or no answer yet', () => {
+    expect(failedCard(null)).toBeNull();
+    expect(failedCard({ state: 'ok', data: {} })).toBeNull();
+    expect(failedCard({ state: 'failed' })).toEqual({ value: 'Could not load this.', retry: true });
+    expect(failedCard({ state: 'refused' })?.retry).toBe(false);
+  });
+
+  it('gapNote: the Views card and the chart say the same about gap days', () => {
+    expect(gapNote([])).toBeNull();
+    expect(gapNote(undefined)).toBeNull();
+    expect(gapNote(['2026-12-05'])).toBe('1 day has no figures yet and is left out.');
+    expect(gapNote(['2026-12-05', '2026-12-06'])).toBe('2 days have no figures yet and are left out.');
+    expect(gapNote(['nope'])).toBeNull();
+  });
+
+  it('Overview.svelte: gapNote under both the Views card and the chart, failures by readsCard/failedCard, the day clock stopped', () => {
+    const src = readFileSync(fileURLToPath(new URL('../src/renderer/screens/stats/Overview.svelte', import.meta.url)), 'utf8');
+    expect(src).toMatch(/const viewsNote = \$derived\(\[views\.note, gaps\]/);
+    expect(src).toMatch(/if \(gaps\) parts\.push\(gaps\)/);
+    expect(src).toMatch(/readsCard\(ev, today\)/);
+    expect(src).not.toMatch(/\? NOT_COLLECTED/);
+    expect(src).toMatch(/onDestroy\(\(\) => clock\.stop\(\)\)/);
+    expect(src).toMatch(/today = eatDay\(Date\.now\(\)\);[\s\S]*today = eatDay\(Date\.now\(\)\);/); // read again at each load
+  });
+
+  it('msToNextDay: to the next Dar es Salaam midnight (21:00 UTC)', () => {
+    expect(msToNextDay(Date.parse('2026-12-10T20:59:00Z'))).toBe(60_000);
+    expect(msToNextDay(Date.parse('2026-12-10T21:00:00Z'))).toBe(86_400_000);
+    expect(msToNextDay(Date.parse('2026-12-10T09:00:00Z'))).toBe(12 * 3600e3);
+  });
+
+  it('createDayClock: a fake clock across midnight gives the new Tanzania day once', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-10T20:58:00Z')); // 23:58 in Dar es Salaam
+      const days: string[] = [];
+      const clock = createDayClock({ onDay: (d) => days.push(d) });
+      expect(eatDay(Date.now())).toBe('2026-12-10');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(days).toEqual([]);
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      expect(days).toEqual(['2026-12-11']);
+      await vi.advanceTimersByTimeAsync(86_400_000);
+      expect(days).toEqual(['2026-12-11', '2026-12-12']);
+      clock.stop();
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(3 * 86_400_000);
+      expect(days.length).toBe(2);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

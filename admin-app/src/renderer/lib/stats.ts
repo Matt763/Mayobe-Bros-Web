@@ -303,3 +303,81 @@ export function createCallBudget(opts: { storage?: KeyStore; now?: () => number;
   return { take, used };
 }
 const SHARED = new Map<string, Count>();
+
+// ---------- failures and the day ----------
+
+/** A request that failed (network, timeout, server error): its own line with Retry, never "Not collected yet.". */
+export const LOAD_FAILED = 'Could not load this.';
+/** The server's refusal (403): retrying does not help, so no Retry. */
+export const STATS_REFUSED = 'Your role cannot see these figures.';
+
+type Answered = { ok: true; data: unknown } | { ok: false; status: number; error: string };
+export type Loaded = { state: 'ok'; data: Record<string, any> } | { state: 'failed' } | { state: 'refused' };
+
+/** What a stats call came back as: data, the server's refusal (403) or a failure (anything else, network included). */
+export function loadedOf(r: Answered): Loaded {
+  if (r.ok) return { state: 'ok', data: obj(r.data) as Record<string, any> };
+  return r.status === 403 ? { state: 'refused' } : { state: 'failed' };
+}
+
+/** A card's words when its call gave no data: { value, retry }; null when there is data (or nothing yet). */
+export function failedCard(l: Loaded | null): { value: string; retry: boolean } | null {
+  if (!l || l.state === 'ok') return null;
+  return l.state === 'refused' ? { value: STATS_REFUSED, retry: false } : { value: LOAD_FAILED, retry: true };
+}
+
+/** The Engaged reads card: the number, "Not collected yet." (the server has no finished day), a failure or a refusal. */
+export function readsCard(l: Loaded | null, today: string): { value: string; retry: boolean; missing: number } {
+  const f = failedCard(l);
+  if (f) return { ...f, missing: 0 };
+  const r = engagedReads(l?.state === 'ok' ? l.data : null, today);
+  return { value: cardText(r.n, [], 'reads').value, retry: false, missing: r.missing };
+}
+
+/** The sentence for gap days (no figures yet), the same under the Views card and under the chart. */
+export function gapNote(gaps: unknown): string | null {
+  const n = Array.isArray(gaps) ? gaps.filter(isDay).length : 0;
+  if (!n) return null;
+  return `${n === 1 ? '1 day has' : `${n} days have`} no figures yet and ${n === 1 ? 'is' : 'are'} left out.`;
+}
+
+/** Milliseconds from `ms` to the next Dar es Salaam midnight (at least 1). */
+export function msToNextDay(ms: number): number {
+  const into = (((ms + 3 * 3600e3) % 86_400_000) + 86_400_000) % 86_400_000;
+  return Math.max(1, 86_400_000 - into);
+}
+
+/** Calls `onDay` with the new Dar es Salaam day just after each midnight (one timer at a time; stop() ends it). */
+export function createDayClock(opts: {
+  onDay: (day: string) => void;
+  now?: () => number;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (t: unknown) => void;
+}) {
+  const now = opts.now ?? (() => Date.now());
+  const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearTimer = opts.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
+  let day = eatDay(now());
+  let timer: unknown = null;
+  let stopped = false;
+  function arm() {
+    if (stopped) return;
+    timer = setTimer(() => {
+      timer = null;
+      const d = eatDay(now());
+      if (d !== day) {
+        day = d;
+        opts.onDay(d);
+      }
+      arm();
+    }, msToNextDay(now()) + 50);
+  }
+  arm();
+  return {
+    stop() {
+      stopped = true;
+      if (timer !== null) clearTimer(timer);
+      timer = null;
+    },
+  };
+}

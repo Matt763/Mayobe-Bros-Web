@@ -74,7 +74,8 @@
           tabindex={view.tab === t.id ? 0 : -1} onclick={() => setTab(t.id)}>{t.label}</button>
       {/each}
     </div>
-    {#key view.tab}
+    <!-- a new tab or a new person: the panel is made again (its timers and requests end with the old one) -->
+    {#key `${view.tab}:${userId}`}
       <div id="stats-panel" class="stats-panel" role="tabpanel" tabindex="0" aria-labelledby="stats-tab-{view.tab}" use:reveal>
         {#if view.tab === 'overview'}
           <Overview range={view.range} onsince={(s) => (since = s)} />

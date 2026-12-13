@@ -7,14 +7,15 @@
   // real time is unavailable, the page says so instead of drawing zeros.
   import { onMount, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
-  import { me } from '../../lib/stores';
+  import { me, locked } from '../../lib/stores';
   import { cms, safe } from '../../lib/cms';
+  import type { CallResult } from '../../../shared/ipc';
   import { createAnswerGuard } from '../../lib/freshAnswer';
+  import { createPoller } from '../../lib/realtimePoller';
   import { waitFlag } from '../../lib/loading';
   import { reveal } from '../../lib/reveal';
   import {
-    isRealtimeUnavailable, minuteRows, minuteTable, listRows, minuteLabel, sourceLabel, createCallBudget, mayAutoRefresh,
-    REFRESH_MS, DAILY_CALLS,
+    isRealtimeUnavailable, minuteRows, minuteTable, listRows, minuteLabel, sourceLabel, createCallBudget, DAILY_CALLS,
   } from '../../lib/stats';
   import { formatNumber } from '../../charts/scale';
   import ChartFrame from '../../charts/ChartFrame.svelte';
@@ -33,97 +34,53 @@
   const guard = createAnswerGuard(() => get(me)?.id);
   const budget = createCallBudget();
 
-  let visible = typeof document === 'undefined' || document.visibilityState === 'visible';
-  let focused = typeof document === 'undefined' || document.hasFocus();
-  let lastInput = Date.now();
-  let lastCall = 0;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  // the timing lives in lib/realtimePoller.ts (tested with fake timers): visible + focused + unlocked, idle stop,
+  // nothing after the panel closes, a blocked call never counted
+  let fresh: () => boolean = () => false;
+  const poller = createPoller<CallResult>({
+    take: () => budget.take(get(me)?.id ?? null),
+    fetch: () => {
+      fresh = guard.begin();
+      return safe(() => cms.call('stats.realtime', {}));
+    },
+    apply: (r) => {
+      if (!fresh()) return;
+      first = false;
+      if (!r.ok) {
+        failed = true; // with figures on screen they stay, marked with the time they are from
+        return;
+      }
+      failed = false;
+      answer = r.data as Answer;
+      updatedAt = minuteLabel(new Date().toISOString());
+    },
+    onLoading: (b) => (loading = b),
+    onLimited: (b) => (limited = b),
+    onStopped: (b) => (stopped = b),
+    visible: typeof document === 'undefined' || document.visibilityState === 'visible',
+    focused: typeof document === 'undefined' || document.hasFocus(),
+    locked: get(locked),
+  });
+  const refresh = () => poller.refresh();
 
-  async function load() {
-    if (!budget.take(get(me)?.id ?? null)) {
-      limited = true;
-      return;
-    }
-    limited = false;
-    const fresh = guard.begin();
-    lastCall = Date.now();
-    loading = true;
-    const r = await safe(() => cms.call('stats.realtime', {}));
-    if (!fresh()) return;
-    loading = false;
-    first = false;
-    if (!r.ok) {
-      failed = true;
-      return;
-    }
-    failed = false;
-    answer = r.data as Answer;
-    updatedAt = minuteLabel(new Date().toISOString());
-  }
-
-  /** The next look: in REFRESH_MS from the last call; it asks only when it may (visible, focused, someone active). */
-  // a load still on its way when the panel closes must not start a timer that nobody can stop
-  let destroyed = false;
-  function schedule() {
-    if (timer) clearTimeout(timer);
-    timer = null;
-    if (destroyed) return;
-    timer = setTimeout(tick, Math.max(1000, lastCall + REFRESH_MS - Date.now()));
-  }
-  async function tick() {
-    timer = null;
-    if (destroyed) return;
-    const now = Date.now();
-    if (!visible || !focused) return; // asked again when the page shows or the window gets focus back
-    if (!mayAutoRefresh({ visible, focused, lastInput, now })) {
-      stopped = true;
-      return;
-    }
-    await load();
-    if (!limited) schedule();
-  }
-  function resume() {
-    if (stopped || limited || !visible || !focused) return;
-    if (Date.now() - lastCall >= REFRESH_MS) void tick();
-    else schedule();
-  }
-  async function refresh() {
-    lastInput = Date.now();
-    stopped = false;
-    await load();
-    if (!limited) schedule();
-  }
-
-  const onVisibility = () => {
-    visible = document.visibilityState === 'visible';
-    if (visible) resume();
-    else if (timer) (clearTimeout(timer), (timer = null));
-  };
-  const onFocus = () => {
-    focused = true;
-    resume();
-  };
-  const onBlur = () => {
-    focused = false;
-    if (timer) (clearTimeout(timer), (timer = null));
-  };
-  const onInput = () => {
-    lastInput = Date.now();
-  };
+  const onVisibility = () => poller.setVisible(document.visibilityState === 'visible');
+  const onFocus = () => poller.setFocused(true);
+  const onBlur = () => poller.setFocused(false);
+  const onInput = () => poller.input();
   const INPUTS = ['pointerdown', 'keydown', 'wheel', 'pointermove'] as const;
+  // the lock covers this page without closing it: no request while locked, none counted
+  const offLocked = locked.subscribe((l) => poller.setLocked(l));
 
   onMount(() => {
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onFocus);
     window.addEventListener('blur', onBlur);
     for (const e of INPUTS) window.addEventListener(e, onInput, { passive: true });
-    void load().then(() => {
-      if (!limited) schedule();
-    });
+    void poller.start();
   });
   onDestroy(() => {
-    destroyed = true;
-    if (timer) clearTimeout(timer);
+    poller.destroy();
+    offLocked();
     if (typeof document === 'undefined') return;
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('focus', onFocus);
@@ -150,7 +107,7 @@
   <div class="bar">
     <p class="line" data-testid="realtime-status">
       Last 30 minutes, Dar es Salaam time.
-      {#if updatedAt}Updated {updatedAt}.{/if}
+      {#if updatedAt && failed}<span class="stale" role="status" data-testid="realtime-stale">Could not refresh. Showing the figures from {updatedAt}.</span>{:else if updatedAt}Updated {updatedAt}.{/if}
       {#if limited}Real time has reached its limit of {DAILY_CALLS} updates for today.{:else if stopped}Updates paused after 30 minutes without use.{/if}
     </p>
     <Button size="sm" icon="refresh-cw" onclick={refresh} disabled={loading || limited} data-testid="realtime-refresh">Refresh</Button>
@@ -201,4 +158,5 @@
   .card { padding: 1.25rem; border-radius: var(--radius); min-width: 0; }
   .note { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
   .failed { margin: 0; }
+  .stale { color: var(--t-text); font-weight: 600; }
 </style>

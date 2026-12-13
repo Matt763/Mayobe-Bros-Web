@@ -108,7 +108,8 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await expect(overview).toContainText('Some days counted only readers who accepted the cookie notice.');
   const chart = win.getByTestId('chart-views');
   await expect(chart.locator('.source')).toHaveText('Source: our counter');
-  await expect(chart).toContainText('1 day has no figures yet');
+  await expect(chart).toContainText('1 day has no figures yet and is left out.');
+  await expect(win.getByTestId('card-views')).toContainText('1 day has no figures yet and is left out.');
   await shoot(win, 'stats-overview-month');
 
   // the table: one row per day of the range; the gap day is "No data", never 0
@@ -154,7 +155,7 @@ test('owner: Overview > Month labels every number with its source; the table lea
 });
 
 test('owner: Now opens Real time; it refreshes while the window has focus and stops asking when it loses focus', async () => {
-  test.setTimeout(330_000);
+  test.setTimeout(450_000);
   const app = apps[0];
   const win = await app.firstWindow();
   await win.getByTestId('stats-range').getByRole('button', { name: 'Now' }).click();
@@ -186,6 +187,16 @@ test('owner: Now opens Real time; it refreshes while the window has focus and st
   // Refresh still works by hand
   await rt.getByTestId('realtime-refresh').click();
   await expect.poll(async () => (await calls()).realtime, { timeout: 10_000 }).toBeGreaterThan(still);
+
+  // leaving Real time (another tab) ends its timer: focused and visible, still nothing for well over a minute
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
+  await win.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Overview' }).click();
+  await expect(win.getByTestId('stats-overview')).toBeVisible();
+  await expect(win.getByTestId('stats-realtime')).toHaveCount(0);
+  const closed = (await calls()).realtime;
+  await win.waitForTimeout(75_000);
+  expect((await calls()).realtime).toBe(closed);
 });
 
 test('publisher: no Overview, no Real time, no Now', async () => {

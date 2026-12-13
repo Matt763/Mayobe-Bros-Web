@@ -3,8 +3,12 @@
   // with the estimated views of sampled hours said apart), Average daily visitors ("at least", a mean of daily figures,
   // the lower-estimate tooltip), Engaged reads (the reads count, UTC days), the newest post's views since it was
   // published; then the line chart of the range with gap days drawn as gaps and sampled days dashed and named.
-  // A figure the server has not collected says "Not collected yet." (never 0 or a dash). Search Console cards come with
-  // Part C and are not shown before. Three requests per range (overview, events, the newest post), none on a timer.
+  // A figure the server has not collected says "Not collected yet." (never 0 or a dash). A request that FAILED says
+  // "Could not load this." with Retry on its own card (the others keep what they loaded); the server's refusal (403)
+  // says so without Retry. Search Console cards come with Part C and are not shown before. Three requests per range
+  // (overview, events, the newest post), none on a timer; "today" is read again at each load and at Dar es Salaam
+  // midnight (which loads the range again).
+  import { onDestroy } from 'svelte';
   import { get } from 'svelte/store';
   import { me } from '../../lib/stores';
   import { cms, safe } from '../../lib/cms';
@@ -13,8 +17,8 @@
   import { waitFlag } from '../../lib/loading';
   import { reveal } from '../../lib/reveal';
   import {
-    cardText, estimatedNote, rangeLabel, sourceLabel, overviewChart, engagedReads, newestPublished, eatDay,
-    LOWER_ESTIMATE, NOT_COLLECTED, type Estimated,
+    cardText, estimatedNote, rangeLabel, sourceLabel, overviewChart, newestPublished, eatDay, loadedOf, failedCard,
+    readsCard, gapNote, createDayClock, LOWER_ESTIMATE, NOT_COLLECTED, type Estimated, type Loaded,
   } from '../../lib/stats';
   import type { StatsRange } from '../../lib/statsView';
   import { examMarkers } from '../../charts/markers';
@@ -26,69 +30,84 @@
 
   let { range, onsince }: { range: StatsRange; onsince?: (since: string | null) => void } = $props();
 
-  type Answer = Record<string, any>;
-  let overview = $state<Answer | null>(null);
-  let events = $state<Answer | null>(null);
-  let failed = $state(false);
+  let ov = $state<Loaded | null>(null);
+  let ev = $state<Loaded | null>(null);
   let loading = $state(false);
-  const guard = createAnswerGuard(() => get(me)?.id);
+  let today = $state(eatDay(Date.now()));
+  const ovGuard = createAnswerGuard(() => get(me)?.id);
+  const evGuard = createAnswerGuard(() => get(me)?.id);
 
-  async function load(r: StatsRange) {
-    const fresh = guard.begin();
+  async function loadOverview(r: StatsRange) {
+    const fresh = ovGuard.begin();
+    today = eatDay(Date.now());
     loading = true;
-    failed = false;
-    overview = null;
-    events = null;
-    const [a, b] = await Promise.all([
-      safe(() => cms.call('stats.overview', { range: r })),
-      safe(() => cms.call('stats.events', { range: r })),
-    ]);
+    ov = null;
+    const a = await safe(() => cms.call('stats.overview', { range: r }));
     if (!fresh()) return;
     loading = false;
-    if (!a.ok) {
-      failed = true;
-      return;
-    }
-    overview = a.data as Answer;
-    events = b.ok ? (b.data as Answer) : null;
-    onsince?.(typeof overview.since === 'string' ? overview.since : null);
+    ov = loadedOf(a);
+    if (ov.state === 'ok') onsince?.(typeof ov.data.since === 'string' ? ov.data.since : null);
   }
+  async function loadEvents(r: StatsRange) {
+    const fresh = evGuard.begin();
+    today = eatDay(Date.now());
+    ev = null;
+    const b = await safe(() => cms.call('stats.events', { range: r }));
+    if (!fresh()) return;
+    ev = loadedOf(b);
+  }
+  const loadAll = (r: StatsRange) => {
+    void loadOverview(r);
+    void loadEvents(r);
+  };
   $effect(() => {
-    void load(range);
+    loadAll(range);
   });
 
+  // at Dar es Salaam midnight "today" moves on: the range is a different set of days, so it is loaded again
+  const clock = createDayClock({
+    onDay: (d) => {
+      today = d;
+      loadAll(range);
+    },
+  });
+  onDestroy(() => clock.stop());
+
   // the newest post: from the app's one post list, then its own numbers since it was published
-  const today = eatDay(Date.now());
   const newest = $derived(newestPublished($postRows, today));
-  let newestAnswer = $state<Answer | null>(null);
-  let newestFailed = $state(false);
+  const newestSlug = $derived(newest?.slug ?? null);
+  let nw = $state<Loaded | null>(null);
   const newestGuard = createAnswerGuard(() => get(me)?.id);
   $effect(() => {
     void posts.load();
   });
-  $effect(() => {
-    const slug = newest?.slug;
-    newestAnswer = null;
-    newestFailed = false;
+  async function loadNewest(slug: string | null) {
+    nw = null;
     if (!slug) return;
     const fresh = newestGuard.begin();
-    void safe(() => cms.call('stats.post', { slug, range: 'since-publish' })).then((r) => {
-      if (!fresh()) return;
-      if (r.ok) newestAnswer = r.data as Answer;
-      else newestFailed = true;
-    });
+    const r = await safe(() => cms.call('stats.post', { slug, range: 'since-publish' }));
+    if (fresh()) nw = loadedOf(r);
+  }
+  $effect(() => {
+    void loadNewest(newestSlug); // keyed on the slug: a reload of the post list with the same newest post asks nothing
   });
 
   const wait = waitFlag();
   const waitShown = wait.shown;
   $effect.pre(() => wait.set(loading));
 
+  const overview = $derived(ov?.state === 'ok' ? ov.data : null);
+  const ovFail = $derived(failedCard(ov));
   const est = $derived((overview?.estimated ?? []) as Estimated);
   const hasDays = $derived(Array.isArray(overview?.series) && overview!.series.length > 0);
   const views = $derived(cardText(hasDays ? overview!.cards?.views ?? null : null, est, 'views', overview?.cards?.viewsEst ?? 0));
   const visitors = $derived(cardText(hasDays ? overview!.cards?.avgDailyVisitors ?? null : null, est, 'visitors'));
-  const reads = $derived(engagedReads(events, today));
-  const readsText = $derived(cardText(reads.n, [], 'reads'));
+  const gaps = $derived(gapNote(overview?.gaps));
+  const viewsNote = $derived([views.note, gaps].filter(Boolean).join(' ') || null);
+  const events = $derived(ev?.state === 'ok' ? ev.data : null);
+  const reads = $derived(readsCard(ev, today));
+  const newestAnswer = $derived(nw?.state === 'ok' ? nw.data : null);
+  const newestFail = $derived(failedCard(nw));
   const newestHasDays = $derived(Array.isArray(newestAnswer?.series) && newestAnswer!.series.length > 0);
   const newestText = $derived(
     cardText(newestHasDays ? newestAnswer!.cards?.views ?? null : null, (newestAnswer?.estimated ?? []) as Estimated, 'views', newestAnswer?.cards?.viewsEst ?? 0),
@@ -98,35 +117,41 @@
     const parts: string[] = [];
     const e = estimatedNote(est);
     if (e) parts.push(`Dashed days: views ${e}.`);
-    const gaps = Array.isArray(overview?.gaps) ? overview!.gaps.length : 0;
-    if (gaps) parts.push(`${gaps === 1 ? '1 day has' : `${gaps} days have`} no figures yet and ${gaps === 1 ? 'is' : 'are'} left blank.`);
+    if (gaps) parts.push(gaps);
     return parts.join(' ') || undefined;
   });
   const markers = $derived(chart.days.length ? examMarkers(chart.days[0], chart.days[chart.days.length - 1]) : []);
   const src = (id: unknown) => sourceLabel(typeof id === 'string' ? id : '');
+  const ovSource = $derived(overview?.source ?? 'counter');
 </script>
+
+{#snippet failure(f: { value: string; retry: boolean }, retry: () => void, testid: string)}
+  <div class="fail" role={f.retry ? 'alert' : 'status'} data-testid={testid}>
+    <p class="value none">{f.value}</p>
+    {#if f.retry}<Button size="sm" icon="refresh-cw" onclick={retry}>Retry</Button>{/if}
+  </div>
+{/snippet}
 
 <div class="overview" data-testid="stats-overview">
   {#if loading || $waitShown}
     <Loader label="Loading stats" shown={$waitShown} size="lg" />
-  {:else if failed || !overview}
-    <div class="failed" role="alert">
-      <p>Stats could not be loaded.</p>
-      <Button size="sm" onclick={() => load(range)}>Retry</Button>
-    </div>
   {:else}
     <div class="content" use:reveal>
       <p class="range-line" data-testid="stats-range-label">
-        {rangeLabel(range, overview.since)}. Days in Dar es Salaam time.
-        {#if overview.partial}<span class="partial">Some days counted only readers who accepted the cookie notice.</span>{/if}
+        {rangeLabel(range, overview?.since)}. Days in Dar es Salaam time.
+        {#if overview?.partial}<span class="partial">Some days counted only readers who accepted the cookie notice.</span>{/if}
       </p>
 
       <div class="cards" data-testid="stats-cards">
         <section class="card glass" aria-labelledby="ov-views" data-testid="card-views">
           <h3 id="ov-views">Views</h3>
-          <p class="value" class:none={views.value === NOT_COLLECTED}>{views.value}</p>
-          {#if views.note}<p class="note">{views.note}</p>{/if}
-          <p class="source" data-source={overview.source}>Source: {src(overview.source)}</p>
+          {#if ovFail}
+            {@render failure(ovFail, () => loadOverview(range), 'fail-views')}
+          {:else}
+            <p class="value" class:none={views.value === NOT_COLLECTED}>{views.value}</p>
+            {#if viewsNote}<p class="note">{viewsNote}</p>{/if}
+          {/if}
+          <p class="source" data-source={ovSource}>Source: {src(ovSource)}</p>
         </section>
 
         <section class="card glass" aria-labelledby="ov-visitors" data-testid="card-visitors">
@@ -137,29 +162,39 @@
               <span class="tip-text" role="tooltip" id="ov-visitors-tip">{LOWER_ESTIMATE}</span>
             </span>
           </h3>
-          <p class="value" class:none={visitors.value === NOT_COLLECTED} title={LOWER_ESTIMATE}>{visitors.value}</p>
-          {#if visitors.note}<p class="note">{visitors.note}</p>{/if}
-          <p class="source" data-source={overview.source}>Source: {src(overview.source)}</p>
+          {#if ovFail}
+            {@render failure(ovFail, () => loadOverview(range), 'fail-visitors')}
+          {:else}
+            <p class="value" class:none={visitors.value === NOT_COLLECTED} title={LOWER_ESTIMATE}>{visitors.value}</p>
+            {#if visitors.note}<p class="note">{visitors.note}</p>{/if}
+          {/if}
+          <p class="source" data-source={ovSource}>Source: {src(ovSource)}</p>
         </section>
 
         <section class="card glass" aria-labelledby="ov-reads" data-testid="card-reads">
           <h3 id="ov-reads">Engaged reads</h3>
-          {#if events}
-            <p class="value" class:none={readsText.value === NOT_COLLECTED}>{readsText.value}</p>
-            <p class="note">Counted per UTC day, not Dar es Salaam day.{#if reads.missing}{' '}{reads.missing === 1 ? '1 day is' : `${reads.missing} days are`} not counted yet.{/if}</p>
-            <p class="source" data-source={events.sourceOf?.engage ?? 'engage'}>Source: {src(events.sourceOf?.engage ?? 'engage')}</p>
+          {#if ev === null}
+            <Loader label="Loading engaged reads" inline size="sm" />
+          {:else if ev.state !== 'ok'}
+            {@render failure(reads, () => loadEvents(range), 'fail-reads')}
           {:else}
-            <p class="value none">{NOT_COLLECTED}</p>
-            <p class="source" data-source="engage">Source: {src('engage')}</p>
+            <p class="value" class:none={reads.value === NOT_COLLECTED}>{reads.value}</p>
+            <p class="note">Counted per UTC day, not Dar es Salaam day.{#if reads.missing}{' '}{reads.missing === 1 ? '1 day is' : `${reads.missing} days are`} not counted yet.{/if}</p>
           {/if}
+          <p class="source" data-source={events?.sourceOf?.engage ?? 'engage'}>Source: {src(events?.sourceOf?.engage ?? 'engage')}</p>
         </section>
 
         <section class="card glass" aria-labelledby="ov-newest" data-testid="card-newest">
           <h3 id="ov-newest">Newest post</h3>
           {#if newest}
             <p class="post" title={newest.title}>{newest.title}</p>
-            <p class="value" class:none={newestText.value === NOT_COLLECTED}>{newestFailed ? NOT_COLLECTED : newestText.value}</p>
-            <p class="note">Views since it was published{newest.date ? ` on ${longDay(newest.date)}` : ''}.{#if newestText.note && !newestFailed}{' '}{newestText.note}{/if}</p>
+            {#if newestFail}
+              {@render failure(newestFail, () => loadNewest(newestSlug), 'fail-newest')}
+              <p class="note">Views since it was published{newest.date ? ` on ${longDay(newest.date)}` : ''}.</p>
+            {:else}
+              <p class="value" class:none={newestText.value === NOT_COLLECTED}>{newestText.value}</p>
+              <p class="note">Views since it was published{newest.date ? ` on ${longDay(newest.date)}` : ''}.{#if newestText.note}{' '}{newestText.note}{/if}</p>
+            {/if}
             <p class="source" data-source={newestAnswer?.source ?? 'counter'}>Source: {src(newestAnswer?.source ?? 'counter')}</p>
           {:else}
             <p class="value none">No post is published yet.</p>
@@ -169,9 +204,15 @@
       </div>
 
       <section class="card glass chart" data-testid="chart-views">
-        <ChartFrame title="Views per day" source={src(overview.source)} note={chartNote} table={chart.table}>
-          <LineChart series={chart.series} days={chart.days} estimatedDays={chart.estimatedDays} {markers} />
-        </ChartFrame>
+        {#if ovFail}
+          <h3 class="chart-title">Views per day</h3>
+          {@render failure(ovFail, () => loadOverview(range), 'fail-chart')}
+          <p class="source" data-source={ovSource}>Source: {src(ovSource)}</p>
+        {:else}
+          <ChartFrame title="Views per day" source={src(ovSource)} note={chartNote} table={chart.table}>
+            <LineChart series={chart.series} days={chart.days} estimatedDays={chart.estimatedDays} {markers} />
+          </ChartFrame>
+        {/if}
       </section>
     </div>
   {/if}
@@ -190,8 +231,8 @@
   .post { margin: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .note, .source { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
   .chart { padding: 1.25rem; }
-  .failed { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
-  .failed p { margin: 0; }
+  .chart-title { margin: 0 0 0.3rem; }
+  .fail { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
   .tip { position: relative; display: inline-flex; }
   .tip-btn {
     width: 1.5rem; height: 1.5rem; display: inline-grid; place-items: center; padding: 0; font: inherit; font-size: 0.75rem;
