@@ -1,6 +1,6 @@
 // The typed view of the preload's window.cms bridge (src/preload/index.ts).
 import { writable } from 'svelte/store';
-import type { AppState, CallResult, OtpInput, PhotoPick, PickResult, SaveResult } from '../../shared/ipc';
+import type { AppState, CallResult, OtpInput, PhotoPick, PickResult, SaveResult, ThemePref } from '../../shared/ipc';
 
 export type Fail = Extract<CallResult, { ok: false }>;
 
@@ -20,6 +20,8 @@ export interface CmsBridge {
   pickPhoto(): Promise<PhotoPick>;
   saveText(suggestedName: string, text: string): Promise<SaveResult>;
   copyText(text: string): Promise<void>;
+  /** Main keeps the choice too, so the window and the splash wear it on the next launch's first frame. */
+  setThemePref(pref: ThemePref): Promise<void>;
 }
 
 /** Whether the CMS server answered: 'unknown' until the first call, 'live' once any call got an answer (even a refusal),

@@ -51,13 +51,14 @@ describe('registerIpc', () => {
   const pickPhoto = vi.fn(async () => null);
   const saveText = vi.fn(async () => ({ saved: true }));
   const copyText = vi.fn(() => undefined);
+  const setThemePref = vi.fn(() => undefined);
   const own = { senderFrame: frame('app://own') };
   const foreign = { senderFrame: frame('https://evil.example/') };
 
   beforeEach(() => {
     handlers.clear();
     vi.clearAllMocks();
-    registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copyText, isTrusted: (e) => (e as typeof own).senderFrame?.url === 'app://own' });
+    registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copyText, setThemePref, isTrusted: (e) => (e as typeof own).senderFrame?.url === 'app://own' });
   });
 
   it('registers exactly the agreed channels, all with the fixed prefix', () => {
@@ -76,6 +77,16 @@ describe('registerIpc', () => {
     expect(pickPhoto).not.toHaveBeenCalled();
     expect(saveText).not.toHaveBeenCalled();
     expect(copyText).not.toHaveBeenCalled();
+    expect(setThemePref).not.toHaveBeenCalled();
+  });
+
+  it('setThemePref takes exactly one of light, dark or system and answers nothing', async () => {
+    for (const p of ['light', 'dark', 'system']) expect(await handlers.get(CHANNELS.setTheme)!(own, p)).toBeUndefined();
+    expect(setThemePref.mock.calls).toEqual([['light'], ['dark'], ['system']]);
+    for (const bad of [['purple'], ['Dark'], [''], [' light'], [1], [null], [{}], [], ['dark', 'light'], [['dark']]]) {
+      await expect(Promise.resolve().then(() => handlers.get(CHANNELS.setTheme)!(own, ...bad)), JSON.stringify(bad)).rejects.toThrow();
+    }
+    expect(setThemePref).toHaveBeenCalledTimes(3);
   });
 
   it('copyText takes one string of at most 1000 characters (a share text) and answers nothing', async () => {

@@ -12,6 +12,7 @@ export const CHANNELS = Object.freeze({
   pickPhoto: 'cms:pick-photo',
   saveText: 'cms:save-text',
   copyText: 'cms:copy-text',
+  setTheme: 'cms:set-theme',
   state: 'cms:state',
 } as const);
 
@@ -47,6 +48,8 @@ export type PickResult = { name: string; bytes: Uint8Array } | { error: 'too_big
 export type PhotoType = 'image/jpeg' | 'image/png' | 'image/webp';
 export type PhotoPick = { name: string; type: PhotoType; bytes: Uint8Array } | { error: 'too_big' | 'too_large_px' | 'not_image' } | null;
 export type SaveResult = { saved: boolean };
+/** Light / Dark / System: this computer's choice (main keeps a copy for the window's first paint). */
+export type ThemePref = 'light' | 'dark' | 'system';
 
 /** One OTP for the open sign-in (or invite) step: exactly one of them. Main adds the kept key, the challenge and the
  * device. Internal names; on screen they are the authenticator OTP, a backup OTP and the email OTP. */

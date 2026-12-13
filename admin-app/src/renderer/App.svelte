@@ -7,6 +7,7 @@
   import { isSetUp } from './lib/forms';
   import { locked, screen, me, reloadMe, route, signedOut, PAGES, type Page } from './lib/stores';
   import { applyTheme, effectiveMode, themePref, themeRoleFor } from './theme/apply';
+  import { watchSplash } from './lib/splash';
   import SignIn from './screens/SignIn.svelte';
   import Setup from './screens/Setup.svelte';
   import Shell from './screens/Shell.svelte';
@@ -79,6 +80,8 @@
   });
 
   onMount(() => {
+    // the splash at launch (index.html) leaves once the first screen is there: sign-in, setup, a page, or the lock
+    watchSplash(() => $screen !== 'loading' || $locked);
     const out = (message: string) => () => {
       spot = null;
       signedOut(message);
@@ -93,7 +96,13 @@
       locked.set(true);
     });
     void (async () => {
-      const st = await cms.state();
+      let st;
+      try {
+        st = await cms.state();
+      } catch {
+        route(null); // main could not answer: the sign-in screen, never an endless wait
+        return;
+      }
       if (!st.signedIn) route(null);
       else if (st.locked) locked.set(true); // a remembered session starts locked; me is read after unlocking
       else await reloadMe();
@@ -117,7 +126,8 @@
   {:else if PAGES.includes($screen as Page) && $me}
     <Shell />
   {:else}
-    <main class="screen" aria-busy="true"><p class="brand">Mayobe Bros Admin</p></main>
+    <!-- under the splash; the line shows only if the splash had to leave first (its 8 s watchdog) -->
+    <main class="screen" aria-busy="true"><p class="boot-wait">Loading…</p></main>
   {/if}
 </div>
 {#if $locked}

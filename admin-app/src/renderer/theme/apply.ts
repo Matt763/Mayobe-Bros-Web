@@ -2,6 +2,7 @@
 // only those). The role comes from the server's `me.role`; Light / Dark / System is this computer's choice.
 import { writable } from 'svelte/store';
 import { ROLE_THEMES, BRAND, TONES, type Role, type Mode, type Pref, type Theme } from './tokens';
+import type { CmsBridge } from '../lib/cms';
 
 export const THEME_KEY = 'mb-admin-theme';
 
@@ -50,7 +51,18 @@ function readPref(): Pref {
   return v === 'light' || v === 'dark' || v === 'system' ? v : 'system';
 }
 
-/** Light / Dark / System (default), kept on this computer under `mb-admin-theme`. */
+/** Tells main the choice (fire and forget), so the window and the splash wear it on the next launch's first frame.
+ * Read from the global bridge here (not lib/cms.ts) so this module still loads where there is no window (the tests). */
+function tellMain(p: Pref): void {
+  try {
+    const bridge = (globalThis as { cms?: Partial<Pick<CmsBridge, 'setThemePref'>> }).cms;
+    bridge?.setThemePref?.(p)?.catch(() => {});
+  } catch {
+    /* no bridge, or main refused: the renderer's own copy still holds the choice */
+  }
+}
+
+/** Light / Dark / System (default), kept on this computer under `mb-admin-theme` (and by main, for the first paint). */
 export const themePref = writable<Pref>(readPref());
 themePref.subscribe((p) => {
   try {
@@ -58,4 +70,5 @@ themePref.subscribe((p) => {
   } catch {
     /* storage full or off: the choice lasts this session */
   }
+  tellMain(p);
 });

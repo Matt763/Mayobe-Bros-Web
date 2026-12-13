@@ -14,10 +14,23 @@ export function userDir(): string {
   return mkdtempSync(join(process.env.E2E_DIR || tmpdir(), 'user-'));
 }
 
+export type LaunchOptions = {
+  /** Play the splash at launch (default false: MB_SPLASH=off, so no test waits for it; e2e/splash.spec.ts plays it). */
+  splash?: boolean;
+  /** Extra Chromium switches before the app (for example --force-device-scale-factor=2). */
+  args?: string[];
+  /** Playwright emulates a light computer by default; null leaves prefers-color-scheme to the app (nativeTheme). */
+  colorScheme?: null | 'light' | 'dark';
+};
+
 /** `cmsUrl`: another dev server than the run's (default: the one from global-setup). */
-export async function launch(dir = userDir(), cmsUrl = process.env.CMS_URL ?? ''): Promise<ElectronApplication> {
+export async function launch(dir = userDir(), cmsUrl = process.env.CMS_URL ?? '', opts: LaunchOptions = {}): Promise<ElectronApplication> {
+  const env: Record<string, string> = { ...(process.env as Record<string, string>), CMS_URL: cmsUrl };
+  if (opts.splash) delete env.MB_SPLASH;
+  else env.MB_SPLASH = 'off';
   return electron.launch({
-    args: [...extra, `--user-data-dir=${dir}`, MAIN],
-    env: { ...process.env, CMS_URL: cmsUrl } as Record<string, string>,
+    args: [...extra, ...(opts.args ?? []), `--user-data-dir=${dir}`, MAIN],
+    env,
+    ...('colorScheme' in opts ? { colorScheme: opts.colorScheme } : {}),
   });
 }

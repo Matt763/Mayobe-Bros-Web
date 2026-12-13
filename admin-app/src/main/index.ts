@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, net, powerMonitor, safeStorage, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, safeStorage, screen, shell } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
@@ -10,6 +10,7 @@ import { createApi, cmsBaseUrl } from './api';
 import { registerIpc, senderCheck, pickWebp, pickPhotoFile, saveTextFile } from './ipc';
 import { startIdleLock } from './idle';
 import { deviceIdStore, deviceName } from './device';
+import { readThemeFile, writeThemeFile, windowBackground } from './theme';
 import { EVENTS, type AppEvent } from '../shared/ipc';
 
 declare const __CMS_URL__: string; // set at build time from CMS_URL by electron.vite.config.ts ('' when unset)
@@ -20,6 +21,8 @@ hardenApp(app, { openExternal: (url) => shell.openExternal(url), hosts: external
 
 const RENDERER_FILE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
 const devUrl = rendererDevUrl(app.isPackaged, process.env.ELECTRON_RENDERER_URL);
+/** MB_SPLASH=off (the e2e launcher's default): the renderer removes the splash at once (lib/splash.ts). */
+const SPLASH_OFF = process.env.MB_SPLASH === 'off';
 
 function emit(event: AppEvent): void {
   for (const w of BrowserWindow.getAllWindows()) {
@@ -32,6 +35,8 @@ let cancelSignIn: () => void = () => {};
 
 /** Where the window's size and place are kept between runs. */
 const boundsFile = () => join(app.getPath('userData'), 'window.json');
+/** Light / Dark / System for the first paint (the renderer tells main through setThemePref). */
+const themeFile = () => join(app.getPath('userData'), 'theme.json');
 
 function createWindow(): void {
   // the last size and place, brought onto a display that is still there (the primary one's work area first)
@@ -39,9 +44,13 @@ function createWindow(): void {
   const areas: Rect[] = [primary, ...screen.getAllDisplays().filter((d) => d.id !== primary.id)].map((d) => d.workArea);
   const saved = readBounds(boundsFile());
   const b = saved ? clampToDisplays(saved, areas) : null;
+  // the person's Light / Dark / System before anything paints: the window's own colour, and prefers-color-scheme for
+  // the splash (System follows the computer)
+  nativeTheme.themeSource = readThemeFile(themeFile());
+  const backgroundColor = windowBackground(nativeTheme.shouldUseDarkColors);
   // the circle logo as the window and taskbar icon (admin-app/build/icon.png, made by scripts/tools/make-admin-icon.mjs)
   const iconFile = join(app.getAppPath(), 'build', 'icon.png');
-  const win = new BrowserWindow({ ...windowOptions(), ...(existsSync(iconFile) ? { icon: iconFile } : {}), ...(b ? { x: b.x, y: b.y, width: b.width, height: b.height } : {}) });
+  const win = new BrowserWindow({ ...windowOptions(), backgroundColor, ...(existsSync(iconFile) ? { icon: iconFile } : {}), ...(b ? { x: b.x, y: b.y, width: b.width, height: b.height } : {}) });
   win.once('ready-to-show', () => {
     if (b?.maximized) win.maximize();
     win.show();
@@ -49,9 +58,11 @@ function createWindow(): void {
   win.on('close', () => writeBounds(boundsFile(), { ...win.getNormalBounds(), maximized: win.isMaximized() }));
   cancelSignInWith(win, () => cancelSignIn());
   if (devUrl) {
-    void win.loadURL(devUrl);
+    const u = new URL(devUrl);
+    if (SPLASH_OFF) u.searchParams.set('splash', 'off');
+    void win.loadURL(u.href);
   } else {
-    void win.loadFile(RENDERER_FILE);
+    void win.loadFile(RENDERER_FILE, SPLASH_OFF ? { query: { splash: 'off' } } : undefined);
   }
 }
 
@@ -77,6 +88,14 @@ async function start(): Promise<void> {
     pickPhoto: (event) => pickPhotoFile(dialog, windowOf(event)),
     saveText: (event, name, text) => saveTextFile(dialog, windowOf(event), name, text),
     copyText: (text) => clipboard.writeText(text),
+    setThemePref: (pref) => {
+      writeThemeFile(themeFile(), pref);
+      // only a real change (the renderer reports its choice as soon as it starts; that same value needs nothing)
+      if (nativeTheme.themeSource === pref) return;
+      nativeTheme.themeSource = pref;
+      const bg = windowBackground(nativeTheme.shouldUseDarkColors);
+      for (const w of BrowserWindow.getAllWindows()) w.setBackgroundColor(bg);
+    },
     isTrusted: senderCheck({ rendererFile: RENDERER_FILE, devUrl }),
   });
   cancelSignIn = () => api.cancelSignIn();

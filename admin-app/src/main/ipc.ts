@@ -7,7 +7,7 @@ import { open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CHANNELS, type AppState, type CallResult, type PickResult, type PhotoPick, type SaveResult } from '../shared/ipc';
+import { CHANNELS, type AppState, type CallResult, type PickResult, type PhotoPick, type SaveResult, type ThemePref } from '../shared/ipc';
 import { MAX_PHOTO_PICK, PHOTO_EXT, isWebp, checkPhoto } from '../shared/photo';
 export { MAX_PHOTO_PICK, MAX_PHOTO_SIDE, MAX_PHOTO_PIXELS, imageSize } from '../shared/photo';
 
@@ -61,6 +61,8 @@ export interface IpcDeps {
   saveText: (event: IpcMainInvokeEvent | EventLike, name: string, text: string) => Promise<SaveResult>;
   /** Puts text on the system clipboard (the sandboxed renderer has no clipboard access of its own). */
   copyText: (text: string) => void;
+  /** Keeps the Light / Dark / System choice (userData/theme.json) and applies it to nativeTheme. */
+  setThemePref: (pref: ThemePref) => void;
   isTrusted: (event: EventLike) => boolean;
 }
 
@@ -79,6 +81,7 @@ const ARGS = {
   pickPhoto: z.tuple([]),
   saveText: z.tuple([s(100), z.string().refine((t) => Buffer.byteLength(t, 'utf8') <= MAX_SAVE_TEXT, 'too long')]),
   copyText: z.tuple([s(MAX_COPY_TEXT)]),
+  setTheme: z.tuple([z.enum(['light', 'dark', 'system'])]),
   state: z.tuple([]),
 };
 
@@ -88,7 +91,7 @@ function args<T>(schema: z.ZodType<T>, a: unknown[]): T {
   return r.data;
 }
 
-export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copyText, isTrusted }: IpcDeps): void {
+export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copyText, setThemePref, isTrusted }: IpcDeps): void {
   const guard = (fn: (event: IpcMainInvokeEvent | EventLike, a: unknown[]) => unknown): Handler => (event, ...a) => {
     if (!isTrusted(event as EventLike)) throw new Error('forbidden');
     return fn(event, a);
@@ -146,6 +149,11 @@ export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copy
   ipcMain.handle(CHANNELS.copyText, guard((_e, a) => {
     const [text] = args(ARGS.copyText, a);
     copyText(text);
+    return undefined;
+  }));
+  ipcMain.handle(CHANNELS.setTheme, guard((_e, a) => {
+    const [pref] = args(ARGS.setTheme, a);
+    setThemePref(pref);
     return undefined;
   }));
 }
