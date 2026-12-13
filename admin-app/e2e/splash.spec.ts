@@ -4,7 +4,7 @@
 // The stalled start (cms.state never answering) is covered by test/splash.test.ts with fake timers: making it here
 // would need a test-only switch in the production code.
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -273,5 +273,33 @@ test('Light and Dark are remembered for the first frame: the window colour and t
     } finally {
       await app.close();
     }
+  }
+});
+
+test("main's saved choice wins when this computer's copy differs: no switch of mode after the first frame", async () => {
+  test.setTimeout(90_000);
+  // what the computer itself is, from a launch with no saved choice
+  let app = await launch(userDir(), undefined, { splash: true, colorScheme: null });
+  const osDark = await app.evaluate(({ nativeTheme }) => nativeTheme.shouldUseDarkColors);
+  await app.close();
+  // the opposite of the computer saved by main only (a fresh profile: the renderer's own copy is empty, as after a
+  // lost localStorage); before the fix the renderer started from System and switched the window back at once
+  const pref = osDark ? 'light' : 'dark';
+  const dir = userDir();
+  writeFileSync(join(dir, 'theme.json'), JSON.stringify({ pref }));
+  app = await launch(dir, undefined, { splash: true, colorScheme: null });
+  try {
+    const win = await app.firstWindow();
+    await expect(signInHeading(win)).toBeVisible();
+    await expect(win.locator('#splash')).toHaveCount(0, { timeout: 8_500 });
+    await expect(win.locator('html')).toHaveAttribute('data-mode', pref);
+    const native = await app.evaluate(({ nativeTheme, BrowserWindow }) => ({ source: nativeTheme.themeSource, bg: BrowserWindow.getAllWindows()[0].getBackgroundColor().toLowerCase() }));
+    expect(native.source).toBe(pref);
+    expect(native.bg).toBe(pref === 'dark' ? '#070d2b' : '#f4f7fc');
+    expect(await win.evaluate(() => [localStorage.getItem('mb-admin-theme'), new URLSearchParams(location.search).get('theme')])).toEqual([pref, pref]);
+    expect(JSON.parse(readFileSync(join(dir, 'theme.json'), 'utf8'))).toEqual({ pref });
+    console.log(`computer dark ${osDark}; saved ${pref}: the app stayed ${pref}`);
+  } finally {
+    await app.close();
   }
 });

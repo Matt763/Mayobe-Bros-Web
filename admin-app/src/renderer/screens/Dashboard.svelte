@@ -43,9 +43,10 @@
   const wait = waitFlag();
   const waitShown = wait.shown;
   let waited = $state(false);
+  $effect.pre(() => wait.set(waiting));
+  // the rows rise only after a loader was really shown (a load under SHOW_AFTER_MS shows the list at once, still)
   $effect.pre(() => {
-    wait.set(waiting);
-    if (waiting) waited = true;
+    if ($waitShown) waited = true;
   });
   const shown = $derived(loaded && !$waitShown);
 
@@ -182,7 +183,7 @@
         <h2 id="recent-title"><Icon name="file-text" size={17} />Recent posts</h2>
         <button type="button" class="link" onclick={() => onGo('posts')}>View all<Icon name="chevron-right" size={15} /></button>
       </div>
-      {#if waiting || $waitShown}
+      {#if waiting || ($waitShown && $postsState !== 'error')}
         <Loader label="Loading posts" shown={$waitShown} />
       {:else if !loaded}
         <p class="muted pad">{$postsState === 'error' ? 'Not loaded.' : 'Loading posts'}</p>

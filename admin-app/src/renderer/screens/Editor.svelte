@@ -874,7 +874,8 @@
   {/if}
   {#if problem}<p class="form-error" role="alert">{problem.message}</p>{/if}
 
-  {#if (!draft && !loadError && !published) || $draftShown}
+  <!-- an error ends the loader at once: it is not kept its minimum time beside the error's own words -->
+  {#if !loadError && ((!draft && !published) || $draftShown)}
     <Loader label="Opening the draft" shown={$draftShown} />
   {/if}
   {#if published}

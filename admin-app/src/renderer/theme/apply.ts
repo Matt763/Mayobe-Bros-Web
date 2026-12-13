@@ -46,9 +46,37 @@ function storage(): Storage | null {
   }
 }
 
-function readPref(): Pref {
-  const v = storage()?.getItem(THEME_KEY);
-  return v === 'light' || v === 'dark' || v === 'system' ? v : 'system';
+const isPref = (v: unknown): v is Pref => v === 'light' || v === 'dark' || v === 'system';
+
+/** Where the choice starts. Main's copy (userData/theme.json), given in the address as `?theme=`, wins: it is what
+ * painted the window and the splash, so the app never switches mode after the first frame, and main needs no answer.
+ * Without it (no file yet, as on the first launch after this update, or a file main could not read) this computer's
+ * copy (`stored`, localStorage) is used and main is told once. Pure. */
+export function startPref(search: string, stored: string | null): { pref: Pref; mainHas: Pref | null } {
+  let fromMain: string | null = null;
+  try {
+    fromMain = new URLSearchParams(search).get('theme');
+  } catch {
+    /* no address to read */
+  }
+  if (isPref(fromMain)) return { pref: fromMain, mainHas: fromMain };
+  return { pref: isPref(stored) ? stored : 'system', mainHas: null };
+}
+
+function startOf(): { pref: Pref; mainHas: Pref | null } {
+  let search = '';
+  let stored: string | null = null;
+  try {
+    search = globalThis.location?.search ?? '';
+  } catch {
+    /* no window (the tests) */
+  }
+  try {
+    stored = storage()?.getItem(THEME_KEY) ?? null;
+  } catch {
+    /* storage off */
+  }
+  return startPref(search, stored);
 }
 
 /** Tells main the choice (fire and forget), so the window and the splash wear it on the next launch's first frame.
@@ -62,13 +90,20 @@ function tellMain(p: Pref): void {
   }
 }
 
-/** Light / Dark / System (default), kept on this computer under `mb-admin-theme` (and by main, for the first paint). */
-export const themePref = writable<Pref>(readPref());
+const start = startOf();
+/** What main last heard (or started from): it is told only when the choice differs, not on every launch. */
+let mainHas: Pref | null = start.mainHas;
+
+/** Light / Dark / System (default), kept on this computer under `mb-admin-theme` and by main (for the first paint). */
+export const themePref = writable<Pref>(start.pref);
 themePref.subscribe((p) => {
   try {
     storage()?.setItem(THEME_KEY, p);
   } catch {
     /* storage full or off: the choice lasts this session */
   }
-  tellMain(p);
+  if (p !== mainHas) {
+    mainHas = p;
+    tellMain(p);
+  }
 });

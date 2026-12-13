@@ -121,8 +121,28 @@ describe('the loader stylesheet (brand/logo.css)', () => {
   const hand = css.slice(css.indexOf('hand-written below'));
   it('swirls with transform alone, in keyframes named mbl-*', () => {
     const frames = [...hand.matchAll(/@keyframes\s+([\w-]+)\s*\{([\s\S]*?)\}\s*\}/g)];
-    expect(frames.map((f) => f[1]).sort()).toEqual(['mbl-breathe', 'mbl-turn-ccw', 'mbl-turn-cw']);
+    expect(frames.map((f) => f[1]).sort()).toEqual(['mbl-part-blue', 'mbl-part-green', 'mbl-spin']);
     for (const [, , body] of frames) for (const prop of body.matchAll(/([a-z-]+)\s*:/g)) expect(prop[1]).toBe('transform');
+  });
+  it('an error ends a held loader at once (it is not kept its minimum time beside the error)', () => {
+    const src = (f: string) => readFileSync(fileURLToPath(new URL(`../src/renderer/screens/${f}`, import.meta.url)), 'utf8');
+    expect(src('Editor.svelte')).toMatch(/\{#if !loadError && \(\(!draft && !published\) \|\| \$draftShown\)\}\s*<Loader label="Opening the draft"/);
+    expect(src('Posts.svelte')).toMatch(/\{#if loading \|\| \(\$listShown && !loadError\)\}\s*<Loader label="Loading posts"/);
+    expect(src('Team.svelte')).toMatch(/\{#if loading \|\| \(\$waitShown && !loadError\)\}\s*<Loader label="Loading…"/);
+    expect(src('Dashboard.svelte')).toMatch(/\{#if waiting \|\| \(\$waitShown && \$postsState !== 'error'\)\}\s*<Loader label="Loading posts"/);
+  });
+  it('one polite status per wait: the opening-post line is silent where the page already says "Loading posts"', () => {
+    const shell = readFileSync(fileURLToPath(new URL('../src/renderer/screens/Shell.svelte', import.meta.url)), 'utf8');
+    expect(shell).toMatch(/data-testid="opening-post"\s+status=\{\$screen !== 'dashboard' && \$screen !== 'calendar'\}/);
+  });
+  it('turns the logo as one and slides the halves apart along the seam (they never turn against each other and overlap)', () => {
+    const body = (n: string) => new RegExp(`@keyframes ${n} \\{([\\s\\S]*?)\\}\\s*\\}`).exec(hand)?.[1] ?? '';
+    expect(body('mbl-spin')).toMatch(/rotate\(360deg\)/);
+    for (const half of ['mbl-part-blue', 'mbl-part-green']) expect(body(half)).not.toMatch(/rotate/);
+    // the blue half (lower left of the seam) goes left and down, the green (upper right) right and up
+    expect(body('mbl-part-blue')).toMatch(/translate\(-[\d.]+%, [\d.]+%\)/);
+    expect(body('mbl-part-green')).toMatch(/translate\([\d.]+%, -[\d.]+%\)/);
+    expect(hand).toMatch(/\.mbl-loader\.is-shown > \.mbl \{ animation: mbl-spin /);
   });
   it('turns and sets will-change only while the loader is shown', () => {
     for (const rule of hand.matchAll(/([^{}]+)\{([^{}]*(?:animation:\s*mbl-|will-change:\s*transform)[^{}]*)\}/g)) {

@@ -101,12 +101,17 @@ function fitsWindow(html: HTMLElement): boolean {
  * hidden window it delayed the first paint by about a second. A window that never reports itself shown still plays
  * after PLAY_BACKSTOP_MS. */
 function playWhenShown(el: HTMLElement, doc: Document, later: (cb: () => void, ms: number) => unknown): void {
-  const play = () => el.classList.add('is-playing');
-  if (doc.visibilityState !== 'hidden') return play();
-  const shown = () => {
-    if (doc.visibilityState === 'hidden') return;
+  if (doc.visibilityState !== 'hidden') {
+    el.classList.add('is-playing');
+    return;
+  }
+  // whichever comes first plays it and takes the listener away (the backstop once left it registered)
+  const play = () => {
     doc.removeEventListener('visibilitychange', shown);
-    play();
+    el.classList.add('is-playing');
+  };
+  const shown = () => {
+    if (doc.visibilityState !== 'hidden') play();
   };
   doc.addEventListener('visibilitychange', shown);
   later(play, PLAY_BACKSTOP_MS);

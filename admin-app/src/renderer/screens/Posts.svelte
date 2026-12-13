@@ -365,7 +365,7 @@
       </div>
     </div>
 
-    {#if loading || $listShown}
+    {#if loading || ($listShown && !loadError)}
       <Loader label="Loading posts" shown={$listShown} />
     {:else if loadError}
       <p class="form-error" role="alert">{loadError}</p>

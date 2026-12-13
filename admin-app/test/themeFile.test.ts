@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { readThemeFile, writeThemeFile, windowBackground, isThemePref } from '../src/main/theme';
+import { readThemeFile, readThemeChoice, rendererQuery, writeThemeFile, windowBackground, isThemePref } from '../src/main/theme';
 
 let dir: string;
 let file: string;
@@ -71,5 +71,24 @@ describe('the first paint', () => {
   it('knows exactly the three choices', () => {
     expect(['light', 'dark', 'system'].every(isThemePref)).toBe(true);
     expect([undefined, null, 1, 'purple', 'LIGHT', {}].some(isThemePref)).toBe(false);
+  });
+});
+
+describe('readThemeChoice and the renderer query', () => {
+  it('is null (no choice saved) for a missing, broken or unknown file, and the choice otherwise', () => {
+    expect(readThemeChoice(file)).toBeNull();
+    writeFileSync(file, '{"pref":"purple"}');
+    expect(readThemeChoice(file)).toBeNull();
+    writeFileSync(file, 'not json {');
+    expect(readThemeChoice(file)).toBeNull();
+    writeFileSync(file, '{"pref":"light"}');
+    expect(readThemeChoice(file)).toBe('light');
+  });
+  it('gives the renderer the saved choice in the address, and splash=off for the tests', () => {
+    expect(rendererQuery({ splashOff: false, theme: null })).toEqual({});
+    expect(rendererQuery({ splashOff: true, theme: null })).toEqual({ splash: 'off' });
+    expect(rendererQuery({ splashOff: false, theme: 'dark' })).toEqual({ theme: 'dark' });
+    expect(rendererQuery({ splashOff: true, theme: 'system' })).toEqual({ splash: 'off', theme: 'system' });
+    expect(rendererQuery({ splashOff: false, theme: 'purple' as never })).toEqual({});
   });
 });

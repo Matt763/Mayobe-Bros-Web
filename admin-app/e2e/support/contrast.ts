@@ -293,6 +293,56 @@ export async function wear(win: Page, role: Role, mode: Mode) {
   }, [vars, role] as const);
 }
 
+/** The same measure under forced colours (Windows high contrast): the page's own two system colours must still hold
+ * 4.5:1. Light and dark computers both. */
+export async function checkForced(win: Page, root: string, what: string) {
+  for (const scheme of ['light', 'dark'] as const) {
+    await win.emulateMedia({ colorScheme: scheme, forcedColors: 'active' });
+    await win.waitForTimeout(300);
+    await settle(win);
+    await expect(win.locator(root).first()).toBeVisible();
+    const r = await lowContrast(win, root);
+    report(`${what} (forced colours, ${scheme})`, r.low, r.counts);
+  }
+  await win.emulateMedia({ colorScheme: 'light', forcedColors: 'none' });
+}
+
+/** The app's loaders as they sit in the screens (ui/Loader.svelte's markup, drawn): md and lg on the page (Posts,
+ * the boot wait), md in a card (Dashboard, Team, Activity), sm inline beside text (Calendar, Readiness, the opening
+ * post), and inside a primary button (busy buttons). Every label the app uses is there once. Returns the root selector;
+ * remove it with `#mb-loaders`. */
+export async function loaderGallery(win: Page, host = 'main.page'): Promise<string> {
+  await win.evaluate((hostSel) => {
+    const logo = '<span class="mbl" aria-hidden="true"><i class="mbl-half mbl-blue"></i><i class="mbl-half mbl-green"></i></span>';
+    const block = (size: string, label: string) => `<div class="mbl-loader ${size} is-shown" role="status">${logo}<span class="mbl-label">${label}</span></div>`;
+    const inline = (label: string) => `<span class="mbl-loader sm inline is-shown">${logo}<span class="mbl-label">${label}</span></span>`;
+    const g = document.createElement('div');
+    g.id = 'mb-loaders';
+    g.innerHTML =
+      block('lg', 'Loading…') +
+      block('md', 'Loading posts') +
+      `<section class="card">${block('md', 'Opening the draft')}<p>${inline('Checking the site files')}</p><p>${inline('Making the picture')}</p></section>` +
+      `<p>${inline('Loading posts')} ${inline('Checking')}</p>` +
+      `<button class="btn btn-primary" type="button">${inline('Checking…')}</button> ` +
+      `<button class="btn btn-secondary" type="button">${inline('Loading…')}</button>`;
+    document.querySelector(hostSel)?.prepend(g);
+  }, host);
+  return '#mb-loaders';
+}
+
+/** A copy of the launch splash as built (out/renderer/index.html), put over the page with its intro played to the
+ * end (the words fully in), for measuring. Remove it with `#splash`. */
+export async function splashCopy(win: Page, html: string): Promise<string> {
+  await win.evaluate((markup) => {
+    document.getElementById('splash')?.remove();
+    document.body.insertAdjacentHTML('afterbegin', markup);
+    const s = document.getElementById('splash')!;
+    s.classList.add('is-playing');
+    for (const a of s.getAnimations({ subtree: true })) if (a.effect?.getComputedTiming().iterations !== Infinity) a.finish();
+  }, html);
+  return '#splash';
+}
+
 /** Waits for every finite animation and transition on the page to end (a staggered rise-in can run past 450 ms), so
  * what is measured is the settled screen; anything that stays faded after that is measured as drawn. */
 async function settle(win: Page) {

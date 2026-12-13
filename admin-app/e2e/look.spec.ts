@@ -17,7 +17,8 @@
 // Pictures of every screen for owner, admin and publisher, light and dark, at 1440 x 900 and 1000 x 700, go to
 // E2E_SHOTS when it is set.
 import { test, expect, type Page, type ElectronApplication } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { launch, userDir } from './support/app';
 import { signInApp, toPostsPage, dashboardHeading } from './support/signin';
@@ -26,7 +27,7 @@ import { startDevServer, type DevServer } from './support/global-setup';
 import { setupTeam, phoneCode, OWNER_EMAIL } from './support/owner';
 import { emailOtp } from './support/signin';
 import { codeMails } from './support/mail';
-import { checkContrast } from './support/contrast';
+import { checkContrast, checkForced, loaderGallery, splashCopy } from './support/contrast';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -365,6 +366,19 @@ test('sign-in (brand theme): the centred glass card passes contrast in light and
   await expect(win.getByRole('heading', { name: 'Accept your invite' })).toBeVisible();
   await checkContrast(win, 'main.screen', 'Accept your invite');
   await shoot(app, win, 'invite');
+  // the launch splash's words ("Mayobe Bros", "Admin") over its own background, light and dark and forced colours
+  // (the copy as built; every other spec launches with the splash off)
+  const built = readFileSync(fileURLToPath(new URL('../out/renderer/index.html', import.meta.url)), 'utf8');
+  const splash = built.slice(built.indexOf('<div id="splash"'), built.indexOf('<div id="app"')).trim();
+  expect(splash).toContain('Mayobe Bros');
+  const root = await splashCopy(win, splash);
+  await checkContrast(win, root, 'Splash', { heading: false });
+  await checkForced(win, root, 'Splash');
+  await win.evaluate(() => document.getElementById('splash')?.remove());
+  // the boot wait under the splash (its "Loading…" shows only when the splash had to leave first): the brand theme
+  const g = await loaderGallery(win, 'main.screen');
+  await checkContrast(win, g, 'Loaders on the sign-in screen (brand)', { heading: false });
+  await win.evaluate(() => document.getElementById('mb-loaders')?.remove());
   await app.close();
 });
 
@@ -377,6 +391,12 @@ test('owner: every screen passes contrast in light and dark; pictures of each', 
   await expect(win.locator('main.page .eyebrow')).toHaveText('Content');
   await expect(win.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await checkContrast(win, 'main.page', 'Posts');
+  // every loader label where loaders sit (on the page, in a card, inline, in a button): owner, admin and publisher,
+  // light and dark (six variants), and forced colours
+  const loaders = await loaderGallery(win);
+  await checkContrast(win, loaders, 'Loaders', { roles: ['admin', 'publisher'], heading: false });
+  await checkForced(win, loaders, 'Loaders');
+  await win.evaluate(() => document.getElementById('mb-loaders')?.remove());
   await shoot(app, win, 'owner-posts');
   await shellPass(app, win, 'owner');
   await win.getByRole('button', { name: 'Compact rows' }).click();

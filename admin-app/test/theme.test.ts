@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parse, over, ratio, stops } from '../src/renderer/theme/contrast';
 import { ROLE_THEMES, BRAND, USAGE, TONES, type Theme, type Role, type Mode, type Tone } from '../src/renderer/theme/tokens';
-import { effectiveMode, themeRoleFor } from '../src/renderer/theme/apply';
+import { effectiveMode, startPref, themeRoleFor } from '../src/renderer/theme/apply';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -160,5 +160,19 @@ describe('effectiveMode', () => {
     expect(effectiveMode('system', false)).toBe('light');
     expect(effectiveMode('light', true)).toBe('light');
     expect(effectiveMode('dark', false)).toBe('dark');
+  });
+});
+
+describe('where Light / Dark / System starts (theme/apply.ts startPref)', () => {
+  it("main's saved choice (?theme=, what painted the first frame) wins over this computer's copy", () => {
+    expect(startPref('?theme=light', 'dark')).toEqual({ pref: 'light', mainHas: 'light' });
+    expect(startPref('?splash=off&theme=system', 'light')).toEqual({ pref: 'system', mainHas: 'system' });
+    expect(startPref('?theme=dark', null)).toEqual({ pref: 'dark', mainHas: 'dark' });
+  });
+  it("without one, this computer's copy, and main is told (it has none)", () => {
+    expect(startPref('', 'dark')).toEqual({ pref: 'dark', mainHas: null });
+    expect(startPref('?theme=purple', 'light')).toEqual({ pref: 'light', mainHas: null });
+    expect(startPref('?splash=off', 'nonsense')).toEqual({ pref: 'system', mainHas: null });
+    expect(startPref('', null)).toEqual({ pref: 'system', mainHas: null });
   });
 });

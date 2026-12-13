@@ -10,7 +10,7 @@ import { createApi, cmsBaseUrl } from './api';
 import { registerIpc, senderCheck, pickWebp, pickPhotoFile, saveTextFile } from './ipc';
 import { startIdleLock } from './idle';
 import { deviceIdStore, deviceName } from './device';
-import { readThemeFile, writeThemeFile, windowBackground } from './theme';
+import { readThemeChoice, rendererQuery, writeThemeFile, windowBackground } from './theme';
 import { EVENTS, type AppEvent } from '../shared/ipc';
 
 declare const __CMS_URL__: string; // set at build time from CMS_URL by electron.vite.config.ts ('' when unset)
@@ -46,7 +46,8 @@ function createWindow(): void {
   const b = saved ? clampToDisplays(saved, areas) : null;
   // the person's Light / Dark / System before anything paints: the window's own colour, and prefers-color-scheme for
   // the splash (System follows the computer)
-  nativeTheme.themeSource = readThemeFile(themeFile());
+  const savedTheme = readThemeChoice(themeFile());
+  nativeTheme.themeSource = savedTheme ?? 'system';
   const backgroundColor = windowBackground(nativeTheme.shouldUseDarkColors);
   // the circle logo as the window and taskbar icon (admin-app/build/icon.png, made by scripts/tools/make-admin-icon.mjs)
   const iconFile = join(app.getAppPath(), 'build', 'icon.png');
@@ -57,12 +58,14 @@ function createWindow(): void {
   });
   win.on('close', () => writeBounds(boundsFile(), { ...win.getNormalBounds(), maximized: win.isMaximized() }));
   cancelSignInWith(win, () => cancelSignIn());
+  // the renderer starts from the choice that painted the first frame (theme/apply.ts), so it never switches mode
+  const query = rendererQuery({ splashOff: SPLASH_OFF, theme: savedTheme });
   if (devUrl) {
     const u = new URL(devUrl);
-    if (SPLASH_OFF) u.searchParams.set('splash', 'off');
+    for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
     void win.loadURL(u.href);
   } else {
-    void win.loadFile(RENDERER_FILE, SPLASH_OFF ? { query: { splash: 'off' } } : undefined);
+    void win.loadFile(RENDERER_FILE, Object.keys(query).length ? { query } : undefined);
   }
 }
 

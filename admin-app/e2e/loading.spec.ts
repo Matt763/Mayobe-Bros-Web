@@ -30,6 +30,7 @@ let server: DevServer;
 let outbox = '';
 let who: Awaited<ReturnType<typeof setupOwner>>;
 let app: ElectronApplication;
+let dir: string;
 let win: Page;
 
 async function delay(ms: number, path = '/v1/posts') {
@@ -102,7 +103,8 @@ test.beforeAll(async () => {
   server = await startDevServer(join(process.env.E2E_DIR!, 'cms-loading'));
   outbox = outboxOf(server.dataDir);
   who = await setupOwner(server, { password: OWNER_PW, name: 'Baraka Loading Owner', bio: BIO });
-  app = await launch(userDir(), server.url);
+  dir = userDir();
+  app = await launch(dir, server.url);
   win = await app.firstWindow();
   win.on('pageerror', (e) => console.log(`PAGE ERROR ${e.message}\n${e.stack}`));
   win.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`PAGE ${m.type()} ${m.text()}`); });
@@ -236,14 +238,35 @@ test('a refresh with the list already there keeps it: back from the editor shows
   await expect(win.getByRole('heading', { name: 'New post', level: 1 })).toBeVisible();
   await delay(1500); // the refresh behind the list is slow
   await watch('Loading posts', 'table[aria-label="Posts"]');
+  // timed inside the page, from the click to the table in the DOM: the time Playwright itself takes to click and to
+  // poll for visibility (most of the 859 ms first measured from the test process) is left out
+  await win.evaluate(() => {
+    const w = window as unknown as { __back: { click: number; table: number } };
+    w.__back = { click: 0, table: 0 };
+    addEventListener('click', () => (w.__back.click ||= performance.now()), { capture: true, once: true });
+    const obs = new MutationObserver(() => {
+      if (w.__back.click && document.querySelector('table[aria-label="Posts"]')) {
+        w.__back.table = performance.now();
+        obs.disconnect();
+      }
+    });
+    obs.observe(document.body, { childList: true, subtree: true });
+  });
   const t0 = Date.now();
   await win.getByRole('button', { name: 'All posts' }).click();
-  await expect(win.getByRole('table', { name: 'Posts' })).toBeVisible({ timeout: 1_000 });
+  await expect(win.getByRole('table', { name: 'Posts' })).toBeVisible({ timeout: 1_400 });
   const back = Date.now() - t0;
   await win.waitForTimeout(1800); // the refresh ends
+  const inPage = await win.evaluate(() => {
+    const b = (window as unknown as { __back: { click: number; table: number } }).__back;
+    return b.table - b.click;
+  });
   const r = await record();
-  console.log(`back from the editor: table in ${back} ms, loader mounted ${r.mount ? 'yes' : 'no'}, drawn ${r.everShown}`);
-  expect(back).toBeLessThan(1000);
+  console.log(`back from the editor: table in ${inPage.toFixed(0)} ms in the page (${back} ms from the test), loader mounted ${r.mount ? 'yes' : 'no'}, drawn ${r.everShown}`);
+  // well inside the refresh's 1500 ms: the list was not waiting for it
+  expect(inPage).toBeGreaterThan(0);
+  expect(inPage).toBeLessThan(600);
+  expect(back).toBeLessThan(1400);
   expect(r.mount).toBe(0);
   expect(r.everShown).toBe(false);
   await expect(win.getByRole('table', { name: 'Posts' })).toBeVisible();
@@ -293,7 +316,7 @@ test('the loader words meet 4.5:1 in every role and mode; pictures of each size 
   await checkContrast(win, 'main.page .mbl-loader', 'Posts loader', { roles: ['admin', 'publisher'], heading: false });
   // it swirls only while shown, with transform alone; under reduced motion the logo stands still and the words stay
   const anims = () => win.evaluate(() => [...document.querySelectorAll('main.page .mbl-loader .mbl, main.page .mbl-loader .mbl-half')].map((e) => getComputedStyle(e).animationName));
-  expect(await anims()).toEqual(['mbl-breathe', 'mbl-turn-cw', 'mbl-turn-ccw']);
+  expect(await anims()).toEqual(['mbl-spin', 'mbl-part-blue', 'mbl-part-green']);
   await win.emulateMedia({ reducedMotion: 'reduce' });
   expect(await anims()).toEqual(['none', 'none', 'none']);
   await expect(loader).toHaveText('Loading posts');
@@ -351,4 +374,54 @@ test('the loader words meet 4.5:1 in every role and mode; pictures of each size 
   }
   await expect(rows).toBeVisible();
   await delay(0);
+});
+
+test('a remembered session starts locked: the splash plays, then gives way to the Unlock screen with focus in its field', async () => {
+  test.setTimeout(90_000);
+  await app.close();
+  // the same profile folder, the splash on (as a person starts the app)
+  app = await launch(dir, server.url, { splash: true });
+  win = await app.firstWindow();
+  await win.waitForLoadState('domcontentloaded');
+  // the splash is there first, the lock is made under it (it counts as the first screen)
+  expect(await win.evaluate(() => !!document.getElementById('splash'))).toBe(true);
+  const remembered = (await win.evaluate(() => (window as unknown as { cms: { state(): Promise<{ signedIn: boolean }> } }).cms.state())).signedIn;
+  if (!remembered) {
+    // this computer keeps no session (Linux with no real keyring: lib vault writes nothing), so the app starts on
+    // sign-in. Stand-in with the same path through App.svelte: main locks the app while the splash is still up (the
+    // event a remembered session's start and the idle lock both end in: `locked` set, Unlock over the screen).
+    console.log('locked start: no session kept on this computer (no keyring); the lock is sent while the splash is up');
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('app:locked'));
+    expect(await win.evaluate(() => !!document.getElementById('splash'))).toBe(true);
+  }
+  await expect(win.locator('#splash')).toHaveCount(0, { timeout: 8_500 });
+  await expect(win.locator('html')).toHaveAttribute('data-splash', 'done');
+  const lock = win.getByRole('heading', { name: 'Locked' });
+  await expect(lock).toBeVisible();
+  const field = win.locator('#lock-password');
+  await expect(field).toBeFocused();
+  // the splash left for the lock (not by its 8 s watchdog), and nothing else is on screen with it
+  const m = await win.evaluate(() => ({
+    leave: performance.getEntriesByName('mbs-leave')[0]?.startTime ?? -1,
+    ready: performance.getEntriesByName('mbs-ready')[0]?.startTime ?? -1,
+    loaders: document.querySelectorAll('.mbl-loader').length,
+    endless: document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations === Infinity).length,
+    signIn: !!document.querySelector('#si-email'),
+    under: (document.querySelector('.under') as HTMLElement | null)?.inert ?? null,
+  }));
+  console.log(`locked start: ready ${m.ready.toFixed(0)} ms, splash left ${m.leave.toFixed(0)} ms`);
+  expect(m.ready).toBeGreaterThanOrEqual(0);
+  expect(m.leave).toBeLessThan(4_000);
+  // no boot loader turning unseen behind the opaque lock (it did, until unlock)
+  expect(m.loaders).toBe(0);
+  expect(m.endless).toBe(0);
+  expect(m.under).toBe(true); // the screen under the lock cannot be reached
+  // the field takes the password at once
+  await win.keyboard.type(OWNER_PW);
+  await expect(field).toHaveValue(OWNER_PW);
+  if (!remembered) return;
+  expect(m.signIn).toBe(false);
+  await win.getByRole('button', { name: 'Unlock' }).click();
+  await expect(dashboardHeading(win)).toBeVisible({ timeout: 20_000 });
+  expect(await win.evaluate(() => document.getAnimations().filter((a) => String((a as Animation & { animationName?: string }).animationName ?? '').startsWith('mbs-')).length)).toBe(0);
 });

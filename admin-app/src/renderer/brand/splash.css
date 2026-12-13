@@ -96,17 +96,18 @@ html:has(> body > #splash:not(.is-leaving)), html.mbs-fit { overflow: hidden; }
   animation: mbs-drift-green 14s ease-in-out infinite alternate both;
 }
 
+/* The pulse at the lock sits on the stage and the breathing on the logo: one transform animation per element. With
+   both in one list on the logo the breathing ran on the main thread (measured 2026-12-13: 60 style recalculations a
+   second, 150 ms of main-thread work in 10 s; alone on the element it is composited, 0 and 9 ms). */
 .mbs-stage {
   position: relative;
   width: var(--mbs-size);
   aspect-ratio: 1;
-  animation: var(--mbs-stage-anim);
+  animation: var(--mbs-stage-anim), mbs-pulse 360ms ease-in-out var(--mbs-lock);
 }
 .mbs-logo {
   width: 100%;
-  animation:
-    mbs-pulse 360ms ease-in-out var(--mbs-lock),
-    mbs-breathe 2.6s ease-in-out calc(var(--mbs-lock) + 360ms) infinite;
+  animation: mbs-breathe 2.6s ease-in-out calc(var(--mbs-lock) + 360ms) infinite;
 }
 .mbs-logo > .mbl-half { will-change: transform; }
 .mbs-logo > .mbl-blue {
@@ -119,7 +120,8 @@ html:has(> body > #splash:not(.is-leaving)), html.mbs-fit { overflow: hidden; }
     mbs-in-green var(--mbs-settle) var(--mbs-spring) var(--mbs-green-delay) both,
     mbs-in-fade 300ms ease-out var(--mbs-green-delay) both;
 }
-/* the ring follows the logo's own circle (it fills 96% of the picture) and starts hidden behind it */
+/* the ring follows the logo's own circle (it fills 96% of the picture) and starts hidden behind it; it grows only to
+   1.32 (its edge stops just above "Mayobe Bros", where it has faded out: at 1.9 it crossed the words) */
 .mbs-ring {
   position: absolute;
   inset: 2%;
@@ -179,7 +181,7 @@ html:has(> body > #splash:not(.is-leaving)), html.mbs-fit { overflow: hidden; }
   to { transform: translate(0, 0) rotate(0deg) scale(1); }
 }
 @keyframes mbs-in-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes mbs-ring { from { opacity: 0.55; transform: scale(0.7); } to { opacity: 0; transform: scale(1.9); } }
+@keyframes mbs-ring { from { opacity: 0.55; transform: scale(0.7); } to { opacity: 0; transform: scale(1.32); } }
 @keyframes mbs-pulse { 0%, 100% { transform: scale(1); } 45% { transform: scale(1.05); } }
 @keyframes mbs-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.035); } }
 @keyframes mbs-word-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }

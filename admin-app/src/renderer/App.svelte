@@ -132,8 +132,9 @@
     <Setup />
   {:else if PAGES.includes($screen as Page) && $me}
     <Shell rise={afterSignIn} />
-  {:else}
-    <!-- under the splash; the line shows only if the splash had to leave first (its 8 s watchdog) -->
+  {:else if !$locked}
+    <!-- under the splash; the line shows only if the splash had to leave first (its 8 s watchdog). Not under the lock
+         (a remembered session starts locked): the opaque lock covers it, and its swirl would turn unseen until unlock -->
     <main class="screen boot" aria-busy="true"><Loader class="boot-wait" label="Loading…" size="lg" /></main>
   {/if}
 </div>

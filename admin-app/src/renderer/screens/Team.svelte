@@ -312,7 +312,7 @@
   <div class="grid">
     <section class="card" aria-labelledby="people-title">
       <h2 id="people-title">People</h2>
-      {#if loading || $waitShown}
+      {#if loading || ($waitShown && !loadError)}
         <Loader label="Loading…" shown={$waitShown} />
       {:else if loadError}
         <p class="form-error" role="alert">{loadError}</p>

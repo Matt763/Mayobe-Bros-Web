@@ -81,6 +81,22 @@ describe('brand/splash.css', () => {
     expect(css).toMatch(/@media \(forced-colors: active\)[\s\S]*Canvas[\s\S]*CanvasText/);
     expect(css).toMatch(/pointer-events:\s*none/);
   });
+  it('gives no element two transform animations at once (the breathing logo stays on the compositor)', () => {
+    const transformAnims = new Set(keyframes.filter((k) => /transform/.test(k[2])).map((k) => k[1]));
+    // every plain rule's animation list (the leaving rules replace the list, so they are checked on their own)
+    for (const [, sel, body] of css.matchAll(/([^{}]+)\{([^{}]*animation:[^{}]*)\}/g)) {
+      const list = /animation:\s*([^;]+);/.exec(body)?.[1] ?? '';
+      const names = [...list.matchAll(/\b(mbs-[\w-]+)/g)].map((m) => m[1]).filter((n) => transformAnims.has(n));
+      expect(names.length, sel.trim()).toBeLessThanOrEqual(1);
+    }
+    expect(css).toMatch(/\.mbs-logo \{\s*width: 100%;\s*animation: mbs-breathe /);
+  });
+  it('the ring fades out before it reaches the words under the logo', () => {
+    const ring = keyframes.find((k) => k[1] === 'mbs-ring')![2];
+    const end = Number(/to \{[^}]*scale\(([\d.]+)\)/.exec(ring)?.[1]);
+    // its edge (0.48 of the logo box at scale 1) stays above "Mayobe Bros" (0.65 of the box below the middle)
+    expect(end * 0.48).toBeLessThanOrEqual(0.65);
+  });
   it('the first screen rises by transform alone (an opacity on #app would cut the sign-in glass off from the page behind it, and it would snap back at the end)', () => {
     const reveal = keyframes.find((k) => k[1] === 'mbs-reveal');
     expect(reveal).toBeTruthy();
@@ -161,6 +177,27 @@ describe('watchSplash and endSplash', () => {
     watchSplash(() => false, env(q.doc));
     await vi.advanceTimersByTimeAsync(1600);
     expect(q.classes.has('is-playing')).toBe(true);
+  });
+
+  it('takes its visibilitychange listener away whichever starts the intro (the shown event or the backstop)', async () => {
+    vi.useFakeTimers();
+    for (const via of ['event', 'backstop'] as const) {
+      const p = fakePage();
+      let state = 'hidden';
+      const live = new Set<() => void>();
+      Object.defineProperty(p.doc, 'visibilityState', { get: () => state });
+      Object.assign(p.doc, { addEventListener: (_: string, f: () => void) => live.add(f), removeEventListener: (_: string, f: () => void) => live.delete(f) });
+      watchSplash(() => false, env(p.doc));
+      expect(live.size).toBe(1);
+      if (via === 'event') {
+        state = 'visible';
+        [...live].forEach((f) => f());
+      } else {
+        await vi.advanceTimersByTimeAsync(1600);
+      }
+      expect(p.classes.has('is-playing'), via).toBe(true);
+      expect(live.size, via).toBe(0);
+    }
   });
 
   it('?splash=off removes it at once, with no exit and no reveal', () => {

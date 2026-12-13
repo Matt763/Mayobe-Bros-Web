@@ -270,7 +270,9 @@
       {#if $connection === 'offline'}
         <p class="offline" role="status">Offline. The CMS server cannot be reached.</p>
       {/if}
-      {#if openingPost}<Loader class="opening" label="Loading posts" size="sm" inline data-testid="opening-post" />{/if}
+      <!-- not a second "Loading posts" status where the page's own loader already says it (both wait for the same list) -->
+      {#if openingPost}<Loader class="opening" label="Loading posts" size="sm" inline data-testid="opening-post"
+        status={$screen !== 'dashboard' && $screen !== 'calendar'} />{/if}
       {#if $screen === 'dashboard'}
         <Dashboard onGo={(p) => void go(p)} onNewPost={() => void toPosts({ kind: 'new' })} onOpenPost={openPostBySlug} />
       {:else if $screen === 'calendar'}
