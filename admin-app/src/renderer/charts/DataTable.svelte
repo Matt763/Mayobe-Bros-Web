@@ -110,8 +110,11 @@
   th, td { padding: 0.4rem 0.6rem; text-align: left; border-bottom: 1px solid var(--t-grid); }
   /* the table keeps the WHOLE text of a long label (a 404 path, a campaign name): it wraps inside the cell, so the
      table never grows wider than its scroll box */
-  tbody th, td { overflow-wrap: anywhere; }
-  tbody th { font-weight: 500; max-width: 26rem; }
+  td { overflow-wrap: break-word; }
+  /* numbers and dates never break inside: "fewer than 5" and "13 December 2026" stay whole; only the first column (a
+     label) may break anywhere, and it keeps room for a date so it is never squeezed to one letter per line */
+  .num { white-space: nowrap; }
+  tbody th { font-weight: 500; max-width: 26rem; min-width: 9rem; overflow-wrap: anywhere; }
   thead th { position: sticky; top: 0; background: var(--t-surface-strong); font-weight: 600; }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   .gap { color: var(--t-text-muted); font-style: italic; }

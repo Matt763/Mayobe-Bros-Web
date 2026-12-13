@@ -13,6 +13,14 @@
   let box: HTMLElement | undefined = $state();
   let cut = $state(false);
   let off = $state(false);
+  let end = $state(false); // the tooltip would run past the right edge of the window: open it leftwards
+  let wrap: HTMLElement | undefined = $state();
+  function place() {
+    if (!wrap) return;
+    const l = wrap.getBoundingClientRect().left;
+    const w = Math.min(30 * 16, innerWidth * 0.85);
+    end = l + w > innerWidth - 8;
+  }
 
   function measure() {
     // `own`: the clipped thing is the control inside (it draws its own ellipsis), not the wrapper
@@ -38,7 +46,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<span class="trunc" class:off onkeydown={key} onmouseleave={() => (off = false)} onfocusout={() => (off = false)}>
+<span class="trunc" class:off bind:this={wrap} onkeydown={key} onmouseenter={place} onfocusin={place} onmouseleave={() => (off = false)} onfocusout={() => (off = false)}>
   <svelte:element
     this={tag}
     bind:this={box}
@@ -47,7 +55,7 @@
     style:--lines={lines}
     tabindex={cut && !own ? 0 : undefined}
   >{#if children}{@render children()}{:else}{text}{/if}</svelte:element>
-  {#if cut}<span class="tip" aria-hidden="true">{full ?? text}</span>{/if}
+  {#if cut}<span class="tip" class:end aria-hidden="true">{full ?? text}</span>{/if}
 </span>
 
 <style>
@@ -61,5 +69,6 @@
     background: var(--t-surface-strong); color: var(--t-text); border: 1px solid var(--t-border);
     font-size: 0.8125rem; font-weight: 400; line-height: 1.4; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
   }
+  .tip.end { left: auto; right: 0; }
   .trunc:not(.off):hover > .tip, .trunc:not(.off):focus-within > .tip { display: block; }
 </style>

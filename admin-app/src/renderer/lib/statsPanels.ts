@@ -384,7 +384,9 @@ export function panelNotes(state: PanelState | null, range: StatsRange): (Return
 // ---------- posts of the Pages panel ----------
 
 export function postBars(answer: unknown, cap = 10): { bars: BarRow[]; table: { columns: { key: string; label: string; numeric?: boolean }[]; rows: Record<string, string | number | null>[] }; estNote: string | null } {
-  const rows = list(obj(answer).rows).map(obj).filter((r) => typeof r.slug === 'string');
+  // ordered by the number SHOWN (counted views; estimates are never in a bar), the server's order breaks ties
+  const rows = list(obj(answer).rows).map(obj).filter((r) => typeof r.slug === 'string')
+    .map((r, i) => ({ r, i })).sort((a, b) => num(b.r.views) - num(a.r.views) || a.i - b.i).map((x) => x.r);
   let est = 0;
   const bars: BarRow[] = rows.slice(0, cap).map((r, i) => {
     const v = num(r.views);

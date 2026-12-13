@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { postBars } from '../src/renderer/lib/statsPanels';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -101,5 +102,17 @@ describe('format: no second copy', () => {
       expect(src, `${f} pads a clock by hand`).not.toMatch(/padStart\(2/);
       expect(src, `${f} rounds its own percent`).not.toMatch(/Math\.round\([^)]*\/[^)]*\)\s*\*\s*100/);
     }
+  });
+});
+
+describe('most read posts order', () => {
+  it('is ordered by the counted views shown, the server order breaks ties', () => {
+    const rows = [
+      { slug: 'a', title: 'A', views: 922, viewsEst: 40 },
+      { slug: 'b', title: 'B', views: 930, viewsEst: 0 },
+      { slug: 'c', title: 'C', views: 922, viewsEst: 0 },
+    ];
+    expect(postBars({ rows }).bars.map((b) => b.label)).toEqual(['B', 'A', 'C']);
+    expect(postBars({ rows }).table.rows.map((r) => r.name)).toEqual(['B', 'A', 'C']);
   });
 });

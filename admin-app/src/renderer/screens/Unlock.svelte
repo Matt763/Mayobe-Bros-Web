@@ -70,7 +70,7 @@
     <span class="auth-badge"><Icon name="lock-keyhole" size={28} /></span>
     <p class="brand">Mayobe Bros Admin</p>
   </div>
-  <section class="panel">
+  <section class="panel auth-card">
     <h1 id="lock-title">Locked</h1>
     <p class="lead" id="lock-text">This session is locked. Enter your password to go on where you were.</p>
     <form novalidate onsubmit={unlock} aria-describedby={error ? 'lock-error' : undefined}>

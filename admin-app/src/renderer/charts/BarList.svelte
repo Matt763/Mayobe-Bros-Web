@@ -33,7 +33,7 @@
 
 <style>
   .bar-list { display: grid; gap: 0.45rem; margin: 0; padding: 0; list-style: none; font-size: 0.875rem; color: var(--t-text); }
-  .row { display: grid; grid-template-columns: minmax(6rem, 12rem) 1fr auto; align-items: center; gap: 0.75rem; min-width: 0; }
+  .row { display: grid; grid-template-columns: minmax(8rem, 42%) minmax(3rem, 1fr) auto; align-items: center; gap: 0.75rem; min-width: 0; }
   .label { min-width: 0; }
   .track { position: relative; height: 0.75rem; min-width: 2rem; }
   .bar {

@@ -203,7 +203,10 @@ export function lowContrast(win: Page, root: string): Promise<{ low: Low[]; coun
       // the cursor line, bands and hatching are decoration: the figures are in the text and the table beside them.
       for (const el of r.querySelectorAll<SVGGraphicsElement>('svg path, svg line, svg circle, svg rect, svg polygon')) {
         const svg = el.ownerSVGElement;
-        if (!svg || !svg.parentElement || svg.classList.contains('icon') || el.closest('defs, pattern, clipPath, mask, symbol')) continue; // icons (ui/Icon) are not chart marks
+        if (!svg || !svg.parentElement || el.closest('defs, pattern, clipPath, mask, symbol')) continue;
+        // an inactive control is exempt (WCAG 1.4.11): the Publish button while the post has errors is drawn faded on purpose;
+        // its own state is checked by the control rules. Every other icon is measured, with its opacity.
+        if (svg.closest('button:disabled, [aria-disabled=true], fieldset:disabled')) continue;
         if (el.matches('.grid, .crosshair, .marker-band, .marker-edge, .est-band, .ring, .hatch')) continue;
         const box = el.getBoundingClientRect();
         if (box.width === 0 && box.height === 0) continue;
@@ -228,7 +231,9 @@ export function lowContrast(win: Page, root: string): Promise<{ low: Low[]; coun
           c = qf < 1.5 && strokeC ? strokeC : fillC;
         } else c = strokeC;
         if (!c) continue;
-        push(`chart mark ${el.tagName} ${el.getAttribute('class') ?? ''}`, el, c, svg.parentElement);
+        const host = svg.closest('button, a, [role=button], [aria-label]') as HTMLElement | null;
+        const who = host ? `${host.tagName.toLowerCase()} "${(host.getAttribute('aria-label') || host.textContent || '').trim().slice(0, 40)}" disabled=${host.hasAttribute('disabled') || host.getAttribute('aria-disabled')} opacity=${alpha}` : 'no host';
+        push(`chart mark ${el.tagName} ${el.getAttribute('class') ?? ''} in svg.${svg.getAttribute('class') ?? ''} (${who})`, el, c, svg.parentElement);
       }
     }
 

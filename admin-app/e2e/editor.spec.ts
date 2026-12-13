@@ -112,7 +112,9 @@ test('Posts lists the live posts with filters; results and past-papers rows are 
   await win.getByLabel('Search posts').fill('necta-csee-results-2025');
   const row = list.getByRole('row').filter({ hasText: 'NECTA CSEE RESULTS 2025' });
   await expect(row.getByText('Read only')).toBeVisible();
-  await expect(row.getByRole('button')).toHaveCount(0);
+  // read only: no edit, open or publish control. The one allowed button is the link to the post's numbers (Stats, B5)
+  await expect(row.getByRole('button')).toHaveCount(1);
+  await expect(row.getByRole('button', { name: /^Stats for / })).toHaveCount(1);
   await win.getByLabel('Search posts').fill('');
   await win.getByLabel('Category').selectOption('educational');
   await expect(win.getByLabel('Label')).toBeEnabled();

@@ -153,7 +153,7 @@
     <p class="brand">Mayobe Bros Admin</p>
     <p class="auth-sub">Staff sign-in for mayobebros.com</p>
   </div>
-  <section class="panel" aria-labelledby={otp ? 'otp-title' : 'si-title'}>
+  <section class="panel auth-card" aria-labelledby={otp ? 'otp-title' : 'si-title'}>
     {#if otp}
       <OtpStep kind={otp.kind} start={otp.start} onSignedIn={signedIn} onBack={back} />
     {:else if mode === 'signin'}

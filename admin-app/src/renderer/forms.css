@@ -15,7 +15,7 @@
 }
 .auth-head .brand { margin: 0; color: var(--t-text); font-size: 1.5rem; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; }
 .auth-sub { margin: 0; color: var(--t-text-muted); font-size: 0.9375rem; }
-.panel {
+.auth-card {
   width: min(28rem, 100%);
   padding: 2rem 2rem 1.75rem;
   background: var(--t-surface);
@@ -25,11 +25,11 @@
   border-radius: var(--radius-lg);
 }
 @media (prefers-reduced-transparency: reduce) {
-  .panel { background: var(--t-surface-strong); backdrop-filter: none; }
+  .auth-card { background: var(--t-surface-strong); backdrop-filter: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .auth-head, .panel { animation: auth-rise 0.4s ease-out backwards; }
-  .panel { animation-delay: 0.05s; }
+  .auth-head, .auth-card { animation: auth-rise 0.4s ease-out backwards; }
+  .auth-card { animation-delay: 0.05s; }
 }
 @keyframes auth-rise { from { opacity: 0; transform: translateY(14px); } }
 .brand {
@@ -38,7 +38,7 @@
   font-weight: 600;
   font-size: 0.9375rem;
 }
-.panel h1, .setup h1 {
+.auth-card h1, .setup h1 {
   margin: 0 0 0.5rem;
   font-size: 1.6rem;
   line-height: 1.2;
