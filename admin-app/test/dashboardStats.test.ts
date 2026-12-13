@@ -121,8 +121,12 @@ describe('what a card says', () => {
     const p = posts({ truncated: true, gaps: ['2026-12-09'], estimated: [{ day: '2026-12-10', hours: [8], rate: 2 }], rows: [{ slug: 'a', views: 30, viewsEst: 7 }] });
     const c = dashboardCards('publisher', set({ posts: p })).cards[0];
     expect(c.value).toBe('at least 30');
+    expect(c.notes.join(' ')).toContain('The list is cut at 200 posts, so only those are counted.');
     expect(c.notes.join(' ')).toContain('1 day has no figures yet');
     expect(c.notes.join(' ')).toContain('Plus about 7 views');
+  });
+  it('a list that is not cut has no such note', () => {
+    expect(dashboardCards('publisher', set({ posts: posts() })).cards[0].notes.join(' ')).not.toContain('cut at 200');
   });
   it('the own-posts card with no figures at all for the range says Not collected yet', () => {
     const p = posts({ rows: [], gaps: days7 });

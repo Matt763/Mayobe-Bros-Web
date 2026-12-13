@@ -169,11 +169,33 @@ export function qualityBudget(answer: unknown) {
   return { lines };
 }
 
-/** "From 09:12 (UTC) the daily allowance was used up; views after that were not counted." (the first time today, UTC, that
- * the sampling rate was set to 0), or null. */
+const dayBefore = (d: string): string => new Date(Date.parse(`${d}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+const dayAfter = (d: string): string => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
+/** The UTC day the cap time belongs to, only when the chosen range reaches it (the server knows only the current UTC day's
+ * cap; a Dar es Salaam range of "today" can start one UTC day later, so one day of tolerance), else null. */
+export function capDay(answer: unknown): string | null {
+  const a = obj(answer);
+  const at = typeof a.capHitAt === 'string' ? a.capHitAt.slice(0, 10) : '';
+  const from = obj(a.range).from;
+  const to = obj(a.range).to;
+  if (!isDay(at) || !clock(a.capHitAt)) return null;
+  if (isDay(from) && at < dayBefore(from)) return null;
+  if (isDay(to) && at > dayAfter(to)) return null;
+  return at;
+}
+
+/** "From 09:12 (UTC) the daily allowance was used up; views after that were not counted." (the first time that UTC day the
+ * sampling rate was set to 0), or null (none, or a range that does not include that day). */
 export function capSentence(answer: unknown): string | null {
-  const t = clock(obj(answer).capHitAt);
+  const t = capDay(answer) ? clock(obj(answer).capHitAt) : null;
   return t ? `From ${t} (UTC) the daily allowance was used up; views after that were not counted.` : null;
+}
+
+/** The rate is above 0 now: counting went on again after the cap, so "views after that" ends there. */
+export function capResumed(answer: unknown): boolean {
+  const n = obj(obj(answer).rate).now;
+  return typeof n === 'number' && n > 0;
 }
 
 // ---------- fixed notes ----------

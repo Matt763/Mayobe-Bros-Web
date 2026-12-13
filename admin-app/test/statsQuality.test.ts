@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { render } from 'svelte/server';
 import {
-  qualitySources, qualityDays, qualityJobs, qualityRate, qualityBudget, capSentence, qualityNotes, stripCalendar, SET_ASIDE_WORDS, plainError,
+  qualitySources, qualityDays, qualityJobs, qualityRate, qualityBudget, capSentence, qualityNotes, capDay, capResumed, stripCalendar, SET_ASIDE_WORDS, plainError,
 } from '../src/renderer/lib/statsQuality';
 import { PANEL_PLAN } from '../src/renderer/lib/statsPanels';
 import DataQualityView from '../src/renderer/screens/stats/DataQualityView.svelte';
@@ -110,6 +110,18 @@ describe('rate and budget', () => {
     expect(capSentence(Q())).toBe('From 09:12 (UTC) the daily allowance was used up; views after that were not counted.');
     expect(capSentence({ ...Q(), capHitAt: null })).toBeNull();
   });
+  it('names the UTC day it describes, and is not shown for a range that does not include that day', () => {
+    expect(capDay(Q())).toBe('2026-12-13');
+    const old = { ...Q(), range: { from: '2026-11-01', to: '2026-11-07' } };
+    expect(capSentence(old)).toBeNull();
+    expect(capDay(old)).toBeNull();
+    // the range of today in Dar es Salaam may start a UTC day later than the cap day: one day of tolerance
+    expect(capSentence({ ...Q(), range: { from: '2026-12-14', to: '2026-12-14' } })).not.toBeNull();
+  });
+  it('says when counting resumed after the cap', () => {
+    expect(capResumed({ ...Q(), rate: { now: 4, log: [] } })).toBe(true);
+    expect(capResumed({ ...Q(), rate: { now: 0, log: [] } })).toBe(false);
+  });
 });
 
 describe('notes', () => {
@@ -168,7 +180,9 @@ describe('rendered', () => {
     const t = text(html(DataQualityView, { loaded: { state: 'ok', data: Q() }, range: 'week', today: '2026-12-13' }));
     expect(t).toContain('Lost');
     expect(t).toContain('10 December 2026');
+    expect(t).toContain('UTC day 2026-12-13');
     expect(t).toContain('From 09:12 (UTC) the daily allowance was used up; views after that were not counted.');
+    expect(t).toContain('Counting has been switched back on since.');
     expect(t).toContain('our counter');
     expect(t).toContain('Not connected');
     expect(t).toContain('Africa/Dar_es_Salaam');

@@ -7,7 +7,7 @@
   import DataTable from '../../charts/DataTable.svelte';
   import StripCalendar from './StripCalendar.svelte';
   import { failedCard, sourceLabel, clampedNote, type Loaded } from '../../lib/stats';
-  import { qualitySources, qualityDays, qualityJobs, qualityRate, qualityBudget, capSentence, qualityNotes } from '../../lib/statsQuality';
+  import { qualitySources, qualityDays, qualityJobs, qualityRate, qualityBudget, capSentence, capDay, capResumed, qualityNotes } from '../../lib/statsQuality';
   import type { StatsRange } from '../../lib/statsView';
 
   let { loaded, today }: { loaded: Loaded | null; range: StatsRange; today: string } = $props();
@@ -20,6 +20,8 @@
   const rate = $derived(data ? qualityRate(data) : null);
   const budget = $derived(data ? qualityBudget(data) : null);
   const cap = $derived(data ? capSentence(data) : null);
+  const capD = $derived(data ? capDay(data) : null);
+  const resumed = $derived(data ? capResumed(data) : false);
   const notes = $derived(data ? qualityNotes(data) : []);
   const clamp = $derived(data ? clampedNote(data) : null);
 </script>
@@ -73,7 +75,7 @@
     <h3 id="dq-rate">Send rate and budget</h3>
     <p class="src">Source: {src}</p>
     <p class="strong">{rate.now}</p>
-    {#if cap}<p class="strong cap" data-testid="dq-cap">{cap}</p>{/if}
+    {#if cap}<p class="strong cap" data-testid="dq-cap">UTC day {capD}. {cap}</p>{#if resumed}<p class="muted">Counting has been switched back on since.</p>{/if}{/if}
     {#each budget.lines as line (line)}<p class="muted">{line}</p>{/each}
     {#if rate.log.length}
       <h4>Recent changes of the rate (times in UTC)</h4>

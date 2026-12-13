@@ -125,6 +125,7 @@ function ownViews(posts: Loaded | null): DashCard {
   const t = cardText(views, est, 'views', estViews);
   const c: DashCard = { ...base('own-views-7', label), value: a.truncated === true ? `at least ${t.value}` : t.value };
   c.notes.push('The last 7 days, today so far included.');
+  if (a.truncated === true) c.notes.push('The list is cut at 200 posts, so only those are counted.');
   if (t.note) c.notes.push(t.note);
   const g = gapNote(a.gaps);
   if (g) c.notes.push(g);
