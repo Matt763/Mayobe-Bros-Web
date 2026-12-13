@@ -26,6 +26,9 @@
 //        error) until it is called again with another path or null: for the app's Retry of a quality report row
 //   POST /__dev/delay {ms: 0..15000, path?: "/v1/..."}  every later request whose path starts with `path` (every
 //        request when it is left out) is answered `ms` later: for the app's loaders (e2e/loading.spec.ts); 0 ends it
+//   POST /__dev/fail {path: "/v1/...", count: 0..20}  the next `count` requests whose path starts with `path` are
+//        answered 500 server_error without reaching the Worker: for the Stats failure cards and Retry
+//        (e2e/stats.spec.ts); count 0 ends it
 //   GET  /__dev/stats/calls  with --seed-stats: { realtime, ae }, the real-time questions (the ones by minute) and all
 //        Analytics Engine questions asked so far (e2e/stats.spec.ts proves Real time stops asking without focus)
 import fs from 'node:fs';
@@ -204,7 +207,7 @@ export function failingGitHub(fake) {
 export const isLoopback = (addr) => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 
 // The dev-only controls of the fake GitHub (see the top of this file). Answers {status, json}.
-export async function devControl(fake, method, url, body = {}, failing = null, slow = null, stats = null) {
+export async function devControl(fake, method, url, body = {}, failing = null, slow = null, stats = null, fail = null) {
   const path = new URL(url, 'http://dev').pathname;
   const bad = (msg) => ({ status: 400, json: { error: 'bad_request', message: msg } });
   const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -214,6 +217,13 @@ export async function devControl(fake, method, url, body = {}, failing = null, s
     slow.ms = input.ms;
     slow.path = input.path ?? '';
     return { status: 200, json: { ms: slow.ms, path: slow.path } };
+  }
+  if (method === 'POST' && path === '/__dev/fail' && fail) {
+    if (!Number.isInteger(input.count) || input.count < 0 || input.count > 20) return bad('count');
+    if (typeof input.path !== 'string' || !/^\/v1\/[a-z0-9/._-]+$/.test(input.path)) return bad('path');
+    fail.count = input.count;
+    fail.path = input.path;
+    return { status: 200, json: { count: fail.count, path: fail.path } };
   }
   if (method === 'POST' && path === '/__dev/github/move-head') {
     const files = input.files ?? {};
@@ -460,6 +470,7 @@ async function main() {
   const fake = new FakeGitHub({ files });
   const failing = failingGitHub(fake);
   const slow = { ms: 0, path: '' }; // the delay control (dev only)
+  const fail = { count: 0, path: '' }; // the failure control (dev only)
   const env = {
     DB: wrapD1(db),
     MEDIA: makeR2(),
@@ -497,10 +508,16 @@ async function main() {
           } catch {
             input = null;
           }
-          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input, failing, slow, stats);
+          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input, failing, slow, stats, fail);
         }
         res.writeHead(out.status, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(out.json));
+        return;
+      }
+      if (fail.count > 0 && fail.path && new URL(req.url || '/', 'http://dev').pathname.startsWith(fail.path)) {
+        fail.count -= 1;
+        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
+        res.end('{"error":"server_error"}');
         return;
       }
       if (slow.ms > 0 && new URL(req.url || '/', 'http://dev').pathname.startsWith(slow.path)) {

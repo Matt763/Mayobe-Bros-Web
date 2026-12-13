@@ -45,6 +45,12 @@ async function calls(): Promise<{ realtime: number; ae: number }> {
   return res.json();
 }
 
+/** The dev server answers the next `count` requests to `path` with a server error (dev-only, loopback control). */
+async function failNext(path: string, count: number) {
+  const res = await fetch(`${server.url}/__dev/fail`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path, count }) });
+  expect(res.status).toBe(200);
+}
+
 async function start(email: string, password: string, who: { secret: string; clock: { lastStep: number } }) {
   const app = await launch(userDir(), server.url);
   apps.push(app);
@@ -154,11 +160,55 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await expect(win.getByTestId('stats-overview')).toBeVisible();
 });
 
+test('owner: a failed request shows "Could not load this." with Retry on its own card, never zero or "Not collected yet."', async () => {
+  test.setTimeout(90_000);
+  const win = await apps[0].firstWindow();
+  const range = win.getByTestId('stats-range');
+  const cardValue = (id: string) => win.getByTestId(id).locator('.value');
+
+  // the reads count fails once: only the Engaged reads card says so, the others keep their figures
+  await failNext('/v1/stats/events', 1);
+  await range.getByRole('button', { name: /^Week/ }).click();
+  await expect(win.getByTestId('stats-range-label')).toContainText('Last 7 days', { timeout: 20_000 });
+  const reads = win.getByTestId('card-reads');
+  await expect(reads.getByTestId('fail-reads')).toContainText('Could not load this.');
+  await expect(reads).not.toContainText('Not collected yet.');
+  await expect(reads.getByRole('button', { name: 'Retry' })).toBeVisible();
+  await expect(win.getByTestId('stats-overview').getByRole('button', { name: 'Retry' })).toHaveCount(1);
+  await expect(cardValue('card-views')).toHaveText(/^[\d,]+$/);
+  await expect(cardValue('card-visitors')).toHaveText(/^at least [\d,.]+$/);
+  await expect(win.getByTestId('chart-views').locator('svg.svg')).toBeVisible();
+  await reads.getByRole('button', { name: 'Retry' }).click();
+  await expect(reads.getByTestId('fail-reads')).toHaveCount(0, { timeout: 20_000 });
+  await expect(reads).toContainText('Counted per UTC day');
+  await expect(reads.locator('.source')).toHaveText('Source: reads count');
+
+  // the overview fails once: Views, visitors and the chart say so (no 0, no empty chart); Engaged reads keeps its figure
+  await failNext('/v1/stats/overview', 1);
+  await range.getByRole('button', { name: /^Year/ }).click();
+  await expect(win.getByTestId('fail-views')).toContainText('Could not load this.', { timeout: 20_000 });
+  await expect(win.getByTestId('fail-visitors')).toContainText('Could not load this.');
+  await expect(win.getByTestId('fail-chart')).toContainText('Could not load this.');
+  for (const id of ['card-views', 'card-visitors', 'chart-views']) {
+    await expect(win.getByTestId(id)).not.toContainText('Not collected yet.');
+    await expect(win.getByTestId(id).locator('.value')).not.toHaveText(/^(0|at least 0)$/);
+  }
+  await expect(win.getByTestId('chart-views').locator('svg.svg')).toHaveCount(0);
+  await expect(reads.getByTestId('fail-reads')).toHaveCount(0, { timeout: 20_000 });
+  await win.getByTestId('card-views').getByRole('button', { name: 'Retry' }).click();
+  await expect(cardValue('card-views')).toHaveText(/^[\d,]+$/, { timeout: 20_000 });
+  await expect(win.getByTestId('fail-chart')).toHaveCount(0);
+  await expect(win.getByTestId('stats-overview').getByRole('button', { name: 'Retry' })).toHaveCount(0);
+});
+
 test('owner: Now opens Real time; it refreshes while the window has focus and stops asking when it loses focus', async () => {
   test.setTimeout(450_000);
   const app = apps[0];
   const win = await app.firstWindow();
   await win.getByTestId('stats-range').getByRole('button', { name: 'Now' }).click();
+  // the pointer leaves the pill row: two of four runs ended with the Today pill pressed during the blur wait (no
+  // event of the page caught it; suspected: a click replayed by the window manager when Electron moves the focus)
+  await win.mouse.move(2, 2);
   await expect(win.getByTestId('stats-tabs').getByRole('tab', { name: 'Real time' })).toHaveAttribute('aria-selected', 'true');
   const rt = win.getByTestId('stats-realtime');
   await expect(rt.getByTestId('chart-minutes')).toBeVisible({ timeout: 20_000 });
@@ -182,6 +232,7 @@ test('owner: Now opens Real time; it refreshes while the window has focus and st
   await win.evaluate(() => window.dispatchEvent(new Event('blur'))); // also when the system gave the window no focus to lose
   const still = (await calls()).realtime;
   await win.waitForTimeout(75_000);
+  await expect(win.getByTestId('stats-tabs').getByRole('tab', { name: 'Real time' })).toHaveAttribute('aria-selected', 'true');
   expect((await calls()).realtime).toBe(still);
 
   // Refresh still works by hand

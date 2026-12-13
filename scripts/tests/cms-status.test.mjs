@@ -453,6 +453,28 @@ test('cms dev server: the dev-only delay control (for the app loaders) takes onl
   assert.deepEqual(slow, { ms: 0, path: '' });
 });
 
+test('cms dev server: the dev-only failure control (Stats Retry) takes only a small count and a /v1/ path; loopback only', async () => {
+  const { devControl, isLoopback } = await import('../../cms-worker/dev.mjs');
+  const fake = new FakeGitHub({ files: new Map([['site.config.json', '{}']]) });
+  const fail = { count: 0, path: '' };
+  let r = await devControl(fake, 'POST', '/__dev/fail', { count: 1, path: '/v1/stats/events' }, null, null, null, fail);
+  assert.equal(r.status, 200);
+  assert.deepEqual(fail, { count: 1, path: '/v1/stats/events' });
+  r = await devControl(fake, 'POST', '/__dev/fail', { count: 0, path: '/v1/stats/events' }, null, null, null, fail);
+  assert.deepEqual(fail, { count: 0, path: '/v1/stats/events' });
+  for (const bad of [{ count: -1, path: '/v1/x' }, { count: 21, path: '/v1/x' }, { count: 1.5, path: '/v1/x' }, { count: 1 }, { count: 1, path: '/__dev/fail' }, { count: 1, path: '/v1/' }, { count: 1, path: 'v1/x' }]) {
+    assert.equal((await devControl(fake, 'POST', '/__dev/fail', bad, null, null, null, fail)).status, 400, JSON.stringify(bad));
+  }
+  // without the server's own state object (any other caller) the control does not exist
+  assert.equal((await devControl(fake, 'POST', '/__dev/fail', { count: 1, path: '/v1/x' })).status, 404);
+  for (const a of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) assert.equal(isLoopback(a), true, a);
+  for (const a of ['10.0.0.2', '192.168.1.5', '::ffff:10.0.0.2', '127.0.0.2.example', '', undefined, '0.0.0.0']) assert.equal(isLoopback(a), false, String(a));
+  const src = fs.readFileSync(path.join(ROOT, 'cms-worker/dev.mjs'), 'utf8');
+  // the failure is checked after the /__dev/ branch (which needs loopback) and the server listens on 127.0.0.1 only
+  assert.match(src, /const HOST = '127\.0\.0\.1'/);
+  assert.ok(src.indexOf('isLoopback(req.socket.remoteAddress)') < src.indexOf('if (fail.count > 0'), 'the control is set only through the loopback branch');
+});
+
 test('cms dev server: the dev controls exist only in dev.mjs, never in the Worker', () => {
   const files = fs.readdirSync(path.join(ROOT, 'cms-worker/src'), { recursive: true }).filter((f) => f.endsWith('.js'));
   assert.ok(files.includes(path.join('stats', 'cron.js')), 'sub-folders are read too');

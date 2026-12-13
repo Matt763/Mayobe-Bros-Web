@@ -123,6 +123,33 @@ describe('realtime poller', () => {
     expect(r.p.armed).toBe(true);
   });
 
+  it('locked: no timer runs at all, whatever else happens (focus, visibility, input, Refresh); unlock arms it again', async () => {
+    const r = rig();
+    void r.p.start();
+    await r.answerAll();
+    r.p.setLocked(true);
+    r.p.setFocused(false);
+    r.p.setFocused(true);
+    r.p.setVisible(false);
+    r.p.setVisible(true);
+    r.p.input();
+    await r.p.refresh();
+    // count the timer rounds over ten minutes: a loop that keeps ticking under the lock shows here
+    let rounds = 0;
+    for (let i = 0; i < 600; i++) {
+      if (r.p.armed || vi.getTimerCount() > 0) rounds += 1;
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(rounds).toBe(0);
+    expect(r.p.armed).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(r.fetch).toHaveBeenCalledTimes(1);
+    r.p.setLocked(false);
+    await r.answerAll();
+    expect(r.fetch).toHaveBeenCalledTimes(2);
+    expect(r.p.armed).toBe(true);
+  });
+
   it('a panel opened under the lock asks nothing until unlocked (and only when focused)', async () => {
     const r = rig({ locked: true, focused: false });
     await r.p.start();
