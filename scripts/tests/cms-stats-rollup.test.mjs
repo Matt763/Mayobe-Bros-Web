@@ -635,3 +635,17 @@ test('rollup: the jobs declare their real costs for the shared 40-call budget', 
   assert.ok(by.engage.cost >= ENGAGE_COST);
   assert.equal(typeof by.engage.due, 'function'); // A6's due is kept
 });
+
+test('rollup: within ONE run, the day after a failed day is still rolled and stored', async () => {
+  const { env, ae } = setup([D, day(-1), day(-2)].map((d) => point({ kind: 'v', day: d, path: '/a/', visitor: 'h', group: 'g' })));
+  const real = ae.fetch.bind(ae);
+  ae.fetch = async (url, init) => (String(init.body).includes(`'${D}'`) ? new Response('boom', { status: 500 }) : real(url, init));
+  const out = await rollupPending(env, NOW); // a single run: D (newest) fails first
+  assert.deepEqual(out.days.map((x) => x.day), [D, day(-1), day(-2)]);
+  assert.ok(out.days[0].error);
+  assert.equal((await jobRow(env, 'rollup', D)).status, 'failed');
+  for (const d of [day(-1), day(-2)]) {
+    assert.equal((await jobRow(env, 'rollup', d)).status, 'done', d);
+    assert.equal((await pageRow(env, '/a/', d)).views, 1, d);
+  }
+});
