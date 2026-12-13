@@ -27,6 +27,23 @@ function targets(node: HTMLElement, pick: string[] | undefined): Element[] {
   return out;
 }
 
+/** "Rise once after a load": `arm()` when a load that showed nothing yet ends; the first content mounted within
+ * `windowMs` after it may rise (`take()` is true once), and later remounts (a filter bringing a list back) do not. Plain
+ * object, not state: the template reads it once per mount. */
+export function riseOnce(windowMs = 1500, now: () => number = () => Date.now()): { arm(): void; take(): boolean } {
+  let until = 0;
+  return {
+    arm() {
+      until = now() + windowMs;
+    },
+    take() {
+      const ok = now() <= until;
+      until = 0;
+      return ok;
+    },
+  };
+}
+
 export function reveal(node: HTMLElement, opts: RevealOptions = {}): { destroy(): void } {
   const step = opts.step ?? 40;
   const max = Math.max(1, opts.max ?? 8);

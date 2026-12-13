@@ -26,7 +26,7 @@
   import type { IconName } from '../ui/icons';
   import { PUBLISH_TEXT, asPublished, removeProblem } from '../lib/publish';
   import Loader from '../ui/Loader.svelte';
-  import { reveal } from '../lib/reveal';
+  import { reveal, riseOnce } from '../lib/reveal';
   import { waitFlag } from '../lib/loading';
 
   const PAGE = 50;
@@ -39,7 +39,7 @@
   const listWait = waitFlag();
   const listShown = listWait.shown;
   $effect.pre(() => listWait.set(loading));
-  let revealUntil = $state(0);
+  const rise = riseOnce(); // the rows rise once right after a first load, not when a filter brings them back
   let loadError = $state('');
   let actionError = $state('');
   let busy = $state(false);
@@ -177,11 +177,14 @@
     site?.categories.find((c) => c.slug === cat)?.labels?.find((l) => l.slug === slug)?.name ?? slug ?? '';
 
   async function load() {
-    loading = true;
+    // a refresh with the list already there (back from the editor or from a delete) keeps it: no loader, no rise;
+    // the loader is only for a first load (no rows yet, or the site's categories not read yet)
+    const first = !site || !get(postRows).length;
+    if (first) loading = true;
     loadError = '';
     const [, s] = await Promise.all([posts.load({ force: true }), safe(() => cms.call('site'))]);
     loading = false;
-    revealUntil = Date.now() + 1500;
+    if (first) rise.arm();
     if (get(postsState) !== 'ready' || !s.ok) {
       loadError = 'Posts could not be loaded. Check the connection and try again.';
       return;
@@ -388,7 +391,7 @@
                 <th scope="col" class="acts-h"><span class="visually-hidden">Actions</span></th>
               </tr>
             </thead>
-            <tbody use:reveal={{ off: Date.now() > revealUntil }}>
+            <tbody use:reveal={{ off: !rise.take() }}>
               {#each shown.slice(0, limit) as r (rowKey(r))}
                 <tr class:ro-row={r.readOnly}>
                   <td class="t-cell">

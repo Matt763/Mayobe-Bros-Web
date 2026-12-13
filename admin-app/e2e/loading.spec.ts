@@ -225,6 +225,63 @@ test('focus stays in the search field while the loader gives way to the list; on
   await delay(0);
 });
 
+test('a refresh with the list already there keeps it: back from the editor shows no loader and no wait', async () => {
+  test.setTimeout(60_000);
+  await delay(0);
+  await nav('Dashboard').click();
+  await expect(dashboardHeading(win)).toBeVisible();
+  await nav('Posts').click();
+  await expect(win.getByRole('table', { name: 'Posts' })).toBeVisible({ timeout: 20_000 });
+  await win.getByRole('button', { name: 'New post' }).click();
+  await expect(win.getByRole('heading', { name: 'New post', level: 1 })).toBeVisible();
+  await delay(1500); // the refresh behind the list is slow
+  await watch('Loading posts', 'table[aria-label="Posts"]');
+  const t0 = Date.now();
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await expect(win.getByRole('table', { name: 'Posts' })).toBeVisible({ timeout: 1_000 });
+  const back = Date.now() - t0;
+  await win.waitForTimeout(1800); // the refresh ends
+  const r = await record();
+  console.log(`back from the editor: table in ${back} ms, loader mounted ${r.mount ? 'yes' : 'no'}, drawn ${r.everShown}`);
+  expect(back).toBeLessThan(1000);
+  expect(r.mount).toBe(0);
+  expect(r.everShown).toBe(false);
+  await expect(win.getByRole('table', { name: 'Posts' })).toBeVisible();
+  await delay(0);
+});
+
+test('"Opening the draft" keeps its minimum time; the editor waits unseen under it, then rises in', async () => {
+  test.setTimeout(60_000);
+  await delay(300, '/v1/drafts/'); // the draft's own read (not the create)
+  await watch('Opening the draft', '.editor .body');
+  await win.evaluate(() => {
+    const w = window as unknown as { __held: boolean | null };
+    w.__held = null;
+    const obs = new MutationObserver(() => {
+      const b = document.querySelector('.editor .body');
+      if (b && w.__held === null) {
+        w.__held = b.classList.contains('held') && getComputedStyle(b).visibility === 'hidden';
+        obs.disconnect();
+      }
+    });
+    obs.observe(document.body, { subtree: true, childList: true });
+  });
+  await win.locator('table[aria-label="Posts"] tbody tr').first().getByRole('button', { name: /^Edit / }).click();
+  await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible({ timeout: 20_000 });
+  await expect(win.locator('.editor .body')).toBeVisible({ timeout: 20_000 });
+  await expect(win.locator('.editor .body')).not.toHaveClass(/held/);
+  const r = await record();
+  const heldAtMount = await win.evaluate(() => (window as unknown as { __held: boolean | null }).__held);
+  console.log(`opening the draft (ms): drawn ${(+r.shown - +r.mount).toFixed(0)}, editor in ${(+r.content - +r.mount).toFixed(0)} (hidden ${heldAtMount}), loader removed ${(+r.removed - +r.mount).toFixed(0)}`);
+  expect(r.everShown).toBe(true);
+  expect(+r.removed - +r.shown).toBeGreaterThanOrEqual(440);
+  expect(heldAtMount).toBe(true); // the editor arrived while the loader was kept: not seen yet
+  expect(r.statuses).toBe(1);
+  await delay(0);
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await expect(win.getByRole('table', { name: 'Posts' })).toBeVisible({ timeout: 20_000 });
+});
+
 test('the loader words meet 4.5:1 in every role and mode; pictures of each size and of the reveal', async () => {
   test.setTimeout(180_000);
   await delay(15_000);

@@ -1,7 +1,7 @@
 // The reveal action (lib/reveal.ts): children rise in once, 40 ms apart, at most 8 staggered; nothing under reduced
 // motion; destroy cancels what still runs. Fake elements with an animate() spy (the tests run in Node).
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { reveal } from '../src/renderer/lib/reveal';
+import { reveal, riseOnce } from '../src/renderer/lib/reveal';
 
 type Call = { frames: Keyframe[]; opts: KeyframeAnimationOptions; cancel: ReturnType<typeof vi.fn> };
 
@@ -68,6 +68,18 @@ describe('reveal', () => {
     const node = { children: [], querySelector: (s: string) => found[s] ?? null } as unknown as HTMLElement;
     reveal(node, { pick: ['.side', '.missing', '.topbar', '.page'] });
     expect(order).toEqual(['side@0', 'top@40', 'page@80']);
+  });
+  it('riseOnce lets the first mount after a load rise, once, and only inside its window', () => {
+    let t = 1000;
+    const r = riseOnce(1500, () => t);
+    expect(r.take()).toBe(false); // nothing loaded yet
+    r.arm();
+    t += 200;
+    expect(r.take()).toBe(true);
+    expect(r.take()).toBe(false); // a filter bringing the list back: no second rise
+    r.arm();
+    t += 1600;
+    expect(r.take()).toBe(false); // too late
   });
   it('destroy cancels the animations', () => {
     motion(false);

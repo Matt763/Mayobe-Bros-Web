@@ -45,6 +45,7 @@
   import ConflictView from '../components/ConflictView.svelte';
   import Loader from '../ui/Loader.svelte';
   import { reveal } from '../lib/reveal';
+  import { waitFlag } from '../lib/loading';
   import {
     PUBLISH_TEXT, REASON_MIN, reasonLength, asPublished, asConflict, publishProblem, clearLocalCopies, postUrl, type Conflict,
   } from '../lib/publish';
@@ -59,7 +60,6 @@
 
   let draft = $state<Draft | null>(null);
   let loadError = $state('');
-  let openedAfterWait = $state(false);
   let data = $state<Record<string, unknown>>({});
   let body = $state('');
   let slug = $state('');
@@ -447,7 +447,6 @@
       settle(true);
       return;
     }
-    openedAfterWait = true; // the text and the panel rise in when the draft arrives
     const r = await safe(() => cms.call('drafts.get', { draftId: id }));
     const d = r.ok ? asDraft(r.data) : null;
     if (!d) {
@@ -476,6 +475,24 @@
   let ackNew = false; // the person chose "Publish as a new post" (the post this draft came from is gone)
   let published = $state<{ commit: string; url: string | null; title: string; slug: string } | null>(null);
   let conflictData = $state<Conflict | null>(null);
+
+  // "Opening the draft": the logo loader keeps its minimum time like every waiting area. The text editor is made as
+  // soon as the draft arrives (it needs its element), so while the loader is still held the editor is there but not
+  // seen (.held), and when the loader goes it rises in (only after a loader was really shown).
+  const draftWait = waitFlag();
+  const draftShown = draftWait.shown;
+  $effect.pre(() => draftWait.set(!draft && !loadError && !published));
+  let bodyEl: HTMLDivElement | undefined = $state();
+  let wasHeld = false;
+  $effect(() => {
+    const held = $draftShown;
+    if (wasHeld && !held && bodyEl) {
+      const r = reveal(bodyEl, { max: 3 });
+      wasHeld = held;
+      return () => r.destroy();
+    }
+    wasHeld = held;
+  });
 
   const asItems = (list: string[]): CheckItem[] => list.map((m) => ({ m, ...locate(m, settled.body) }));
   const merge = (a: CheckItem[], b: CheckItem[]) => [...a, ...b.filter((x) => !a.some((y) => y.m === x.m))];
@@ -857,6 +874,9 @@
   {/if}
   {#if problem}<p class="form-error" role="alert">{problem.message}</p>{/if}
 
+  {#if (!draft && !loadError && !published) || $draftShown}
+    <Loader label="Opening the draft" shown={$draftShown} />
+  {/if}
   {#if published}
     <BuildStatus commit={published.commit} title={published.title} slug={published.slug} url={published.url} />
   {:else if draft}
@@ -864,7 +884,7 @@
       <ConflictView conflict={conflictData} title={typeof data.title === 'string' ? data.title : ''} busy={publishBusy} onUseMine={useMine} onAsNew={asNew} onStartAgain={startAgain} onBack={conflictBack} />
     {/if}
     <!-- kept in the page under the conflict view: the text editor must not be destroyed while it is hidden -->
-    <div class="body" use:reveal={{ off: !openedAfterWait, max: 3 }} hidden={!!conflictData} class:with-panel={panelOpen && !focusMode} class:with-preview={previewOpen && previewMode === 'side' && !focusMode}>
+    <div class="body" bind:this={bodyEl} class:held={$draftShown} hidden={!!conflictData} class:with-panel={panelOpen && !focusMode} class:with-preview={previewOpen && previewMode === 'side' && !focusMode}>
       <div class="canvas glass">
         <StatsStrip {stats} {grade} passed={passed.passed} total={passed.total}
           saveText={isNew && !touched ? '' : (STATUS_LABEL[saveStatus] ?? '')} saveWarn={saveStatus === 'offline' || saveStatus === 'conflict' || saveStatus === 'error'}
@@ -948,8 +968,6 @@
         </div>
       </dialog>
     {/if}
-  {:else if !loadError}
-    <Loader label="Opening the draft" />
   {/if}
 </div>
 
@@ -982,6 +1000,8 @@
   /* the canvas beside the panel; the side-by-side preview between them on wide windows, under them on narrower ones */
   .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; align-items: start; }
   .body[hidden] { display: none; }
+  /* the editor is ready but the loader above it keeps its minimum time: not seen, not reachable, nothing moves */
+  .body.held { visibility: hidden; }
   @container editor (min-width: 56rem) {
     .body.with-panel { grid-template-columns: minmax(0, 1fr) 20rem; }
     .body.with-preview { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }

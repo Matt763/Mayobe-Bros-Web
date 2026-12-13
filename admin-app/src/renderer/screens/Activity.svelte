@@ -14,7 +14,7 @@
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
   import Loader from '../ui/Loader.svelte';
-  import { reveal } from '../lib/reveal';
+  import { reveal, riseOnce } from '../lib/reveal';
   import { waitFlag } from '../lib/loading';
   import type { IconName } from '../ui/icons';
   import { ROLE_THEMES, type Role } from '../theme/tokens';
@@ -32,7 +32,7 @@
   const wait = waitFlag();
   const waitShown = wait.shown;
   $effect.pre(() => wait.set(loading));
-  let revealUntil = $state(0);
+  const rise = riseOnce(); // the entries rise once right after a load, not when a filter brings them back
   let error = $state('');
   let announce = $state('');
 
@@ -101,7 +101,7 @@
     next = null;
     await page(null);
     loading = false;
-    revealUntil = Date.now() + 1500;
+    rise.arm();
   }
 
   onMount(refresh);
@@ -147,7 +147,7 @@
       <Loader label="Loading…" shown={$waitShown} />
     {:else}
       {#if shown.length}
-        <ol class="timeline" aria-label="Entries" use:reveal={{ off: Date.now() > revealUntil }}>
+        <ol class="timeline" aria-label="Entries" use:reveal={{ off: !rise.take() }}>
           {#each shown as i (i.id)}
             {@const role = i.actorId != null ? roleById.get(i.actorId) : undefined}
             <li class="entry" style:--rc-l={role ? ROLE_THEMES[role].light.focus : null} style:--rc-d={role ? ROLE_THEMES[role].dark.focus : null}>
