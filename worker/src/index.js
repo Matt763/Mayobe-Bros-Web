@@ -3,6 +3,7 @@
 //   GET  /v1/stats?slugs=a,b,c              counts for many posts at once (browser-cached 10 s)
 //   GET  /v1/posts/:slug[?offset=N]         approved comments, newest conversation first, 20 conversations a page (`more` + `next` when another page exists; + a blank "deleted" placeholder for a deleted comment that has replies) + counts (always fresh)
 //   GET  /v1/posts/:slug/mine?cid=<id>      this visitor's own reaction (never cached)
+//   POST /v1/hit                            text/plain JSON (at most 1,000 characters) one page view or event for the Stats counter: one Analytics Engine data point, no D1 write (src/hit.js has the body and the data-point layout). Always 204 with no body
 //   POST /v1/read                           { slug, p? }  one engaged read of an article (the browser sends it after 20 s on screen and 40% scrolled; p = it arrived from /popular/). Always answers { ok: true }; counted once per visitor per article per day (src/reads.js)
 //   GET  /v1/admin/popular                  (Authorization: Bearer ADMIN_TOKEN)  the most-read order { ready, ranked: [slug...], rows: [{ slug, reads, days, score }] }; the numbers are for the owner only, the site shows the order
 //   POST /v1/posts/:slug/react              { cid, type: "like"|"amazed"|"sad"|"angry"|null }
@@ -33,6 +34,7 @@ import { looksLikeQuestion } from './question.js';
 import { SLUG_RE, TOKEN_RE, enc, now, reply, fail, sha, ipHash, visitorNet, same, newToken, hit, readJson, siteOrigin, siteOf, canonicalEmail, utcDay, DAY_TTL, later, humanCheck } from './util.js';
 import { newsletterRoute, newsletterAdmin, runNewsletter } from './newsletter.js';
 import { looksLikeBot, looksTooBare, readerCode, PER_NETWORK_ARTICLE, countRead, alreadyCounted, popularNow, purgeReads } from './reads.js';
+import { hitRoute, purgeSalts } from './hit.js';
 import { sendMail, validEmail } from './mail.js';
 import { checkReviewToken, reviewLinks } from './review.js';
 import { manageLinkEmail, replyNoticeEmail, ownerAlertEmail, contactOwnerEmail, contactVisitorEmail, CONTACT_TYPES } from './mail-templates.js';
@@ -336,6 +338,9 @@ async function handle(request, env, ctx) {
     const o = request.headers.get('Origin');
     if (!o || !origins(env).includes(o)) return fail(NOT_SENT, 403, cors);
   }
+
+  // One counted page view or event for the Stats counter (src/hit.js): one Analytics Engine data point, no D1 write; always 204.
+  if (method === 'POST' && path === '/v1/hit') return hitRoute(request, env, ctx, { cors });
 
   const nl = await newsletterRoute(request, env, ctx, path, cors);
   if (nl) return nl;
@@ -738,7 +743,8 @@ export default {
   },
   // Cron Trigger (wrangler.jsonc "triggers"): the daily newsletter run. runNewsletter never throws.
   scheduled(event, env, ctx) {
-    // one job: the newsletter run (its result is what a caller sees) and the clean-up of the "most read" counters (visitor codes after two days, daily totals after sixty)
-    ctx.waitUntil(Promise.all([runNewsletter(env, ctx), purgeReads(env)]).then(([result]) => result));
+    // one job: the newsletter run (its result is what a caller sees), the clean-up of the "most read" counters (visitor codes after two days,
+    // daily totals after sixty) and the Stats salts of finished Dar es Salaam days (src/hit.js)
+    ctx.waitUntil(Promise.all([runNewsletter(env, ctx), purgeReads(env), purgeSalts(env)]).then(([result]) => result));
   },
 };
