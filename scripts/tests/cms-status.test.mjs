@@ -454,7 +454,9 @@ test('cms dev server: the dev-only delay control (for the app loaders) takes onl
 });
 
 test('cms dev server: the dev controls exist only in dev.mjs, never in the Worker', () => {
-  for (const f of fs.readdirSync(path.join(ROOT, 'cms-worker/src'))) {
+  const files = fs.readdirSync(path.join(ROOT, 'cms-worker/src'), { recursive: true }).filter((f) => f.endsWith('.js'));
+  assert.ok(files.includes(path.join('stats', 'cron.js')), 'sub-folders are read too');
+  for (const f of files) {
     assert.ok(!fs.readFileSync(path.join(ROOT, 'cms-worker/src', f), 'utf8').includes('__dev'), f);
   }
   const src = fs.readFileSync(path.join(ROOT, 'cms-worker/dev.mjs'), 'utf8');

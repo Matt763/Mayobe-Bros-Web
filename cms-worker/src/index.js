@@ -16,6 +16,7 @@ import { publishRoute, unpublishRoute, deleteRoute } from './publish.js';
 import { statusRoute } from './status.js';
 import { readinessRoute } from './readiness.js';
 import { myDevicesRoute, removeMyDeviceRoute, teamDevicesRoute, removeTeamDeviceRoute } from './devices.js';
+import { runCron } from './stats/cron.js';
 
 export const JSON_LIMIT = 64 * 1024; // the most a JSON request body may hold
 
@@ -76,5 +77,12 @@ export default {
     } catch {
       return error(500, 'server_error');
     }
+  },
+  // The 15-minute cron (wrangler.jsonc triggers): stats jobs (src/stats/cron.js). The scheduled time, not the clock,
+  // decides which days and jobs are due, so a late start does not shift them.
+  scheduled(event, env, ctx) {
+    const p = runCron(env, ctx, event?.scheduledTime ?? Date.now());
+    ctx.waitUntil(p);
+    return p;
   },
 };

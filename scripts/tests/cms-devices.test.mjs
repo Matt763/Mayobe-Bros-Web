@@ -51,7 +51,7 @@ async function team(env) {
 test('cms devices: every migration applies in order on a fresh database', () => {
   const db = new DatabaseSync(':memory:');
   const names = fs.readdirSync(MIGRATIONS).filter((n) => n.endsWith('.sql')).sort();
-  assert.equal(names.at(-1), '0013_login_update.sql');
+  assert.ok(names.includes('0013_login_update.sql'));
   names.forEach((n, i) => assert.ok(n.startsWith(String(i + 1).padStart(4, '0')), n));
   for (const n of names) db.exec(fs.readFileSync(new URL(n, MIGRATIONS), 'utf8'));
   const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);

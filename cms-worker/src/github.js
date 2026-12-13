@@ -29,6 +29,7 @@ export class HeadMoved extends Error {
 }
 
 export function ghFetch(env, url, init) {
+  env?.STATS_SUBREQ?.spend(1); // inside a stats cron run: counted on the run's 45-subrequest budget (src/stats/cf.js)
   const f = env.GITHUB?.fetch?.bind(env.GITHUB) ?? fetch;
   return f(url, init);
 }
