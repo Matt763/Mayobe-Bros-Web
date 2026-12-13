@@ -15,6 +15,9 @@
 // a UTC day" compares against the live rate AND the strictest rate the log holds for the day; a live file that differs
 // from what the log last saw (a hand edit, a revert, a push of a branch without the guard's commit) is logged once as a
 // 'drift' row and the guard acts on the live value (lowering it again when the day's log says so).
+// An INVALID live file (missing, not JSON, wrong shape, rate not 0/1/2/4: what makes build.mjs fail) is not rate 0: it
+// is never the current rate, the floor or a noop. It is logged once a day ('invalid') and REPAIRED by a commit of the
+// rate the ladder decides (never above the day's strictest logged rate), under the same intent-row and cap rules.
 //
 // st_rate_log rows: the reason starts with the row's kind (no status column in 0014):
 //   pending:   an intent, written BEFORE the commit (review I1); becomes committed: (commit_oid set), noop: (the file at
@@ -23,7 +26,8 @@
 //              again, and the row still counts toward the day's cap.
 //   limit:     a change wanted after the day's MAX_COMMITS_PER_DAY attempts (logged once per rate and day, not made)
 //   drift:     the live file differs from the log (rate = the live rate)
-//   note:      something worth knowing (the share fell back to the default)
+//   invalid:   the live file is invalid (a short fixed reason, never its content; rate = the last rate the log knows)
+//   note:      something worth knowing (stats.budget not set, or not readable: the default share is used)
 // The cap counts ATTEMPTS (pending, committed, noop, failed rows), not successes.
 //
 // Fail safe: when the Analytics Engine count, the account read or the live-file read fails, the guard changes NOTHING
@@ -134,14 +138,35 @@ async function readFiles(env, ref, withConfig) {
   return { rateText: text(repo.f0), configText: withConfig ? text(repo.f1) : undefined };
 }
 
-// The rate the live file gives the site: what the builder would use (statsSetting(): an invalid file means 0).
+// The live rate file as the site builder judges it (statsSetting() in scripts/lib/render.mjs; build.mjs FAILS the build
+// on any of its errors, so an invalid file is not "rate 0": every later deploy breaks until it is repaired).
+// Valid: { rate, set } . Invalid: { invalid: true, why } with a short fixed reason (never the file's content).
 export function liveRate(text) {
+  if (typeof text !== 'string') return { invalid: true, why: 'the file is missing' };
+  let v;
   try {
-    const v = JSON.parse(text);
-    return v && typeof v === 'object' && STATS_RATES.includes(v.rate) ? { rate: v.rate, set: typeof v.set === 'string' ? v.set : '' } : { rate: 0, set: '', invalid: true };
+    v = JSON.parse(text);
   } catch {
-    return { rate: 0, set: '', invalid: true };
+    return { invalid: true, why: 'the file is not JSON' };
   }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return { invalid: true, why: 'the file is not a JSON object' };
+  if (!STATS_RATES.includes(v.rate)) return { invalid: true, why: '"rate" is not 0, 1, 2 or 4' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v.set)) || typeof v.reason !== 'string') return { invalid: true, why: '"set" or "reason" is missing or wrong' };
+  return { rate: v.rate, set: v.set };
+}
+
+// The share from the site.config.json text: { share, state: 'ok' | 'not_set' | 'unreadable' }. A missing stats.budget
+// is what the builder defaults to 50,000 too; an unreadable file or a bad value is a read failure.
+function shareFromConfig(text) {
+  let cfg;
+  try {
+    cfg = JSON.parse(text);
+  } catch {
+    return { share: DEFAULT_SHARE, state: 'unreadable' };
+  }
+  if (cfg?.stats?.budget === undefined) return { share: DEFAULT_SHARE, state: 'not_set' };
+  const s = shareOf(cfg);
+  return s === null ? { share: DEFAULT_SHARE, state: 'unreadable' } : { share: s, state: 'ok' };
 }
 
 const kindOf = (row) => (row.commit_oid ? 'committed' : /^([a-z]+):/.exec(row.reason || '')?.[1] || '');
@@ -154,6 +179,8 @@ const STATE_SQL = `SELECT rowid AS id, at, utc_day, rate, reason, commit_oid FRO
   ORDER BY at, rowid`;
 
 const clip = (s) => String(s).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 300);
+// the file's reason (statsRateOk allows 200 characters, one line)
+const clipFileReason = (s) => clip(s).slice(0, 200);
 function logRow(env, at, day, rate, reason) {
   return env.DB.prepare('INSERT INTO st_rate_log (at, utc_day, rate, reason, commit_oid) VALUES (?, ?, ?, ?, NULL)').bind(at, day, rate, clip(reason));
 }
@@ -181,14 +208,9 @@ export async function runGuard(env, now = Date.now()) {
     throw failed('guard_failed', e);
   }
   if (wantConfig) {
-    let s = null;
-    try {
-      s = files.configText === null ? null : shareOf(JSON.parse(files.configText));
-    } catch {
-      s = null;
-    }
-    shareCache = s === null ? { share: DEFAULT_SHARE, at: now, ok: false } : { share: s, at: now, ok: true };
-    if (s === null) console.warn(`stats guard: site.config.json stats.budget could not be read; the default share ${DEFAULT_SHARE} is used`);
+    const r = files.configText === null ? { share: DEFAULT_SHARE, state: 'unreadable' } : shareFromConfig(files.configText);
+    shareCache = { share: r.share, at: now, ok: r.state !== 'unreadable', state: r.state };
+    if (r.state === 'unreadable') console.warn(`stats guard: site.config.json stats.budget could not be read; the default share ${DEFAULT_SHARE} is used`);
   }
   const share = shareCache.share;
   const live = liveRate(files.rateText);
@@ -203,29 +225,41 @@ export async function runGuard(env, now = Date.now()) {
   const rows = (stateRes?.results ?? []).map((r) => ({ ...r, kind: kindOf(r) }));
   const todays = rows.filter((r) => r.utc_day === today);
   const view = [...rows].reverse().find((r) => VIEW.has(r.kind));
-  const out = { rate: live.rate, counter, account, share };
-  if (!shareCache.ok) out.shareDefault = true;
+  const out = { rate: live.invalid ? null : live.rate, counter, account, share };
+  if (shareCache.state !== 'ok') out.shareDefault = true;
+  // the rate column of note rows: the live rate, or (invalid file) the last rate the log knows, else 1
+  const known = live.invalid ? (view?.rate ?? 1) : live.rate;
 
-  // 3. Notes: drift (once per change of the live value) and a defaulted share (once a day).
+  // 3. Notes: drift (once per change of the live value), an invalid file (once a day), a defaulted share (once a day).
   const notes = [];
-  if (view && view.rate !== live.rate) {
-    notes.push(logRow(env, now, today, live.rate, `drift: the live file says ${live.rate}${live.invalid ? ' (unreadable, the site uses 0)' : ''}, the log last said ${view.rate}; acting on the live value`));
+  if (live.invalid) {
+    out.invalid = live.why;
+    if (!todays.some((r) => r.kind === 'invalid')) {
+      notes.push(logRow(env, now, today, known, `invalid: the live content/stats-rate.json is invalid (${live.why}); the site build fails until it is repaired`));
+    }
+  } else if (view && view.rate !== live.rate) {
+    notes.push(logRow(env, now, today, live.rate, `drift: the live file says ${live.rate}, the log last said ${view.rate}; acting on the live value`));
     out.drift = true;
     todays.push({ utc_day: today, rate: live.rate, kind: 'drift' });
   }
-  if (!shareCache.ok && !todays.some((r) => r.kind === 'note')) {
-    notes.push(logRow(env, now, today, live.rate, `note: site.config.json stats.budget could not be read; default share ${fmt(DEFAULT_SHARE)} used`));
+  if (shareCache.state !== 'ok' && !todays.some((r) => r.kind === 'note')) {
+    const text = shareCache.state === 'not_set'
+      ? `note: site.config.json stats.budget not set, using default ${fmt(DEFAULT_SHARE)}`
+      : `note: site.config.json stats.budget could not be read; default share ${fmt(DEFAULT_SHARE)} used`;
+    notes.push(logRow(env, now, today, known, text));
   }
   if (notes.length) await env.DB.batch(notes);
 
-  // 4. The decision: never above the live rate or the day's strictest logged rate, within the UTC day.
+  // 4. The decision: never above the live rate (when the file is valid) or the day's strictest logged rate, within the
+  // UTC day. An invalid file is never the current rate nor the floor: only the day's log is.
   const dayView = todays.filter((r) => VIEW.has(r.kind));
-  const sameDay = dayView.length > 0 || live.set === today;
-  let floor = live.rate;
-  if (sameDay) for (const r of dayView) floor = stricter(floor, r.rate);
-  const decision = decideRate({ counter, account, share, current: floor, utcHour, sameDay });
+  const sameDay = dayView.length > 0 || (!live.invalid && live.set === today);
+  let floor = live.invalid ? null : live.rate;
+  if (sameDay) for (const r of dayView) floor = floor === null ? r.rate : stricter(floor, r.rate);
+  let decision = decideRate({ counter, account, share, current: floor ?? 1, utcHour, sameDay: sameDay && floor !== null });
+  if (live.invalid) decision = { rate: decision.rate, reason: clipFileReason(`repair (${live.why}): ${decision.reason}`) };
   out.reason = decision.reason;
-  if (decision.rate === live.rate) return out;
+  if (!live.invalid && decision.rate === live.rate) return out;
 
   // 5. A change. At most MAX_COMMITS_PER_DAY attempts a UTC day; then logged once per rate and it waits.
   const attempts = todays.filter((r) => ATTEMPT.has(r.kind)).length;
@@ -240,19 +274,25 @@ export async function runGuard(env, now = Date.now()) {
   // 6. The intent first, then the head, the file AT that head, and one commit on it.
   const intent = await logRow(env, now, today, decision.rate, `pending: ${decision.reason}`).run();
   const id = intent?.meta?.last_row_id;
+  if (!Number.isInteger(id) || id < 1) {
+    // Fail safe: without the row's id its outcome could not be recorded, so no commit this run. The pending row (if
+    // written) counts toward the cap; the cron records this failure in st_jobs.
+    console.error('stats guard: the intent row gave no id; no commit this run');
+    throw failed('guard_commit_failed', { reason: 'intent row id missing; no commit made' });
+  }
   let landed = null;
   try {
     const head = await gh(env).headOid();
     const atHead = liveRate((await readFiles(env, head, false)).rateText);
-    if (atHead.rate === decision.rate) {
+    if (!atHead.invalid && atHead.rate === decision.rate) {
       await markRow(env, id, `noop: the file already holds ${decision.rate} (${decision.reason})`).run();
       return { ...out, rate: decision.rate, reason: decision.reason, noop: true };
     }
-    landed = await commitStatsRate(env, { rate: decision.rate, set: today, reason: decision.reason }, head);
+    landed = await commitStatsRate(env, { rate: decision.rate, set: today, reason: clipFileReason(decision.reason) }, head);
     await env.DB.batch([
       markRow(env, id, `committed: ${decision.reason}`, landed),
       env.DB.prepare('INSERT INTO audit (at, actor_id, action, target, detail_json) VALUES (?, NULL, ?, ?, ?)')
-        .bind(now, 'stats.rate', STATS_RATE_PATH, JSON.stringify({ actor: 'system', rate: decision.rate, from: live.rate, reason: decision.reason, commit: landed })),
+        .bind(now, 'stats.rate', STATS_RATE_PATH, JSON.stringify({ actor: 'system', rate: decision.rate, from: live.invalid ? 'invalid' : live.rate, reason: decision.reason, commit: landed })),
     ]);
     return { ...out, rate: decision.rate, reason: decision.reason, committed: landed };
   } catch (e) {

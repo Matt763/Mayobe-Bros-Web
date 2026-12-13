@@ -444,13 +444,105 @@ test('guard (I4): a hand edit to 1 below every step is still lowered back within
   assert.equal(fake2.commits.length, 0);
 });
 
-test('guard (I4): an unreadable live file counts as 0 (what the builder does) and the next UTC day repairs it', async () => {
+const validFile = (fake) => {
+  const text = fake.files.get('content/stats-rate.json');
+  const s = statsSetting(JSON.parse(REAL_CONFIG).stats, JSON.parse(text));
+  assert.deepEqual(s.errors, [], text);
+  return s.rate;
+};
+
+test('guard (invalid file): with no log row today an invalid file is repaired by one commit of the ladder rate', async () => {
   const { env, fake } = setup({ counter: 10, account: 10 });
   fake.files.set('content/stats-rate.json', 'not json');
   const r = await runGuard(env, NOON);
-  assert.equal(r.rate, 1); // no row today and the file has no date: a new day for the guard, usage says 1
+  assert.equal(r.rate, 1);
   assert.equal(fake.commits.length, 1);
-  assert.equal(statsSetting(JSON.parse(REAL_CONFIG).stats, JSON.parse(fake.files.get('content/stats-rate.json'))).errors.length, 0);
+  assert.equal(validFile(fake), 1);
+  await runGuard(env, NOON + 15 * 60e3);
+  assert.equal(fake.commits.length, 1);
+});
+
+for (const [name, setFile] of [
+  ['not JSON', (fake) => fake.files.set('content/stats-rate.json', 'not json')],
+  ['missing', (fake) => fake.files.delete('content/stats-rate.json')],
+  ['rate 3', (fake) => fake.files.set('content/stats-rate.json', '{ "rate": 3, "set": "2026-12-13", "reason": "x" }\n')],
+  ['no set or reason', (fake) => fake.files.set('content/stats-rate.json', '{ "rate": 0 }\n')],
+]) {
+  test(`guard (invalid file, ${name}): with a prior log row today -> exactly one repair commit, a valid file, rate within the ladder`, async () => {
+    const { env, fake } = setup({ counter: 36000, account: 37000 });
+    await committed(env, AT('2026-12-13T09:00:00Z'), 1);
+    setFile(fake);
+    for (let i = 0; i < 8; i++) await runGuard(env, NOON + i * 15 * 60e3);
+    assert.equal(fake.commits.length, 1);
+    assert.equal(validFile(fake), 2); // the ladder for 36,000 of 50,000; never above the day's strictest (1)
+    const log = await rateLog(env);
+    const inv = log.filter((x) => /^invalid:/.test(x.reason));
+    assert.equal(inv.length, 1);
+    // a fixed short reason only, never the file's content
+    assert.match(inv[0].reason, /^invalid: the live content\/stats-rate\.json is invalid \((the file is missing|the file is not JSON|the file is not a JSON object|"rate" is not 0, 1, 2 or 4|"set" or "reason" is missing or wrong)\); the site build fails until it is repaired$/);
+    assert.ok(!log.some((x) => /^drift:/.test(x.reason)), 'an invalid file is not a drift');
+    assert.ok(!log.some((x) => /^noop:/.test(x.reason)), 'an invalid file is never a noop');
+    assert.match(JSON.parse(fake.files.get('content/stats-rate.json')).reason, /^repair/);
+  });
+}
+
+test('guard (invalid file): the repair is never above the day\'s strictest logged rate, even when the ladder says 1', async () => {
+  const { env, fake } = setup({ counter: 10, account: 10 });
+  await committed(env, AT('2026-12-13T09:00:00Z'), 4);
+  fake.files.set('content/stats-rate.json', '{}');
+  await runGuard(env, NOON);
+  assert.equal(fake.commits.length, 1);
+  assert.equal(validFile(fake), 4);
+});
+
+test('guard (invalid file): an equal-rate repair is still made (the file at the head is invalid, not a noop)', async () => {
+  const { env, fake } = setup({ counter: 10, account: 10 });
+  await committed(env, AT('2026-12-13T09:00:00Z'), 1);
+  fake.files.set('content/stats-rate.json', '{ "rate": 1 }\n'); // rate 1 but no set/reason: the build fails
+  await runGuard(env, NOON);
+  assert.equal(fake.commits.length, 1);
+  assert.equal(validFile(fake), 1);
+});
+
+test('guard (invalid file): a file that stays invalid after 4 attempts stops committing and logs the limit once', async () => {
+  const { env, fake } = setup({ counter: 10, account: 10 });
+  await committed(env, AT('2026-12-13T09:00:00Z'), 1);
+  fake.files.set('content/stats-rate.json', 'broken');
+  const orig = fake.fetch.bind(fake);
+  let commitTries = 0;
+  fake.fetch = async (url, init) => {
+    const res = await orig(url, init);
+    // every guard commit "lands" but the file is broken again right after (e.g. a bad hand push)
+    if (String(init?.body ?? '').includes('createCommitOnBranch')) {
+      commitTries++;
+      fake.moveHead({ 'content/stats-rate.json': 'broken' });
+    }
+    return res;
+  };
+  for (let i = 0; i < 10; i++) await runGuard(env, NOON + i * 15 * 60e3).catch(() => {});
+  assert.equal(commitTries, MAX_COMMITS_PER_DAY - 1); // the seeded row is the first attempt of the day
+  const log = await rateLog(env);
+  assert.equal(log.filter((x) => /^limit:/.test(x.reason)).length, 1);
+  assert.equal(log.filter((x) => /^invalid:/.test(x.reason)).length, 1);
+});
+
+test('guard: the intent row without an id means no commit this run (fail safe, recorded)', async () => {
+  const { env, fake } = setup({ counter: 35000, account: 36000 });
+  const inner = env.DB;
+  env.DB = {
+    ...inner,
+    batch: inner.batch,
+    prepare(sql) {
+      const st = inner.prepare(sql);
+      if (!/^INSERT INTO st_rate_log/.test(sql)) return st;
+      return { ...st, bind: (...a) => { const b = st.bind(...a); return { ...b, run: async () => { await b.run(); return { meta: {} }; } }; } };
+    },
+  };
+  await assert.rejects(runGuard(env, NOON), /guard_commit_failed/);
+  assert.equal(fake.commits.length, 0);
+  const r = await runCron(env, ctx, NOON + 15 * 60e3, [JOBS.find((j) => j.name === 'guard')]);
+  assert.match(r.failed[0].error, /intent row id missing/);
+  assert.equal(fake.commits.length, 0);
 });
 
 test('guard: a failed share read uses 50,000, is noted once a day, and caps a share above 85,000', async () => {
@@ -465,6 +557,19 @@ test('guard: a failed share read uses 50,000, is noted once a day, and caps a sh
   assert.equal(shareOf({ stats: { budget: 100000 } }), 85000);
   assert.equal(shareOf({ stats: { budget: 30000 } }), 30000);
   assert.equal(shareOf({ stats: { budget: 0 } }), null);
+  assert.match(notes[0].reason, /could not be read/);
+});
+
+test('guard: a config without stats.budget says "not set, using default 50,000"', async () => {
+  const cfg = JSON.parse(REAL_CONFIG);
+  delete cfg.stats.budget;
+  const { env } = setup({ counter: 10, account: 10, config: JSON.stringify(cfg) });
+  const r = await runGuard(env, NOON);
+  assert.equal(r.share, 50000);
+  const notes = (await rateLog(env)).filter((x) => /^note:/.test(x.reason));
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].reason, /not set, using default 50,000/);
+  assert.ok(!/could not be read/.test(notes[0].reason));
 });
 
 // ---------------- the cron wiring ----------------
