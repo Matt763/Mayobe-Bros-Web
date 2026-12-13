@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loader from '../ui/Loader.svelte';
   // Sign in (email, password), or accept an invite (email, invitation key, a new password twice); then the OTP steps
   // (OtpStep.svelte): the authenticator OTP, and the email OTP on a new computer. Passwords live only in this
   // component and are cleared as soon as they are sent: main keeps the derived key for the OTP steps.
@@ -167,7 +168,7 @@
         </div>
         <PasswordField id="si-password" label="Password" autocomplete="current-password" bind:value={password}
           error={errors.password} describe={formError ? 'si-form-error' : ''} />
-        <button class="btn btn-primary btn-block" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        <button class="btn btn-primary btn-block" type="submit" disabled={busy}>{#if busy}<Loader label="Signing in…" size="sm" inline status={false} />{:else}Sign in{/if}</button>
         {#if formError}<p class="form-error" id="si-form-error" role="alert">{formError}</p>{/if}
       </form>
       <p class="hint forgot">{MESSAGES.forgot}</p>
@@ -192,7 +193,7 @@
         </div>
         <PasswordField id="si-password" label="New password" autocomplete="new-password" bind:value={password} error={errors.password} />
         <PasswordField id="si-again" label="New password again" autocomplete="new-password" bind:value={again} error={errors.again} />
-        <button class="btn btn-primary btn-block" type="submit" disabled={busy}>{busy ? 'Checking…' : 'Accept invite'}</button>
+        <button class="btn btn-primary btn-block" type="submit" disabled={busy}>{#if busy}<Loader label="Checking…" size="sm" inline status={false} />{:else}Accept invite{/if}</button>
         {#if formError}<p class="form-error" id="si-form-error" role="alert">{formError}</p>{/if}
       </form>
       <div class="actions">

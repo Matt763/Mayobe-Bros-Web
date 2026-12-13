@@ -15,6 +15,7 @@
   import { photoFromFile } from '../lib/drop';
   import type { PhotoPick } from '../../shared/ipc';
   import Button from '../ui/Button.svelte';
+  import Loader from '../ui/Loader.svelte';
 
   let {
     kind,
@@ -238,8 +239,8 @@
     </div>
   </div>
 
-  {#if busy === 'making'}<p class="status" role="status">Making the picture</p>{/if}
-  {#if busy === 'removing'}<p class="status" role="status">Removing</p>{/if}
+  {#if busy === 'making'}<p class="status"><Loader label="Making the picture" size="sm" inline /></p>{/if}
+  {#if busy === 'removing'}<p class="status"><Loader label="Removing" size="sm" inline /></p>{/if}
 
   {#if made && (pending || kind !== 'inline')}
     <div class="result" role="status" data-testid="picture-result-{kind}">
@@ -279,7 +280,7 @@
 
   {#if pending}
     <div class="buttons">
-      <Button size="sm" icon="circle-check" onclick={upload} disabled={!!busy}>{busy === 'uploading' ? 'Uploading' : kind === 'inline' ? 'Upload and insert' : 'Upload picture'}</Button>
+      <Button size="sm" icon={busy === 'uploading' ? undefined : 'circle-check'} onclick={upload} disabled={!!busy}>{#if busy === 'uploading'}<Loader label="Uploading" size="sm" inline status={false} />{:else}{kind === 'inline' ? 'Upload and insert' : 'Upload picture'}{/if}</Button>
       <Button size="sm" variant="ghost" onclick={cancel} disabled={!!busy}>Cancel</Button>
     </div>
   {/if}

@@ -24,6 +24,9 @@
   import Button from '../ui/Button.svelte';
   import Chip from '../ui/Chip.svelte';
   import Icon from '../ui/Icon.svelte';
+  import Loader from '../ui/Loader.svelte';
+  import { reveal } from '../lib/reveal';
+  import { waitFlag } from '../lib/loading';
 
   let { onGo, onNewPost, onOpenPost }: { onGo: (p: Page) => void; onNewPost: () => void; onOpenPost: (want: PostWant) => void } = $props();
 
@@ -34,6 +37,17 @@
   const recent = $derived(recentPosts($postRows, $me));
   const mine = $derived(ownActivity($postRows, $me));
   const loaded = $derived($postsState === 'ready' || ($postsState === 'error' && $postRows.length > 0));
+  // the wait for the post list: the logo loader in Recent posts (kept its minimum time, then the rows rise in); a
+  // list that was loaded already is shown at once, without the rise
+  const waiting = $derived($postsState === 'loading' && !loaded);
+  const wait = waitFlag();
+  const waitShown = wait.shown;
+  let waited = $state(false);
+  $effect.pre(() => {
+    wait.set(waiting);
+    if (waiting) waited = true;
+  });
+  const shown = $derived(loaded && !$waitShown);
 
   // ---------- the last publish (status route once) ----------
   let last = $state<LastPublish | null>(null);
@@ -138,14 +152,13 @@
   {/if}
 
   <section class="stats" aria-label="Figures">
-    <StatCard label="Published posts" value={loaded ? counts.published : '…'} icon="circle-check" tone="green" source="Posts on the site" />
-    <StatCard label={role === 'publisher' ? 'Your drafts' : 'Drafts'} value={loaded ? counts.drafts : '…'} icon="file-pen" tone="amber" source="CMS drafts" />
+    <StatCard label="Published posts" value={shown ? counts.published : '…'} icon="circle-check" tone="green" source="Posts on the site" />
+    <StatCard label={role === 'publisher' ? 'Your drafts' : 'Drafts'} value={shown ? counts.drafts : '…'} icon="file-pen" tone="amber" source="CMS drafts" />
     <StatCard label={lastLabel} value={lastValue} icon="send" tone={stage === 'failed' ? 'pink' : 'blue'} source={lastSource} />
     {#if qDone}
       <StatCard label="Quality warnings" value={qTotals.warnings} icon="chart-column" tone="amber" source={qSource} onclick={() => onGo('quality')} />
     {/if}
   </section>
-  {#if $postsState === 'loading' && !loaded}<p class="muted" role="status">Loading posts</p>{/if}
   {#if $postsState === 'error'}
     <div class="err">
       <p class="form-error" role="alert">{$postRows.length ? 'Posts could not be loaded again. Showing posts loaded so far.' : 'Posts could not be loaded. Check the connection and try again.'}</p>
@@ -169,12 +182,14 @@
         <h2 id="recent-title"><Icon name="file-text" size={17} />Recent posts</h2>
         <button type="button" class="link" onclick={() => onGo('posts')}>View all<Icon name="chevron-right" size={15} /></button>
       </div>
-      {#if !loaded}
+      {#if waiting || $waitShown}
+        <Loader label="Loading posts" shown={$waitShown} />
+      {:else if !loaded}
         <p class="muted pad">{$postsState === 'error' ? 'Not loaded.' : 'Loading posts'}</p>
       {:else if recent.length === 0}
         <p class="muted pad">No posts yet.</p>
       {:else}
-        <ul class="rows" data-testid="recent-posts">
+        <ul class="rows" data-testid="recent-posts" use:reveal={{ off: !waited }}>
           {#each recent as r (r.slug + (r.draftId ?? ''))}
             <li>
               {#if r.readOnly}
@@ -205,12 +220,12 @@
             {/each}
           </ol>
         {/if}
-      {:else if !loaded}
+      {:else if !shown}
         <p class="muted pad">{$postsState === 'error' ? 'Not loaded.' : 'Loading posts'}</p>
       {:else if mine.length === 0}
         <p class="muted pad">Nothing of yours yet.</p>
       {:else}
-        <ol class="tl" data-testid="recent-activity" title="Your drafts and published posts">
+        <ol class="tl" data-testid="recent-activity" title="Your drafts and published posts" use:reveal={{ off: !waited }}>
           {#each mine as a (a.kind + a.slug)}
             <li><span class="tl-dot" aria-hidden="true"></span><span class="tl-text">{a.kind === 'draft' ? 'Draft saved' : 'Published'}: {a.title}</span><span class="tl-when">{a.day}</span></li>
           {/each}

@@ -19,6 +19,8 @@
 //   GET  /__dev/github/commits  the commits made through the Worker, with the text of each text file
 //   POST /__dev/github/fail-file {path: "content/posts/<slug>.md" | null}  reading that one post file fails (a GitHub
 //        error) until it is called again with another path or null: for the app's Retry of a quality report row
+//   POST /__dev/delay {ms: 0..15000, path?: "/v1/..."}  every later request whose path starts with `path` (every
+//        request when it is left out) is answered `ms` later: for the app's loaders (e2e/loading.spec.ts); 0 ends it
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -193,10 +195,17 @@ export function failingGitHub(fake) {
 export const isLoopback = (addr) => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 
 // The dev-only controls of the fake GitHub (see the top of this file). Answers {status, json}.
-export async function devControl(fake, method, url, body = {}, failing = null) {
+export async function devControl(fake, method, url, body = {}, failing = null, slow = null) {
   const path = new URL(url, 'http://dev').pathname;
   const bad = (msg) => ({ status: 400, json: { error: 'bad_request', message: msg } });
   const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+  if (method === 'POST' && path === '/__dev/delay' && slow) {
+    if (!Number.isInteger(input.ms) || input.ms < 0 || input.ms > 15000) return bad('ms');
+    if (input.path != null && (typeof input.path !== 'string' || !/^\/v1\/[a-z0-9/._-]*$/.test(input.path))) return bad('path');
+    slow.ms = input.ms;
+    slow.path = input.path ?? '';
+    return { status: 200, json: { ms: slow.ms, path: slow.path } };
+  }
   if (method === 'POST' && path === '/__dev/github/move-head') {
     const files = input.files ?? {};
     if (!files || typeof files !== 'object' || Array.isArray(files)) return bad('files must be an object');
@@ -282,6 +291,7 @@ async function main() {
   const ownerName = String(config.authors?.[0]?.name || 'Dev Owner');
   const fake = new FakeGitHub({ files });
   const failing = failingGitHub(fake);
+  const slow = { ms: 0, path: '' }; // the delay control (dev only)
   const env = {
     DB: wrapD1(db),
     MEDIA: makeR2(),
@@ -312,11 +322,14 @@ async function main() {
           } catch {
             input = null;
           }
-          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input, failing);
+          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input, failing, slow);
         }
         res.writeHead(out.status, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(out.json));
         return;
+      }
+      if (slow.ms > 0 && new URL(req.url || '/', 'http://dev').pathname.startsWith(slow.path)) {
+        await new Promise((r) => setTimeout(r, slow.ms));
       }
       const headers = new Headers();
       for (const [k, v] of Object.entries(req.headers)) {

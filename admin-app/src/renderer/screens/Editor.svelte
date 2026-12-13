@@ -43,6 +43,8 @@
   import PublishDialog from '../components/PublishDialog.svelte';
   import BuildStatus from '../components/BuildStatus.svelte';
   import ConflictView from '../components/ConflictView.svelte';
+  import Loader from '../ui/Loader.svelte';
+  import { reveal } from '../lib/reveal';
   import {
     PUBLISH_TEXT, REASON_MIN, reasonLength, asPublished, asConflict, publishProblem, clearLocalCopies, postUrl, type Conflict,
   } from '../lib/publish';
@@ -57,6 +59,7 @@
 
   let draft = $state<Draft | null>(null);
   let loadError = $state('');
+  let openedAfterWait = $state(false);
   let data = $state<Record<string, unknown>>({});
   let body = $state('');
   let slug = $state('');
@@ -444,6 +447,7 @@
       settle(true);
       return;
     }
+    openedAfterWait = true; // the text and the panel rise in when the draft arrives
     const r = await safe(() => cms.call('drafts.get', { draftId: id }));
     const d = r.ok ? asDraft(r.data) : null;
     if (!d) {
@@ -860,7 +864,7 @@
       <ConflictView conflict={conflictData} title={typeof data.title === 'string' ? data.title : ''} busy={publishBusy} onUseMine={useMine} onAsNew={asNew} onStartAgain={startAgain} onBack={conflictBack} />
     {/if}
     <!-- kept in the page under the conflict view: the text editor must not be destroyed while it is hidden -->
-    <div class="body" hidden={!!conflictData} class:with-panel={panelOpen && !focusMode} class:with-preview={previewOpen && previewMode === 'side' && !focusMode}>
+    <div class="body" use:reveal={{ off: !openedAfterWait, max: 3 }} hidden={!!conflictData} class:with-panel={panelOpen && !focusMode} class:with-preview={previewOpen && previewMode === 'side' && !focusMode}>
       <div class="canvas glass">
         <StatsStrip {stats} {grade} passed={passed.passed} total={passed.total}
           saveText={isNew && !touched ? '' : (STATUS_LABEL[saveStatus] ?? '')} saveWarn={saveStatus === 'offline' || saveStatus === 'conflict' || saveStatus === 'error'}
@@ -945,7 +949,7 @@
       </dialog>
     {/if}
   {:else if !loadError}
-    <p class="muted" role="status">Opening the draft</p>
+    <Loader label="Opening the draft" />
   {/if}
 </div>
 

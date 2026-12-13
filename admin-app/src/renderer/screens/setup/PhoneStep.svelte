@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loader from '../../ui/Loader.svelte';
   // The authenticator (TOTP): a QR of the otpauth address, the secret as grouped text with a Copy button, and the field
   // for the authenticator OTP. During setup it asks the server for a secret itself; "Set up a new authenticator" in
   // Account & Security passes the secret it got with the password and an OTP (`initial`), and is told when the setup
@@ -138,7 +139,7 @@
         aria-invalid={error ? 'true' : undefined} aria-describedby={describedBy(error && 'totp-error')} />
       {#if error}<p class="field-error" id="totp-error" role="alert">{error}</p>{/if}
     </div>
-    <button class="btn btn-primary" type="submit" disabled={busy || !secret}>{busy ? 'Checking…' : 'Turn on'}</button>
+    <button class="btn btn-primary" type="submit" disabled={busy || !secret}>{#if busy}<Loader label="Checking…" size="sm" inline status={false} />{:else}Turn on{/if}</button>
   </form>
 {/if}
 

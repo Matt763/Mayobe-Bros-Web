@@ -163,6 +163,8 @@ html:has(> body > #splash:not(.is-leaving)), html.mbs-fit { overflow: hidden; }
    leaves before the first screen is ready (the watchdog) */
 .boot-wait { margin: 0; color: var(--t-text-muted); }
 #splash:not(.is-leaving) ~ #app .boot-wait { visibility: hidden; }
+/* the boot loader (App.svelte, ui/Loader.svelte) never turns under the splash: it shows only if the splash left first */
+#splash:not(.is-leaving) ~ #app .boot-wait * { animation: none; will-change: auto; }
 
 @keyframes mbs-aurora-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes mbs-drift-blue { from { transform: translate(-17vmin, 9vmin); } to { transform: translate(-9vmin, 15vmin); } }

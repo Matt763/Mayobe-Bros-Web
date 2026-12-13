@@ -10,6 +10,7 @@
   import { me } from '../lib/stores';
   import { rememberPublish, readLastPublish, clearLastPublish, failedAlert, publishAlert } from '../lib/lastPublish';
   import Button from '../ui/Button.svelte';
+  import Loader from '../ui/Loader.svelte';
   import { STEPS, PUBLISH_TEXT, POLL_MS, GIVE_UP_MS, stepStates, stageLine, etaText, asStatus, type Stage, type StepState } from '../lib/publish';
 
   let {
@@ -123,7 +124,11 @@
       </li>
     {/each}
   </ol>
-  <p class="line" role="status" data-testid="build-line">{line}</p>
+  <!-- while it builds and goes live the small logo turns beside the step words (they stay the one status) -->
+  <div class="line-row">
+    {#if !finished && !gaveUp}<Loader label="" size="sm" inline status={false} />{/if}
+    <p class="line" role="status" data-testid="build-line">{line}</p>
+  </div>
   {#if !finished && !gaveUp}
     <p class="eta" data-testid="build-eta">Live in {etaText(eta, now - started)}.</p>
   {/if}
@@ -156,6 +161,7 @@
   .now .dot { border-color: var(--t-accent); background: var(--t-accent-soft); }
   .failed { color: var(--err); }
   .failed .dot { background: var(--err); border-color: var(--err); }
+  .line-row { display: flex; align-items: center; gap: 0.6rem; min-height: 28px; }
   .line { margin: 0; font-weight: 700; color: var(--text); }
   .eta, .note, .hint { margin: 0; color: var(--text-2); }
   .note { font-size: 0.875rem; }

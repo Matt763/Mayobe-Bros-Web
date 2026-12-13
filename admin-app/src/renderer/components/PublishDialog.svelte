@@ -7,6 +7,7 @@
   import { tick } from 'svelte';
   import Dialog from '../ui/Dialog.svelte';
   import Button from '../ui/Button.svelte';
+  import Loader from '../ui/Loader.svelte';
   import { FIELD_NAMES, type CheckField, type CheckItem as Item } from '../lib/checks';
   import { PUBLISH_TEXT, REASON_MIN, reasonLength } from '../lib/publish';
 
@@ -118,7 +119,7 @@
   {/if}
 
   {#if message}
-    <p class={busy ? 'status' : 'form-error'} role={busy ? 'status' : 'alert'} data-testid="publish-message">{message}</p>
+    <p class={busy ? 'status' : 'form-error'} role={busy ? 'status' : 'alert'} data-testid="publish-message">{#if busy}<Loader label="" size="sm" inline status={false} class="pd-load" />{/if}{message}</p>
   {/if}
 
   {#snippet actions()}
@@ -148,4 +149,5 @@
   .reason { margin-top: 1rem; }
   .reason textarea { width: 100%; }
   .form-error, .status { margin-top: 1rem; }
+  .status { display: flex; align-items: center; gap: 0.6rem; min-height: 28px; }
 </style>

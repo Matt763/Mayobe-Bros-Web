@@ -14,6 +14,9 @@
   import PageHeader from '../ui/PageHeader.svelte';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
+  import Loader from '../ui/Loader.svelte';
+  import { reveal } from '../lib/reveal';
+  import { waitFlag } from '../lib/loading';
   import type { IconName } from '../ui/icons';
   import { ROLE_THEMES, type Role } from '../theme/tokens';
 
@@ -31,6 +34,9 @@
   let team = $state<Member[]>([]);
   let loadError = $state('');
   let loading = $state(true);
+  const wait = waitFlag(); // the logo loader keeps its minimum time, then the people rise in
+  const waitShown = wait.shown;
+  $effect.pre(() => wait.set(loading));
 
   // invite
   let email = $state('');
@@ -306,8 +312,8 @@
   <div class="grid">
     <section class="card" aria-labelledby="people-title">
       <h2 id="people-title">People</h2>
-      {#if loading}
-        <p class="muted" role="status">Loading…</p>
+      {#if loading || $waitShown}
+        <Loader label="Loading…" shown={$waitShown} />
       {:else if loadError}
         <p class="form-error" role="alert">{loadError}</p>
         <div class="actions tight"><button type="button" class="btn btn-secondary" onclick={load}>Try again</button></div>
@@ -316,7 +322,7 @@
           <thead>
             <tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Setup</th><th scope="col">Last seen</th><th scope="col">Account</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr>
           </thead>
-          <tbody>
+          <tbody use:reveal>
             {#each team as m (m.id)}
               <tr class:sel={m.id === openId}>
                 <td><span class="name" title={m.name}>{m.name}</span><span class="muted email">{emailHead(m.email)}<wbr />{emailTail(m.email)}</span></td>
@@ -331,7 +337,7 @@
                 <td><div class="row-acts">
                   {#if m.locked && m.id !== $me?.id}
                     <button type="button" class="btn btn-secondary btn-sm" disabled={unlocking != null} onclick={() => unlock(m)}>
-                      {unlocking === m.id ? 'Unlocking…' : 'Unlock'}<span class="visually-hidden"> {m.name}</span></button>
+                      {#if unlocking === m.id}<Loader label="Unlocking…" size="sm" inline status={false} />{:else}Unlock{/if}<span class="visually-hidden"> {m.name}</span></button>
                   {/if}
                   <button type="button" class="btn btn-secondary btn-sm" aria-expanded={m.id === openId} aria-controls="person"
                     onclick={() => manage(m)}>{m.id === openId ? 'Close' : 'Manage'}<span class="visually-hidden"> {m.name}</span></button>
@@ -371,7 +377,7 @@
           <p class="hint" id="ti-role-hint">Publishers write drafts. Admins also publish and unpublish.</p>
           {#if errors.role}<p class="field-error" id="ti-role-error">{errors.role}</p>{/if}
         </div>
-        <button class="btn btn-primary btn-block" type="submit" disabled={inviting}>{inviting ? 'Inviting…' : 'Invite'}</button>
+        <button class="btn btn-primary btn-block" type="submit" disabled={inviting}>{#if inviting}<Loader label="Inviting…" size="sm" inline status={false} />{:else}Invite{/if}</button>
         {#if formError}<p class="form-error" id="ti-form-error" role="alert">{formError}</p>{/if}
       </form>
     </section>

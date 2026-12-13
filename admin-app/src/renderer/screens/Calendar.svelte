@@ -14,6 +14,9 @@
   import Icon from '../ui/Icon.svelte';
   import Dialog from '../ui/Dialog.svelte';
   import type { IconName } from '../ui/icons';
+  import Loader from '../ui/Loader.svelte';
+  import { reveal } from '../lib/reveal';
+  import { waitFlag } from '../lib/loading';
 
   let { onOpenPost }: { onOpenPost: (slug: string) => void } = $props();
 
@@ -23,7 +26,26 @@
   const year = $derived(Number(focusDate.slice(0, 4)));
   const month0 = $derived(Number(focusDate.slice(5, 7)) - 1);
   const cells = $derived(monthGrid(year, month0, 1));
-  const events = $derived(eventsFor($postRows, $me, EXAMS, cells.map((c) => c.date)));
+  // the wait for the post list: a small logo loader beside the month's name (the grid and the exam seasons stay); the
+  // posts appear when it has had its minimum time, and their chips rise in once (not on every month change)
+  const waiting = $derived($postsState === 'loading' && !$postRows.length);
+  const wait = waitFlag();
+  const waitShown = wait.shown;
+  $effect.pre(() => wait.set(waiting));
+  const held = $derived($waitShown && !waiting);
+  let fresh = $state(false);
+  let wasWaiting = false;
+  $effect(() => {
+    const busy = waiting || held;
+    if (wasWaiting && !busy) {
+      fresh = true;
+      const t = setTimeout(() => (fresh = false), 700);
+      wasWaiting = busy;
+      return () => clearTimeout(t);
+    }
+    wasWaiting = busy;
+  });
+  const events = $derived(eventsFor(held ? [] : $postRows, $me, EXAMS, cells.map((c) => c.date)));
   const readOnly = $derived(new Set($postRows.filter((r) => r.readOnly).map((r) => r.slug)));
   const title = $derived(monthTitle(year, month0));
   let grid: HTMLTableElement | undefined = $state();
@@ -106,7 +128,10 @@
   </PageHeader>
 
   <div class="bar">
-    <h2 id="cal-title" aria-live="polite">{title}</h2>
+    <div class="bar-l">
+      <h2 id="cal-title" aria-live="polite">{title}</h2>
+      {#if waiting || $waitShown}<Loader label="Loading posts" size="sm" inline shown={$waitShown} />{/if}
+    </div>
     <p class="legend">
       <span class="chip published"><Icon name="circle-check" size={13} />Published</span>
       <span class="chip draft"><Icon name="file-pen" size={13} />Draft</span>
@@ -114,7 +139,6 @@
     </p>
   </div>
   <p class="muted note-line" data-testid="cal-note">Exam seasons are approximate. Check the official date. Results and past-papers pages are not listed here: they are made from their data.</p>
-  {#if $postsState === 'loading' && !$postRows.length}<p class="muted" role="status">Loading posts</p>{/if}
   {#if $postsState === 'error'}
     <div class="err">
       <p class="form-error" role="alert">{$postRows.length ? 'Showing posts loaded so far.' : 'Posts could not be loaded. Exam seasons are shown.'}</p>
@@ -138,7 +162,7 @@
                 <span class="num" aria-hidden="true">{Number(c.date.slice(8, 10))}</span>
                 <span class="visually-hidden">{dayName(c.date)}{list.length ? '' : ', nothing'}</span>
                 {#if list.length}
-                  <ul class="evs">
+                  <ul class="evs" use:reveal={{ off: !fresh, step: 30, max: 3 }}>
                     {#each list.slice(0, SHOW) as e, i (e.kind + (e.slug ?? e.title) + i)}
                       <li>
                         {#if openable(e)}
@@ -192,6 +216,7 @@
   .nav { display: flex; gap: 0.4rem; }
   .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem 1rem; margin-bottom: 0.75rem; }
   .bar h2 { margin: 0; font-size: 1.25rem; }
+  .bar-l { display: flex; align-items: center; gap: 1rem; min-height: 1.75rem; }
   .legend { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; }
   .err { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
   .err p { margin: 0; }

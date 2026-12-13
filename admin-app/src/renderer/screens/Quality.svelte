@@ -16,6 +16,7 @@
   import Button from '../ui/Button.svelte';
   import Chip from '../ui/Chip.svelte';
   import Icon from '../ui/Icon.svelte';
+  import Loader from '../ui/Loader.svelte';
 
   let { onOpenPost }: { onOpenPost: (want: PostWant) => void } = $props();
 
@@ -120,7 +121,11 @@
   </PageHeader>
 
   <section class="card head" aria-label="Progress">
-    <p class="prog" role="status" aria-live="polite" data-testid="quality-progress">{spoken}</p>
+    <!-- while a run is under way the small logo turns beside the progress words (they stay the one status) -->
+    <div class="prog-row">
+      {#if running}<Loader label="" size="sm" inline status={false} />{/if}
+      <p class="prog" role="status" aria-live="polite" data-testid="quality-progress">{spoken}</p>
+    </div>
     {#if running || $quality.status === 'stopped' || $quality.status === 'done'}
       <div class="bar" aria-hidden="true"><span style:transform="scaleX({ratio})"></span></div>
     {/if}
@@ -217,6 +222,7 @@
   .quality { max-width: 75rem; display: grid; gap: 1.25rem; }
   .quality > :global(.ph) { margin-bottom: 0.25rem; }
   .head { display: grid; gap: 0.75rem; padding: 1.1rem 1.25rem; }
+  .prog-row { display: flex; align-items: center; gap: 0.6rem; min-height: 28px; }
   .prog { margin: 0; min-height: 1.4em; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--t-text); }
   .bar { height: 6px; border-radius: 999px; background: var(--t-surface-strong); border: 1px solid var(--t-hairline); overflow: hidden; }
   .bar span { display: block; height: 100%; background: var(--t-accent); transform-origin: left center; transition: transform 0.3s ease-out; }

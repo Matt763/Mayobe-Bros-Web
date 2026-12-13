@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loader from '../../ui/Loader.svelte';
   // The author profile: name, slug (suggested from the name), role line, bio, optional photo (cropped square,
   // 400 px WebP, at most 120 KB) with alt text, optional social links. A live preview draws the byline and the
   // author box with the site's own classes (css: ../../author-preview.css).
@@ -193,7 +194,7 @@
       {/each}
     </fieldset>
 
-    <button class="btn btn-primary" type="submit" disabled={busy || photoBusy}>{busy ? 'Saving…' : 'Save profile'}</button>
+    <button class="btn btn-primary" type="submit" disabled={busy || photoBusy}>{#if busy}<Loader label="Saving…" size="sm" inline status={false} />{:else}Save profile{/if}</button>
     {#if formError}<p class="form-error" id="pf-form-error" role="alert">{formError}</p>{/if}
   </form>
 

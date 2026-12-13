@@ -5,6 +5,7 @@
 </script>
 
 <script lang="ts">
+  import Loader from '../ui/Loader.svelte';
   // The one-time password (OTP) steps after the password (owner's decisions 2026-12-09). Main keeps the password key
   // and the challenge; this screen sends one OTP at a time. Stages:
   //   totp:  the authenticator OTP, or a backup OTP instead of it;
@@ -314,7 +315,7 @@
       </div>
     {/if}
     <button class="btn btn-primary btn-block" type="submit" disabled={busy}>
-      {busy ? 'Checking…' : kind === 'accept' ? 'Accept invite' : 'Continue'}
+      {#if busy}<Loader label="Checking…" size="sm" inline status={false} />{:else}{kind === 'accept' ? 'Accept invite' : 'Continue'}{/if}
     </button>
   {/if}
   {#if formError}<p class="form-error" id="otp-form-error" role="alert">{formError}</p>{/if}

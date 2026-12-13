@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loader from '../ui/Loader.svelte';
   // The signed-in person's own account: sessions (this one marked), computers with Remove (this computer marked;
   // removing it signs this app out), password change (current password, new twice, and the authenticator OTP or a
   // backup OTP), new backup OTPs (current password and the authenticator OTP; shown once, the app opens again after
@@ -333,7 +334,7 @@
               {pwBackup ? 'Use the authenticator OTP instead' : 'Use a backup OTP instead'}
             </button>
           </div>
-          <button class="btn btn-primary" type="submit" disabled={pwBusy}>{pwBusy ? 'Checking…' : 'Change password'}</button>
+          <button class="btn btn-primary" type="submit" disabled={pwBusy}>{#if pwBusy}<Loader label="Checking…" size="sm" inline status={false} />{:else}Change password{/if}</button>
           <p class="status" role="status">{pwStatus}</p>
           {#if pwError}<p class="form-error" id="ap-form-error" role="alert">{pwError}</p>{/if}
         </form>
@@ -357,7 +358,7 @@
               aria-invalid={rcErrors.otp ? 'true' : undefined} aria-describedby={describedBy(rcErrors.otp && 'ar-otp-error')} />
             {#if rcErrors.otp}<p class="field-error" id="ar-otp-error">{rcErrors.otp}</p>{/if}
           </div>
-          <button class="btn btn-primary" type="submit" disabled={rcBusy}>{rcBusy ? 'Checking…' : 'Make new backup OTPs'}</button>
+          <button class="btn btn-primary" type="submit" disabled={rcBusy}>{#if rcBusy}<Loader label="Checking…" size="sm" inline status={false} />{:else}Make new backup OTPs{/if}</button>
           <p class="status" role="status">{rcStatus}</p>
           {#if rcError}<p class="form-error" id="ar-form-error" role="alert">{rcError}</p>{/if}
         </form>
@@ -381,7 +382,7 @@
               {naBackup ? 'I still have the old phone' : 'Use a backup OTP instead'}
             </button>
           </div>
-          <button class="btn btn-primary" type="submit" disabled={naBusy}>{naBusy ? 'Checking…' : 'Continue'}</button>
+          <button class="btn btn-primary" type="submit" disabled={naBusy}>{#if naBusy}<Loader label="Checking…" size="sm" inline status={false} />{:else}Continue{/if}</button>
           <p class="status" role="status">{naStatus}</p>
           {#if naError}<p class="form-error" id="na-form-error" role="alert">{naError}</p>{/if}
         </form>

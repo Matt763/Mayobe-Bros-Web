@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loader from '../ui/Loader.svelte';
   // The lock: an overlay above whatever screen is open (that screen stays mounted, with its unsaved text). The app
   // locks itself after 15 minutes idle, and the server locks a session idle for over an hour (401 locked). Only the
   // password opens it again (5 wrong ones end the session); Sign out ends the session instead. When the app does not
@@ -82,7 +83,7 @@
       <PasswordField id="lock-password" label="Password" autocomplete="current-password" bind:value={password} describe={error ? 'lock-error' : ''} />
       {#if error}<p class="form-error" id="lock-error" role="alert">{error}</p>{/if}
       <div class="gap"></div>
-      <button class="btn btn-primary btn-block" type="submit" disabled={busy}>{busy ? 'Checking…' : 'Unlock'}</button>
+      <button class="btn btn-primary btn-block" type="submit" disabled={busy}>{#if busy}<Loader label="Checking…" size="sm" inline status={false} />{:else}Unlock{/if}</button>
     </form>
     <div class="actions">
       <button type="button" class="link-btn" onclick={signOut}>Sign out</button>

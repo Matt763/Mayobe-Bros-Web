@@ -28,6 +28,15 @@
   import ShortcutsHelp from '../ui/ShortcutsHelp.svelte';
   import { commandsFor } from '../lib/palette';
   import { matchShortcut } from '../lib/shortcuts';
+  import Loader from '../ui/Loader.svelte';
+  import { reveal } from '../lib/reveal';
+
+  // rise: the shell comes in right after a sign-in (or setup): the sidebar, the top bar, then the page rise in once.
+  // Not at launch with a remembered session (the splash reveals the app then) and never after an unlock (the shell
+  // stays mounted under the lock).
+  let { rise = false }: { rise?: boolean } = $props();
+  // the sidebar is left out when it is the drawer (its own transform keeps it out of view)
+  const RISE = ['aside.side:not(.drawer)', 'header.topbar', 'main.page'];
 
   const sections = $derived(navFor($me));
 
@@ -248,7 +257,7 @@
 
 <svelte:window onkeydown={shellKeys} />
 
-<div class="shell">
+<div class="shell" use:reveal={{ off: !rise, pick: RISE, step: 60 }}>
   <TopBar role={$me?.role ?? ''} {menuLabel} menuExpanded={mode === 'drawer' ? drawerOpen : side === 'open'} menuControls={SIDE_ID}
     onMenu={toggleMenu} onSearch={() => paletteOpen.set(true)} connection={$connection} bind:menuButton>
     {#snippet bell()}<Bell items={$publishAlert ? [$publishAlert] : []} onOpen={openPostBySlug} />{/snippet}
@@ -261,7 +270,7 @@
       {#if $connection === 'offline'}
         <p class="offline" role="status">Offline. The CMS server cannot be reached.</p>
       {/if}
-      {#if openingPost}<p class="opening" role="status" data-testid="opening-post">Loading posts</p>{/if}
+      {#if openingPost}<Loader class="opening" label="Loading posts" size="sm" inline data-testid="opening-post" />{/if}
       {#if $screen === 'dashboard'}
         <Dashboard onGo={(p) => void go(p)} onNewPost={() => void toPosts({ kind: 'new' })} onOpenPost={openPostBySlug} />
       {:else if $screen === 'calendar'}
@@ -306,7 +315,7 @@
     margin: -1rem 0 1.25rem; padding: 0.5rem 1rem; font-size: 0.875rem; font-weight: 600; text-align: center; color: var(--t-text);
     background: var(--t-danger-bg); border: 1px solid var(--t-hairline); border-radius: 10px;
   }
-  .opening { margin: -1rem 0 1.25rem; font-size: 0.875rem; font-weight: 600; color: var(--t-text-muted); }
+  .page > :global(.mbl-loader.opening) { display: flex; justify-content: flex-start; margin: -1rem 0 1.25rem; }
   .page { min-width: 0; padding: 2rem 2.5rem 3rem; }
   @media (prefers-reduced-motion: no-preference) {
     .page > :global(*) { animation: shell-rise 0.4s ease-out backwards; }

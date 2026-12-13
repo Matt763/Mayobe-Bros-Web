@@ -438,6 +438,21 @@ test('cms dev server: the dev-only GitHub controls (move the head with a change,
   }
 });
 
+test('cms dev server: the dev-only delay control (for the app loaders) takes only a sane delay and a /v1/ path', async () => {
+  const { devControl } = await import('../../cms-worker/dev.mjs');
+  const fake = new FakeGitHub({ files: new Map([['site.config.json', '{}']]) });
+  const slow = { ms: 0, path: '' };
+  let r = await devControl(fake, 'POST', '/__dev/delay', { ms: 1200, path: '/v1/posts' }, null, slow);
+  assert.equal(r.status, 200);
+  assert.deepEqual(slow, { ms: 1200, path: '/v1/posts' });
+  r = await devControl(fake, 'POST', '/__dev/delay', { ms: 0 }, null, slow);
+  assert.deepEqual(slow, { ms: 0, path: '' });
+  for (const bad of [{ ms: -1 }, { ms: 15001 }, { ms: 1.5 }, { ms: '9' }, { ms: 10, path: '/__dev' }, { ms: 10, path: 'v1/x' }]) {
+    assert.equal((await devControl(fake, 'POST', '/__dev/delay', bad, null, slow)).status, 400, JSON.stringify(bad));
+  }
+  assert.deepEqual(slow, { ms: 0, path: '' });
+});
+
 test('cms dev server: the dev controls exist only in dev.mjs, never in the Worker', () => {
   for (const f of fs.readdirSync(path.join(ROOT, 'cms-worker/src'))) {
     assert.ok(!fs.readFileSync(path.join(ROOT, 'cms-worker/src', f), 'utf8').includes('__dev'), f);

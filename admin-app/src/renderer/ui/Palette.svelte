@@ -10,6 +10,7 @@
   import { locked } from '../lib/stores';
   import { rank, grouped, type Command } from '../lib/palette';
   import Icon from './Icon.svelte';
+  import Loader from './Loader.svelte';
 
   /** `note`: how complete the post list is ("Loading posts", or "Showing posts loaded so far" after a failed load). */
   let { commands, onClose, note = '' }: { commands: Command[]; onClose: () => void; note?: string } = $props();
@@ -127,7 +128,9 @@
       aria-activedescendant={order.length ? optId(active) : undefined} placeholder="Go to a page, find a post, run an action"
       autocomplete="off" spellcheck="false" />
   </div>
-  {#if note}<p class="note" role="status" data-testid="palette-note">{note}</p>{/if}
+  {#if note === 'Loading posts'}
+    <div class="note" data-testid="palette-note"><Loader label={note} size="sm" inline /></div>
+  {:else if note}<p class="note" role="status" data-testid="palette-note">{note}</p>{/if}
   <div class="results" bind:this={list}>
     <div id="{uid}-list" role="listbox" aria-label="Results">
       {#each groups as g (g.group)}

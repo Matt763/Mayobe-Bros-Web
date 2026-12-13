@@ -25,12 +25,21 @@
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/icons';
   import { PUBLISH_TEXT, asPublished, removeProblem } from '../lib/publish';
+  import Loader from '../ui/Loader.svelte';
+  import { reveal } from '../lib/reveal';
+  import { waitFlag } from '../lib/loading';
 
   const PAGE = 50;
   // the app's one post list (lib/postsStore.ts): asked again whenever this screen opens or an editor closes
   const rows = $derived($postRows);
   let site = $state<Site | null>(null);
   let loading = $state(true);
+  // the logo loader keeps its minimum time (held), then the rows rise in once: only right after a load, not when a
+  // filter brings the table back
+  const listWait = waitFlag();
+  const listShown = listWait.shown;
+  $effect.pre(() => listWait.set(loading));
+  let revealUntil = $state(0);
   let loadError = $state('');
   let actionError = $state('');
   let busy = $state(false);
@@ -172,6 +181,7 @@
     loadError = '';
     const [, s] = await Promise.all([posts.load({ force: true }), safe(() => cms.call('site'))]);
     loading = false;
+    revealUntil = Date.now() + 1500;
     if (get(postsState) !== 'ready' || !s.ok) {
       loadError = 'Posts could not be loaded. Check the connection and try again.';
       return;
@@ -251,6 +261,10 @@
   // readers see. (The row's title may be a draft's; the rows carry no excerpt.)
   let sharing = $state<{ row: PostRow; title: string; excerpt: string | null; failed: boolean } | null>(null);
   let shareDlg: Dialog | undefined = $state();
+  // its loader keeps its minimum time too (pre effects run at once: this one must come after `sharing`)
+  const shareWait = waitFlag();
+  const shareShown = shareWait.shown;
+  $effect.pre(() => shareWait.set(!!sharing && !sharing.failed && sharing.excerpt === null));
   let shareAsk = 0;
 
   async function openShare(row: PostRow) {
@@ -292,8 +306,8 @@
     {#if sharing.failed}
       <p class="form-error" role="alert">The post could not be read.</p>
       <Button variant="secondary" icon="refresh-cw" onclick={() => sharing && readExcerpt(sharing.row)}>Try again</Button>
-    {:else if sharing.excerpt === null}
-      <p class="muted" role="status">Loading the post</p>
+    {:else if sharing.excerpt === null || $shareShown}
+      <Loader label="Loading the post" size="sm" inline shown={$shareShown} />
     {:else if sharing.row.url}
       <SharePack idPrefix="sp-row" note="Uses the title and excerpt of the live page."
         post={{ title: sharing.title, excerpt: sharing.excerpt, url: sharing.row.url, slug: sharing.row.slug }} />
@@ -348,8 +362,8 @@
       </div>
     </div>
 
-    {#if loading}
-      <p class="muted" role="status">Loading posts</p>
+    {#if loading || $listShown}
+      <Loader label="Loading posts" shown={$listShown} />
     {:else if loadError}
       <p class="form-error" role="alert">{loadError}</p>
       <div class="again"><Button variant="secondary" icon="refresh-cw" onclick={load}>Try again</Button></div>
@@ -374,7 +388,7 @@
                 <th scope="col" class="acts-h"><span class="visually-hidden">Actions</span></th>
               </tr>
             </thead>
-            <tbody>
+            <tbody use:reveal={{ off: Date.now() > revealUntil }}>
               {#each shown.slice(0, limit) as r (rowKey(r))}
                 <tr class:ro-row={r.readOnly}>
                   <td class="t-cell">

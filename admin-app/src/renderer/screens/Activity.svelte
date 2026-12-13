@@ -13,6 +13,9 @@
   import PageHeader from '../ui/PageHeader.svelte';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
+  import Loader from '../ui/Loader.svelte';
+  import { reveal } from '../lib/reveal';
+  import { waitFlag } from '../lib/loading';
   import type { IconName } from '../ui/icons';
   import { ROLE_THEMES, type Role } from '../theme/tokens';
 
@@ -25,6 +28,11 @@
   let kind = $state<Kind>('all');
   let loading = $state(true);
   let more = $state(false);
+  // the logo loader keeps its minimum time; the entries rise in once right after a load (not when a filter brings them back)
+  const wait = waitFlag();
+  const waitShown = wait.shown;
+  $effect.pre(() => wait.set(loading));
+  let revealUntil = $state(0);
   let error = $state('');
   let announce = $state('');
 
@@ -93,6 +101,7 @@
     next = null;
     await page(null);
     loading = false;
+    revealUntil = Date.now() + 1500;
   }
 
   onMount(refresh);
@@ -134,11 +143,11 @@
       <p class="hint" id="af-note">{TEAM_TEXT.filtersNote}</p>
     </div>
 
-    {#if loading}
-      <p class="muted" role="status">Loading…</p>
+    {#if loading || $waitShown}
+      <Loader label="Loading…" shown={$waitShown} />
     {:else}
       {#if shown.length}
-        <ol class="timeline" aria-label="Entries">
+        <ol class="timeline" aria-label="Entries" use:reveal={{ off: Date.now() > revealUntil }}>
           {#each shown as i (i.id)}
             {@const role = i.actorId != null ? roleById.get(i.actorId) : undefined}
             <li class="entry" style:--rc-l={role ? ROLE_THEMES[role].light.focus : null} style:--rc-d={role ? ROLE_THEMES[role].dark.focus : null}>
@@ -161,7 +170,7 @@
       {#if error}<p class="form-error" role="alert">{error}</p>{/if}
       <div class="actions">
         {#if next != null}
-          <Button variant="secondary" disabled={more} onclick={loadMore}>{more ? 'Loading…' : 'Load more'}</Button>
+          <Button variant="secondary" disabled={more} onclick={loadMore}>{#if more}<Loader label="Loading…" size="sm" inline status={false} />{:else}Load more{/if}</Button>
         {:else if items.length}
           <p class="muted">That is everything.</p>
         {/if}

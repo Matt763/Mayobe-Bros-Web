@@ -13,6 +13,7 @@
   import Shell from './screens/Shell.svelte';
   import Unlock from './screens/Unlock.svelte';
   import Toast from './ui/Toast.svelte';
+  import Loader from './ui/Loader.svelte';
 
   // Where the reader was when the app locked: the focused element and, in a text field, the caret or selection.
   type Spot = { el: HTMLElement; start: number | null; end: number | null; dir: 'forward' | 'backward' | 'none' | null };
@@ -72,6 +73,12 @@
   });
   $effect(() => applyTheme(themeRoleFor($me, $locked, !!$me && isSetUp($me)), effectiveMode($themePref, systemDark)));
 
+  // the shell rises in when it follows the sign-in or setup screen (not at launch, where the splash reveals it)
+  let afterSignIn = $state(false);
+  $effect.pre(() => {
+    if ($screen === 'signin' || $screen === 'setup') afterSignIn = true;
+  });
+
   let wasLocked = false;
   $effect(() => {
     const now = $locked;
@@ -124,10 +131,10 @@
   {:else if $screen === 'setup' && $me}
     <Setup />
   {:else if PAGES.includes($screen as Page) && $me}
-    <Shell />
+    <Shell rise={afterSignIn} />
   {:else}
     <!-- under the splash; the line shows only if the splash had to leave first (its 8 s watchdog) -->
-    <main class="screen" aria-busy="true"><p class="boot-wait">Loading…</p></main>
+    <main class="screen boot" aria-busy="true"><Loader class="boot-wait" label="Loading…" size="lg" /></main>
   {/if}
 </div>
 {#if $locked}

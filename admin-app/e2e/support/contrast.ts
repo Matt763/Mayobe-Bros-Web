@@ -278,7 +278,7 @@ export function lowContrast(win: Page, root: string): Promise<{ low: Low[]; coun
 }
 
 /** Writes `role`'s tokens for `mode` on <html> the way applyTheme() does. Returns nothing; restore with the saved style. */
-async function wear(win: Page, role: Role, mode: Mode) {
+export async function wear(win: Page, role: Role, mode: Mode) {
   const t = ROLE_THEMES[role][mode];
   const vars: [string, string][] = [];
   for (const [k, v] of Object.entries(t)) {

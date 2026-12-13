@@ -13,6 +13,8 @@
   import PageHeader from '../ui/PageHeader.svelte';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
+  import Loader from '../ui/Loader.svelte';
+  import { waitFlag } from '../lib/loading';
   import type { IconName } from '../ui/icons';
 
   let { onGo }: { onGo: (p: Page) => void } = $props();
@@ -20,6 +22,11 @@
   let facts = $state<ReadinessFacts | null>(null);
   let loading = $state(true);
   let failed = $state(false);
+  // the check's loader (the summary line is its one status) keeps its minimum time before the answer shows
+  const wait = waitFlag();
+  const waitShown = wait.shown;
+  $effect.pre(() => wait.set(loading));
+  const checking = $derived(loading || $waitShown);
 
   async function load() {
     loading = true;
@@ -58,13 +65,13 @@
   <section class="card top" aria-labelledby="ready-sum">
     <h2 id="ready-sum" class="visually-hidden">Summary</h2>
     <p class="sum" class:ok={ready} role="status" data-testid="ready-summary">
-      <Icon name={ready ? 'circle-check' : 'circle-alert'} size={20} />{loading ? 'Checking the site files' : summary}
+      {#if checking}<Loader label="Checking the site files" size="sm" inline status={false} shown={$waitShown} />{:else}<Icon name={ready ? 'circle-check' : 'circle-alert'} size={20} />{summary}{/if}
     </p>
-    {#if failed && !loading}
+    {#if failed && !checking}
       <p class="form-error" role="alert">The site files could not be read. Check the connection and try again.</p>
     {/if}
     <dl class="facts">
-      <div><dt>AdSense approval</dt><dd data-testid="ads-approved">{loading ? 'Checking' : approvalText(facts)}</dd></div>
+      <div><dt>AdSense approval</dt><dd data-testid="ads-approved">{#if checking}<Loader label="Checking" size="sm" inline status={false} shown={$waitShown} />{:else}{approvalText(facts)}{/if}</dd></div>
       <div><dt>Quality report</dt><dd>{report && $quality.at ? `Quality report, ${when($quality.at)}` : $quality.status === 'running' ? 'Running' : 'Not run in this session'}</dd></div>
     </dl>
     {#if !report && $quality.status !== 'running'}
@@ -103,6 +110,9 @@
   .sum { display: flex; align-items: center; gap: 0.55rem; margin: 0; font-size: 1.125rem; font-weight: 700; color: var(--t-text); }
   .sum :global(svg) { color: var(--t-warn); flex: none; }
   .sum.ok :global(svg) { color: var(--t-ok); }
+  /* the loader in the summary and the facts speaks in their own type, not the small loader label */
+  .sum :global(.mbl-label), .facts :global(.mbl-label) { font-size: inherit; font-weight: inherit; color: var(--t-text); }
+  .sum :global(.mbl-loader) { min-height: 1.75rem; }
   .facts { display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; margin: 0; }
   .facts div { display: grid; gap: 0.1rem; }
   .facts dt { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--t-text-muted); }
