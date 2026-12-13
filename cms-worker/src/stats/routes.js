@@ -28,15 +28,15 @@
 //   previous range: both are null. Every new day series holds null on a gap day, never 0.
 // Cost per request: the session check (2 or 3 D1 calls), ONE D1 batch, at most 2 AE questions, and the site catalog
 // (at most 3 GitHub/site subrequests) on posts, post, realtime (titles) and quality (the share). No per-post loops.
-// Statements per batch: overview 8, posts 9, post 8, dim 6 (5 for 'all'), events 9 (7 for 'all'), search-terms and
-// notfound 5, quality 10.
+// Statements per batch: overview 9, posts 10, post 8, dim 7 (6 for 'all'), events 10 (8 for 'all'), search-terms and
+// notfound 6, quality 10. Over the rows-read budget (MAX_ROWS_READ) a route makes one more batch for a smaller range.
 import { json, error } from '../http.js';
 import { requireSession } from '../session.js';
 import { catalog } from '../catalog.js';
 import { aeSelect, aeQuery } from './ae.js';
 import { credentials } from './cf.js';
 import { eatDay, failureText } from './cron.js';
-import { FLAG_SETS, NO_POINTS, DIMS, OTHER_KEY } from './rollup.js';
+import { FLAG_SETS, NO_POINTS, DIMS, OTHER_KEY, PAGE_LIMIT, DIM_KEEP, EVENT_LIMIT, TERM_LIMIT, NOTFOUND_KEEP } from './rollup.js';
 import { DEFAULT_SHARE, shareOf } from './guard.js';
 import { statsScope, assertStats } from './scope.js';
 
@@ -267,6 +267,82 @@ function windowsOf(cw, jobRows, sinceDay, hourRows, consentDays, today) {
   return { complete: one('complete'), previous: one('previous'), frames };
 }
 
+// ---------------- rows-read budget (B1b fix round 1) ----------------
+// The Workers Free plan allows 5,000,000 D1 rows read a day for the whole account. The rollup cron, the guard, sign-in
+// and publishing need a few thousand a day; the stats screens get the rest. MAX_ROWS_READ is the most one stats request
+// may read by the estimate below: 150,000 is 3% of the day, so even if every request hit the ceiling the team could
+// open about 30 of them a day and the site's other work would keep more than 10% of the allowance. Real requests stay
+// far below it (the estimate is an upper bound).
+// The estimate: for every day of every statement's range, min(rows the cron wrote that day, the most rows that
+// statement can read for one day). Rows written per day come from st_jobs.rows (rollup: every row of the day's
+// rollup; engage: every engage row of the day). A day with no job row has no rows. The heavy statements carry the same
+// estimate as a constant WHERE term (SQLite evaluates it once, before the scan), so a request over the budget reads
+// only st_jobs and the small per-day tables; the route then answers the largest smaller range that fits, named in
+// `clamped`, or 503 rows_budget when none fits. Never different data without saying so.
+export const MAX_ROWS_READ = 150_000;
+const PAGE_CAP = PAGE_LIMIT; // st_page_day rows of one day (the kept paths plus the per-section remainders)
+const DIM_CAP = DIM_KEEP + 1; // st_dim_day rows of one dimension and day (kept keys plus '(other)')
+const EVENT_CAP = EVENT_LIMIT + TERM_LIMIT + NOTFOUND_KEEP + 3; // st_event_day rows of one day, every kind
+const ENGAGE_CAP = 20_000; // rollup.js ENGAGE_ROWS_MAX: st_engage_day rows of one day
+const SMALL = [24, 1, 1, 3]; // st_hour, visitors, consent and st_jobs rows of one day (read unguarded: few per day)
+const ROWS_SQL = "SELECT job, day, rows FROM st_jobs WHERE job IN ('rollup', 'engage') AND day BETWEEN ? AND ?";
+const CLAMP_ORDER = Object.freeze(['all', 'year', 'month', 'week', 'today']);
+const G = Symbol('rows guard'); // where a statement's bind list takes the guard's binds
+
+// A route's plan: one entry per statement and source, { job, from, cap }, plus the small tables from `lo`.
+const planEntry = (job, from, cap) => ({ job, from, cap });
+const smallPlan = (lo) => SMALL.map((cap) => planEntry('rollup', lo, cap));
+
+// The guard: SQL (a constant term) and its binds, and the plan's lower day bound.
+function guardOf(plan, today) {
+  const part = (job) => plan.filter((x) => x.job === job).map(() => 'CASE WHEN day >= ? THEN MIN(rows, ?) ELSE 0 END').join(' + ') || '0';
+  const binds = (job) => plan.filter((x) => x.job === job).flatMap((x) => [x.from, x.cap]);
+  const lo = plan.reduce((m, x) => (x.from < m ? x.from : m), today);
+  return {
+    sql: `(SELECT COALESCE(SUM(CASE WHEN job = 'rollup' THEN ${part('rollup')} ELSE ${part('engage')} END), 0) FROM st_jobs
+      WHERE job IN ('rollup', 'engage') AND day BETWEEN ? AND ?) <= ?`,
+    binds: [...binds('rollup'), ...binds('engage'), lo, today, MAX_ROWS_READ],
+    lo,
+  };
+}
+
+// The same estimate in JS, over the ROWS_SQL rows.
+function estimateRows(plan, rows) {
+  let n = 0;
+  for (const r of rows) {
+    for (const x of plan) if (x.job === r.job && r.day >= x.from) n += Math.min(num(r.rows), x.cap);
+  }
+  return n;
+}
+
+// A statement whose SQL holds %G% (the guard) and whose binds hold G at the guard's place.
+function prep(env, sql, binds, g) {
+  const parts = sql.split('%G%');
+  if (parts.length !== 2) return env.DB.prepare(sql).bind(...binds);
+  return env.DB.prepare(parts.join(g.sql)).bind(...binds.flatMap((b) => (b === G ? g.binds : [b])));
+}
+
+// Runs a route for the asked range; over the budget, for the largest smaller range that fits (one more batch), else
+// 503. run(key, clamped) -> { over: true, rows, planOf } | { res }.
+async function withRowsBudget(asked, allowed, run) {
+  const first = await run(asked, null);
+  if (!first.over) return first.res;
+  for (const k of CLAMP_ORDER.slice(CLAMP_ORDER.indexOf(asked) + 1)) {
+    if (!allowed.includes(k) || estimateRows(first.planOf(k), first.rows) > MAX_ROWS_READ) continue;
+    const second = await run(k, { reason: 'rows_budget', asked });
+    if (!second.over) return second.res;
+    break;
+  }
+  throw error(503, 'rows_budget');
+}
+const clampedOf = (clamp, range) => (clamp ? { from: range.from, to: range.to, reason: clamp.reason, asked: clamp.asked } : null);
+
+// Sums over the complete window (cv, ce) and the previous window (pv, pe) in one statement. Binds: complete from/to
+// twice, then previous from/to twice.
+const CMP_COLS = `SUM(CASE WHEN day BETWEEN ? AND ? THEN views ELSE 0 END) AS cv, SUM(CASE WHEN day BETWEEN ? AND ? THEN views_est ELSE 0 END) AS ce,
+  SUM(CASE WHEN day BETWEEN ? AND ? THEN views ELSE 0 END) AS pv, SUM(CASE WHEN day BETWEEN ? AND ? THEN views_est ELSE 0 END) AS pe`;
+const cmpBinds = (cw) => [cw.complete.from, cw.complete.to, cw.complete.from, cw.complete.to, cw.previous.from, cw.previous.to, cw.previous.from, cw.previous.to];
+
 function envelope(source, range, f, estimated, partial, extra) {
   return { source, tz: TZ, range, estimated, gaps: f.gaps, states: f.states, partial, ...extra };
 }
@@ -334,26 +410,41 @@ async function tryLive(fn) {
 
 // ---------------- GET /v1/stats/overview ----------------
 
+// The statements of one overview answer and where each starts (the rows-read plan).
+function overviewPlan(key, today) {
+  const r = rangeOf(key, today);
+  const cw = compareWindows(key, today);
+  const lo = cw ? cw.previous.from : r.sqlFrom; // the range and both comparison windows, read by the same statements
+  const plan = [planEntry('rollup', lo, PAGE_CAP), ...smallPlan(lo), ...(cw ? [planEntry('engage', cw.previous.from, ENGAGE_CAP)] : [])];
+  return { r, cw, lo, plan };
+}
+
 export async function overviewRoute(request, _m, env) {
   await begin(request, env, 'overview');
   const p = params(request, { range: RANGES });
   const now = Date.now();
   const today = eatDay(now);
-  const key = p.range || 'week';
-  const r = rangeOf(key, today);
-  const cw = compareWindows(key, today);
-  const lo = cw ? cw.previous.from : r.sqlFrom; // the range and both comparison windows, read by the same statements
-  const [jobs, since, pages, visitors, hours, consent, engReads, engJobs] = await env.DB.batch([
+  return withRowsBudget(p.range || 'week', RANGES, (key, clamp) => overviewAnswer(env, key, clamp, now, today));
+}
+
+async function overviewAnswer(env, key, clamp, now, today) {
+  const { r, cw, lo, plan } = overviewPlan(key, today);
+  const g = guardOf(plan, today);
+  const [jobs, since, pages, visitors, hours, consent, engReads, engJobs, rowsRead] = await env.DB.batch([
     env.DB.prepare(JOBS_SQL).bind(lo, today),
     env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
-    env.DB.prepare('SELECT day, SUM(views) AS v, SUM(views_est) AS e FROM st_page_day WHERE day BETWEEN ? AND ? GROUP BY day').bind(lo, today),
+    prep(env, 'SELECT day, SUM(views) AS v, SUM(views_est) AS e FROM st_page_day WHERE %G% AND day BETWEEN ? AND ? GROUP BY day', [G, lo, today], g),
     env.DB.prepare("SELECT day, n FROM st_event_day WHERE kind = 'site' AND key = 'visitors' AND day BETWEEN ? AND ?").bind(lo, today),
     env.DB.prepare(HOURS_SQL).bind(lo, today),
     env.DB.prepare(CONSENT_DAYS_SQL).bind(lo, today),
-    env.DB.prepare("SELECT day, SUM(n) AS n FROM st_engage_day WHERE kind = 'read' AND day BETWEEN ? AND ? GROUP BY day")
-      .bind(cw ? cw.previous.from : NEVER, cw ? cw.complete.to : NEVER),
+    prep(env, "SELECT day, SUM(n) AS n FROM st_engage_day WHERE %G% AND kind = 'read' AND day BETWEEN ? AND ? GROUP BY day",
+      [G, cw ? cw.previous.from : NEVER, cw ? cw.complete.to : NEVER], g),
     env.DB.prepare(ENGAGE_DONE_SQL).bind(cw ? cw.previous.from : NEVER, cw ? cw.complete.to : NEVER),
+    env.DB.prepare(ROWS_SQL).bind(g.lo, today),
   ]);
+  if (estimateRows(plan, rowsRead.results) > MAX_ROWS_READ) {
+    return { over: true, rows: rowsRead.results, planOf: (k) => overviewPlan(k, today).plan };
+  }
   const sinceDay = since.results[0]?.since ?? null;
   const consentDays = new Set(consent.results.map((x) => x.day));
   const live = await tryLive(async () => ({ ...(await liveHours(env, today, now)), visitors: await liveVisitors(env, today, now) }));
@@ -421,8 +512,10 @@ export async function overviewRoute(request, _m, env) {
       visitorsSeries: wVisitors,
     };
   };
-  return json(envelope('counter', { from: rangeFrom, to: today }, f, estimated, partial, {
+  const range = { from: rangeFrom, to: today };
+  return { res: json(envelope('counter', range, f, estimated, partial, {
     since: sinceDay,
+    clamped: clampedOf(clamp, range),
     cards: { views, viewsEst, avgDailyVisitors: mean(visSum, f.data.length), visitorsAtLeast: estimated.length > 0 },
     series,
     visitorsSeries,
@@ -430,7 +523,7 @@ export async function overviewRoute(request, _m, env) {
     previous: cw ? win('previous') : null,
     // today so far: never part of a comparison; null when the live figures could not be read
     today: live ? { views: live.views, viewsEst: live.viewsEst, until: eatClock(now) } : null,
-  }));
+  })) };
 }
 
 // ---------------- GET /v1/stats/realtime ----------------
@@ -508,13 +601,30 @@ export async function realtimeRoute(request, _m, env) {
 // ---------------- GET /v1/stats/posts ----------------
 
 const PAGE_SUMS_SQL = `SELECT path, SUM(views) AS v, SUM(views_est) AS e, SUM(visitors) AS vis FROM st_page_day
-  WHERE day BETWEEN ? AND ? AND path LIKE '/post/%' GROUP BY path`;
+  WHERE %G% AND day BETWEEN ? AND ? AND path LIKE '/post/%' GROUP BY path`;
+// Rising / falling: per post path, the sums over the complete window (cv, ce) and the previous window (pv, pe).
+const PAGE_CMP_SQL = `SELECT path, %C% FROM st_page_day WHERE %G% AND day BETWEEN ? AND ? AND path LIKE '/post/%' GROUP BY path`;
 const SPARK_DAYS = 30;
-// One row per post path: 'day:views:views_est,...' over the spark window (parsed only for the rows returned).
+// One row per post path: 'day:views:views_est,...' over the spark window (parsed only for the rows returned). Never
+// LIMITed: a cut row would show 0 where it had views.
 const SPARK_SQL = `SELECT path, group_concat(day || ':' || views || ':' || views_est) AS d FROM st_page_day
-  WHERE day BETWEEN ? AND ? AND path LIKE '/post/%' GROUP BY path`;
-const POST_ENGAGE_SQL = `SELECT slug, kind, SUM(n) AS n FROM st_engage_day WHERE day BETWEEN ? AND ? AND slug <> ''
+  WHERE %G% AND day BETWEEN ? AND ? AND path LIKE '/post/%' GROUP BY path`;
+const POST_ENGAGE_SQL = `SELECT slug, kind, SUM(n) AS n FROM st_engage_day WHERE %G% AND day BETWEEN ? AND ? AND slug <> ''
   AND kind IN ('read', 'comment') GROUP BY slug, kind`;
+export const TREND_EXACT_MIN = 50; // a comparison with a gap or estimate is ranked only when both sides are this large
+
+function postsPlan(key, sort, today) {
+  const r = rangeOf(key, today);
+  const trend = sort === 'rising' || sort === 'falling';
+  // rising / falling compare complete days only (both windows end yesterday); range 'today' has no complete range
+  const cw = trend && key !== 'today' ? compareWindows(key, today) : null;
+  const sparkW = { from: addDays(today, -SPARK_DAYS), to: addDays(today, -1) }; // the last 30 complete days
+  let lo = r.sqlFrom < sparkW.from ? r.sqlFrom : sparkW.from;
+  if (cw && cw.previous.from < lo) lo = cw.previous.from;
+  const plan = [planEntry('rollup', r.sqlFrom, PAGE_CAP), planEntry('rollup', sparkW.from, PAGE_CAP), ...smallPlan(lo),
+    ...(cw ? [planEntry('rollup', cw.previous.from, PAGE_CAP)] : []), planEntry('engage', r.sqlFrom, ENGAGE_CAP)];
+  return { r, trend, cw, sparkW, lo, plan };
+}
 
 export async function postsRoute(request, _m, env) {
   const user = await begin(request, env, 'posts');
@@ -525,32 +635,43 @@ export async function postsRoute(request, _m, env) {
   if (sort === 'none') key = 'month'; // "no views in the last 30 days", whatever range was asked
   const now = Date.now();
   const today = eatDay(now);
-  const r = rangeOf(key, today);
-  const len = r.from ? daysBetween(r.from, today) + 1 : 0;
-  const prev = r.from ? { from: addDays(r.from, -len), to: addDays(r.from, -1) } : null;
   const c = await siteCatalog(env);
   const trend = sort === 'rising' || sort === 'falling';
-  const sparkW = { from: addDays(today, -SPARK_DAYS), to: addDays(today, -1) }; // the last 30 complete days
-  const lo = r.sqlFrom < sparkW.from ? r.sqlFrom : sparkW.from;
-  const [jobs, since, sums, prevSums, engage, hours, consent, authors, sparks] = await env.DB.batch([
+  const allowed = trend ? ['year', 'month', 'week'] : RANGES;
+  return withRowsBudget(key, allowed, (k, clamp) => postsAnswer(env, user, c, k, sort, clamp, now, today));
+}
+
+async function postsAnswer(env, user, c, key, sort, clamp, now, today) {
+  const { r, trend, cw, sparkW, lo, plan } = postsPlan(key, sort, today);
+  const g = guardOf(plan, today);
+  const cmpBind = cw ? [...cmpBinds(cw), G, cw.previous.from, cw.complete.to] : [NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, G, NEVER, NEVER];
+  const [jobs, since, sums, cmpSums, engage, hours, consent, authors, sparks, rowsRead] = await env.DB.batch([
     env.DB.prepare(JOBS_SQL).bind(lo, today),
     env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
-    env.DB.prepare(PAGE_SUMS_SQL).bind(r.sqlFrom, today),
-    env.DB.prepare(PAGE_SUMS_SQL).bind(trend ? prev.from : '9999-12-31', trend ? prev.to : '9999-12-31'),
-    env.DB.prepare(POST_ENGAGE_SQL).bind(r.sqlFrom, today),
+    prep(env, PAGE_SUMS_SQL, [G, r.sqlFrom, today], g),
+    prep(env, PAGE_CMP_SQL.replace('%C%', CMP_COLS), cmpBind, g),
+    prep(env, POST_ENGAGE_SQL, [G, r.sqlFrom, today], g),
     env.DB.prepare(HOURS_SQL).bind(lo, today),
-    env.DB.prepare(CONSENT_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(CONSENT_DAYS_SQL).bind(lo, today),
     env.DB.prepare(AUTHORS_SQL),
-    env.DB.prepare(SPARK_SQL).bind(sparkW.from, sparkW.to),
+    prep(env, SPARK_SQL, [G, sparkW.from, sparkW.to], g),
+    env.DB.prepare(ROWS_SQL).bind(g.lo, today),
   ]);
   const cat = statsCatalog(c, authors.results);
   const scope = statsScope(user, cat);
   assertStats(scope, 'posts');
+  if (estimateRows(plan, rowsRead.results) > MAX_ROWS_READ) {
+    return { over: true, rows: rowsRead.results, planOf: (k) => postsPlan(k, sort, today).plan };
+  }
   const sinceDay = since.results[0]?.since ?? null;
   const live = await tryLive(async () => ({ paths: await livePaths(env, today, now), site: await liveHours(env, today, now) }));
   const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: live ? 'ok' : 'failed' });
+  const consentDays = new Set(consent.results.map((x) => x.day));
+  const w = windowsOf(cw, jobs.results, sinceDay, hours.results, consentDays, today);
+  // a comparison that has a gap or sampled hours in either window is not an exact change
+  const windowsInexact = Boolean(cw) && [w.complete, w.previous].some((x) => x.gaps.length > 0 || x.estimated.length > 0);
   const cur = new Map(sums.results.map((x) => [x.path, x]));
-  const before = new Map(prevSums.results.map((x) => [x.path, x]));
+  const cmp = new Map(cmpSums.results.map((x) => [x.path, x]));
   const eng = new Map();
   for (const x of engage.results) {
     const o = eng.get(x.slug) || { reads: 0, comments: 0 };
@@ -573,11 +694,17 @@ export async function postsRoute(request, _m, env) {
     };
     const total = views + viewsEst; // only to order the list: never shown as one number
     if (trend) {
-      const b = before.get(post.path);
-      const pv = num(b?.v), pe = num(b?.e);
-      if (Math.max(total, pv + pe) < MIN_TREND_VIEWS) continue;
+      if (!cw) continue; // range 'today': no complete range to compare
+      const x = cmp.get(post.path);
+      const cv = num(x?.cv), ce = num(x?.ce), pv = num(x?.pv), pe = num(x?.pe);
+      if (Math.max(cv, pv) < MIN_TREND_VIEWS) continue; // B1: at least 20 views on one side to appear
+      const inexact = windowsInexact || ce > 0 || pe > 0;
+      // an inexact comparison is ranked only with no sampled views of its own and both sides large enough
+      if (inexact && (ce > 0 || pe > 0 || Math.min(cv, pv) < TREND_EXACT_MIN)) continue;
+      row.complete = { views: cv, viewsEst: ce };
       row.previous = { views: pv, viewsEst: pe };
-      all.push({ row, total, change: total - (pv + pe) });
+      row.estimated = inexact;
+      all.push({ row, total, change: cv - pv }); // exact views only
     } else {
       all.push({ row, total });
     }
@@ -608,17 +735,25 @@ export async function postsRoute(request, _m, env) {
     row.sparkEst = sw.days.map((d) => (swData.has(d) ? num(vals.get(d)?.[1]) : null));
   }
   const estimated = estimatedOf(hours.results, f.data, live?.site.hours, today);
-  const partial = num(consent.results[0]?.n) > 0 || Boolean(live?.site.partial);
-  return json(envelope('counter', { from: r.from ?? sinceDay ?? today, to: today }, f, estimated, partial, {
+  const partial = [...consentDays].some((d) => d >= r.sqlFrom && d <= today) || Boolean(live?.site.partial);
+  const range = { from: r.from ?? sinceDay ?? today, to: today };
+  return { res: json(envelope('counter', range, f, estimated, partial, {
     since: sinceDay,
+    clamped: clampedOf(clamp, range),
     sort,
-    ...(trend ? { compare: prev } : {}),
+    // rising / falling: `compare` is the previous window; both windows (complete days only) with their own estimated,
+    // gaps and states are in `compareWindow`
+    ...(trend ? {
+      compare: cw ? cw.previous : null,
+      compareWindow: cw ? { complete: w.complete, previous: w.previous } : null,
+      ...(cw ? {} : { reason: 'no_complete_comparison' }),
+    } : {}),
     sourceOf: { views: 'counter', viewsEst: 'counter', avgDailyVisitors: 'counter', reads: 'engage', comments: 'engage' },
     readsDay: 'utc', // engaged reads are counted per UTC day
     visitorsThrough: 'rolled', // per-post visitors are counted once a day is rolled up: today's are not in avgDailyVisitors
     sparkWindow: { range: sparkW, estimated: estimatedOf(hours.results, sw.data, null, today), gaps: sw.gaps, states: sw.states },
     ...list,
-  }));
+  })) };
 }
 
 // ---------------- GET /v1/stats/post/:slug ----------------
@@ -688,11 +823,15 @@ export async function postRoute(request, m, env) {
 
 // ---------------- GET /v1/stats/dim/:dim ----------------
 
-// Sums over the complete window (cv, ce) and the previous window (pv, pe) in one statement. Binds: complete from/to
-// twice, then previous from/to twice.
-const CMP_COLS = `SUM(CASE WHEN day BETWEEN ? AND ? THEN views ELSE 0 END) AS cv, SUM(CASE WHEN day BETWEEN ? AND ? THEN views_est ELSE 0 END) AS ce,
-  SUM(CASE WHEN day BETWEEN ? AND ? THEN views ELSE 0 END) AS pv, SUM(CASE WHEN day BETWEEN ? AND ? THEN views_est ELSE 0 END) AS pe`;
-const cmpBinds = (cw) => [cw.complete.from, cw.complete.to, cw.complete.from, cw.complete.to, cw.previous.from, cw.previous.to, cw.previous.from, cw.previous.to];
+function dimPlan(key, dim, today) {
+  const r = rangeOf(key, today);
+  const cw = compareWindows(key, today);
+  const lo = cw ? cw.previous.from : r.sqlFrom;
+  const cap = dim === 'section' ? PAGE_CAP : DIM_CAP;
+  const plan = [planEntry('rollup', r.sqlFrom, cap), ...smallPlan(lo),
+    ...(cw ? [planEntry('rollup', cw.previous.from, cap), planEntry('rollup', r.sqlFrom, cap)] : [])]; // cmp: outer + inner select
+  return { r, cw, lo, plan };
+}
 
 export async function dimRoute(request, m, env) {
   await begin(request, env, 'dim');
@@ -700,33 +839,43 @@ export async function dimRoute(request, m, env) {
   if (!STAT_DIMS.includes(dim)) throw error(400, 'bad_dim');
   const p = params(request, { range: RANGES });
   const today = eatDay(Date.now());
-  const key = p.range || 'week';
-  const r = rangeOf(key, today);
-  const cw = compareWindows(key, today);
-  const lo = cw ? cw.previous.from : r.sqlFrom;
+  return withRowsBudget(p.range || 'week', RANGES, (key, clamp) => dimAnswer(env, dim, key, clamp, today));
+}
+
+async function dimAnswer(env, dim, key, clamp, today) {
+  const { r, cw, lo, plan } = dimPlan(key, dim, today);
+  const g = guardOf(plan, today);
   const rowsSql = dim === 'section'
-    ? env.DB.prepare(`SELECT section AS key, SUM(views) AS v, SUM(views_est) AS e, 0 AS vis FROM st_page_day
-        WHERE day BETWEEN ? AND ? GROUP BY section ORDER BY SUM(views) + SUM(views_est) DESC, section LIMIT ${LIST_CAP + 1}`).bind(r.sqlFrom, today)
-    : env.DB.prepare(`SELECT key, SUM(views) AS v, SUM(views_est) AS e, SUM(visitors) AS vis FROM st_dim_day
-        WHERE dim = ? AND day BETWEEN ? AND ? GROUP BY key ORDER BY SUM(views) + SUM(views_est) DESC, key LIMIT ${LIST_CAP + 1}`).bind(dim, r.sqlFrom, today);
+    ? prep(env, `SELECT section AS key, SUM(views) AS v, SUM(views_est) AS e, 0 AS vis FROM st_page_day
+        WHERE %G% AND day BETWEEN ? AND ? GROUP BY section ORDER BY SUM(views) + SUM(views_est) DESC, section LIMIT ${LIST_CAP + 1}`, [G, r.sqlFrom, today], g)
+    : prep(env, `SELECT key, SUM(views) AS v, SUM(views_est) AS e, SUM(visitors) AS vis FROM st_dim_day
+        WHERE %G% AND dim = ? AND day BETWEEN ? AND ? GROUP BY key ORDER BY SUM(views) + SUM(views_est) DESC, key LIMIT ${LIST_CAP + 1}`, [G, dim, r.sqlFrom, today], g);
   // the complete and previous totals of the same keys as the list (same order and cap in the inner select)
   const cmpSql = !cw ? null : dim === 'section'
-    ? env.DB.prepare(`SELECT section AS key, ${CMP_COLS} FROM st_page_day WHERE day BETWEEN ? AND ? AND section IN (SELECT section FROM st_page_day
-        WHERE day BETWEEN ? AND ? GROUP BY section ORDER BY SUM(views) + SUM(views_est) DESC, section LIMIT ${LIST_CAP + 1}) GROUP BY section`)
-      .bind(...cmpBinds(cw), cw.previous.from, cw.complete.to, r.sqlFrom, today)
-    : env.DB.prepare(`SELECT key, ${CMP_COLS} FROM st_dim_day WHERE dim = ? AND day BETWEEN ? AND ? AND key IN (SELECT key FROM st_dim_day
-        WHERE dim = ? AND day BETWEEN ? AND ? GROUP BY key ORDER BY SUM(views) + SUM(views_est) DESC, key LIMIT ${LIST_CAP + 1}) GROUP BY key`)
-      .bind(...cmpBinds(cw), dim, cw.previous.from, cw.complete.to, dim, r.sqlFrom, today);
-  const [jobs, since, rows, hours, consent, cmp] = await env.DB.batch([
+    ? prep(env, `SELECT section AS key, ${CMP_COLS} FROM st_page_day WHERE %G% AND day BETWEEN ? AND ? AND section IN (SELECT section FROM st_page_day
+        WHERE day BETWEEN ? AND ? GROUP BY section ORDER BY SUM(views) + SUM(views_est) DESC, section LIMIT ${LIST_CAP + 1}) GROUP BY section`,
+    [...cmpBinds(cw), G, cw.previous.from, cw.complete.to, r.sqlFrom, today], g)
+    : prep(env, `SELECT key, ${CMP_COLS} FROM st_dim_day WHERE %G% AND dim = ? AND day BETWEEN ? AND ? AND key IN (SELECT key FROM st_dim_day
+        WHERE dim = ? AND day BETWEEN ? AND ? GROUP BY key ORDER BY SUM(views) + SUM(views_est) DESC, key LIMIT ${LIST_CAP + 1}) GROUP BY key`,
+    [...cmpBinds(cw), G, dim, cw.previous.from, cw.complete.to, dim, r.sqlFrom, today], g);
+  const [jobs, since, rows, hours, consent, rowsRead, cmp] = await env.DB.batch([
     env.DB.prepare(JOBS_SQL).bind(lo, today),
     env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
     rowsSql,
     env.DB.prepare(HOURS_SQL).bind(lo, today),
     env.DB.prepare(CONSENT_DAYS_SQL).bind(lo, today),
+    env.DB.prepare(ROWS_SQL).bind(g.lo, today),
     ...(cmpSql ? [cmpSql] : []),
   ]);
+  if (estimateRows(plan, rowsRead.results) > MAX_ROWS_READ) {
+    return { over: true, rows: rowsRead.results, planOf: (k) => dimPlan(k, dim, today).plan };
+  }
   const sinceDay = since.results[0]?.since ?? null;
   const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: 'none' });
+  const consentDays = new Set(consent.results.map((x) => x.day));
+  const w = windowsOf(cw, jobs.results, sinceDay, hours.results, consentDays, today);
+  // a window with no data day has no figure: null, never 0
+  const side = (name, c, v, e) => (!cw ? null : w.frames[name].data.length === 0 ? { views: null, viewsEst: null } : { views: num(c?.[v]), viewsEst: num(c?.[e]) });
   const byKey = new Map((cmp?.results || []).map((x) => [x.key, x]));
   const list = capList(rows.results.map((x) => {
     const c = byKey.get(x.key);
@@ -736,49 +885,64 @@ export async function dimRoute(request, m, env) {
       viewsEst: num(x.e),
       // visitors cannot be summed over grouped rows ('(other)') or over the pages of a section
       avgDailyVisitors: dim === 'section' || x.key === OTHER_KEY ? null : mean(num(x.vis), f.rolled.length),
-      complete: cw ? { views: num(c?.cv), viewsEst: num(c?.ce) } : null,
-      previous: cw ? { views: num(c?.pv), viewsEst: num(c?.pe) } : null,
+      complete: side('complete', c, 'cv', 'ce'),
+      previous: side('previous', c, 'pv', 'pe'),
     };
   }));
   const estimated = estimatedOf(hours.results, f.data, null, today);
-  const rangeFrom = r.from ?? sinceDay ?? today;
-  const consentDays = new Set(consent.results.map((x) => x.day));
-  const w = windowsOf(cw, jobs.results, sinceDay, hours.results, consentDays, today);
-  return json(envelope('counter', { from: rangeFrom, to: today }, f, estimated, [...consentDays].some((d) => d >= r.sqlFrom && d <= today), {
-    since: sinceDay, dim, complete: w.complete, previous: w.previous, ...list,
-  }));
+  const range = { from: r.from ?? sinceDay ?? today, to: today };
+  return { res: json(envelope('counter', range, f, estimated, [...consentDays].some((d) => d >= r.sqlFrom && d <= today), {
+    since: sinceDay, clamped: clampedOf(clamp, range), dim, complete: w.complete, previous: w.previous, ...list,
+  })) };
 }
 
 // ---------------- GET /v1/stats/events ----------------
+
+function eventsPlan(key, today) {
+  const r = rangeOf(key, today);
+  const cw = compareWindows(key, today);
+  const lo = cw ? cw.previous.from : r.sqlFrom;
+  const plan = [planEntry('rollup', r.sqlFrom, EVENT_CAP), planEntry('engage', r.sqlFrom, ENGAGE_CAP), ...smallPlan(lo),
+    ...(cw ? [planEntry('rollup', cw.previous.from, EVENT_CAP), planEntry('engage', cw.previous.from, ENGAGE_CAP)] : [])];
+  return { r, cw, lo, plan };
+}
 
 export async function eventsRoute(request, _m, env) {
   await begin(request, env, 'events');
   const p = params(request, { range: RANGES });
   const today = eatDay(Date.now());
-  const key = p.range || 'week';
-  const r = rangeOf(key, today);
-  const cw = compareWindows(key, today);
-  const lo = cw ? cw.previous.from : r.sqlFrom;
+  return withRowsBudget(p.range || 'week', RANGES, (key, clamp) => eventsAnswer(env, key, clamp, today));
+}
+
+async function eventsAnswer(env, key, clamp, today) {
+  const { r, cw, lo, plan } = eventsPlan(key, today);
+  const g = guardOf(plan, today);
   const kindsIn = COUNTER_EVENTS.map(() => '?').join(', ');
-  const [jobs, since, ev, eng, engJobs, hours, consent, evCmp, engCmp] = await env.DB.batch([
+  const [jobs, since, ev, eng, engJobs, hours, consent, rowsRead, evCmp, engCmp] = await env.DB.batch([
     env.DB.prepare(JOBS_SQL).bind(lo, today),
     env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
-    env.DB.prepare(`SELECT kind, SUM(n) AS n, SUM(n_est) AS e FROM st_event_day WHERE day BETWEEN ? AND ?
-      AND kind IN (${kindsIn}) GROUP BY kind`).bind(r.sqlFrom, today, ...COUNTER_EVENTS),
-    env.DB.prepare('SELECT kind, SUM(n) AS n FROM st_engage_day WHERE day BETWEEN ? AND ? GROUP BY kind').bind(r.sqlFrom, today),
+    prep(env, `SELECT kind, SUM(n) AS n, SUM(n_est) AS e FROM st_event_day WHERE %G% AND day BETWEEN ? AND ?
+      AND kind IN (${kindsIn}) GROUP BY kind`, [G, r.sqlFrom, today, ...COUNTER_EVENTS], g),
+    prep(env, 'SELECT kind, SUM(n) AS n FROM st_engage_day WHERE %G% AND day BETWEEN ? AND ? GROUP BY kind', [G, r.sqlFrom, today], g),
     env.DB.prepare(ENGAGE_DONE_SQL).bind(lo, today),
     env.DB.prepare(HOURS_SQL).bind(lo, today),
     env.DB.prepare(CONSENT_DAYS_SQL).bind(lo, today),
+    env.DB.prepare(ROWS_SQL).bind(g.lo, today),
     ...(cw ? [
-      env.DB.prepare(`SELECT kind, SUM(CASE WHEN day BETWEEN ? AND ? THEN n ELSE 0 END) AS cv, SUM(CASE WHEN day BETWEEN ? AND ? THEN n_est ELSE 0 END) AS ce,
+      prep(env, `SELECT kind, SUM(CASE WHEN day BETWEEN ? AND ? THEN n ELSE 0 END) AS cv, SUM(CASE WHEN day BETWEEN ? AND ? THEN n_est ELSE 0 END) AS ce,
         SUM(CASE WHEN day BETWEEN ? AND ? THEN n ELSE 0 END) AS pv, SUM(CASE WHEN day BETWEEN ? AND ? THEN n_est ELSE 0 END) AS pe
-        FROM st_event_day WHERE day BETWEEN ? AND ? AND kind IN (${kindsIn}) GROUP BY kind`)
-        .bind(...cmpBinds(cw), cw.previous.from, cw.complete.to, ...COUNTER_EVENTS),
-      env.DB.prepare(`SELECT kind, SUM(CASE WHEN day BETWEEN ? AND ? THEN n ELSE 0 END) AS cv, SUM(CASE WHEN day BETWEEN ? AND ? THEN n ELSE 0 END) AS pv
-        FROM st_engage_day WHERE day BETWEEN ? AND ? GROUP BY kind`)
-        .bind(cw.complete.from, cw.complete.to, cw.previous.from, cw.previous.to, cw.previous.from, cw.complete.to),
+        FROM st_event_day WHERE %G% AND day BETWEEN ? AND ? AND kind IN (${kindsIn}) GROUP BY kind`,
+      [...cmpBinds(cw), G, cw.previous.from, cw.complete.to, ...COUNTER_EVENTS], g),
+      // engage totals of the windows count only the days the engage job finished (as overview does)
+      prep(env, `SELECT kind, SUM(CASE WHEN day BETWEEN ? AND ? THEN n ELSE 0 END) AS cv, SUM(CASE WHEN day BETWEEN ? AND ? THEN n ELSE 0 END) AS pv
+        FROM st_engage_day WHERE %G% AND day BETWEEN ? AND ? AND day IN (SELECT day FROM st_jobs WHERE job = 'engage' AND status = 'done'
+        AND day BETWEEN ? AND ?) GROUP BY kind`,
+      [cw.complete.from, cw.complete.to, cw.previous.from, cw.previous.to, G, cw.previous.from, cw.complete.to, cw.previous.from, cw.complete.to], g),
     ] : []),
   ]);
+  if (estimateRows(plan, rowsRead.results) > MAX_ROWS_READ) {
+    return { over: true, rows: rowsRead.results, planOf: (k) => eventsPlan(k, today).plan };
+  }
   const sinceDay = since.results[0]?.since ?? null;
   const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: 'none' });
   const counter = Object.fromEntries(COUNTER_EVENTS.map((k) => [k, 0]));
@@ -808,37 +972,54 @@ export async function eventsRoute(request, _m, env) {
       engage: { source: 'engage', readsDay: 'utc', ...(engGaps.length === wf.days.length ? nullAll(totals) : totals), gaps: engGaps },
     };
   };
-  return json(envelope('counter', { from, to: today }, f, estimated, [...consentDays].some((d) => d >= r.sqlFrom && d <= today), {
+  const range = { from, to: today };
+  return { res: json(envelope('counter', range, f, estimated, [...consentDays].some((d) => d >= r.sqlFrom && d <= today), {
     since: sinceDay,
+    clamped: clampedOf(clamp, range),
     counter, counterEst, engage, engageGaps,
     complete: side('complete', 'cv', 'ce'),
     previous: side('previous', 'pv', 'pe'),
     sourceOf: { counter: 'counter', counterEst: 'counter', engage: 'engage' },
     readsDay: 'utc',
-  }));
+  })) };
 }
 
 // ---------------- GET /v1/stats/search-terms and /v1/stats/notfound ----------------
+
+function listPlan(key, today) {
+  const r = rangeOf(key, today);
+  return { r, plan: [planEntry('rollup', r.sqlFrom, EVENT_CAP), ...smallPlan(r.sqlFrom)] };
+}
 
 async function eventList(request, env, route, kinds, shape, extra = {}) {
   await begin(request, env, route);
   const p = params(request, { range: RANGES });
   const today = eatDay(Date.now());
-  const r = rangeOf(p.range || 'week', today);
-  const [jobs, since, rows, hours, consent] = await env.DB.batch([
+  return withRowsBudget(p.range || 'week', RANGES, (key, clamp) => eventListAnswer(env, key, clamp, today, kinds, shape, extra));
+}
+
+async function eventListAnswer(env, key, clamp, today, kinds, shape, extra) {
+  const { r, plan } = listPlan(key, today);
+  const g = guardOf(plan, today);
+  const [jobs, since, rows, hours, consent, rowsRead] = await env.DB.batch([
     env.DB.prepare(JOBS_SQL).bind(r.sqlFrom, today),
     env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
-    env.DB.prepare(`SELECT kind, key, SUM(n) AS n, SUM(n_est) AS e, MIN(day) AS first, MAX(day) AS last FROM st_event_day WHERE day BETWEEN ? AND ?
-      AND kind IN (${kinds.map(() => '?').join(', ')}) GROUP BY kind, key ORDER BY SUM(n) + SUM(n_est) DESC, key LIMIT ${LIST_CAP + 1}`)
-      .bind(r.sqlFrom, today, ...kinds),
+    prep(env, `SELECT kind, key, SUM(n) AS n, SUM(n_est) AS e, MIN(day) AS first, MAX(day) AS last FROM st_event_day WHERE %G% AND day BETWEEN ? AND ?
+      AND kind IN (${kinds.map(() => '?').join(', ')}) GROUP BY kind, key ORDER BY SUM(n) + SUM(n_est) DESC, key LIMIT ${LIST_CAP + 1}`,
+    [G, r.sqlFrom, today, ...kinds], g),
     env.DB.prepare(HOURS_SQL).bind(r.sqlFrom, today),
     env.DB.prepare(CONSENT_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(ROWS_SQL).bind(g.lo, today),
   ]);
+  if (estimateRows(plan, rowsRead.results) > MAX_ROWS_READ) {
+    return { over: true, rows: rowsRead.results, planOf: (k) => listPlan(k, today).plan };
+  }
   const sinceDay = since.results[0]?.since ?? null;
   const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: 'none' });
   const list = capList(rows.results.map(shape));
   const estimated = estimatedOf(hours.results, f.data, null, today);
-  return json(envelope('counter', { from: r.from ?? sinceDay ?? today, to: today }, f, estimated, num(consent.results[0]?.n) > 0, { since: sinceDay, ...extra, ...list }));
+  const range = { from: r.from ?? sinceDay ?? today, to: today };
+  return { res: json(envelope('counter', range, f, estimated, num(consent.results[0]?.n) > 0, { since: sinceDay, clamped: clampedOf(clamp, range), ...extra, ...list })) };
 }
 
 export const searchTermsRoute = (request, _m, env) => eventList(request, env, 'search-terms', ['search', 'search_none'],

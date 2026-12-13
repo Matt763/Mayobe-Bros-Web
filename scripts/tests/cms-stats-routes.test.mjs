@@ -336,19 +336,8 @@ test('stats overview: week avgDailyVisitors is the mean of daily visitors, not a
   assert.equal(pg.views, 30 + 10 + 3); // two rolled days + today's live exact views
 });
 
-test('stats posts: rising excludes posts under 20 views in both ranges; best, weakest and none follow their rules', async () => {
+test('stats posts: best, weakest and none follow their rules (rising and falling: see the B1b fix tests)', async () => {
   const { env, t } = await world();
-  // the week before (day(-13)..day(-7)): owners-post 10 + 10, paulas-post 1 + 3, small-post 2
-  await done(env, day(-10));
-  await pageDay(env, day(-10), pathOf('owners-post'), 10);
-  await pageDay(env, day(-10), pathOf('paulas-post'), 1);
-  const rising = await get(env, t.owner, '/v1/stats/posts?range=week&sort=rising');
-  const slugs = rising.json.rows.map((x) => x.slug);
-  assert.ok(slugs.includes('owners-post') && slugs.includes('peters-guide'));
-  assert.ok(!slugs.includes('paulas-post'), 'paulas-post has 9 views now and 1 before: under 20 in both');
-  assert.ok(!slugs.includes('small-post'));
-  assert.deepEqual(rising.json.compare, { from: day(-13), to: day(-7) });
-  assert.deepEqual(rising.json.rows.find((x) => x.slug === 'owners-post').previous, { views: 20, viewsEst: 0 });
   const best = await get(env, t.owner, '/v1/stats/posts?range=week&sort=best');
   assert.equal(best.json.rows[0].slug, 'owners-post');
   assert.ok(!best.json.rows.some((x) => x.slug === 'quiet-post'));
@@ -452,8 +441,9 @@ test('stats dim: rows with views and the mean of daily visitors; (other) and sec
   const { env, t } = await world();
   const r = await get(env, t.owner, '/v1/stats/dim/country?range=week');
   assert.deepEqual(r.json.rows, [
-    { key: 'TZ', views: 60, viewsEst: 0, avgDailyVisitors: (8 + 4) / 2, complete: { views: 60, viewsEst: 0 }, previous: { views: 0, viewsEst: 0 } },
-    { key: '(other)', views: 3, viewsEst: 0, avgDailyVisitors: null, complete: { views: 3, viewsEst: 0 }, previous: { views: 0, viewsEst: 0 } },
+    // the previous week was before the counter existed (every day not_counted): no figure, never 0
+    { key: 'TZ', views: 60, viewsEst: 0, avgDailyVisitors: (8 + 4) / 2, complete: { views: 60, viewsEst: 0 }, previous: { views: null, viewsEst: null } },
+    { key: '(other)', views: 3, viewsEst: 0, avgDailyVisitors: null, complete: { views: 3, viewsEst: 0 }, previous: { views: null, viewsEst: null } },
   ]);
   const s = await get(env, t.owner, '/v1/stats/dim/section?range=week');
   assert.equal(s.json.rows[0].key, 'post/educational');
@@ -795,14 +785,14 @@ test('stats notfound B1b: first and last seen day per path within the range', as
   assert.deepEqual(s.json.rows[0], { term: 'necta results', n: 5, nEst: 0, none: false });
 });
 
-test('stats B1b: statements per D1 batch stay bounded (overview 8, posts 9, dim 6, events 9, lists 5)', async () => {
+test('stats B1b: statements per D1 batch stay bounded (overview 9, posts 10, dim 7, events 10, lists 6)', async () => {
   const { env, t } = await world();
   const db = env.DB;
   let sizes = [];
   env.DB = { prepare: (sql) => db.prepare(sql), batch: (list) => { sizes.push(list.length); return db.batch(list); }, raw: db.raw };
-  const want = { '/v1/stats/overview?range=week': 8, '/v1/stats/posts?range=week': 9, '/v1/stats/dim/country?range=week': 6,
-    '/v1/stats/dim/section?range=week': 6, '/v1/stats/events?range=week': 9, '/v1/stats/notfound?range=week': 5, '/v1/stats/search-terms?range=week': 5,
-    '/v1/stats/dim/country?range=all': 5, '/v1/stats/events?range=all': 7 };
+  const want = { '/v1/stats/overview?range=week': 9, '/v1/stats/posts?range=week': 10, '/v1/stats/dim/country?range=week': 7,
+    '/v1/stats/dim/section?range=week': 7, '/v1/stats/events?range=week': 10, '/v1/stats/notfound?range=week': 6, '/v1/stats/search-terms?range=week': 6,
+    '/v1/stats/dim/country?range=all': 6, '/v1/stats/events?range=all': 8, '/v1/stats/posts?range=week&sort=rising': 10 };
   for (const [path, n] of Object.entries(want)) {
     sizes = [];
     const r = await get(env, t.owner, path);
@@ -822,3 +812,167 @@ test('stats B1b: a publisher is still refused overview, dim, events and notfound
   assert.deepEqual((await get(env, t.pub, '/v1/stats/posts?spark=0')).json, { error: 'bad_query' });
   assert.deepEqual((await get(env, t.owner, '/v1/stats/overview?previous=1')).json, { error: 'bad_query' });
 });
+
+// ---------------- B1b fix round 1: dim nulls, complete-day rising/falling, rows-read budget ----------------
+
+test('stats overview B1b fix: the comparison windows mark sampled days atLeast in their visitors per day', async () => {
+  const { env, t } = await world();
+  const r = await get(env, t.owner, '/v1/stats/overview?range=week');
+  // day(-1) has sampled hours (9 and 10 at 1 in 4); day(-6) and day(-7) do not
+  assert.deepEqual(r.json.complete.visitorsSeries.find((x) => x.day === day(-1)), { day: day(-1), dailyVisitors: 10, atLeast: true });
+  assert.deepEqual(r.json.complete.visitorsSeries.find((x) => x.day === day(-6)), { day: day(-6), dailyVisitors: 20, atLeast: false });
+});
+
+test('stats dim B1b fix: a comparison window with no data day gives null per row, never 0 (country and section)', async () => {
+  const { env, t } = await world();
+  for (const path of ['/v1/stats/dim/country?range=week', '/v1/stats/dim/section?range=week']) {
+    const r = await get(env, t.owner, path);
+    assert.ok(r.json.previous.states.every((x) => x.state === 'not_counted'), path);
+    assert.ok(r.json.rows.length > 0, path);
+    for (const x of r.json.rows) {
+      assert.deepEqual(x.previous, { views: null, viewsEst: null }, `${path} ${x.key}`);
+      assert.notEqual(x.complete.views, null, `${path} ${x.key}: the complete window has data`);
+    }
+  }
+});
+
+// A world where every day of the last 20 is rolled, for exact rising / falling.
+async function trendWorld() {
+  const s = setup({ ae: todayPoints() });
+  const t = await team(s.env);
+  await publishedDrafts(s.env, t);
+  for (const d of span(-20, -1)) await done(s.env, d);
+  const per = { 'owners-post': [10, 5], 'peters-guide': [2, 4], 'paulas-post': [1, 1], 'small-post': [20, 10], 'quiet-post': [15, 8] };
+  for (const [slug, [now, before]] of Object.entries(per)) {
+    for (const d of span(-7, -1)) await pageDay(s.env, d, pathOf(slug), now, slug === 'small-post' && d === day(-1) ? 5 : 0);
+    for (const d of span(-14, -8)) await pageDay(s.env, d, pathOf(slug), before);
+  }
+  return { ...s, t };
+}
+
+test('stats posts B1b fix: rising and falling compare complete days only, exact changes, each window with its own gaps', async () => {
+  const { env, t } = await trendWorld();
+  const rising = await get(env, t.owner, '/v1/stats/posts?range=week&sort=rising');
+  assert.equal(rising.status, 200);
+  assert.deepEqual(rising.json.compare, { from: day(-14), to: day(-8) });
+  assert.deepEqual(rising.json.compareWindow.complete.range, { from: day(-7), to: day(-1) });
+  assert.deepEqual(rising.json.compareWindow.previous.gaps, []);
+  assert.deepEqual(rising.json.compareWindow.complete.estimated, []);
+  // quiet-post 105 vs 56 (+49), owners-post 70 vs 35 (+35); small-post had sampled views: not an exact change, left out
+  assert.deepEqual(rising.json.rows.map((x) => x.slug), ['quiet-post', 'owners-post']);
+  const op = rising.json.rows.find((x) => x.slug === 'owners-post');
+  assert.deepEqual(op.complete, { views: 70, viewsEst: 0 });
+  assert.deepEqual(op.previous, { views: 35, viewsEst: 0 });
+  assert.equal(op.estimated, false);
+  // row views keep their B1 meaning: the range (day(-6) to today), today's live figures included
+  assert.equal(op.views, 60);
+  assert.equal(op.viewsEst, 4);
+  const falling = await get(env, t.owner, '/v1/stats/posts?range=week&sort=falling');
+  assert.deepEqual(falling.json.rows.map((x) => x.slug), ['peters-guide']); // 14 vs 28; paulas-post 7 vs 7 is under 20
+  // a publisher sees only their own
+  const pf = await get(env, t.pub, '/v1/stats/posts?range=week&sort=falling');
+  assert.deepEqual(pf.json.rows.map((x) => x.slug), ['peters-guide']);
+  assert.deepEqual((await get(env, t.pub2, '/v1/stats/posts?range=week&sort=falling')).json.rows, []);
+});
+
+test('stats posts B1b fix: a gap in a window marks the comparison estimated; only large exact sides stay ranked', async () => {
+  const { env, t } = await trendWorld();
+  await ins(env, "UPDATE st_jobs SET status = 'failed', error = 'ae_failed' WHERE job = 'rollup' AND day = ?", day(-3));
+  await ins(env, 'DELETE FROM st_page_day WHERE day = ?', day(-3));
+  const r = await get(env, t.owner, '/v1/stats/posts?range=week&sort=rising');
+  assert.deepEqual(r.json.compareWindow.complete.gaps, [day(-3)]);
+  // quiet-post 90 vs 56: both sides 50 or more, no sampled views -> kept, marked; owners-post 60 vs 35 -> left out
+  assert.deepEqual(r.json.rows.map((x) => x.slug), ['quiet-post']);
+  assert.equal(r.json.rows[0].estimated, true);
+  assert.deepEqual(r.json.rows[0].complete, { views: 90, viewsEst: 0 });
+});
+
+test('stats posts B1b fix: range today has no complete comparison: an empty list with the reason, never "all falling"', async () => {
+  const { env, t } = await world();
+  for (const sort of ['falling', 'rising']) {
+    const r = await get(env, t.owner, `/v1/stats/posts?range=today&sort=${sort}`);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json.rows, [], sort);
+    assert.equal(r.json.reason, 'no_complete_comparison');
+    assert.equal(r.json.compare, null);
+    assert.equal(r.json.compareWindow, null);
+  }
+  assert.equal((await get(env, t.owner, '/v1/stats/posts?range=today&sort=best')).json.reason, undefined);
+});
+
+// ---------------- rows-read budget ----------------
+
+// 400 rolled days, each with 500 post pages, 500 notfound paths and an engage day of 1000 rows (st_jobs.rows as the cron
+// writes it: the rows of the day).
+async function bigWorld() {
+  const s = setup({ ae: todayPoints() });
+  const t = await team(s.env);
+  await publishedDrafts(s.env, t);
+  const db = s.env.DB;
+  await db.prepare(`INSERT INTO st_jobs (job, day, status, tries, rows, at, error)
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400)
+    SELECT 'rollup', date(?, '-' || i || ' days'), 'done', 1, 1000, ?, NULL FROM n`).bind(TODAY, NOW).run();
+  await db.prepare(`INSERT INTO st_jobs (job, day, status, tries, rows, at, error)
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400)
+    SELECT 'engage', date(?, '-' || i || ' days'), 'done', 1, 1000, ?, NULL FROM n`).bind(TODAY, NOW).run();
+  await db.prepare(`INSERT INTO st_page_day (day, path, section, views, views_est, visitors)
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400), p(k) AS (SELECT 1 UNION ALL SELECT k + 1 FROM p WHERE k < 500)
+    SELECT date(?, '-' || i || ' days'), '/post/educational/study-tips/p' || k || '/', 'post/educational', 1, 0, 1 FROM n, p`).bind(TODAY).run();
+  await db.prepare(`INSERT INTO st_event_day (day, kind, key, n, n_est)
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400), p(k) AS (SELECT 1 UNION ALL SELECT k + 1 FROM p WHERE k < 500)
+    SELECT date(?, '-' || i || ' days'), 'notfound', '/gone-' || k || '/', 1, 0 FROM n, p`).bind(TODAY).run();
+  return { ...s, t };
+}
+
+function countBatches(env) {
+  const db = env.DB;
+  const out = { batches: [] };
+  env.DB = { prepare: (sql) => db.prepare(sql), batch: (list) => { out.batches.push(list.length); return db.batch(list); }, raw: db.raw };
+  return out;
+}
+
+test('stats rows budget: a year over MAX_ROWS_READ answers the largest range that fits, says so, and its data is that range', async () => {
+  const { env, t } = await bigWorld();
+  const seen = countBatches(env);
+  const r = await get(env, t.owner, '/v1/stats/overview?range=year');
+  assert.equal(r.status, 200);
+  // year: 400 days x (1000 page rows + small tables) > 150,000; month (60 days with the previous window) fits
+  assert.deepEqual(r.json.clamped, { from: day(-29), to: TODAY, reason: 'rows_budget', asked: 'year' });
+  assert.deepEqual(r.json.range, { from: day(-29), to: TODAY });
+  assert.deepEqual(r.json.complete.range, { from: day(-30), to: day(-1) });
+  assert.equal(r.json.series.find((x) => x.day === day(-5)).views, 500, 'the clamped range carries real data');
+  assert.equal(r.json.cards.views, 29 * 500 + 3);
+  assert.deepEqual(seen.batches.length, 2, 'one batch refused by the guard, one for the clamped range');
+  // a range that fits is answered as asked, in one batch, with clamped null
+  seen.batches.length = 0;
+  const w = await get(env, t.owner, '/v1/stats/overview?range=week');
+  assert.equal(w.json.clamped, null);
+  assert.equal(seen.batches.length, 1);
+});
+
+test('stats rows budget: dim/section, events, notfound and posts clamp the same way; the spark is never cut', async () => {
+  const { env, t } = await bigWorld();
+  const sec = await get(env, t.owner, '/v1/stats/dim/section?range=year');
+  assert.deepEqual(sec.json.clamped, { from: day(-29), to: TODAY, reason: 'rows_budget', asked: 'year' });
+  assert.equal(sec.json.rows[0].views, 29 * 500);
+  const all = await get(env, t.owner, '/v1/stats/dim/section?range=all');
+  assert.equal(all.json.clamped.asked, 'all');
+  assert.equal(all.json.clamped.reason, 'rows_budget');
+  // events read counter and engage rows over both windows: a month (about 181,000 by the estimate) is over too, so a week
+  const ev = await get(env, t.owner, '/v1/stats/events?range=year');
+  assert.deepEqual(ev.json.clamped, { from: day(-6), to: TODAY, reason: 'rows_budget', asked: 'year' });
+  assert.deepEqual(ev.json.previous.range, { from: day(-14), to: day(-8) });
+  const nf = await get(env, t.owner, '/v1/stats/notfound?range=year');
+  assert.deepEqual(nf.json.clamped, { from: day(-29), to: TODAY, reason: 'rows_budget', asked: 'year' });
+  assert.equal(nf.json.truncated, true);
+  assert.equal(nf.json.rows[0].n, 29); // each path once a day over day(-29)..day(-1): the clamped range's own data
+  assert.equal(nf.json.rows[0].firstSeen, day(-29));
+  const posts = await get(env, t.owner, '/v1/stats/posts?range=year&sort=best');
+  assert.equal(posts.json.clamped.asked, 'year');
+  // the catalog has no p1..p500 posts; the guard only changes the range, sparks of the listed posts stay whole
+  for (const x of posts.json.rows) assert.equal(x.spark.length, 30);
+  // a dimension of few rows a day is not clamped for a year
+  const dim = await get(env, t.owner, '/v1/stats/dim/country?range=year');
+  assert.equal(dim.json.clamped, null);
+});
+
