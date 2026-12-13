@@ -35,6 +35,7 @@
 // dayOf: the st_jobs day of the run (default: the Dar es Salaam day of `now`).
 
 import { subrequestBudget, countedDb, SUBREQUEST_MAX, BOOKKEEPING } from './cf.js';
+import { runGuard } from './guard.js';
 
 export const EAT_MS = 3 * 3600e3; // Africa/Dar_es_Salaam = UTC+3 all year, no daylight saving
 export const eatDay = (ms) => new Date(ms + EAT_MS).toISOString().slice(0, 10);
@@ -57,11 +58,14 @@ export async function jobDone(env, job, day) {
 
 // The jobs, in the order they run. Tasks A7, A8 and Part C fill in `run` (and may adjust `cost`).
 export const JOBS = [
-  { name: 'guard', cost: 3, dayOf: utcDay, run: null }, // Task A8: one AE count + one GraphQL request + the st_budget write (+ the commit's GitHub calls when the rate changes)
-  { name: 'rollup', cost: 10, record: false, run: null }, // Task A7: rollupPending(env, now); per day about 8 AE queries + 1 D1 batch, + 1 D1 read for the pending days
+  // Task A8 (src/stats/guard.js), first and cheapest: one AE count + one GraphQL read + one D1 batch; a run that commits
+  // a new rate adds the catalog (1-3), the commit (1) and one D1 batch.
+  { name: 'guard', cost: 3, dayOf: utcDay, run: (env, now) => runGuard(env, now) },
+  // rollup and engage: filled in by withRollupJobs() (src/stats/rollup.js, Task A7); index.js runs withRollupJobs(JOBS).
+  { name: 'rollup', cost: 10, record: false, run: null },
   {
     name: 'engage',
-    cost: 2, // the due() D1 read + the engage route
+    cost: 4, // the due() D1 read + the engage route + its D1 batch (+1); engageNight may use up to 8 while the budget lasts
     dayOf: engageDayOf,
     due: async (env, now) => eatHour(now) >= ENGAGE_FROM_HOUR && !(await jobDone(env, 'engage', engageDayOf(now))),
     run: null, // Task A7: (env, now) => engageDay(env, engageDayOf(now))

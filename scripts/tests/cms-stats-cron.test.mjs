@@ -11,6 +11,7 @@ import { aeQuery, aeSelect, sqlString, COLUMNS, isRefusedValue } from '../../cms
 import { cfGraphql, accountRequestsToday, subrequestBudget, cfFetchText, countedDb, SUBREQUEST_MAX, BOOKKEEPING } from '../../cms-worker/src/stats/cf.js';
 import { runCron, JOBS, eatDay, eatHour, utcDay, recordJob, LOCK_MS, engageDayOf, failureText } from '../../cms-worker/src/stats/cron.js';
 import { ghFetch } from '../../cms-worker/src/github.js';
+import { withRollupJobs } from '../../cms-worker/src/stats/rollup.js';
 
 const MIGRATIONS = new URL('../../cms-worker/migrations/', import.meta.url);
 const SQL_0014 = fs.readFileSync(new URL('0014_stats.sql', MIGRATIONS), 'utf8');
@@ -179,12 +180,24 @@ test('cms stats: a job that throws is recorded as failed with its message, and t
 
 test('cms stats: the default jobs run in the order guard, rollup, engage; unbuilt ones are skipped', async () => {
   assert.deepEqual(JOBS.slice(0, 3).map((j) => j.name), ['guard', 'rollup', 'engage']);
-  const env = env0();
-  const r = await runCron(env, ctx, NOW);
-  for (const j of JOBS) {
+  // as index.js runs them (Task A8 wiring): withRollupJobs(JOBS), with the engage Worker's origin and token set
+  const EORIGIN = 'https://engage.example.com';
+  const ae = fakeAe([]);
+  const engage = {
+    fetch: async (url) => {
+      const day = new URL(url).searchParams.get('day');
+      return Response.json({ source: 'engage', day, tz: 'Africa/Dar_es_Salaam', comments: [], reactions: [], signups: { confirmed: 0, unsubscribed: 0 }, reads: { utcDay: day, rows: [] } });
+    },
+  };
+  const CLOUDFLARE = { fetch: (url, init) => (String(url).startsWith(EORIGIN) ? engage.fetch(url, init) : ae.fetch(url, init)) };
+  const env = env0({ CLOUDFLARE, ENGAGE_ORIGIN: EORIGIN, ENGAGE_ADMIN_TOKEN: 'engage-admin-token-0123456789abcdef' });
+  const list = withRollupJobs(JOBS);
+  const r = await runCron(env, ctx, NOW, list);
+  for (const j of list) {
     if (typeof j.run !== 'function') assert.ok(r.skipped.some((s) => s.name === j.name && s.why === 'not_built'), j.name);
   }
   assert.deepEqual(r.failed, []);
+  assert.equal(r.ran[0], 'guard');
 });
 
 test('cms stats: the engage job is due once a day, from 01:00 Dar es Salaam, until it is done', async () => {

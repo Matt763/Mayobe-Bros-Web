@@ -167,3 +167,41 @@ export function guardChange(additions, deletions, before = {}) {
     if (path.endsWith('.md') && (typeof pre(path) !== 'string' || hasApp(pre(path)))) throw blocked(path);
   }
 }
+
+// ---------- the one system-only path: the budget guard's sample rate ----------
+// The budget guard (src/stats/guard.js) may change content/stats-rate.json and nothing else, alone in its commit. This
+// allowance is NOT part of guardChange (the user routes): a user publish of that path is still blocked there.
+export const STATS_RATE_PATH = 'content/stats-rate.json';
+export const STATS_RATES = Object.freeze([0, 1, 2, 4]);
+const RATE_REASON_MAX = 200;
+
+// The Task A5 shape, as the site builder checks it (statsSetting() in scripts/lib/render.mjs), a little stricter:
+// exactly { rate: 0 | 1 | 2 | 4, set: 'YYYY-MM-DD' (a real date), reason: a short one-line text }.
+export function statsRateOk(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const keys = Object.keys(v);
+  if (keys.length !== 3 || !['rate', 'set', 'reason'].every((k) => keys.includes(k))) return false;
+  if (!STATS_RATES.includes(v.rate)) return false;
+  if (typeof v.set !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v.set)) return false;
+  const t = Date.parse(`${v.set}T00:00:00Z`);
+  if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== v.set) return false;
+  return typeof v.reason === 'string' && v.reason.length >= 1 && v.reason.length <= RATE_REASON_MAX && !/[\u0000-\u001f\u007f]/.test(v.reason);
+}
+
+// THROWS Error('blocked: <path>') unless the change is exactly ONE addition of content/stats-rate.json holding a valid
+// rate file, and no deletion.
+export function guardSystemChange(additions, deletions) {
+  if (!Array.isArray(additions) || !Array.isArray(deletions)) throw blocked('(none)');
+  if (deletions.length) throw blocked(String(deletions[0]));
+  if (additions.length !== 1) throw blocked(additions.map((a) => a?.path).join(', ') || '(none)');
+  const a = additions[0];
+  if (a?.path !== STATS_RATE_PATH) throw blocked(a?.path);
+  const text = decode(a.contents);
+  let v = null;
+  try {
+    v = text === null ? null : JSON.parse(text);
+  } catch {
+    v = null;
+  }
+  if (!statsRateOk(v)) throw blocked(STATS_RATE_PATH);
+}

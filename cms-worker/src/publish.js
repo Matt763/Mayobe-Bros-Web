@@ -14,7 +14,7 @@ import { gh, HeadMoved } from './github.js';
 import { authorEntry, nameKey } from './profile.js';
 import { parseProfile } from './auth.js';
 import { checkData, APP_SLUG_RE, blobOid } from './drafts.js';
-import { guardChange, resolveAuthor } from './guards.js';
+import { guardChange, guardSystemChange, resolveAuthor, STATS_RATE_PATH } from './guards.js';
 import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
 import { writeFrontMatter } from '../../scripts/lib/frontmatter-write.mjs';
 import { checkPost, checkAuthor, lintable, SLUG_RE } from '../../scripts/lib/validate.mjs';
@@ -110,6 +110,26 @@ async function guardedCommit(env, c, msg, additions, deletions, files = {}) {
     throw error(422, 'blocked');
   }
   return site(() => gh(env).commit({ ...msg, additions, deletions, expectedHeadOid: c.headOid }));
+}
+
+// ---------- system commits (the budget guard) ----------
+// The one commit no person makes: the stats budget guard's content/stats-rate.json. guardSystemChange() allows exactly
+// that file, alone, in the A5 shape, so this is not a general write path. No route calls it; it throws plain errors
+// (a refused change is Error('blocked: ...') BEFORE any GitHub call; a moved head is HeadMoved) and never retries:
+// the guard records the failure and its next cron run tries again.
+export const SYSTEM_TRAILER = 'Published-by: budget guard (system)';
+
+export async function systemCommit(env, { headline, reason }, additions, deletions, expectedHeadOid) {
+  guardSystemChange(additions, deletions);
+  const body = [SYSTEM_TRAILER];
+  if (reason) body.push(`Reason: ${String(reason).replace(/\s+/g, ' ').trim()}`);
+  return gh(env).commit({ headline, body: body.join('\n'), additions, deletions, expectedHeadOid });
+}
+
+// The sample-rate file as the guard writes it (one line + newline, like the file A5 created).
+export function commitStatsRate(env, file, expectedHeadOid) {
+  const text = `${JSON.stringify({ rate: file.rate, set: file.set, reason: file.reason })}\n`;
+  return systemCommit(env, { headline: `Stats: sample rate ${file.rate}`, reason: file.reason }, [textAddition(STATS_RATE_PATH, text)], [], expectedHeadOid);
 }
 
 // ---------- publish ----------
