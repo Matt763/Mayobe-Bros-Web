@@ -5,7 +5,8 @@
 // Rulings kept here: a figure that could not be loaded says so (never 0), a refusal says so without Retry, a gap day is
 // a gap in the sparkline and in its text, counted and estimated views are never added, a late answer or another person
 // signing in is dropped.
-import { xDays, weekDay, formatNumber } from '../charts/scale';
+import { xDays, weekDay } from '../charts/scale';
+import { formatNumber } from './format';
 import {
   cardText, failedCard, gapNote, loadedOf, overviewChart, sourceLabel, LOWER_ESTIMATE, NOT_COLLECTED, type Estimated, type Loaded, type SparkData,
 } from './stats';

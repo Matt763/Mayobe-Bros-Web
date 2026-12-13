@@ -4,7 +4,8 @@
   // image with a text alternative (the summary) and the table is one press away in ChartFrame. A zero is drawn as no
   // column (a real count of 0); no minutes at all says "No data for this range.".
   // Draws in with opacity only; nothing moves under reduced motion.
-  import { niceTicks, formatNumber, formatTick } from './scale';
+  import { niceTicks } from './scale';
+  import { formatNumber, formatTick } from '../lib/format';
   import { columnSummary, minuteAxisLabel, type Column } from '../lib/statsCompare';
 
   let { rows, height = 180 }: { rows: Column[]; height?: number } = $props();
@@ -49,8 +50,8 @@
       </svg>
     </div>
     <ul class="legend">
-      <li><span class="key key-solid" aria-hidden="true"></span>Counted views per minute</li>
-      <li><span class="key key-dotted" aria-hidden="true"></span>Dotted: the current minute, still counting</li>
+      <li><span class="key key-solid" data-mark aria-hidden="true"></span>Counted views per minute</li>
+      <li><span class="key key-dotted" data-mark-edge aria-hidden="true"></span>Dotted: the current minute, still counting</li>
     </ul>
   {/if}
 </div>

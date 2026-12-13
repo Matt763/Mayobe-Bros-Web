@@ -17,8 +17,9 @@
   import { onDestroy } from 'svelte';
   import {
     niceTicks, splitPath, pathFor, runs, foldSeries, hasData, lineSummary, daySentence, createAnnouncer, endLabels, guessWidth,
-    formatNumber, formatTick, longDay, shortDay, type Series,
+    longDay, shortDay, type Series,
   } from './scale';
+  import { formatNumber, formatTick } from '../lib/format';
   import type { ExamMarker } from './markers';
 
   type Marks = { publish: { i: number; day: string; titles: string[] }[]; outage: { i: number; day: string; reason: string }[] };
@@ -366,12 +367,12 @@
   .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .dashed { stroke-dasharray: 5 4; stroke-linecap: butt; }
   .dotted { stroke-dasharray: 1 5; }
-  .prev { fill: none; stroke-width: 2; stroke-dasharray: 1 5; stroke-linecap: round; stroke-opacity: 0.6; }
+  .prev { fill: none; stroke-width: 2; stroke-dasharray: 1 5; stroke-linecap: round; }
   .mark-publish path { fill: var(--t-text); stroke: var(--t-surface-strong); stroke-width: 1.5; }
   .mark-outage path { fill: var(--t-surface-strong); stroke: var(--t-text); stroke-width: 2; stroke-linejoin: round; }
   .mark-key { fill: var(--t-text); stroke: none; }
   .mark-key.out { fill: var(--t-surface-strong); stroke: var(--t-text); stroke-width: 2; }
-  .key-prev { stroke-dasharray: 1 5; stroke-linecap: round; stroke-opacity: 0.6; }
+  .key-prev { stroke-dasharray: 1 5; stroke-linecap: round; }
   .key-dotted { stroke-dasharray: 1 5; stroke-linecap: round; }
   circle { stroke: none; }
   .est-dot { fill: var(--t-surface-strong); stroke: inherit; stroke-width: 2; stroke-dasharray: 2 2; }

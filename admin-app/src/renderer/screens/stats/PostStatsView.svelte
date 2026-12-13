@@ -6,6 +6,7 @@
   import { sourceLabel, cardText, estimatedNote, clampedNote, gapNote, NOT_COLLECTED, type Estimated } from '../../lib/stats';
   import { postChart, postMarks, firstLastSentence, postSourceRows, engageCards, searchCard, ageText, sinceNote } from '../../lib/statsPosts';
   import { examMarkers } from '../../charts/markers';
+  import Trunc from '../../ui/Trunc.svelte';
   import { longDay } from '../../charts/scale';
   import ChartFrame from '../../charts/ChartFrame.svelte';
   import LineChart from '../../charts/LineChart.svelte';
@@ -40,7 +41,7 @@
 
 <div class="post-stats" data-testid="post-stats">
   <header class="head">
-    <h2 class="name" title={post.title}>{post.title}</h2>
+    <h2 class="name"><Trunc text={post.title} lines={2} /></h2>
     <p class="muted">
       {#if post.date}Published {longDay(post.date)} ({ageText(post.date, today)}).{/if}
       Days in Dar es Salaam time.
@@ -94,7 +95,7 @@
 <style>
   .post-stats { display: grid; gap: 1rem; min-width: 0; }
   .head { display: grid; gap: 0.2rem; }
-  .name { margin: 0; font-size: 1.25rem; overflow: hidden; text-overflow: ellipsis; }
+  .name { margin: 0; font-size: 1.25rem; min-width: 0; }
   .muted { margin: 0; font-size: 0.875rem; color: var(--t-text-muted); }
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem; }
   .card { padding: 1.1rem 1.15rem 1rem; border-radius: var(--radius); min-width: 0; display: grid; align-content: start; gap: 0.3rem; color: var(--t-text); }

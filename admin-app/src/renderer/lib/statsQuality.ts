@@ -6,7 +6,8 @@
 // gap with its reason, never data and never 0; estimated days and today so far are their own kinds; times of the guard
 // and of the jobs are UTC and say so, days are Dar es Salaam days; errors are put in plain words and an unknown one is
 // shown as reported; no commit id leaves this module.
-import { countText, formatNumber, longDay, xDays } from '../charts/scale';
+import { longDay, xDays } from '../charts/scale';
+import { countCell, countText, formatNumber, wholePercent } from './format';
 import { sourceLabel, hourSpans } from './stats';
 import { outageWord } from './statsCompare';
 
@@ -24,8 +25,7 @@ export function utcText(iso: unknown): string | null {
   const t = clock(iso);
   return isDay(day) && t ? `${longDay(day)}, ${t} UTC` : null;
 }
-/** A small count says "fewer than 5" in a table cell; 0 and 5 up stay numbers (so a column still sorts). */
-const cell = (n: number): number | string => (n > 0 && n < 5 ? countText(n) : n);
+const cell = countCell;
 
 // ---------- errors in plain words ----------
 
@@ -159,7 +159,7 @@ export function qualityBudget(answer: unknown) {
     lines.push('No budget figures yet.');
   } else {
     const used = num(b.counter);
-    const pct = share > 0 ? ` (${Math.round((used / share) * 100)}%)` : '';
+    const pct = share > 0 ? ` (${wholePercent(used, share)}%)` : '';
     lines.push(`UTC day ${b.utcDay}: the counter has used ${formatNumber(used)} of its share of ${formatNumber(share)} requests${pct}.`);
     lines.push(`All requests of the Cloudflare account that day: ${formatNumber(num(b.account))}.`);
     const at = utcText(b.at);

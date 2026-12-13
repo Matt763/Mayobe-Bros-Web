@@ -37,7 +37,7 @@
   const anyOk = $derived(Object.values(state.parts).some((p) => p?.state === 'ok'));
 </script>
 
-<div class="panel" data-testid="stats-panel-{panel}">
+<div class="pl" data-testid="stats-panel-{panel}">
   <p class="visually-hidden" role="status" aria-live="polite" data-testid="panel-status">{status}</p>
   {#if state.loading && !anyOk}
     <Loader label="Loading {title.toLowerCase()}" shown={$waitShown} size="lg" />
@@ -64,7 +64,7 @@
 </div>
 
 <style>
-  .panel { display: grid; gap: 0.75rem; min-width: 0; }
+  .pl { display: grid; gap: 0.75rem; min-width: 0; } /* not ".panel": forms.css gives that name to the sign-in card (28rem wide, padded, glass) */
   .lines { display: grid; gap: 0.15rem; }
   .lines p { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
   .body { display: grid; gap: 1rem; min-width: 0; grid-template-columns: minmax(0, 1fr); }

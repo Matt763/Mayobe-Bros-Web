@@ -19,7 +19,7 @@
     isRealtimeUnavailable, minuteTable, listRows, minuteLabel, sourceLabel, createCallBudget, DAILY_CALLS,
   } from '../../lib/stats';
   import { minuteColumns, realtimeHeadline } from '../../lib/statsCompare';
-  import { formatNumber } from '../../charts/scale';
+  import { formatNumber } from '../../lib/format';
   import ChartFrame from '../../charts/ChartFrame.svelte';
   import BarList from '../../charts/BarList.svelte';
   import ColumnChart from '../../charts/ColumnChart.svelte';

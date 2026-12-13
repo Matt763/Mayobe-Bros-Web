@@ -3,6 +3,7 @@
   // asked for within the chosen range. A path opens on the site (the browser, through the app's allow-list: only
   // https://mayobebros.com paths, built by siteLink) so the owner can see what the reader saw; "(other paths)" has no link.
   import ChartFrame from '../../charts/ChartFrame.svelte';
+  import Trunc from '../../ui/Trunc.svelte';
   import { failedCard, sourceLabel, clampedNote, type Loaded } from '../../lib/stats';
   import { notFoundRows, DAYS_FOOTER } from '../../lib/statsPanels';
   import type { StatsRange } from '../../lib/statsView';
@@ -36,8 +37,10 @@
             <li class="row" data-testid="notfound-row">
               <span class="path">
                 {#if r.href}
-                  <a href={r.href} target="_blank" rel="noopener noreferrer" title={r.path}>{r.path}<span class="visually-hidden"> (opens the page on the site in the browser)</span></a>
-                {:else}<span title={r.path}>{r.path}</span>{/if}
+                  <Trunc text={r.path} own>
+                    <a href={r.href} target="_blank" rel="noopener noreferrer">{r.path}<span class="visually-hidden"> (opens the page on the site in the browser)</span></a>
+                  </Trunc>
+                {:else}<Trunc text={r.path} />{/if}
               </span>
               <span class="n">{r.count}</span>
               <span class="days">{#if r.first}First seen {r.first}. Last seen {r.last}.{:else}No days given.{/if}</span>
@@ -55,13 +58,13 @@
 </section>
 
 <style>
-  .card { padding: 1.25rem; border-radius: var(--radius); min-width: 0; color: var(--t-text); display: grid; gap: 0.6rem; }
+  .card { padding: 1.25rem; border-radius: var(--radius); min-width: 0; color: var(--t-text); display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
   .clamp { margin: 0; font-size: 0.8125rem; font-weight: 600; }
   .none { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--t-text-muted); }
-  .rows { display: grid; gap: 0.35rem; margin: 0; padding: 0; list-style: none; font-size: 0.875rem; }
-  .row { display: grid; grid-template-columns: minmax(8rem, 1fr) auto; gap: 0.1rem 0.75rem; min-width: 0; align-items: center; }
-  .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .path a { color: var(--t-text); text-decoration: underline; display: inline-block; min-height: 2.75rem; line-height: 2.75rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+  .rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.35rem; margin: 0; padding: 0; list-style: none; font-size: 0.875rem; }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.1rem 0.75rem; min-width: 0; align-items: center; }
+  .path { min-width: 0; }
+  .path a { position: relative; color: var(--t-text); text-decoration: underline; display: inline-block; min-height: 2.75rem; line-height: 2.75rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
   .path a:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .n { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
   .days { grid-column: 1 / -1; font-size: 0.8125rem; color: var(--t-text-muted); }

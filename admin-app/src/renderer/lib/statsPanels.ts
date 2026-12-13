@@ -13,7 +13,8 @@
 // - small counts say "fewer than 5"; a gap is a gap; an unknown channel is shown as given (the screens escape it);
 // - regions and cities appear only when Tanzania has the most views, with the network-location note;
 // - a 404 path opens on the site only through siteLink (https://mayobebros.com + a clean path).
-import { formatNumber, countText, longDay, type BarRow } from '../charts/scale';
+import { longDay, type BarRow } from '../charts/scale';
+import { formatNumber, countText, countCell, plural, wholePercent } from './format';
 import {
   countryName, sourceLabel, loadedOf, estimatedNote, gapNote, clampedNote, effectiveRangeLabel, engagedReads, NOT_COLLECTED,
   LOAD_FAILED, STATS_REFUSED, type Loaded,
@@ -30,7 +31,6 @@ const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object'
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
 const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const plural = (n: number, one: string, many: string) => `${formatNumber(n)} ${n === 1 ? one : many}`;
 
 /** The least views (or events) a period needs before a change may be said. */
 export const MIN_COMPARE = 50;
@@ -104,7 +104,7 @@ function compareCounts(cur: number | null, before: number | null, unit: string):
   const d = cur - before;
   if (d === 0) return { show: true, text: `No change, ${formatNumber(cur)} ${unit} in both periods`, reason: '' };
   const n = Math.abs(d);
-  const pct = Math.round((n / before) * 100);
+  const pct = wholePercent(n, before);
   const up = d > 0;
   return { show: true, text: `${up ? 'Up' : 'Down'} ${formatNumber(n)} ${n === 1 ? (SINGULAR[unit] ?? unit) : unit} (${up ? '+' : '-'}${pct}%), from ${formatNumber(before)} to ${formatNumber(cur)}`, reason: '' };
 }
@@ -165,7 +165,7 @@ export function dimView(answer: unknown, dim: DimName, range: StatsRange): DimVi
     const v = num(r.views);
     est += num(r.viewsEst);
     const small = v > 0 && v < 5;
-    const pct = total > 0 ? Math.round((v / total) * 100) : 0;
+    const pct = wholePercent(v, total);
     if (small) sums.anySmall = true;
     else sums.shown += pct;
     const vs = vsPrevious(r, a, range);
@@ -207,7 +207,7 @@ export function tanzaniaSentence(countryAnswer: unknown): string | null {
   const tz = num(rows.find((r) => r.key === 'TZ')?.views);
   if (tz <= 0) return 'No views came from Tanzania in this range.';
   if (tz < 5) return 'Fewer than 5 views came from Tanzania.';
-  const pct = Math.round((tz / total) * 100);
+  const pct = wholePercent(tz, total);
   return pct < 1 ? 'Less than 1% of views came from Tanzania.' : `${pct}% of views came from Tanzania.`;
 }
 
@@ -217,7 +217,7 @@ export function placesState(countryAnswer: unknown): { show: boolean; line: stri
   const rows = list(obj(countryAnswer).rows).map(obj);
   const total = rows.reduce((s, r) => s + num(r.views), 0);
   const tz = num(rows.find((r) => r.key === 'TZ')?.views);
-  const pct = total > 0 ? Math.round((tz / total) * 100) : 0;
+  const pct = wholePercent(tz, total);
   if (total > 0 && tz * 2 >= total) {
     return { show: true, line: `${PLACES_NOTE} Tanzania is ${pct}% of views, so most places below are in Tanzania; the counter does not store a country with each place.` };
   }
@@ -284,7 +284,7 @@ export function engagementGroups(answerIn: unknown, _range: StatsRange, today: s
       { key: 'name', label: 'Figure' }, { key: 'value', label: 'Count', numeric: true },
       ...(withEst ? [{ key: 'est', label: 'Estimated' as string, numeric: true }] : []), { key: 'vs', label: 'vs previous' },
     ],
-    rows: cards.map((c) => ({ name: c.label, value: c.n === null ? null : c.n >= 5 || c.n === 0 ? c.n : countText(c.n), ...(withEst ? { est: c.est } : {}), vs: c.vs.text })),
+    rows: cards.map((c) => ({ name: c.label, value: c.n === null ? null : countCell(c.n), ...(withEst ? { est: c.est } : {}), vs: c.vs.text })),
   });
   return {
     counter: {
@@ -396,7 +396,7 @@ export function postBars(answer: unknown, cap = 10): { bars: BarRow[]; table: { 
     bars,
     table: {
       columns: [{ key: 'name', label: 'Post' }, { key: 'views', label: 'Counted views', numeric: true }, { key: 'est', label: 'Estimated views', numeric: true }],
-      rows: rows.slice(0, cap).map((r) => ({ name: typeof r.title === 'string' && r.title ? r.title : String(r.slug), views: num(r.views) >= 5 || num(r.views) === 0 ? num(r.views) : countText(num(r.views)), est: num(r.viewsEst) })),
+      rows: rows.slice(0, cap).map((r) => ({ name: typeof r.title === 'string' && r.title ? r.title : String(r.slug), views: countCell(num(r.views)), est: num(r.viewsEst) })),
     },
     estNote: est > 0 ? `Plus about ${formatNumber(est)} views estimated from sampled hours, not in the bars.` : null,
   };

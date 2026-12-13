@@ -10,7 +10,8 @@
 // - counted and estimated views are never added; a gap is a gap, never 0; shares are whole percents;
 // - the per-post view compares "first 7 days" with "last 7 complete days" in words, only when both are whole, exact
 //   and apart; engagement (source engage, UTC days) and Search Console are separate cards.
-import { countText, formatNumber, longDay, type BarRow } from '../charts/scale';
+import { longDay, type BarRow } from '../charts/scale';
+import { countText, formatNumber, plural, wholePercent } from './format';
 import { createAnswerGuard } from './freshAnswer';
 import { overviewChart, sourceLabel, loadedOf, NOT_COLLECTED, LOAD_FAILED, type Loaded } from './stats';
 import { tickMarks } from './statsCompare';
@@ -40,7 +41,6 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 const MS = 86_400_000;
 const dayNo = (d: string): number => Math.round(Date.parse(`${d}T00:00:00Z`) / MS);
 const addDays = (d: string, n: number): string => new Date(Date.parse(`${d}T00:00:00Z`) + n * MS).toISOString().slice(0, 10);
-const plural = (n: number, one: string, many: string) => `${formatNumber(n)} ${n === 1 ? one : many}`;
 const isTrend = (s: PostSort) => s === 'rising' || s === 'falling';
 
 /** Rising and Falling compare two equal periods: All time has no earlier period. */
@@ -77,7 +77,7 @@ export function changeText(current: number, previous: number): { main: string; p
   const sign = d >= 0 ? '+' : '-';
   const n = Math.abs(d);
   const main = `${sign}${formatNumber(n)} ${n === 1 ? 'view' : 'views'}, from ${formatNumber(previous)} to ${formatNumber(current)}`;
-  const pct = Math.min(current, previous) >= PCT_FLOOR && previous > 0 ? `${sign}${Math.round((n / previous) * 100)}%` : null;
+  const pct = Math.min(current, previous) >= PCT_FLOOR && previous > 0 ? `${sign}${wholePercent(n, previous)}%` : null;
   return { main, pct };
 }
 
@@ -203,7 +203,7 @@ export function postSourceRows(answer: unknown): BarRow[] {
     const o = obj(s);
     const v = num(o.views);
     const name = typeof o.channel === 'string' && o.channel ? o.channel : '(direct or not known)';
-    const display = v < 5 && v > 0 ? countText(v) : total > 0 ? `${formatNumber(v)} (${Math.round((v / total) * 100)}%)` : formatNumber(v);
+    const display = v > 0 && v < 5 ? countText(v) : total > 0 ? `${formatNumber(v)} (${wholePercent(v, total)}%)` : formatNumber(v);
     rows.push({ key: `src-${i}-${name}`, label: name, value: v, display });
   });
   return rows;

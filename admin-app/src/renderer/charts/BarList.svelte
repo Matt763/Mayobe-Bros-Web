@@ -3,7 +3,9 @@
   // the text colour. An estimated part sits hatched at the end of the bar and is named in words ("of which N
   // estimated"): never colour alone. A plain list, so it reads in order without the table. No rows: "No data for this
   // range." Keys must be distinct (Svelte throws on a repeated key): give "(other pages)" rows their section in the key.
-  import { formatNumber, barWidths, isEmptyBars, type BarRow } from './scale';
+  import { barWidths, isEmptyBars, type BarRow } from './scale';
+  import { formatNumber } from '../lib/format';
+  import Trunc from '../ui/Trunc.svelte';
 
   let { rows, max }: { rows: BarRow[]; max?: number } = $props();
   const widths = $derived(barWidths(rows, max));
@@ -15,9 +17,9 @@
 <ul class="bar-list">
   {#each rows as r, i (r.key)}
     <li class="row">
-      <span class="label" title={r.title ?? r.label}>{r.label}</span>
+      <span class="label"><Trunc text={r.label} full={r.title ?? r.label} /></span>
       <span class="track" aria-hidden="true">
-        <span class="bar" style:width="{widths[i].whole}%">
+        <span class="bar" data-mark style:width="{widths[i].whole}%">
           {#if widths[i].est > 0}<span class="est" style:width="{(widths[i].est / widths[i].whole) * 100}%"></span>{/if}
         </span>
       </span>
@@ -32,7 +34,7 @@
 <style>
   .bar-list { display: grid; gap: 0.45rem; margin: 0; padding: 0; list-style: none; font-size: 0.875rem; color: var(--t-text); }
   .row { display: grid; grid-template-columns: minmax(6rem, 12rem) 1fr auto; align-items: center; gap: 0.75rem; min-width: 0; }
-  .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .label { min-width: 0; }
   .track { position: relative; height: 0.75rem; min-width: 2rem; }
   .bar {
     position: absolute; inset: 0 auto 0 0; display: flex; justify-content: flex-end; overflow: hidden;

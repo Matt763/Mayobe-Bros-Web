@@ -6,7 +6,8 @@
 // estimated views are never added together (two lines, two columns, a separate sentence); "average daily visitors" is
 // a mean of daily figures and always "at least" (a visitor is counted per day); a missing figure says "Not collected
 // yet.", never 0 or a dash; days are Dar es Salaam days (UTC+3) except engaged reads (UTC days, named on screen).
-import { xDays, longDay, weekDay, formatNumber, countText, lineTable, type Series, type BarRow } from '../charts/scale';
+import { xDays, longDay, weekDay, lineTable, type Series, type BarRow } from '../charts/scale';
+import { formatNumber, countText, hourLabel, clock24 } from './format';
 import type { StatsRange } from './statsView';
 import { previousLine } from './statsCompare';
 
@@ -42,7 +43,6 @@ export function sourceLabel(id: string): string {
 
 // ---------- estimated hours ----------
 
-const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
 /** [14, 15, 16, 17] -> '14:00 to 18:00'; neighbouring hours join, others are listed with commas. */
 export function hourSpans(hours: number[]): string {
   const hs = [...new Set(hours.filter((h) => Number.isInteger(h) && h >= 0 && h <= 23))].sort((a, b) => a - b);
@@ -51,7 +51,7 @@ export function hourSpans(hours: number[]): string {
   while (i < hs.length) {
     let j = i;
     while (j + 1 < hs.length && hs[j + 1] === hs[j] + 1) j++;
-    out.push(`${hh(hs[i])} to ${hh(hs[j] + 1)}`);
+    out.push(`${hourLabel(hs[i])} to ${hourLabel(hs[j] + 1)}`);
     i = j + 1;
   }
   return out.join(', ');
@@ -232,8 +232,7 @@ export function isRealtimeUnavailable(answer: unknown): boolean {
 
 /** '2026-12-12T11:05:00.000Z' as '14:05' (Dar es Salaam time). */
 export function minuteLabel(iso: string): string {
-  const t = Date.parse(iso);
-  return Number.isFinite(t) && typeof iso === 'string' && /T/.test(iso) ? new Date(t + 3 * 3600e3).toISOString().slice(11, 16) : '';
+  return clock24(iso, 3);
 }
 
 /** One bar per minute the server listed: counted views only (the estimated part is said apart). */

@@ -8,7 +8,8 @@
 //   never added); a visitors chip uses visitorsAvg under the same rules; the reads chip uses engaged.reads (source
 //   engage, UTC days) and needs both engaged.gaps empty and both numbers;
 // - a gap is a gap: a week with one gap day is a gap week, never a smaller sum and never 0.
-import { xDays, longDay, shortDay, weekDay, formatNumber, countText, type Series, type BarRow } from '../charts/scale';
+import { xDays, longDay, shortDay, weekDay, type Series, type BarRow } from '../charts/scale';
+import { formatNumber, countText, plural, wholePercent } from './format';
 import { minuteLabel, sourceLabel, estimatedNote, effectiveRangeLabel, type Estimated } from './stats';
 import type { StatsRange } from './statsView';
 
@@ -22,7 +23,6 @@ const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Numbe
 const MS = 86_400_000;
 const addDays = (d: string, n: number): string => new Date(Date.parse(`${d}T00:00:00Z`) + n * MS).toISOString().slice(0, 10);
 const daysIn = (from: string, to: string): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / MS) + 1;
-const plural = (n: number, one: string, many: string) => `${formatNumber(n)} ${n === 1 ? one : many}`;
 
 // ---------- comparison chips ----------
 
@@ -85,7 +85,7 @@ export function comparisonChip(kind: ChipKind, completeIn: unknown, previousIn: 
   }
   if (before <= 0) return no('The earlier period has nothing to compare with.');
 
-  const percent = Math.round((Math.abs(cur - before) / before) * 100);
+  const percent = wholePercent(Math.abs(cur - before), before);
   const direction = percent === 0 ? 'same' : cur > before ? 'up' : 'down';
   const text = direction === 'up' ? `▲ Up ${percent}%` : direction === 'down' ? `▼ Down ${percent}%` : '▬ No change';
   const src = kind === 'reads' ? 'reads count, UTC days' : kind === 'visitors' ? 'our counter, a lower estimate' : 'our counter, counted views only';

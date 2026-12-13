@@ -310,6 +310,37 @@ export function seedPlan(today, total = 400) {
   return { first: plusDays(today, -total), gap: plusDays(today, -5), sampled: [plusDays(today, -3), plusDays(today, -12), plusDays(today, -60)], partial: plusDays(today, -7) };
 }
 
+/** Very long labels, so the look pass can see how every list copes (development only): an 80-character campaign, a long
+ * referrer, a long 404 path and a long search term. */
+export const LONG = {
+  campaign: 'mfululizo_wa_matangazo_ya_kidato_cha_sita_matokeo_2026_wiki_ya_kwanza_ya_mwezi_wa_desemba_x',
+  referrer: 'very-long-subdomain-of-a-school-forum.example-education-network-tanzania.co.tz',
+  path404: '/post/educational/results/necta-csee-results-2025/shule-ya-sekondari-ya-wasichana-mkoa-wa-kilimanjaro-wilaya-ya-moshi-vijijini-kata-ya-kibosho-kati-kijiji-cha-mweka/',
+  term: 'matokeo ya kidato cha nne mwaka 2025 shule za sekondari mkoa wa kilimanjaro wilaya ya moshi',
+};
+export const LONG_TITLES = [
+  'Mwongozo kamili wa kujiandaa na mitihani ya kidato cha nne na cha sita: mbinu za kusoma, ratiba ya wiki na makosa ya kuepuka kabla ya NECTA',
+  'Jinsi ya kuchagua mchepuo wa kidato cha tano kulingana na masomo uliyofaulu, ndoto za kazi za baadaye na nafasi za vyuo vikuu nchini Tanzania',
+];
+
+/** Gives the newest live posts of the fake repository very long Swahili titles (so the Posts rankings, the Overview
+ * card and the per-post view show how a long title is cut). In memory only. */
+export function longTitles(files, today) {
+  const posts = seedPages(files, today).filter((p) => p.slug);
+  let index = null;
+  try {
+    index = JSON.parse(files.get('data/search.json') || 'null');
+  } catch { /* no index */ }
+  posts.slice(0, LONG_TITLES.length).forEach((p, i) => {
+    const key = `content/posts/${p.slug}.md`;
+    const text = files.get(key);
+    if (typeof text === 'string') files.set(key, text.replace(/^title:.*$/m, `title: ${LONG_TITLES[i]}`));
+    const row = Array.isArray(index) ? index.find((x) => x && x.s === p.slug) : null;
+    if (row) row.t = LONG_TITLES[i]; // the live site's search index carries the title the stats screens show
+  });
+  if (Array.isArray(index)) files.set('data/search.json', JSON.stringify(index));
+}
+
 /** Fills the 0014 stats tables of the DEV database with `total` made-up days ending yesterday. Returns the day count. */
 export function seedStats(db, files, now = Date.now(), total = 400) {
   const today = eatDayOf(now);
@@ -333,8 +364,8 @@ export function seedStats(db, files, now = Date.now(), total = 400) {
     browser: [['Chrome', 0.7], ['Safari', 0.12], ['Opera', 0.1], ['Firefox', 0.08]],
     os: [['Android', 0.72], ['Windows', 0.16], ['iOS', 0.12]],
     screen: [['phone', 0.8], ['desktop', 0.17], ['tablet', 0.03]],
-    ref: [['google.com', 0.4], ['l.wl.co', 0.2], ['mbagamc.blogspot.com', 0.1]],
-    utm_campaign: [['blog_move', 0.3], ['weekly_newsletter', 0.2]],
+    ref: [['google.com', 0.4], ['l.wl.co', 0.2], ['mbagamc.blogspot.com', 0.1], [LONG.referrer, 0.05]],
+    utm_campaign: [['blog_move', 0.3], ['weekly_newsletter', 0.2], [LONG.campaign, 0.1]],
     utm_source: [['oldblog', 0.3], ['newsletter', 0.2]],
     utm_medium: [['referral', 0.3], ['email', 0.2]],
     region: [['Dar es Salaam', 0.35], ['Arusha', 0.12], ['Mwanza', 0.1], ['Dodoma', 0.08], ['Nairobi Area', 0.05]],
@@ -383,6 +414,8 @@ export function seedStats(db, files, now = Date.now(), total = 400) {
       ins.event.run(day, 'search', '(rare terms)', Math.round(2 + 3 * r()));
       ins.event.run(day, 'search_none', 'kidato cha sita', Math.round(1 + 3 * r()));
       ins.event.run(day, 'notfound', '/old-page/', Math.round(2 + 4 * r()));
+      ins.event.run(day, 'notfound', LONG.path404, Math.round(1 + 2 * r()));
+      ins.event.run(day, 'search', LONG.term, Math.round(1 + 4 * r()));
       ins.event.run(day, 'notfound', '/post/removed-guide/', Math.round(1 + 2 * r()));
       ins.event.run(day, 'notfound', '(other paths)', Math.round(1 + 2 * r()));
       ins.event.run(day, 'pdf_open', 'assets/pdf/guide.pdf', Math.round(20 + 15 * r()));
@@ -506,6 +539,7 @@ async function main() {
   let stats = null;
   if (opt['seed-stats']) {
     const days = seedStats(db, files);
+    longTitles(fake.files, eatDayOf(Date.now())); // the fake GitHub holds its own copy of the files
     stats = liveStatsAe(files);
     Object.assign(env, { CLOUDFLARE: stats, CF_ACCOUNT_ID: ACCOUNT, CF_API_TOKEN: 'dev-only-not-a-token', STATS_DATASET: 'mayobe_hits' });
     console.log(`Stats seeded (development only): ${days} days of made-up figures, a fake Analytics Engine for today and real time.`);

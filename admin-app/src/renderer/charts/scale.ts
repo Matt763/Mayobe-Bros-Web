@@ -2,6 +2,7 @@
 // `null`, breaks the line: a gap is never drawn as zero). Pure; days are 'YYYY-MM-DD' strings (Dar es Salaam days
 // come already named by the server, so no time zone is involved here).
 
+import { formatNumber, plural } from '../lib/format';
 const round = (v: number) => Math.round(v * 1e9) / 1e9;
 
 function niceStep(raw: number): number {
@@ -179,18 +180,7 @@ export function lineTable(series: Series[], days: string[], estimatedDays: strin
   return { columns, rows };
 }
 
-const NF0 = new Intl.NumberFormat('en', { maximumFractionDigits: 0 });
-const NF2 = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
-/** 1,234 for counts; small fractions (axis ticks like 0.2) keep up to 2 digits. */
-export function formatNumber(v: number): string {
-  return Math.abs(v) >= 100 ? NF0.format(v) : NF2.format(v);
-}
-
-const NFC = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
-/** Axis ticks: 9,500 in full, 12K and 1.5M from 10,000 up (they must fit the 42 px left of the plot). */
-export function formatTick(v: number): string {
-  return Math.abs(v) >= 10_000 ? NFC.format(v) : formatNumber(v);
-}
+export { formatNumber, formatTick } from '../lib/format';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 /** '2027-01-03' as '3 January 2027'. */
@@ -204,7 +194,6 @@ export function shortDay(d: string): string {
   return `${day} ${(MONTHS[m - 1] ?? '').slice(0, 3)}`;
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The chart in one paragraph for screen readers (the `aria-label` of the plot): range, each series' latest and
  * highest day, how many days have no data and how many are estimated. */
@@ -246,10 +235,7 @@ export interface BarRow {
   title?: string;
 }
 
-/** A small count says "fewer than 5" (1 to 4: a handful of people is not a figure to publish); 0 and 5 up are numbers. */
-export function countText(n: number): string {
-  return n > 0 && n < 5 ? 'fewer than 5' : formatNumber(n);
-}
+export { countText } from '../lib/format';
 
 /** No rows: the list says "No data for this range." (a row whose value is 0 is a real 0 and is drawn). */
 export function isEmptyBars(rows: BarRow[]): boolean {

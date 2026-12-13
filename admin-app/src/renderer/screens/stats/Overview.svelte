@@ -27,7 +27,9 @@
   } from '../../lib/stats';
   import type { StatsRange } from '../../lib/statsView';
   import { examMarkers } from '../../charts/markers';
-  import { longDay, lineTable, formatNumber } from '../../charts/scale';
+  import { longDay, lineTable } from '../../charts/scale';
+  import { formatNumber } from '../../lib/format';
+  import Trunc from '../../ui/Trunc.svelte';
   import { chipFor, canGroupByWeek, weekGapNote, todaySoFarText, groupWeeks, tickMarks, overviewSentence, weeklySummary, weekLabel } from '../../lib/statsCompare';
   import ComparisonChip from './ComparisonChip.svelte';
   import GranSwitch from './GranSwitch.svelte';
@@ -243,7 +245,7 @@
         <section class="card glass" aria-labelledby="ov-newest" data-testid="card-newest">
           <h3 id="ov-newest">Newest post</h3>
           {#if newest}
-            <p class="post" title={newest.title}>{newest.title}</p>
+            <p class="post"><Trunc text={newest.title} lines={2} /></p>
             {#if newestFail}
               {@render failure(newestFail, () => loadNewest(newestSlug), 'fail-newest')}
               <p class="note">Views since it was published{newest.date ? ` on ${longDay(newest.date)}` : ''}.</p>
@@ -299,7 +301,7 @@
   .card h3 { margin: 0; font-size: 0.875rem; font-weight: 600; color: var(--t-text-muted); display: flex; align-items: center; gap: 0.35rem; }
   .value { margin: 0; font-size: 1.75rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
   .value.none { font-size: 1rem; font-weight: 600; color: var(--t-text-muted); }
-  .post { margin: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .post { margin: 0; font-weight: 600; min-width: 0; }
   .note, .source { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
   .chart { padding: 1.25rem; }
   .chart-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem; }

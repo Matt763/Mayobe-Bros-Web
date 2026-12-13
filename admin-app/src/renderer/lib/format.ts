@@ -1,0 +1,64 @@
+// The ONE place the Stats screens (and the Dashboard cards) turn numbers and times into words.
+// Rules: thousands are grouped with a comma (1,234); a percent is a whole number; times are 24-hour (14:05, never
+// 2:05 PM); money is `TSh 12,500` with no decimals (Part C); a count of 1 to 4 says "fewer than 5" (a handful of people
+// is not a figure to publish) while 0 and 5 up are numbers. Nothing here reads the computer's locale: the same figure
+// reads the same on every computer.
+
+const NF0 = new Intl.NumberFormat('en', { maximumFractionDigits: 0 });
+const NF2 = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
+const NFC = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+
+/** 1,234 for counts; small fractions (axis ticks like 0.2) keep up to 2 digits. */
+export function formatNumber(v: number): string {
+  if (!Number.isFinite(v)) return '0';
+  return Math.abs(v) >= 100 ? NF0.format(v) : NF2.format(v);
+}
+
+/** Axis ticks: 9,500 in full, 12K and 1.5M from 10,000 up (they must fit the 42 px left of the plot). */
+export function formatTick(v: number): string {
+  return Math.abs(v) >= 10_000 ? NFC.format(v) : formatNumber(v);
+}
+
+/** A small count says "fewer than 5"; 0 and 5 up are numbers. */
+export const FEW = 'fewer than 5';
+export function countText(n: number): string {
+  return n > 0 && n < 5 ? FEW : formatNumber(n);
+}
+
+/** Like countText for a table cell: small counts become the words, the rest stay numbers (so a column still sorts). */
+export function countCell(n: number): number | string {
+  return n > 0 && n < 5 ? FEW : n;
+}
+
+/** `part` of `whole` as a whole percent (42), 0 when there is no whole. */
+export function wholePercent(part: number, whole: number): number {
+  return whole > 0 && Number.isFinite(part) ? Math.round((part / whole) * 100) : 0;
+}
+
+/** 42 as '42%'. */
+export function formatPercent(part: number, whole: number): string {
+  return `${wholePercent(part, whole)}%`;
+}
+
+/** '3 views' / '1 view' with the number grouped. */
+export function plural(n: number, one: string, many: string): string {
+  return `${formatNumber(n)} ${n === 1 ? one : many}`;
+}
+
+/** 9 as '09:00' (a whole hour on a 24-hour clock). */
+export function hourLabel(h: number): string {
+  return `${String(h).padStart(2, '0')}:00`;
+}
+
+/** An ISO time as 'HH:MM' on a 24-hour clock, `offsetHours` after UTC (3 for Dar es Salaam); '' when it is not a time. */
+export function clock24(iso: unknown, offsetHours = 0): string {
+  if (typeof iso !== 'string' || !/T/.test(iso)) return '';
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? new Date(t + offsetHours * 3600e3).toISOString().slice(11, 16) : '';
+}
+
+/** Tanzanian shillings with no decimals: 12500 as 'TSh 12,500'; a figure that is not a number is ''. */
+export function formatTsh(v: number): string {
+  if (!Number.isFinite(v)) return '';
+  return `TSh ${NF0.format(Math.round(v))}`;
+}

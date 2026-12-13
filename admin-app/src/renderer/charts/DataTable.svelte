@@ -13,7 +13,7 @@
   // The table behind a chart (and any stats table): sortable by any column (a button in each header, aria-sort on the
   // sorted one), numbers right-aligned and tabular. A null cell is a gap day and says "No data", never 0; no rows at
   // all is one row "No data for this range.". The scroll box is focusable (Tab to it, then the arrow keys scroll it).
-  import { formatNumber } from './scale';
+  import { formatNumber } from '../lib/format';
   import { toCsv, csvName } from './csv';
   import { downloadText } from './download';
 
@@ -108,7 +108,10 @@
   .dt { width: 100%; border-collapse: collapse; font-size: 0.875rem; color: var(--t-text); }
   caption { text-align: left; font-weight: 600; padding: 0 0 0.4rem; color: var(--t-text-muted); }
   th, td { padding: 0.4rem 0.6rem; text-align: left; border-bottom: 1px solid var(--t-grid); }
-  tbody th { font-weight: 500; }
+  /* the table keeps the WHOLE text of a long label (a 404 path, a campaign name): it wraps inside the cell, so the
+     table never grows wider than its scroll box */
+  tbody th, td { overflow-wrap: anywhere; }
+  tbody th { font-weight: 500; max-width: 26rem; }
   thead th { position: sticky; top: 0; background: var(--t-surface-strong); font-weight: 600; }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   .gap { color: var(--t-text-muted); font-style: italic; }

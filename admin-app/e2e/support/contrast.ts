@@ -189,9 +189,46 @@ export function lowContrast(win: Page, root: string): Promise<{ low: Low[]; coun
         if (!shown(d)) continue;
         push(`mark ${d.className}`, d, parse(getComputedStyle(d).backgroundColor), d.parentElement);
       }
+      // the edge of a mark drawn as a box outline (the strip calendar's squares, a legend swatch): its border, 3:1
+      for (const d of r.querySelectorAll('[data-mark-edge]')) {
+        if (!shown(d)) continue;
+        push(`mark edge ${d.className}`, d, parse(getComputedStyle(d).borderTopColor), d.parentElement);
+      }
       for (const f of r.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]), select, textarea')) {
         if (!shown(f)) continue;
         push('field edge', f, parse(getComputedStyle(f).borderTopColor), f.parentElement);
+      }
+      // Chart marks (WCAG 1.4.11, 3:1): every line, dotted or dashed segment, previous-period line, dot, column,
+      // diamond and legend key drawn in an svg, in the colour (and with the opacity) it is really painted. Grid lines,
+      // the cursor line, bands and hatching are decoration: the figures are in the text and the table beside them.
+      for (const el of r.querySelectorAll<SVGGraphicsElement>('svg path, svg line, svg circle, svg rect, svg polygon')) {
+        const svg = el.ownerSVGElement;
+        if (!svg || !svg.parentElement || svg.classList.contains('icon') || el.closest('defs, pattern, clipPath, mask, symbol')) continue; // icons (ui/Icon) are not chart marks
+        if (el.matches('.grid, .crosshair, .marker-band, .marker-edge, .est-band, .ring, .hatch')) continue;
+        const box = el.getBoundingClientRect();
+        if (box.width === 0 && box.height === 0) continue;
+        let alive = true;
+        let alpha = 1;
+        for (let n: Element | null = el; n && n !== svg.parentElement; n = n.parentElement) {
+          const st = getComputedStyle(n);
+          if (st.visibility === 'hidden' || st.display === 'none') alive = false;
+          alpha *= Number(st.opacity);
+        }
+        if (!alive || alpha < 0.05) continue;
+        const st = getComputedStyle(el);
+        const painted = (v: string) => v !== 'none' && !v.startsWith('url(');
+        const withAlpha = (c: RGBA, o: number): RGBA => [c[0], c[1], c[2], c[3] * o * alpha];
+        const strokeOn = painted(st.stroke) && parseFloat(st.strokeWidth) > 0;
+        const strokeC = strokeOn ? withAlpha(parse(st.stroke), Number(st.strokeOpacity)) : null;
+        const fillC = painted(st.fill) ? withAlpha(parse(st.fill), Number(st.fillOpacity)) : null;
+        let c: RGBA | null = null;
+        if (fillC && fillC[3] >= 0.5) {
+          // a fill that is the page's own colour is a hollow mark: its outline is the mark
+          const [qf] = worstOver(fillC, svg.parentElement);
+          c = qf < 1.5 && strokeC ? strokeC : fillC;
+        } else c = strokeC;
+        if (!c) continue;
+        push(`chart mark ${el.tagName} ${el.getAttribute('class') ?? ''}`, el, c, svg.parentElement);
       }
     }
 

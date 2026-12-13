@@ -4,6 +4,7 @@
   // sparkline (a picture only; its text sits beside it). Presentational: the panel loads and passes the rows.
   import { rankRow, NOT_ENOUGH, type PostSort } from '../../lib/statsPosts';
   import Sparkline from '../../charts/Sparkline.svelte';
+  import Trunc from '../../ui/Trunc.svelte';
 
   let { rows, sort, today, onopen }: { rows: unknown[]; sort: PostSort; today: string; onopen?: (slug: string) => void } = $props();
   const view = $derived(rows.map((r) => rankRow(r, sort, today)));
@@ -14,9 +15,11 @@
     <li class="row" data-testid="rank-row" data-slug={r.slug}>
       <div class="main">
         {#if onopen}
-          <button type="button" class="title" title={r.title} onclick={() => onopen?.(r.slug)} aria-label="Numbers for {r.title}">{r.title}</button>
+          <Trunc text={r.title} own>
+            <button type="button" class="title" onclick={() => onopen?.(r.slug)} aria-label="Numbers for {r.title}">{r.title}</button>
+          </Trunc>
         {:else}
-          <span class="title" title={r.title}>{r.title}</span>
+          <span class="ttl"><Trunc text={r.title} /></span>
         {/if}
         <p class="meta">{r.age}</p>
       </div>
@@ -44,6 +47,7 @@
   .row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.2fr) auto; gap: 0.75rem 1rem; align-items: center; padding: 0.8rem 0; border-top: 1px solid var(--t-hairline); }
   .row:first-child { border-top: 0; }
   .main, .figs { min-width: 0; }
+  .ttl { display: block; min-width: 0; font-weight: 600; color: var(--t-text); }
   .title { display: block; max-width: 100%; padding: 0; font: inherit; font-weight: 600; color: var(--t-text); text-align: left; background: none; border: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button.title { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; min-height: 2.75rem; }
   button.title:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; border-radius: 4px; }
