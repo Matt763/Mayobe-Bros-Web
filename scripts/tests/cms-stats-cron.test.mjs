@@ -10,7 +10,9 @@ import { fakeAe, point, ACCOUNT, parse } from '../../cms-worker/test/fake-ae.mjs
 import { aeQuery, aeSelect, sqlString, COLUMNS, isRefusedValue } from '../../cms-worker/src/stats/ae.js';
 import { cfGraphql, accountRequestsToday, subrequestBudget, cfFetchText, countedDb, SUBREQUEST_MAX, BOOKKEEPING } from '../../cms-worker/src/stats/cf.js';
 import { runCron, JOBS, eatDay, eatHour, utcDay, recordJob, LOCK_MS, engageDayOf, failureText } from '../../cms-worker/src/stats/cron.js';
-import { ghFetch } from '../../cms-worker/src/github.js';
+import { ghFetch, resetTokenCache } from '../../cms-worker/src/github.js';
+import { FakeGitHub } from '../../cms-worker/test/fake-github.mjs';
+import { generateKeyPairSync } from 'node:crypto';
 import { withRollupJobs } from '../../cms-worker/src/stats/rollup.js';
 
 const MIGRATIONS = new URL('../../cms-worker/migrations/', import.meta.url);
@@ -190,7 +192,11 @@ test('cms stats: the default jobs run in the order guard, rollup, engage; unbuil
     },
   };
   const CLOUDFLARE = { fetch: (url, init) => (String(url).startsWith(EORIGIN) ? engage.fetch(url, init) : ae.fetch(url, init)) };
-  const env = env0({ CLOUDFLARE, ENGAGE_ORIGIN: EORIGIN, ENGAGE_ADMIN_TOKEN: 'engage-admin-token-0123456789abcdef' });
+  // the guard reads the live content/stats-rate.json from GitHub (Task A8 fix round)
+  const GITHUB = new FakeGitHub({ files: new Map([['content/stats-rate.json', '{ "rate": 1, "set": "2026-12-09", "reason": "start" }\n'], ['site.config.json', '{"stats":{"budget":50000}}']]) });
+  resetTokenCache();
+  const GH = { GITHUB, GH_APP_ID: '123456', GH_INSTALLATION_ID: '987', GH_APP_KEY: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }) };
+  const env = env0({ CLOUDFLARE, ENGAGE_ORIGIN: EORIGIN, ENGAGE_ADMIN_TOKEN: 'engage-admin-token-0123456789abcdef', ...GH });
   const list = withRollupJobs(JOBS);
   const r = await runCron(env, ctx, NOW, list);
   for (const j of list) {

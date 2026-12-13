@@ -58,9 +58,10 @@ export async function jobDone(env, job, day) {
 
 // The jobs, in the order they run. Tasks A7, A8 and Part C fill in `run` (and may adjust `cost`).
 export const JOBS = [
-  // Task A8 (src/stats/guard.js), first and cheapest: one AE count + one GraphQL read + one D1 batch; a run that commits
-  // a new rate adds the catalog (1-3), the commit (1) and one D1 batch.
-  { name: 'guard', cost: 3, dayOf: utcDay, run: (env, now) => runGuard(env, now) },
+  // Task A8 (src/stats/guard.js), first and cheapest: AE count 1 + Cloudflare GraphQL 1 + GitHub Blobs read of the live
+  // rate file 1 + one D1 batch = 4 (5 in a cold isolate: the installation token); a run that commits adds 5
+  // (intent row, head, file at the head, commit, final batch). Later jobs that no longer fit are skipped as 'budget'.
+  { name: 'guard', cost: 4, dayOf: utcDay, run: (env, now) => runGuard(env, now) },
   // rollup and engage: filled in by withRollupJobs() (src/stats/rollup.js, Task A7); index.js runs withRollupJobs(JOBS).
   { name: 'rollup', cost: 10, record: false, run: null },
   {

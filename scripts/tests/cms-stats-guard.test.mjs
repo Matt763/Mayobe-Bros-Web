@@ -10,7 +10,7 @@ import worker from '../../cms-worker/src/index.js';
 import { makeEnv } from '../../cms-worker/test/helpers.mjs';
 import { FakeGitHub } from '../../cms-worker/test/fake-github.mjs';
 import { fakeAe, point, ACCOUNT } from '../../cms-worker/test/fake-ae.mjs';
-import { decideRate, runGuard, resetGuardCache, DEFAULT_SHARE, MAX_COMMITS_PER_DAY } from '../../cms-worker/src/stats/guard.js';
+import { decideRate, runGuard, resetGuardCache, shareOf, DEFAULT_SHARE, MAX_COMMITS_PER_DAY } from '../../cms-worker/src/stats/guard.js';
 import { guardChange, guardSystemChange, STATS_RATE_PATH } from '../../cms-worker/src/guards.js';
 import { systemCommit, SYSTEM_TRAILER } from '../../cms-worker/src/publish.js';
 import { runCron, JOBS } from '../../cms-worker/src/stats/cron.js';
@@ -34,7 +34,7 @@ const enc = (o) => b64(JSON.stringify(o));
 const all = (env, sql, ...a) => env.DB.prepare(sql).bind(...a).all().then((r) => r.results.map((x) => ({ ...x })));
 
 // counter = AE points since 00:00 UTC (a point with sample n counts n), account = the GraphQL answer.
-function setup({ counter = 0, account = 0, config = REAL_CONFIG, cf = null, ...over } = {}) {
+function setup({ counter = 0, account = 0, config = REAL_CONFIG, cf = null, live = null, ...over } = {}) {
   setClock(() => Date.now());
   resetTokenCache();
   resetCatalogCache();
@@ -45,7 +45,7 @@ function setup({ counter = 0, account = 0, config = REAL_CONFIG, cf = null, ...o
   const fake = new FakeGitHub({ files: new Map([
     ['content/categories.json', '[]'],
     ['site.config.json', config],
-    ['content/stats-rate.json', RATE_TEXT],
+    ['content/stats-rate.json', live ? `${JSON.stringify(live)}\n` : RATE_TEXT],
     ['data/search.json', '[]'],
   ]) });
   const env = makeEnv({
@@ -117,10 +117,20 @@ test('guard: the system allowance is content/stats-rate.json alone; with any oth
   const good = { path: STATS_RATE_PATH, contents: enc({ rate: 2, set: '2026-12-13', reason: 'counter 35,000' }) };
   assert.equal(STATS_RATE_PATH, 'content/stats-rate.json');
   guardSystemChange([good], []); // passes
-  const others = ['content/posts/a.md', 'site.config.json', 'assets/posts/a.webp', 'content/stats-rate.json.bak', 'js/stats.js'];
-  for (const p of others) {
-    assert.throws(() => guardSystemChange([good, { path: p, contents: b64('x') }], []), /blocked/, p);
-    assert.throws(() => guardSystemChange([{ path: p, contents: b64('x') }], []), /blocked/, p);
+  // every near miss carries a VALID rate body, so only the path check can refuse it
+  const body = good.contents;
+  const nearMisses = [
+    'content/stats-rate.json.bak', 'content/Stats-rate.json', 'Content/stats-rate.json', './content/stats-rate.json',
+    'content/../content/stats-rate.json', 'content/stats-rate.json/', 'content//stats-rate.json', 'content/other.json',
+    'content/%2e/stats-rate.json', 'content/%73tats-rate.json', 'content%2fstats-rate.json', 'content/stats‐rate.json',
+    'content/stats-rаte.json', '/content/stats-rate.json', 'content/stats-rate.json ', ' content/stats-rate.json',
+    'content/stats-rate.JSON', 'content/posts/stats-rate.json', 'stats-rate.json', 'content/stats-rate.json\u0000',
+    'content/posts/a.md', 'site.config.json', 'assets/posts/a.webp', 'js/stats.js', 'data/stats.json',
+  ];
+  for (const p of nearMisses) {
+    assert.throws(() => guardSystemChange([{ path: p, contents: body }], []), /blocked/, JSON.stringify(p));
+    assert.throws(() => guardSystemChange([good, { path: p, contents: body }], []), /blocked/, JSON.stringify(p));
+    assert.throws(() => guardSystemChange([{ path: p, contents: body }, good], []), /blocked/, JSON.stringify(p));
   }
   assert.throws(() => guardSystemChange([good, good], []), /blocked/);
   assert.throws(() => guardSystemChange([good], ['content/posts/a.md']), /blocked/);
@@ -195,15 +205,26 @@ test('guard: runGuard commits content/stats-rate.json only, with the threshold i
   assert.equal((await rateLog(env)).length, 1);
 });
 
-test('guard: runGuard with no change makes no GitHub write and costs at most 2 outbound calls (share known)', async () => {
+test('guard: a run with no change makes 3 outside calls (4 in a cold isolate) and never reads search.json or trees', async () => {
   const { env, ae, fake } = setup({ counter: 1000, account: 2000 });
-  await runGuard(env, NOON); // first run of the isolate also reads the share
+  const cold = await runCron(env, ctx, NOON, [JOBS.find((j) => j.name === 'guard')]);
+  assert.deepEqual(cold.failed, []);
+  const coldGh = fake.requests.map((r) => r.op ?? r.url);
+  assert.equal(ae.calls, 2); // AE count + GraphQL read
+  assert.equal(coldGh.length, 2, JSON.stringify(coldGh)); // installation token + ONE Blobs read (rate file + site.config.json)
+  assert.equal(coldGh[1], 'Blobs');
+  assert.equal(cold.subrequests, 1 + 5 + 1 + 1); // lease + guard 5 (4 outside + 1 D1 batch) + st_jobs row + lease back
   const gh0 = fake.requests.length;
   const cf0 = ae.calls;
-  const r = await runGuard(env, NOON + 15 * 60e3);
+  const warm = await runCron(env, ctx, NOON + 15 * 60e3, [JOBS.find((j) => j.name === 'guard')]);
+  const r = await runGuard(env, NOON + 30 * 60e3);
   assert.equal(r.rate, 1);
-  assert.equal(fake.requests.length, gh0); // no GitHub call at all
-  assert.equal(ae.calls - cf0, 2); // one AE count + one GraphQL read
+  assert.equal(warm.subrequests, 1 + 4 + 1 + 1);
+  const warmGh = fake.requests.slice(gh0);
+  assert.deepEqual(warmGh.map((x) => x.op), ['Blobs', 'Blobs']); // one per run, no token, no config
+  assert.ok(warmGh.every((x) => !JSON.stringify(x.body ?? '').includes('site.config.json')));
+  assert.ok(fake.requests.every((x) => !String(x.url).includes('search.json') && x.op !== 'Tree' && x.op !== 'Catalog'));
+  assert.equal(ae.calls - cf0, 4); // two runs x (AE count + GraphQL read)
   assert.equal(fake.commits.length, 0);
   assert.deepEqual(await rateLog(env), []);
 });
@@ -219,11 +240,11 @@ test('guard: the share comes from site.config.json stats.budget', async () => {
 });
 
 test('guard: a fifth change in one UTC day is not committed and is logged once', async () => {
-  const { env, fake } = setup({ counter: 47500, account: 50000 });
+  const { env, fake } = setup({ counter: 47500, account: 50000, live: { rate: 4, set: '2026-12-13', reason: 'seeded' } });
   const t = AT('2026-12-13T01:00:00Z');
   await committed(env, t, 1);
   await committed(env, t + 1, 2);
-  await committed(env, t + 2, 1); // (an owner's hand-made change in between does not count; only the guard's rows do)
+  await committed(env, t + 2, 1);
   await committed(env, t + 3, 4);
   const r = await runGuard(env, NOON);
   assert.equal(r.rate, 4); // the committed rate stays
@@ -318,7 +339,7 @@ test('guard: a HeadMoved commit is not retried within the run', async () => {
 });
 
 test('guard: the first run of a new UTC day puts the rate back to 1 (00:00 UTC, not Dar es Salaam midnight)', async () => {
-  const { env, fake } = setup({ counter: 5, account: 50, now: AT('2026-12-14T00:00:00Z') });
+  const { env, fake } = setup({ counter: 5, account: 50, now: AT('2026-12-14T00:00:00Z'), live: { rate: 4, set: '2026-12-13', reason: 'seeded' } });
   await committed(env, AT('2026-12-13T18:00:00Z'), 4);
   // 21:00 UTC on the 13th is a new Dar es Salaam day but the same UTC day: nothing happens there
   const r0 = await runGuard(env, AT('2026-12-13T21:00:00Z'));
@@ -338,11 +359,112 @@ test('guard: the first run of a new UTC day puts the rate back to 1 (00:00 UTC, 
 });
 
 test('guard: later in the same UTC day the guard keeps 4 although the counter is lower than its step', async () => {
-  const { env, fake } = setup({ counter: 20000, account: 30000 });
+  const { env, fake } = setup({ counter: 20000, account: 30000, live: { rate: 4, set: '2026-12-13', reason: 'seeded' } });
   await committed(env, AT('2026-12-13T09:00:00Z'), 4);
   const r = await runGuard(env, NOON);
   assert.equal(r.rate, 4);
   assert.equal(fake.commits.length, 0);
+});
+
+test('guard (I1): a commit that lands while the log update fails is never repeated (20 later runs, zero commits)', async () => {
+  const { env, fake } = setup({ counter: 35000, account: 36000 });
+  env.DB.raw.exec('DROP TABLE audit'); // the final batch (log update + audit row) now fails, after the commit landed
+  await assert.rejects(runGuard(env, NOON), /guard_log_failed/);
+  assert.equal(fake.commits.length, 1);
+  const log = await rateLog(env);
+  assert.equal(log.length, 1);
+  assert.match(log[0].reason, /^pending:/); // the intent stays and counts toward the cap
+  assert.equal(log[0].rate, 2);
+  for (let i = 1; i <= 20; i++) {
+    const r = await runGuard(env, NOON + i * 15 * 60e3);
+    assert.equal(r.rate, 2);
+    assert.ok(!r.drift, `run ${i} reports no drift`);
+  }
+  assert.equal(fake.commits.length, 1);
+  assert.equal((await rateLog(env)).length, 1);
+});
+
+test('guard (I1): the cap counts attempts, failed ones included', async () => {
+  const { env, fake } = setup({ counter: 47500, account: 48000 });
+  const orig = fake.fetch.bind(fake);
+  fake.fetch = async (url, init) => (String(init?.body ?? '').includes('createCommitOnBranch') ? new Response('{}', { status: 502 }) : orig(url, init));
+  for (let i = 0; i < 6; i++) await runGuard(env, NOON + i * 15 * 60e3).catch(() => {});
+  const log = await rateLog(env);
+  assert.equal(log.filter((r) => /^failed:/.test(r.reason)).length, MAX_COMMITS_PER_DAY);
+  assert.equal(log.filter((r) => /^limit:/.test(r.reason)).length, 1);
+});
+
+test('guard (I1): when the file at the head already holds the rate, nothing is committed (noop)', async () => {
+  const { env, fake } = setup({ counter: 35000, account: 36000 });
+  const orig = fake.fetch.bind(fake);
+  let once = true;
+  fake.fetch = async (url, init) => {
+    // between the branch read and the head read, someone else sets the file to 2
+    if (once && String(init?.body ?? '').includes('query Head')) {
+      once = false;
+      fake.moveHead({ 'content/stats-rate.json': '{ "rate": 2, "set": "2026-12-13", "reason": "by hand" }\n' });
+    }
+    return orig(url, init);
+  };
+  const r = await runGuard(env, NOON);
+  assert.equal(r.noop, true);
+  assert.equal(fake.commits.length, 0);
+  const log = await rateLog(env);
+  assert.equal(log.length, 1);
+  assert.match(log[0].reason, /^noop:/);
+});
+
+test('guard (I4): live file set to 1 by hand while the log says 0 -> the guard commits 0 again, once, and logs the drift once', async () => {
+  const { env, fake } = setup({ counter: 47600, account: 48000, live: { rate: 1, set: '2026-12-13', reason: 'by hand' } });
+  await committed(env, AT('2026-12-13T10:00:00Z'), 0);
+  const r = await runGuard(env, NOON);
+  assert.equal(r.drift, true);
+  assert.equal(r.rate, 0);
+  assert.equal(fake.commits.length, 1);
+  assert.equal(JSON.parse(fake.files.get('content/stats-rate.json')).rate, 0);
+  for (let i = 1; i <= 4; i++) await runGuard(env, NOON + i * 15 * 60e3);
+  assert.equal(fake.commits.length, 1);
+  const log = await rateLog(env);
+  assert.equal(log.filter((x) => /^drift:/.test(x.reason)).length, 1);
+  assert.match(log.find((x) => /^drift:/.test(x.reason)).reason, /live file says 1.*log last said 0/);
+});
+
+test('guard (I4): a hand edit to 1 below every step is still lowered back within the UTC day; a lower hand edit is kept', async () => {
+  const { env, fake } = setup({ counter: 100, account: 200, live: { rate: 1, set: '2026-12-13', reason: 'by hand' } });
+  await committed(env, AT('2026-12-13T10:00:00Z'), 4);
+  const r = await runGuard(env, NOON);
+  assert.equal(r.rate, 4);
+  assert.equal(fake.commits.length, 1);
+  // the owner sets 0 by hand: stricter, so the guard keeps it (and logs the drift)
+  const { env: env2, fake: fake2 } = setup({ counter: 100, account: 200, live: { rate: 0, set: '2026-12-13', reason: 'by hand' } });
+  await committed(env2, AT('2026-12-13T10:00:00Z'), 2);
+  const r2 = await runGuard(env2, NOON);
+  assert.equal(r2.rate, 0);
+  assert.equal(r2.drift, true);
+  assert.equal(fake2.commits.length, 0);
+});
+
+test('guard (I4): an unreadable live file counts as 0 (what the builder does) and the next UTC day repairs it', async () => {
+  const { env, fake } = setup({ counter: 10, account: 10 });
+  fake.files.set('content/stats-rate.json', 'not json');
+  const r = await runGuard(env, NOON);
+  assert.equal(r.rate, 1); // no row today and the file has no date: a new day for the guard, usage says 1
+  assert.equal(fake.commits.length, 1);
+  assert.equal(statsSetting(JSON.parse(REAL_CONFIG).stats, JSON.parse(fake.files.get('content/stats-rate.json'))).errors.length, 0);
+});
+
+test('guard: a failed share read uses 50,000, is noted once a day, and caps a share above 85,000', async () => {
+  const { env, fake } = setup({ counter: 35000, account: 36000, config: 'not json' });
+  const r = await runGuard(env, NOON);
+  assert.equal(r.shareDefault, true);
+  assert.equal(r.rate, 2);
+  await runGuard(env, NOON + 2 * 3600e3);
+  const notes = (await rateLog(env)).filter((x) => /^note:/.test(x.reason));
+  assert.equal(notes.length, 1);
+  assert.equal(fake.commits.length, 1);
+  assert.equal(shareOf({ stats: { budget: 100000 } }), 85000);
+  assert.equal(shareOf({ stats: { budget: 30000 } }), 30000);
+  assert.equal(shareOf({ stats: { budget: 0 } }), null);
 });
 
 // ---------------- the cron wiring ----------------
@@ -412,6 +534,11 @@ test('cron wiring: the guard runs first and leaves room for one rollup day even 
   const days = await all(env, "SELECT day FROM st_jobs WHERE job = 'rollup' AND status = 'done'");
   assert.equal(days.length, 1);
   assert.ok(r.subrequests <= 40);
+  // every job either ran or was skipped by the cost check (logged, waits for the next run); none was cut off mid-way
+  for (const name of ['guard', 'rollup', 'engage', 'engage_catchup']) {
+    assert.ok(r.ran.includes(name) || r.skipped.some((s) => s.name === name && ['budget', 'not_due'].includes(s.why)), `${name}: ${JSON.stringify(r)}`);
+  }
+  assert.ok(!r.failed.some((f) => /budget/.test(f.error)));
 });
 
 test('cron wiring: index.js wires withRollupJobs(JOBS) and cron.js wires the guard', () => {
