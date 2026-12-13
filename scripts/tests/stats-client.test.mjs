@@ -90,6 +90,7 @@ async function setup({
     async pageshow(persisted) { fire(handlers.win, 'pageshow', { persisted }); await flush(); },
     async hashchange(h) { loc.hash = h; fire(handlers.win, 'hashchange'); await flush(); },
     clickToggle() { toggles.forEach((f) => f({ preventDefault() {} })); },
+    fireDoc(t) { fire(handlers.doc, t); },
   };
 }
 
@@ -487,4 +488,48 @@ test('ES5 syntax and under 3 KB as sent (gzip, as GitHub Pages serves it); the p
   assert.ok(Buffer.byteLength(SRC) < 7168, `${Buffer.byteLength(SRC)} bytes`);
   assert.doesNotThrow(() => new vm.Script(SRC));
   assert.ok(!/=>|\blet\b|\bconst\b|`|\bclass\b/.test(SRC), 'no arrows, let, const, template strings or classes');
+});
+
+test('a queued event is dropped when counting turns out to be off, and not sent after a later refresh turns counting on', async () => {
+  const s = await setup({ visibility: 'hidden', config: { rate: 0, consent: 'none' } });
+  s.ctx.MBStats.event('results_centre', 'csee-2025'); // rate not read yet: kept
+  await s.show(); // rate 0: the waiting event is dropped
+  assert.equal(s.sent.length, 0);
+  s.state.config = { rate: 1, consent: 'none' };
+  await s.tick(700000); await s.hide(); await s.show(); // the rate is read again: now 1, the view is counted
+  assert.deepEqual(s.sent.map((x) => x.body.k), ['v'], 'the stale event is not sent');
+  // the same when consent was missing at first and given later
+  const c = await setup({ visibility: 'hidden', config: { rate: 1, consent: 'accept' } });
+  c.ctx.MBStats.event('results_centre', 'csee-2025');
+  await c.show();
+  await c.consent('accepted');
+  assert.deepEqual(c.sent.map((x) => x.body.k), ['v'], 'the event raised before Accept is not sent');
+});
+
+// js/results-app.js, the in-place switch: its real lines (statHold, count, stat, and the part of swapIn() around start()) run against this
+// js/stats.js; an event the new app raises while it starts must be filed under the NEW address, once, after the new view
+test('results switch: a centre event raised while the new app starts belongs to the new page, once', async () => {
+  const app = fs.readFileSync(path.resolve(path.dirname(FILE), 'results-app.js'), 'utf8');
+  const line = (re) => { const m = app.match(re); assert.ok(m, String(re)); return m[0]; };
+  const hold = line(/^let statHold = null;$/m);
+  const count = line(/^function count\(kind, key\) \{.*\}$/m);
+  const stat = line(/^ {2}const stat = \(kind, key\) => .*;$/m).trim();
+  const i = app.indexOf('    const held = statHold = [];'), j = app.indexOf('    for (const [kind, key] of held) count(kind, key);');
+  assert.ok(i > 0 && j > i);
+  const swapPart = app.slice(i, j + '    for (const [kind, key] of held) count(kind, key);'.length);
+  const s = await setup({ pathname: '/necta-csee-2025/' });
+  assert.equal(s.views().length, 1);
+  s.ctx.harness = { fire: (t) => s.fireDoc(t), move: (p) => { s.loc.pathname = p; } };
+  vm.runInContext(`${hold}
+${count}
+var doc = { dispatchEvent: function (e) { harness.fire(e.type); } };
+var CustomEvent = function (t) { this.type = t; };
+var app = null;
+function start() { var examYear = 'csee-2024'; ${stat} stat('results_centre', examYear); return {}; } // a ?centre= entry opens its centre at once
+var restoreY = null, fresh = {};
+harness.move('/necta-csee-2024/'); // swapIn() pushes the new address before this part
+${swapPart}`, s.ctx);
+  await new Promise((r) => setTimeout(r, 0));
+  const out = s.sent.map((x) => [x.body.k, x.body.ev || '', x.body.p]);
+  assert.deepEqual(out, [['v', '', '/necta-csee-2025/'], ['v', '', '/necta-csee-2024/'], ['e', 'results_centre', '/necta-csee-2024/']]);
 });
