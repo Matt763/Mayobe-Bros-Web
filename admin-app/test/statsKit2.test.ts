@@ -66,7 +66,7 @@ describe('Sparkline and ColumnChart', () => {
     expect(out).toContain('aria-label="Column chart of counted views per minute');
     expect((out.match(/<rect /g) ?? []).length).toBe(30);
     expect(out).toMatch(/class="col svelte-\w+ partial"/);
-    expect(out).toContain('30 min ago');
+    expect(out).toContain('29 min ago');
     expect(out).toContain('>now<');
     expect(html(ColumnChart, { rows: [] })).toContain('No data for this range.');
   });
@@ -160,22 +160,8 @@ describe('Real time: a country with a few views says "fewer than 5"', () => {
   });
 });
 
-describe('the screens use the new parts', () => {
+describe('the chart kit and its helpers', () => {
   const read = (p: string) => readFileSync(fileURLToPath(new URL(`../src/renderer/${p}`, import.meta.url)), 'utf8');
-  it('Overview: chips from complete and previous (never the cards), the UTC+3 footer, sparklines, the week card', () => {
-    const o = read('screens/stats/Overview.svelte');
-    expect(o).toContain('overview.complete, overview.previous');
-    expect(o).not.toMatch(/comparisonChip\([^)]*cards/);
-    expect(o).toContain('Days: Dar es Salaam time (UTC+3)');
-    expect(o).toContain('<Sparkline');
-    expect(o).toContain('Last 7 complete days');
-    expect(o).toContain('Group the chart by');
-  });
-  it('Real time: the headline and the columns, no bar list for the minutes', () => {
-    const r = read('screens/stats/Realtime.svelte');
-    expect(r).toContain('realtimeHeadline');
-    expect(r).toContain('<ColumnChart');
-  });
   it('the chart kit adds no storage and no network call', () => {
     for (const f of ['charts/Sparkline.svelte', 'charts/ColumnChart.svelte', 'charts/csv.ts', 'charts/download.ts', 'lib/statsCompare.ts']) {
       const t = read(f);

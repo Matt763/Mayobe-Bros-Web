@@ -225,9 +225,9 @@ describe('real time columns', () => {
     expect(realtimeHeadline(minutes)).toBe('Views in the last 30 minutes: 30');
     expect(realtimeHeadline([])).toBe('Views in the last 30 minutes: 0');
   });
-  it('axis labels: 30 min ago, 15, now', () => {
-    expect(minuteAxisLabel(0, 30)).toBe('30 min ago');
-    expect(minuteAxisLabel(15, 30)).toBe('15');
+  it('axis labels: 29 min ago, 15 min ago, now', () => {
+    expect(minuteAxisLabel(0, 30)).toBe('29 min ago');
+    expect(minuteAxisLabel(14, 30)).toBe('15 min ago');
     expect(minuteAxisLabel(29, 30)).toBe('now');
     expect(minuteAxisLabel(7, 30)).toBeNull();
   });
@@ -249,15 +249,15 @@ describe('CSV: escaped, and spreadsheets cannot run a cell', () => {
     for (const bad of ['=SUM(A1)', '+1+1', '-2+3', '@cmd', '\t=1', '\r=1']) expect(csvCell(bad).replace(/^"/, '')).toMatch(/^'/);
     expect(csvCell('=HYPERLINK("http://x","y")')).toBe(`"'=HYPERLINK(""http://x"",""y"")"`);
   });
-  it('real numbers are written as numbers, including negative ones; null is "No data"', () => {
+  it('real numbers are written as numbers, including negative ones; null is an empty cell', () => {
     expect(csvCell(-5)).toBe('-5');
     expect(csvCell(1234.5)).toBe('1234.5');
-    expect(csvCell(null)).toBe('No data');
-    expect(csvCell(undefined)).toBe('No data');
-    expect(csvCell(Number.NaN)).toBe('No data');
+    expect(csvCell(null)).toBe('');
+    expect(csvCell(undefined)).toBe('');
+    expect(csvCell(Number.NaN)).toBe('');
   });
   it('toCsv: a header row, one line per row, CRLF, a byte order mark for Excel', () => {
     const out = toCsv([{ key: 'a', label: 'Name' }, { key: 'b', label: 'Views, counted', numeric: true }], [{ a: '=x', b: 3 }, { a: 'y', b: null }]);
-    expect(out).toBe('﻿Name,"Views, counted"\r\n\'=x,3\r\ny,No data\r\n');
+    expect(out).toBe('﻿Name,"Views, counted"\r\n\'=x,3\r\ny,\r\n');
   });
 });

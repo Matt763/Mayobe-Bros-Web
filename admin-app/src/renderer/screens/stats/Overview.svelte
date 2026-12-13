@@ -22,13 +22,15 @@
   import { waitFlag } from '../../lib/loading';
   import { reveal } from '../../lib/reveal';
   import {
-    cardText, estimatedNote, rangeLabel, sourceLabel, overviewChart, newestPublished, eatDay, loadedOf, failedCard,
+    cardText, estimatedNote, effectiveRangeLabel, clampedNote, sourceLabel, overviewChart, newestPublished, eatDay, loadedOf, failedCard,
     readsCard, gapNote, createDayClock, LOWER_ESTIMATE, NOT_COLLECTED, type Estimated, type Loaded,
   } from '../../lib/stats';
   import type { StatsRange } from '../../lib/statsView';
   import { examMarkers } from '../../charts/markers';
   import { longDay, lineTable, formatNumber } from '../../charts/scale';
-  import { comparisonChip, groupWeeks, tickMarks, overviewSentence, weeklySummary, weekLabel, type Chip } from '../../lib/statsCompare';
+  import { chipFor, canGroupByWeek, weekGapNote, todaySoFarText, groupWeeks, tickMarks, overviewSentence, weeklySummary, weekLabel } from '../../lib/statsCompare';
+  import ComparisonChip from './ComparisonChip.svelte';
+  import GranSwitch from './GranSwitch.svelte';
   import ChartFrame from '../../charts/ChartFrame.svelte';
   import LineChart from '../../charts/LineChart.svelte';
   import Sparkline from '../../charts/Sparkline.svelte';
@@ -127,7 +129,7 @@
     void range;
     gran = 'day';
   });
-  const canWeek = $derived(range === 'month' || range === 'year' || range === 'all');
+  const canWeek = $derived(canGroupByWeek(range));
   const weekly = $derived(
     canWeek && gran === 'week' && base.days.length
       ? groupWeeks(base.days, base.series.filter((s) => s.style !== 'previous'), { estimatedDays: base.estimatedDays, partialDays: base.partialDays })
@@ -145,19 +147,17 @@
   const marks = $derived(tickMarks(chart.days, $postRows, overview?.states, unit));
   const sentence = $derived(overview && hasDays ? overviewSentence(overview, range) : null);
   const partialNote = $derived(unit === 'week' ? 'Dotted: a part of a week, or today so far' : `Dotted: today so far${base.todayUntil ? `, until ${base.todayUntil}` : ''}`);
-  const weekNote = $derived(weekly && weekly.gapWeeks ? `${weekly.gapWeeks === 1 ? '1 week is' : `${weekly.gapWeeks} weeks are`} left out because a day in ${weekly.gapWeeks === 1 ? 'it has' : 'them has'} no figures yet.` : null);
+  const weekNote = $derived(weekGapNote(weekly));
+  // when the server answered a shorter range than asked, say so in words (every answer can carry `clamped`)
+  const clampOv = $derived(clampedNote(overview));
+  const clampEv = $derived(clampedNote(events));
+  const clampNew = $derived(clampedNote(newestAnswer));
 
-  // comparison chips: not on Today (its card is a day still counting), not when the overview failed
-  const chipOf = (kind: 'views' | 'visitors' | 'reads'): Chip | null =>
-    overview && range !== 'today' ? comparisonChip(kind, overview.complete, overview.previous, range) : null;
-  const chipViews = $derived(chipOf('views'));
-  const chipVisitors = $derived(chipOf('visitors'));
-  const chipReads = $derived(chipOf('reads'));
-  const todaySoFar = $derived(
-    overview?.today && typeof overview.today.views === 'number'
-      ? `Today so far${typeof overview.today.until === 'string' ? `, until ${overview.today.until}` : ''}: ${formatNumber(overview.today.views)} ${overview.today.views === 1 ? 'view' : 'views'}, already in this number.`
-      : null,
-  );
+  // comparison chips: none on Today or All time, none when the overview failed (lib/statsCompare.ts chipFor)
+  const chipViews = $derived(chipFor('views', overview, range));
+  const chipVisitors = $derived(chipFor('visitors', overview, range));
+  const chipReads = $derived(chipFor('reads', overview, range));
+  const todaySoFar = $derived(todaySoFarText(overview?.today));
   const summary = $derived(range === 'week' && overview ? weeklySummary(overview) : null);
   const chartNote = $derived.by(() => {
     const parts: string[] = [];
@@ -168,8 +168,7 @@
     return parts.join(' ') || undefined;
   });
   const markers = $derived(chart.days.length ? examMarkers(chart.days[0], chart.days[chart.days.length - 1]) : []);
-  let tipId = 0;
-  const nextTip = () => `ov-chip-tip-${++tipId}`;
+
   const src = (id: unknown) => sourceLabel(typeof id === 'string' ? id : '');
   const ovSource = $derived(overview?.source ?? 'counter');
 </script>
@@ -181,31 +180,14 @@
   </div>
 {/snippet}
 
-{#snippet chipView(c: Chip | null, testid: string)}
-  {#if c}
-    {@const tid = nextTip()}
-    <p class="chip-row" data-testid={testid}>
-      {#if c.show}
-        <span class="chip" data-dir={c.direction}>{c.text}</span>
-        <span class="chip-label">{c.label}</span>
-      {:else}
-        <span class="chip none">No comparison</span>
-      {/if}
-      <span class="tip">
-        <button type="button" class="tip-btn tip-hit" aria-label={c.show ? 'About this comparison' : 'Why there is no comparison'} aria-describedby={tid}>i</button>
-        <span class="tip-text" role="tooltip" id={tid}>{c.show ? c.tooltip : `${c.reason} (${c.label}).`}</span>
-      </span>
-    </p>
-  {/if}
-{/snippet}
-
 <div class="overview" data-testid="stats-overview">
   {#if loading || $waitShown}
     <Loader label="Loading stats" shown={$waitShown} size="lg" />
   {:else}
     <div class="content" use:reveal>
       <p class="range-line" data-testid="stats-range-label">
-        {rangeLabel(range, overview?.since)}. Days in Dar es Salaam time.
+        {effectiveRangeLabel(range, overview?.since, overview)}. Days in Dar es Salaam time.
+        {#if clampOv}<span class="partial" data-testid="clamped-note">{clampOv}</span>{/if}
         {#if overview?.partial}<span class="partial">Some days counted only readers who accepted the cookie notice.</span>{/if}
       </p>
 
@@ -216,7 +198,7 @@
             {@render failure(ovFail, () => loadOverview(range), 'fail-views')}
           {:else}
             <p class="value" class:none={views.value === NOT_COLLECTED}>{views.value}</p>
-            {@render chipView(chipViews, 'chip-views')}
+            <ComparisonChip chip={chipViews} testid="chip-views" id="ov-views-chip" />
             {#if base.viewsSpark.points.some((v) => v !== null)}<div class="spark-row" data-testid="spark-views"><Sparkline points={base.viewsSpark.points} est={base.viewsSpark.est} partial={base.viewsSpark.partial} /></div>{/if}
             {#if todaySoFar}<p class="note" data-testid="today-so-far">{todaySoFar}</p>{/if}
             {#if viewsNote}<p class="note">{viewsNote}</p>{/if}
@@ -236,7 +218,7 @@
             {@render failure(ovFail, () => loadOverview(range), 'fail-visitors')}
           {:else}
             <p class="value" class:none={visitors.value === NOT_COLLECTED} title={LOWER_ESTIMATE}>{visitors.value}</p>
-            {@render chipView(chipVisitors, 'chip-visitors')}
+            <ComparisonChip chip={chipVisitors} testid="chip-visitors" id="ov-visitors-chip" />
             {#if base.visitorsSpark.points.some((v) => v !== null)}<div class="spark-row" data-testid="spark-visitors"><Sparkline points={base.visitorsSpark.points} est={base.visitorsSpark.est} partial={base.visitorsSpark.partial} /></div>{/if}
             {#if visitors.note}<p class="note">{visitors.note}</p>{/if}
           {/if}
@@ -251,7 +233,8 @@
             {@render failure(reads, () => loadEvents(range), 'fail-reads')}
           {:else}
             <p class="value" class:none={reads.value === NOT_COLLECTED}>{reads.value}</p>
-            {@render chipView(chipReads, 'chip-reads')}
+            <ComparisonChip chip={chipReads} testid="chip-reads" id="ov-reads-chip" />
+            {#if clampEv}<p class="note" data-testid="clamped-reads">{clampEv}</p>{/if}
             <p class="note">Counted per UTC day, not Dar es Salaam day.{#if reads.missing}{' '}{reads.missing === 1 ? '1 day is' : `${reads.missing} days are`} not counted yet.{/if}</p>
           {/if}
           <p class="source" data-source={events?.sourceOf?.engage ?? 'engage'}>Source: {src(events?.sourceOf?.engage ?? 'engage')}</p>
@@ -267,6 +250,7 @@
             {:else}
               <p class="value" class:none={newestText.value === NOT_COLLECTED}>{newestText.value}</p>
               <p class="note">Views since it was published{newest.date ? ` on ${longDay(newest.date)}` : ''}.{#if newestText.note}{' '}{newestText.note}{/if}</p>
+              {#if clampNew}<p class="note" data-testid="clamped-newest">{clampNew}</p>{/if}
             {/if}
             <p class="source" data-source={newestAnswer?.source ?? 'counter'}>Source: {src(newestAnswer?.source ?? 'counter')}</p>
           {:else}
@@ -284,12 +268,7 @@
         {:else}
           <div class="chart-head">
             {#if sentence}<p class="sentence" data-testid="chart-sentence">{sentence}</p>{/if}
-            {#if canWeek}
-              <div class="gran" role="group" aria-label="Group the chart by" data-testid="chart-gran">
-                <button type="button" class="gran-btn" aria-pressed={gran === 'day'} onclick={() => (gran = 'day')}>Day</button>
-                <button type="button" class="gran-btn" aria-pressed={gran === 'week'} onclick={() => (gran = 'week')}>Week</button>
-              </div>
-            {/if}
+            <GranSwitch {range} value={gran} onchange={(v) => (gran = v)} />
           </div>
           <ChartFrame title={unit === 'week' ? 'Views per week' : 'Views per day'} source={src(ovSource)} note={chartNote} footer={unit === 'week' ? 'Weeks start on Monday. Days: Dar es Salaam time (UTC+3)' : 'Days: Dar es Salaam time (UTC+3)'} table={chart.table}>
             <LineChart series={chart.series} days={chart.days} estimatedDays={chart.estimatedDays} partialDays={chart.partialDays} {partialNote} {marks} {unit} {markers} />
@@ -325,26 +304,9 @@
   .chart { padding: 1.25rem; }
   .chart-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
   .sentence { margin: 0; flex: 1 1 18rem; font-size: 0.9375rem; line-height: 1.45; color: var(--t-text); }
-  .gran { display: inline-flex; gap: 0.25rem; padding: 0.2rem; border-radius: 10px; background: var(--t-surface-strong); border: 1px solid var(--t-border); }
-  .gran-btn {
-    min-height: 2.75rem; min-width: 2.75rem; padding: 0.3rem 0.85rem; font: inherit; font-size: 0.875rem; font-weight: 600;
-    color: var(--t-text); background: transparent; border: 0; border-radius: 8px; cursor: pointer;
-  }
-  .gran-btn[aria-pressed='true'] { background: var(--t-accent-soft); box-shadow: inset 0 0 0 2px var(--t-text); }
-  .gran-btn:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .week { padding: 1.25rem; }
   .sentences { margin: 0.4rem 0 0; padding-left: 1.2rem; display: grid; gap: 0.4rem; font-size: 0.9375rem; line-height: 1.45; color: var(--t-text); }
   .spark-row { margin-top: 0.2rem; }
-  .chip-row { margin: 0; display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; font-size: 0.8125rem; }
-  .chip {
-    display: inline-flex; align-items: center; padding: 0.1rem 0.5rem; border-radius: 999px; font-weight: 700; font-variant-numeric: tabular-nums;
-    color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-border);
-  }
-  .chip[data-dir='up'] { border-color: var(--t-text); }
-  .chip.none { font-weight: 600; color: var(--t-text-muted); }
-  .chip-label { color: var(--t-text-muted); }
-  .tip-hit { position: relative; }
-  .tip-hit::before { content: ''; position: absolute; inset: -0.6rem; } /* a 44 px target around the small button */
   .chart-title { margin: 0 0 0.3rem; }
   .fail { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
   .tip { position: relative; display: inline-flex; }

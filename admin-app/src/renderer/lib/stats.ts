@@ -100,6 +100,30 @@ export function rangeLabel(range: StatsRange, since: string | null | undefined):
   const w = RANGE_WORDS[range] ?? '';
   return range === 'all' && isDay(since) ? `${w}, since ${longDay(since)}` : w;
 }
+const ASKED_WORDS: Record<string, string> = { today: 'today', week: 'the last 7 days', month: 'the last 30 days', year: 'the last 365 days', all: 'all time' };
+const daysBetween = (from: string, to: string): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
+/** The days the server really answered when it shortened the range (`clamped`: the answer's own range); null when it did not. */
+function clampedDays(answer: unknown): { n: number; asked: string } | null {
+  const c = obj(obj(answer).clamped);
+  if (!isDay(c.from) || !isDay(c.to) || c.to < c.from) return null;
+  return { n: daysBetween(c.from, c.to), asked: typeof c.asked === 'string' ? c.asked : '' };
+}
+/** "Showing the last 30 days; the server shortened the last 365 days to stay within its read limit." Null when the
+ * answer is for the range that was asked. */
+export function clampedNote(answer: unknown): string | null {
+  const c = clampedDays(answer);
+  if (!c) return null;
+  const shown = c.n === 1 ? 'today only' : `the last ${c.n} days`;
+  const asked = ASKED_WORDS[c.asked];
+  return `Showing ${shown}; the server shortened ${asked ?? 'the range you asked for'} to stay within its read limit.`;
+}
+/** The words for the range of an answer: the real one when the server shortened it, never the asked one. */
+export function effectiveRangeLabel(range: StatsRange, since: string | null | undefined, answer: unknown): string {
+  const c = clampedDays(answer);
+  if (!c) return rangeLabel(range, since);
+  return c.n === 1 ? 'Today' : `Last ${c.n} days`;
+}
+
 /** The small line of the All time pill: "since 17 Nov 2025" ('' until the server said). */
 export function sinceLabel(since: string | null | undefined): string {
   if (!isDay(since)) return '';

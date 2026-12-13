@@ -9,7 +9,7 @@
 //   engage, UTC days) and needs both engaged.gaps empty and both numbers;
 // - a gap is a gap: a week with one gap day is a gap week, never a smaller sum and never 0.
 import { xDays, longDay, shortDay, weekDay, formatNumber, countText, type Series, type BarRow } from '../charts/scale';
-import { minuteLabel, sourceLabel, estimatedNote, rangeLabel, type Estimated } from './stats';
+import { minuteLabel, sourceLabel, estimatedNote, effectiveRangeLabel, type Estimated } from './stats';
 import type { StatsRange } from './statsView';
 
 export { countText };
@@ -42,6 +42,7 @@ const rangeOf = (w: Record<string, unknown>): { from: string; to: string } | nul
 /** "last 7 complete days vs the 7 days before"; today: "yesterday vs the day before". */
 export function chipLabel(range: StatsRange, complete: unknown): string {
   const r = rangeOf(obj(complete));
+  if (!r && range === 'all') return ''; // All time has no earlier period: no label to put on a reason
   const n = r ? daysIn(r.from, r.to) : range === 'week' ? 7 : range === 'month' ? 30 : range === 'year' ? 365 : 1;
   return n === 1 ? 'yesterday vs the day before' : `last ${n} complete days vs the ${n} days before`;
 }
@@ -91,6 +92,37 @@ export function comparisonChip(kind: ChipKind, completeIn: unknown, previousIn: 
   const f = (n: number) => formatNumber(Math.round(n * 10) / 10);
   const tooltip = `${noun[0].toUpperCase()}${noun.slice(1)}, ${label}. ${spanText(c)}: ${f(cur)}. ${spanText(p)}: ${f(before)}. Source: ${src}.`;
   return { show: true, direction, percent, text, label, tooltip };
+}
+
+/** The chip the Overview shows for a card: none on Today (its card is a day still counting), none on All time (nothing
+ * to compare with), none when the overview did not load. */
+export function chipFor(kind: ChipKind, overview: unknown, range: StatsRange): Chip | null {
+  if (!overview || range === 'today' || range === 'all') return null;
+  const o = obj(overview);
+  return comparisonChip(kind, o.complete, o.previous, range);
+}
+
+/** The tooltip of a chip: the numbers, or the reason there is no chip (with the periods named when there are any). */
+export function chipTip(c: Chip): string {
+  if (c.show) return c.tooltip;
+  return c.label ? `${c.reason} (${c.label})` : c.reason;
+}
+
+/** Day / Week is offered on Month, Year and All time only. */
+export const canGroupByWeek = (range: StatsRange): boolean => range === 'month' || range === 'year' || range === 'all';
+
+/** The sentence about weeks left out of a weekly chart because a day in them has no figures. */
+export function weekGapNote(w: { gapWeeks: number } | null): string | null {
+  if (!w || !w.gapWeeks) return null;
+  return `${w.gapWeeks === 1 ? '1 week is' : `${w.gapWeeks} weeks are`} left out because a day in ${w.gapWeeks === 1 ? 'it has' : 'them has'} no figures yet.`;
+}
+
+/** "Today so far, until 14:05: 3 views, already in this number." (today is inside the card; never compared). */
+export function todaySoFarText(today: unknown): string | null {
+  const t = obj(today);
+  const v = numOrNull(t.views);
+  if (v === null) return null;
+  return `Today so far${typeof t.until === 'string' ? `, until ${t.until}` : ''}: ${formatNumber(v)} ${v === 1 ? 'view' : 'views'}, already in this number.`;
 }
 
 // ---------- the previous-period line ----------
@@ -249,7 +281,7 @@ const clean = (est: unknown): Estimated =>
 export function overviewSentence(answer: unknown, range: StatsRange): string {
   const a = obj(answer);
   const total = numOrNull(obj(a.cards).views);
-  const where = rangeLabel(range, null);
+  const where = effectiveRangeLabel(range, null, a);
   let peak: { day: string; views: number } | null = null;
   for (const s of list(a.series)) {
     const o = obj(s);
@@ -359,9 +391,10 @@ export function realtimeHeadline(minutes: unknown): string {
 
 /** The x labels of the minute columns: "30 min ago" at the first, "15" in the middle, "now" at the last; null elsewhere. */
 export function minuteAxisLabel(i: number, n: number): string | null {
-  if (i === 0) return `${n} min ago`;
-  if (i === n - 1) return 'now';
-  return i === Math.floor(n / 2) ? String(Math.round(n / 2)) : null;
+  const ago = n - 1 - i; // the last column is this minute; the first is n - 1 minutes back
+  if (ago === 0) return 'now';
+  if (ago === n - 1) return `${ago} min ago`;
+  return n >= 20 && ago === 15 ? '15 min ago' : null;
 }
 
 /** The column chart in a paragraph for a screen reader. */
