@@ -1,9 +1,11 @@
-// Cloudflare API access for the stats cron: the shared outbound fetch (with the per-run subrequest budget), the GraphQL
-// Analytics client and the account's Worker requests of one UTC day (budget guard, Task A8). No dependencies.
+// Cloudflare API access for the stats cron: the per-run budget of subrequests (outbound fetches AND D1 calls), the
+// shared outbound fetch, the GraphQL Analytics client and the account's Worker requests of one UTC day (budget guard,
+// Task A8). No dependencies.
 //
 // Secrets: CF_API_TOKEN (Account Analytics Read) and the account id CF_ACCOUNT_ID come from env. Neither is ever logged
 // or put into an error: every failure is a bare Error whose message is a fixed id ('cf_failed', 'ae_failed', ...) and
-// whose `reason` is a short fixed word or an HTTP status, never a response body or a header.
+// whose `reason` is a short fixed word or an HTTP status; a non-200 also carries `detail`, the first 200 characters of
+// Cloudflare's error text (it echoes the query, never a header), which failureText() masks again before storing.
 //
 // Tests and the dev server answer instead of Cloudflare by setting env.CLOUDFLARE = { fetch(url, init) } (see
 // cms-worker/test/fake-ae.mjs), like env.GITHUB for GitHub.
@@ -11,35 +13,61 @@
 export const CF_API = 'https://api.cloudflare.com/client/v4';
 export const GRAPHQL_URL = `${CF_API}/graphql`;
 export const TIMEOUT_MS = 10_000;
-export const SUBREQUEST_MAX = 45; // CMS rule: at most 45 outbound requests per invocation (Workers Free allows 50)
+// Workers Free allows 50 subrequests per invocation, and Cloudflare's limits page counts "any request a Worker makes
+// using the Fetch API or to Cloudflare services like R2, KV, or D1". The cron keeps 10 in hand: at most 40, counting
+// every fetch and every D1 statement or batch (a batch is one call).
+export const SUBREQUEST_MAX = 40;
+// Kept back from the jobs for the cron's own bookkeeping after a job: its st_jobs row and giving the lease back.
+export const BOOKKEEPING = 2;
 
 const ACCOUNT_RE = /^[0-9a-f]{32}$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-// A per-run counter of outbound requests. runCron puts one on the env it hands to every job (env.STATS_SUBREQ); every
-// outbound fetch of a job calls spend() first. spend() THROWS once the cap would be passed, so no job can make a 46th
-// request even by mistake; the cron also skips a job whose declared cost does not fit what is left.
-export function subrequestBudget(max = SUBREQUEST_MAX) {
+const budgetError = (used, n, max) => Object.assign(new Error('budget'), { reason: `${used}+${n}>${max}` });
+
+// A per-run counter of subrequests. runCron puts one on the env it hands to every job (env.STATS_SUBREQ) and wraps
+// that env's DB so every D1 statement and batch is counted too. spend() THROWS Error('budget') once a job would use
+// what is kept for bookkeeping, so no job can make the 41st call even by mistake; spendBookkeeping() may use the
+// whole cap. left() is what a job may still spend.
+export function subrequestBudget(max = SUBREQUEST_MAX, reserve = BOOKKEEPING) {
   return {
     max,
+    reserve,
     used: 0,
     left() {
-      return this.max - this.used;
+      return Math.max(0, this.max - this.reserve - this.used);
     },
     spend(n = 1) {
-      if (this.used + n > this.max) {
-        const e = new Error('subrequest_cap');
-        e.reason = `${this.used}+${n}>${this.max}`;
-        throw e;
-      }
+      if (this.used + n > this.max - this.reserve) throw budgetError(this.used, n, this.max - this.reserve);
+      this.used += n;
+    },
+    spendBookkeeping(n = 1) {
+      if (this.used + n > this.max) throw budgetError(this.used, n, this.max);
       this.used += n;
     },
   };
 }
 
-// Counts one outbound request on the run's budget (no budget on env: outside the cron, nothing to count).
+// Counts n subrequests on the run's budget (no budget on env: outside the cron, nothing to count).
 export function spend(env, n = 1) {
   env?.STATS_SUBREQ?.spend(n);
+}
+
+// A D1 binding whose every call (first, all, run, raw, batch) is counted on the budget before it is made.
+// countOn(n) is budget.spend for job code and budget.spendBookkeeping for the cron's own rows.
+export function countedDb(db, countOn) {
+  const wrap = (st) => ({
+    _inner: st,
+    bind: (...a) => wrap(st.bind(...a)),
+    first: (...a) => { countOn(1); return st.first(...a); },
+    all: (...a) => { countOn(1); return st.all(...a); },
+    run: (...a) => { countOn(1); return st.run(...a); },
+    raw: (...a) => { countOn(1); return st.raw(...a); },
+  });
+  return {
+    prepare: (sql) => wrap(db.prepare(sql)),
+    batch: (list) => { countOn(1); return db.batch(list.map((s) => s?._inner ?? s)); },
+  };
 }
 
 // 10 s; tests may set env.CF_TIMEOUT_MS to something shorter (never longer).
@@ -48,11 +76,17 @@ const timeoutMs = (env) => {
   return typeof t === 'number' && t > 0 && t < TIMEOUT_MS ? t : TIMEOUT_MS;
 };
 
-const fail = (id, reason) => Object.assign(new Error(id), { reason });
+const fail = (id, reason, extra) => Object.assign(new Error(id), { reason }, extra);
 
-// One outbound request with a timeout. Counted on the budget BEFORE it is sent. A timeout or network error becomes
-// Error(id) with reason 'timeout' / 'network'. Returns the Response (the caller checks the status).
-export async function cfFetch(env, url, init, id) {
+// The first 200 characters of an error body, control characters made spaces (for the st_jobs error and the log).
+export function errorDetail(text) {
+  return typeof text === 'string' ? text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200) : '';
+}
+
+// One outbound request, counted on the budget BEFORE it is sent, with a 10 s timeout that covers the headers AND the
+// body (a stalled body cannot hold the run). Returns { status, text }. A timeout or network error becomes Error(id)
+// with reason 'timeout' / 'network'.
+export async function cfFetchText(env, url, init, id) {
   spend(env);
   const f = env.CLOUDFLARE?.fetch?.bind(env.CLOUDFLARE) ?? fetch;
   const ac = new AbortController();
@@ -63,8 +97,14 @@ export async function cfFetch(env, url, init, id) {
       reject(fail(id, 'timeout'));
     }, timeoutMs(env));
   });
+  const work = (async () => {
+    const res = await f(url, { ...init, signal: ac.signal });
+    const text = await res.text();
+    return { status: res.status, text };
+  })();
+  work.catch(() => {}); // a late rejection after the timeout won is not unhandled
   try {
-    return await Promise.race([f(url, { ...init, signal: ac.signal }), timeout]);
+    return await Promise.race([work, timeout]);
   } catch (e) {
     if (e?.message === id) throw e;
     throw fail(id, ac.signal.aborted ? 'timeout' : 'network');
@@ -86,15 +126,15 @@ export function credentials(env, id) {
 export async function cfGraphql(env, query, variables = {}) {
   if (typeof query !== 'string' || !query.trim()) throw fail('cf_failed', 'bad_query');
   const { token } = credentials(env, 'cf_failed');
-  const res = await cfFetch(env, GRAPHQL_URL, {
+  const { status, text } = await cfFetchText(env, GRAPHQL_URL, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'User-Agent': 'mayobe-cms' },
     body: JSON.stringify({ query, variables }),
   }, 'cf_failed');
-  if (res.status !== 200) throw fail('cf_failed', `status ${res.status}`);
+  if (status !== 200) throw fail('cf_failed', `status ${status}`, { detail: errorDetail(text) });
   let body;
   try {
-    body = await res.json();
+    body = JSON.parse(text);
   } catch {
     throw fail('cf_failed', 'bad_json');
   }
@@ -103,6 +143,7 @@ export async function cfGraphql(env, query, variables = {}) {
   if (!body.data || typeof body.data !== 'object') throw fail('cf_failed', 'bad_json');
   return body.data;
 }
+
 
 // Worker requests of the whole account (every Worker, every route) between 00:00 and 24:00 UTC of utcDay.
 // One GraphQL request. No dimensions are asked for, so Cloudflare answers with one group (the sum); any number of

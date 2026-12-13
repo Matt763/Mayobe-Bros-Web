@@ -12,11 +12,21 @@
 //   nothing at all. The lease is given back at the end of the run.
 // - Each job runs inside its own try/catch: one that throws never stops the next. A throw is recorded in st_jobs as
 //   'failed' with its message (never silently swallowed), and logged by name and message only.
-// - Outbound requests (Cloudflare SQL / GraphQL, the engage route, GitHub) are counted on one budget per run, at most
-//   SUBREQUEST_MAX (45). A job declares `cost`, the fewest requests it needs to be worth starting: when fewer are
-//   left it is skipped and waits for the next run. Whatever it spends is counted by spend() in cf.js (and ghFetch), which
-//   throws 'subrequest_cap' instead of making a 46th request; a job that may use more than its `cost` (rollup) checks
-//   env.STATS_SUBREQ.left() before each step. D1 statements are not counted here.
+// - ONE budget per run counts every subrequest: outbound fetches (Cloudflare SQL / GraphQL through cfFetchText, the
+//   engage route (A7 must call it through cfFetchText or spend()), GitHub through ghFetch) AND every D1 statement or
+//   batch (a batch is one call), the cron's own included. Cap SUBREQUEST_MAX (40) of the Free plan's 50; BOOKKEEPING
+//   (2) of them are kept for the job's st_jobs row and giving the lease back, so jobs get at most 37 (the lease took 1).
+//   A job declares `cost`, the fewest calls it needs to be worth starting: when fewer are left it is skipped (logged,
+//   in the summary) and waits for the next run. A job that reaches the cap mid-run is stopped by Error('budget') and
+//   recorded 'failed' with error 'budget (...)': never a silent truncation. A job that may use more than its `cost`
+//   (rollup) checks env.STATS_SUBREQ.left() before each step (each day).
+// - CPU (Workers Free: 10 ms of CPU per Cron Trigger invocation; time spent waiting on fetch or D1 does not count, JS
+//   work does, and a run over the limit is killed, `finally` included). Design rule for every job (A7 above all):
+//   aggregate in AE SQL (GROUP BY, LIMIT), never in JS over raw points; parse only the small grouped answers; build the
+//   D1 rows of a day with plain loops (no sorting of thousands of rows in JS when SQL can ORDER BY); write each day in
+//   ONE atomic env.DB.batch (delete the day's rows + insert the new ones + its 'done' st_jobs row), so a killed run
+//   never leaves a half day or a day marked done without its rows; on a big day do one day per run. A killed run's
+//   lease runs out by itself after 10 minutes.
 //
 // A job is { name, cost, run(env, now, ctx) -> { rows?, day? } | undefined, due?(env, now) -> boolean,
 //            dayOf?(now) -> 'YYYY-MM-DD', record?: boolean }.
@@ -24,7 +34,7 @@
 // record: false = the job writes its own st_jobs rows (rollup writes one per day); runCron then records only a throw.
 // dayOf: the st_jobs day of the run (default: the Dar es Salaam day of `now`).
 
-import { subrequestBudget, SUBREQUEST_MAX } from './cf.js';
+import { subrequestBudget, countedDb, SUBREQUEST_MAX, BOOKKEEPING } from './cf.js';
 
 export const EAT_MS = 3 * 3600e3; // Africa/Dar_es_Salaam = UTC+3 all year, no daylight saving
 export const eatDay = (ms) => new Date(ms + EAT_MS).toISOString().slice(0, 10);
@@ -47,11 +57,11 @@ export async function jobDone(env, job, day) {
 
 // The jobs, in the order they run. Tasks A7, A8 and Part C fill in `run` (and may adjust `cost`).
 export const JOBS = [
-  { name: 'guard', cost: 2, dayOf: utcDay, run: null }, // Task A8: one AE count + one GraphQL request (+ a commit when the rate changes)
-  { name: 'rollup', cost: 8, record: false, run: null }, // Task A7: rollupPending(env, now); about 8 AE queries per day
+  { name: 'guard', cost: 3, dayOf: utcDay, run: null }, // Task A8: one AE count + one GraphQL request + the st_budget write (+ the commit's GitHub calls when the rate changes)
+  { name: 'rollup', cost: 10, record: false, run: null }, // Task A7: rollupPending(env, now); per day about 8 AE queries + 1 D1 batch, + 1 D1 read for the pending days
   {
     name: 'engage',
-    cost: 1,
+    cost: 2, // the due() D1 read + the engage route
     dayOf: engageDayOf,
     due: async (env, now) => eatHour(now) >= ENGAGE_FROM_HOUR && !(await jobDone(env, 'engage', engageDayOf(now))),
     run: null, // Task A7: (env, now) => engageDay(env, engageDayOf(now))
@@ -63,6 +73,7 @@ export const JOBS = [
 export function failureText(e, env) {
   let s = e instanceof Error ? e.message : String(e);
   if (e && typeof e === 'object' && typeof e.reason === 'string' && e.reason) s += ` (${e.reason})`;
+  if (e && typeof e === 'object' && typeof e.detail === 'string' && e.detail) s += `: ${e.detail}`;
   for (const k of ['CF_API_TOKEN', 'ENGAGE_ADMIN_TOKEN', 'PEPPER', 'TOTP_KEY', 'GH_APP_KEY', 'GSC_KEY', 'ADSENSE_REFRESH_TOKEN', 'ADSENSE_CLIENT_SECRET']) {
     const v = env?.[k];
     if (typeof v === 'string' && v.length >= 8) s = s.split(v).join('[secret]');
@@ -100,11 +111,13 @@ async function giveLock(env, until) {
 // One cron run. Returns a summary (also handy in tests):
 //   { locked: true } when another run holds the lease (nothing else happened), otherwise
 //   { ran: [names], failed: [{ name, error }], skipped: [{ name, why: 'not_built' | 'not_due' | 'budget' }], subrequests }
+// subrequests = every fetch and D1 call of the run, the lease and the st_jobs rows included (at most SUBREQUEST_MAX).
 export async function runCron(env, ctx, now = Date.now(), jobs = JOBS) {
   const until = now + LOCK_MS;
-  if (!(await takeLock(env, now, until))) return { locked: true };
-  const budget = subrequestBudget(SUBREQUEST_MAX);
-  const jenv = { ...env, STATS_SUBREQ: budget };
+  const budget = subrequestBudget(SUBREQUEST_MAX, BOOKKEEPING);
+  const book = { ...env, DB: countedDb(env.DB, (n) => budget.spendBookkeeping(n)) }; // the cron's own D1 calls
+  if (!(await takeLock(book, now, until))) return { locked: true };
+  const jenv = { ...env, DB: countedDb(env.DB, (n) => budget.spend(n)), STATS_SUBREQ: budget };
   const out = { ran: [], failed: [], skipped: [], subrequests: 0 };
   try {
     for (const job of jobs) {
@@ -115,18 +128,19 @@ export async function runCron(env, ctx, now = Date.now(), jobs = JOBS) {
       let day = null;
       try {
         day = (job.dayOf || eatDay)(now);
+        const cost = Number.isInteger(job.cost) && job.cost > 0 ? job.cost : 1;
+        if (cost > budget.left()) {
+          out.skipped.push({ name: job.name, why: 'budget' }); // waits for the next run
+          console.warn(`stats cron: job ${job.name} waits for the next run (needs ${cost}, ${budget.left()} left)`);
+          continue;
+        }
         if (job.due && !(await job.due(jenv, now))) {
           out.skipped.push({ name: job.name, why: 'not_due' });
           continue;
         }
-        const cost = Number.isInteger(job.cost) && job.cost > 0 ? job.cost : 1;
-        if (cost > budget.left()) {
-          out.skipped.push({ name: job.name, why: 'budget' }); // waits for the next run
-          continue;
-        }
         const res = await job.run(jenv, now, ctx);
         if (job.record !== false) {
-          await recordJob(env, job.name, res?.day || day, 'done', { rows: res?.rows ?? 0, at: now });
+          await recordJob(book, job.name, res?.day || day, 'done', { rows: res?.rows ?? 0, at: now });
         }
         out.ran.push(job.name);
       } catch (e) {
@@ -134,19 +148,19 @@ export async function runCron(env, ctx, now = Date.now(), jobs = JOBS) {
         console.error(`stats cron: job ${job.name} failed: ${error}`);
         out.failed.push({ name: job.name, error });
         try {
-          await recordJob(env, job.name, day || eatDay(now), 'failed', { error, at: now });
+          await recordJob(book, job.name, day || eatDay(now), 'failed', { error, at: now });
         } catch (e2) {
           console.error(`stats cron: could not record the failure of ${job.name}: ${failureText(e2, env)}`);
         }
       }
     }
   } finally {
-    out.subrequests = budget.used;
     try {
-      await giveLock(env, until);
-    } catch {
-      // the lease runs out by itself after 10 minutes
+      await giveLock(book, until);
+    } catch (e) {
+      console.error(`stats cron: could not give the lease back (it runs out in 10 minutes): ${failureText(e, env)}`);
     }
+    out.subrequests = budget.used;
   }
   return out;
 }

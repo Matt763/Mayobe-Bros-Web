@@ -7,9 +7,9 @@ import { DatabaseSync } from 'node:sqlite';
 import worker from '../../cms-worker/src/index.js';
 import { makeEnv } from '../../cms-worker/test/helpers.mjs';
 import { fakeAe, point, ACCOUNT, parse } from '../../cms-worker/test/fake-ae.mjs';
-import { aeQuery, aeSelect, sqlString, COLUMNS } from '../../cms-worker/src/stats/ae.js';
-import { cfGraphql, accountRequestsToday, subrequestBudget, cfFetch, SUBREQUEST_MAX } from '../../cms-worker/src/stats/cf.js';
-import { runCron, JOBS, eatDay, eatHour, utcDay, recordJob, LOCK_MS, engageDayOf } from '../../cms-worker/src/stats/cron.js';
+import { aeQuery, aeSelect, sqlString, COLUMNS, isRefusedValue } from '../../cms-worker/src/stats/ae.js';
+import { cfGraphql, accountRequestsToday, subrequestBudget, cfFetchText, countedDb, SUBREQUEST_MAX, BOOKKEEPING } from '../../cms-worker/src/stats/cf.js';
+import { runCron, JOBS, eatDay, eatHour, utcDay, recordJob, LOCK_MS, engageDayOf, failureText } from '../../cms-worker/src/stats/cron.js';
 import { ghFetch } from '../../cms-worker/src/github.js';
 
 const MIGRATIONS = new URL('../../cms-worker/migrations/', import.meta.url);
@@ -215,51 +215,104 @@ test('cms stats: the engage job is due once a day, from 01:00 Dar es Salaam, unt
   assert.equal(row2.tries, 2);
 });
 
-test('cms stats: the subrequest counter stops at 45; a job that does not fit waits for the next run', async () => {
+test('cms stats: one budget counts fetches AND D1 calls, at most 40; a job that does not fit waits, one that hits the cap is recorded', async () => {
   const ae = fakeAe([point({ kind: 'v', day: '2026-12-12', path: '/' })]);
   const env = env0({ CLOUDFLARE: ae });
   const sql = aeSelect(env, { select: [{ agg: 'n', as: 'n' }], where: [{ col: 'kind', value: 'v' }] });
-  let made = 0;
+  let fetches = 0;
+  let reads = 0;
   const list = [
-    { name: 'greedy', cost: 1, run: async (e) => { for (let i = 0; i < 50; i++) { await aeQuery(e, sql); made++; } } },
+    {
+      name: 'greedy',
+      cost: 1,
+      run: async (e) => {
+        for (let i = 0; i < 30; i++) { await aeQuery(e, sql); fetches++; }
+        for (let i = 0; i < 30; i++) { await e.DB.prepare('SELECT 1 AS x').first(); reads++; }
+      },
+    },
     { name: 'after', cost: 1, run: async () => {} },
   ];
-  const r = await runCron(env, ctx, NOW, list);
-  assert.equal(made, SUBREQUEST_MAX);
-  assert.equal(ae.calls, 45);
-  assert.equal(r.subrequests, 45);
+  const warned = [];
+  const orig = [console.error, console.warn];
+  console.error = () => {};
+  console.warn = (...a) => warned.push(a.join(' '));
+  let r;
+  try {
+    r = await runCron(env, ctx, NOW, list);
+  } finally {
+    [console.error, console.warn] = orig;
+  }
+  // the lease took 1; jobs may reach 40 - 2 kept for bookkeeping = 38 in all, so greedy got 37 calls
+  assert.equal(fetches, 30);
+  assert.equal(reads, 7);
+  assert.equal(ae.calls, 30);
+  assert.equal(r.subrequests, SUBREQUEST_MAX, 'lease + 37 job calls + the failed row + giving the lease back = 40');
+  assert.equal(SUBREQUEST_MAX, 40);
+  assert.equal(BOOKKEEPING, 2);
   assert.deepEqual(r.failed.map((f) => f.name), ['greedy']);
-  assert.match(r.failed[0].error, /^subrequest_cap/);
+  assert.match(r.failed[0].error, /^budget \(38\+1>38\)$/);
   assert.deepEqual(r.skipped, [{ name: 'after', why: 'budget' }]);
+  assert.ok(warned.some((w) => w.includes('after') && w.includes('next run')), 'a job that waits is logged');
   const rows = await jobs(env);
   assert.equal(rows.find((x) => x.job === 'greedy').status, 'failed');
+  assert.equal(rows.find((x) => x.job === 'greedy').error, 'budget (38+1>38)');
   assert.equal(rows.find((x) => x.job === 'after'), undefined, 'a waiting job is not recorded as failed');
+  assert.equal(await env.DB.prepare('SELECT 1 FROM st_lock').first(), null, 'the lease was given back within the cap');
 
-  // costs: 40 used, a job needing 6 waits, one needing 5 runs
+  // a D1 batch is one call
+  const env3 = env0();
+  let leftAfter = null;
+  const r3 = await runCron(env3, ctx, NOW, [{
+    name: 'batcher',
+    cost: 1,
+    run: async (e) => {
+      const before = e.STATS_SUBREQ.left();
+      await e.DB.batch([1, 2, 3, 4, 5].map((i) => e.DB.prepare("INSERT INTO st_hour (day, hour, views) VALUES ('2026-12-12', ?, 1)").bind(i)));
+      leftAfter = before - e.STATS_SUBREQ.left();
+      return { rows: 5 };
+    },
+  }]);
+  assert.equal(leftAfter, 1);
+  assert.equal((await env3.DB.prepare('SELECT COUNT(*) AS n FROM st_hour').first()).n, 5);
+  assert.equal(r3.subrequests, 4, 'lease + batch + done row + giving the lease back');
+
+  // costs: a job needing more than is left waits, one that fits runs
   const env2 = env0({ CLOUDFLARE: fakeAe([]) });
   const ran = [];
-  const list2 = [
-    { name: 'forty', cost: 40, run: async (e) => { for (let i = 0; i < 40; i++) await aeQuery(e, sql); ran.push('forty'); } },
-    { name: 'six', cost: 6, run: async () => ran.push('six') },
-    { name: 'five', cost: 5, run: async (e) => { assert.equal(e.STATS_SUBREQ.left(), 5); ran.push('five'); } },
-  ];
-  const r2 = await runCron(env2, ctx, NOW, list2);
-  assert.deepEqual(ran, ['forty', 'five']);
-  assert.deepEqual(r2.skipped, [{ name: 'six', why: 'budget' }]);
-  // a fresh run has a fresh budget
-  const r3 = await runCron(env2, ctx, NOW + 15 * 60e3, [list2[1]]);
-  assert.deepEqual(r3.ran, ['six']);
+  console.warn = () => {};
+  let r2;
+  try {
+    r2 = await runCron(env2, ctx, NOW, [
+      { name: 'thirty', cost: 30, run: async (e) => { for (let i = 0; i < 30; i++) await aeQuery(e, sql); ran.push('thirty'); } },
+      { name: 'seven', cost: 7, run: async () => ran.push('seven') },
+      { name: 'six', cost: 6, run: async (e) => { assert.equal(e.STATS_SUBREQ.left(), 6); ran.push('six'); } },
+    ]);
+  } finally {
+    console.warn = orig[1];
+  }
+  // lease 1 + 30 + done row 1 = 32 used; 40 - 2 - 32 = 6 left for jobs
+  assert.deepEqual(ran, ['thirty', 'six']);
+  assert.deepEqual(r2.skipped, [{ name: 'seven', why: 'budget' }]);
+  const r4 = await runCron(env2, ctx, NOW + 15 * 60e3, [{ name: 'seven', cost: 7, run: async () => {} }]);
+  assert.deepEqual(r4.ran, ['seven'], 'a fresh run has a fresh budget');
 });
 
-test('cms stats: GitHub requests made inside a cron run count on the same budget', async () => {
-  const b = subrequestBudget(2);
+test('cms stats: GitHub requests and counted D1 calls stop at the cap', async () => {
+  const b = subrequestBudget(2, 0);
   const env = { STATS_SUBREQ: b, GITHUB: { fetch: async () => new Response('{}') } };
   await ghFetch(env, 'https://api.github.com/x', {});
   await ghFetch(env, 'https://api.github.com/x', {});
-  assert.throws(() => ghFetch(env, 'https://api.github.com/x', {}), /subrequest_cap/);
+  assert.throws(() => ghFetch(env, 'https://api.github.com/x', {}), /budget/);
   assert.equal(b.used, 2);
-  // outside a cron run nothing is counted
-  await ghFetch({ GITHUB: { fetch: async () => new Response('{}') } }, 'https://api.github.com/x', {});
+  await ghFetch({ GITHUB: { fetch: async () => new Response('{}') } }, 'https://api.github.com/x', {}); // outside a run
+  const b2 = subrequestBudget(3, 1);
+  const db = countedDb(makeEnv().DB, (n) => b2.spend(n));
+  await db.prepare('SELECT 1').first();
+  await db.prepare('SELECT 1').all();
+  assert.throws(() => db.prepare('SELECT 1').run(), /budget/);
+  b2.spendBookkeeping();
+  assert.equal(b2.used, 3);
+  assert.throws(() => b2.spendBookkeeping(), /budget/);
 });
 
 test('cms stats: the Worker exports scheduled(), which runs the cron on the scheduled time', async () => {
@@ -297,12 +350,16 @@ test('cms stats: aeSelect writes one whitelisted SELECT and counts with SUM(_sam
   assert.equal(COLUMNS.kind, 'index1');
 });
 
-test('cms stats: hostile input never reaches a query', async () => {
+test('cms stats: hostile input never reaches a query: the SQL sent holds no quote or backslash from any value', async () => {
   const env = env0();
   const ok = { select: [{ agg: 'n', as: 'n' }], where: [{ col: 'kind', value: 'v' }] };
-  const bad = [
+  // the shape of the query: closed whitelist
+  const badShape = [
     { ...ok, select: [{ col: 'blob2; DROP TABLE x' }] },
     { ...ok, select: [{ col: 'path', as: 'p FROM x --' }] },
+    { ...ok, select: [{ col: 'path', as: 'blob1' }] },
+    { ...ok, select: [{ agg: 'n', as: 'timestamp' }] },
+    { ...ok, select: [{ agg: 'n', as: 'select' }] },
     { ...ok, select: [{ agg: 'SUM(1)', as: 'n' }] },
     { ...ok, select: [{ agg: 'max', col: 'path', as: 'm' }] },
     { ...ok, where: [{ col: 'path', op: 'OR 1=1 --', value: '/' }] },
@@ -310,50 +367,90 @@ test('cms stats: hostile input never reaches a query', async () => {
     { ...ok, where: [{ col: 'day', value: "2026-12-12' OR '1'='1" }] },
     { ...ok, where: [{ col: 'kind', value: 'z' }] },
     { ...ok, where: [{ col: 'rate', value: '1 OR 1=1' }] },
-    { ...ok, where: [{ col: 'path', value: '/a\nb' }] },
-    { ...ok, where: [{ col: 'path', value: 'x'.repeat(513) }] },
-    { ...ok, where: [{ col: 'path', value: 42 }] },
     { ...ok, where: [] },
     { ...ok, orderBy: [{ by: 'n; DROP', dir: 'DESC' }] },
     { ...ok, orderBy: [{ by: 'n', dir: 'DESC, (SELECT 1)' }] },
     { ...ok, limit: '10; --' },
     { ...ok, limit: 1e9 },
     { ...ok, since: '0 OR 1=1' },
-    { select: [{ col: 'path' }, { agg: 'n', as: 'n' }], where: ok.where }, // plain column without GROUP BY
+    { select: [{ col: 'path' }, { agg: 'n', as: 'n' }], where: ok.where },
     { ...ok, select: [{ agg: 'n', as: 'n' }, { agg: 'weighted', as: 'n' }] },
     { ...ok, select: [{ col: 'constructor' }] },
     { ...ok, where: [{ col: '__proto__', value: 'x' }] },
   ];
-  for (const q of bad) assert.throws(() => aeSelect(env, q), /ae_bad_query/, JSON.stringify(q));
+  for (const q of badShape) assert.throws(() => aeSelect(env, q), /ae_bad_query/, JSON.stringify(q));
   assert.throws(() => aeSelect({ ...env, STATS_DATASET: 'mayobe_hits; DROP' }, ok), /ae_bad_query/);
 
-  // a value with quotes and backslashes stays one literal
-  const sql = aeSelect(env, { ...ok, where: [{ col: 'path', value: "/a'b\\' OR 1=1 --" }] });
-  assert.equal(sql, "SELECT SUM(_sample_interval) AS n FROM mayobe_hits WHERE blob2 = '/a\\'b\\\\\\' OR 1=1 --' FORMAT JSON");
-  const q = parse(sql);
-  assert.equal(q.where[0].value, "/a'b\\' OR 1=1 --");
-  assert.equal(sqlString("it's"), "'it\\'s'");
-  assert.throws(() => sqlString(null), /ae_bad_query/);
+  // values: refused with a typed error (the caller skips the value), whatever the column
+  const hostile = [
+    "' OR 1=1 --",
+    "\\' ; DROP TABLE x",
+    "a\\'b",
+    "a''b",
+    'a"b',
+    'a’b', 'a‘b', 'a“b', 'a”b', 'aʼb', 'a＇b',
+    'a;b', 'a#b', 'a--b', 'a/*b', 'a*/b',
+    'a\u0000b', 'a\nb', 'a\rb', 'a\tb', 'a\u007fb',
+    'x'.repeat(201),
+    "necta' UNION SELECT blob15 FROM mayobe_hits --",
+  ];
+  const sent = [];
+  const ae = fakeAe([]);
+  const spy = { fetch: (url, init) => { sent.push(String(init.body)); return ae.fetch(url, init); } };
+  const e2 = env0({ CLOUDFLARE: spy });
+  for (const col of ['path', 'ref', 'event_key', 'utm_campaign', 'city', 'channel']) {
+    for (const v of hostile) {
+      let err = null;
+      try {
+        await aeQuery(e2, aeSelect(e2, { ...ok, where: [{ col, value: v }] }));
+      } catch (x) {
+        err = x;
+      }
+      assert.ok(err && isRefusedValue(err) && err.message === 'ae_value_refused', `${col}: ${JSON.stringify(v)}`);
+    }
+  }
+  assert.equal(sent.length, 0, 'no refused value led to a request');
+  assert.throws(() => sqlString("it's"), (e) => isRefusedValue(e));
+  assert.throws(() => sqlString(null), (e) => isRefusedValue(e));
+  assert.throws(() => sqlString('/a%27b', 'path'), (e) => isRefusedValue(e), 'a percent-encoded path is skipped');
+  assert.throws(() => sqlString('/a b', 'path'), (e) => isRefusedValue(e));
+
+  // accepted values go out exactly as given, between plain quotes, and the whole SQL has no backslash or double quote
+  const good = [
+    ['path', '/post/educational/results/necta-csee-results-2025/'],
+    ['path', '/'],
+    ['ref', '(app) com.whatsapp'],
+    ['event_key', 'matokeo ya kidato cha nne'],
+    ['event_key', 'csee-2024'],
+    ['event_key', 'kiswahili: sarufi, insha?'],
+    ['city', 'Dar es Salaam'],
+    ['city', 'Zürich'],
+    ['utm_campaign', 'blog_move'],
+  ];
+  for (const [col, v] of good) {
+    await aeQuery(e2, aeSelect(e2, { ...ok, where: [{ col, value: v }, { col: 'visitor', op: '!=', value: '' }] }));
+    const s = sent.at(-1);
+    assert.ok(s.includes(` = '${v}'`), s);
+    assert.doesNotMatch(s, /[\\"‘’;#]|--|\/\*/, s);
+    assert.equal((s.match(/'/g) || []).length, 4, 'two plain literals, nothing else quoted');
+  }
 
   // aeQuery refuses SQL that is not one plain SELECT, before any request
-  const ae = fakeAe([]);
-  const e2 = env0({ CLOUDFLARE: ae });
+  const before = sent.length;
   for (const s of [
     'DELETE FROM mayobe_hits',
     "SELECT 1 FROM mayobe_hits WHERE blob1 = '' ; SELECT 2",
     'SELECT 1 FROM mayobe_hits -- x',
     'SELECT 1 /* x */ FROM mayobe_hits',
     "SELECT 1 FROM mayobe_hits WHERE blob1 = 'open",
+    "SELECT 1 FROM mayobe_hits WHERE blob2 = 'a\\' OR 1=1 OR blob2 = ''",
+    'SELECT 1 FROM mayobe_hits WHERE blob2 = "a"',
+    "SELECT 1 FROM mayobe_hits WHERE blob2 = 'a\u0000'",
     ' SELECT 1',
     42,
   ]) await assert.rejects(aeQuery(e2, s), /ae_bad_query/, String(s));
-  assert.equal(ae.calls, 0);
-  // a ';' inside a literal is fine
-  await aeQuery(e2, aeSelect(e2, { ...ok, where: [{ col: 'path', value: '/a;b--c' }] }));
-  assert.equal(ae.calls, 1);
+  assert.equal(sent.length, before);
 });
-
-// ---------------- AE client against the fake ----------------
 
 test('cms stats: aeQuery posts the SQL with the token and returns rows with numbers as numbers', async () => {
   const day = '2026-12-12';
@@ -419,7 +516,7 @@ test('cms stats: aeQuery errors carry a fixed id and never the token', async () 
 
 test('cms stats: the request goes to the account SQL endpoint with a 10 s timeout and a counted subrequest', async () => {
   const seen = [];
-  const b = subrequestBudget(3);
+  const b = subrequestBudget(3, 0);
   const env = { CF_ACCOUNT_ID: ACCOUNT, CF_API_TOKEN: TOKEN, STATS_SUBREQ: b, CLOUDFLARE: { fetch: async (url, init) => { seen.push({ url, init }); return new Response(JSON.stringify({ meta: [], data: [] }), { status: 200 }); } } };
   await aeQuery(env, "SELECT SUM(_sample_interval) AS n FROM mayobe_hits WHERE index1 = 'v' FORMAT JSON");
   assert.equal(seen[0].url, `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/analytics_engine/sql`);
@@ -427,14 +524,30 @@ test('cms stats: the request goes to the account SQL endpoint with a 10 s timeou
   assert.equal(seen[0].init.headers.Authorization, `Bearer ${TOKEN}`);
   assert.ok(seen[0].init.signal instanceof AbortSignal);
   assert.equal(b.used, 1);
-  // cfFetch counts before it sends: no budget left, no request
   b.used = 3;
-  assert.throws(() => b.spend(), /subrequest_cap/);
-  await assert.rejects(cfFetch(env, 'https://api.cloudflare.com/x', {}, 'ae_failed'), /subrequest_cap/);
-  assert.equal(seen.length, 1);
-});
+  await assert.rejects(cfFetchText(env, 'https://api.cloudflare.com/x', {}, 'ae_failed'), /budget/);
+  assert.equal(seen.length, 1, 'counted before it is sent: no budget, no request');
 
-// ---------------- GraphQL ----------------
+  // the timeout covers the body too
+  const stall = {
+    CF_ACCOUNT_ID: ACCOUNT, CF_API_TOKEN: TOKEN, CF_TIMEOUT_MS: 30,
+    CLOUDFLARE: { fetch: async () => new Response(new ReadableStream({ start() {} }), { status: 200 }) },
+  };
+  const t0 = Date.now();
+  const e = await aeQuery(stall, "SELECT SUM(_sample_interval) AS n FROM mayobe_hits WHERE index1 = 'v' FORMAT JSON").then(() => null, (x) => x);
+  assert.equal(e.message, 'ae_failed');
+  assert.equal(e.reason, 'timeout');
+  assert.ok(Date.now() - t0 < 2000);
+
+  // a non-200 keeps a short, masked hint of why
+  const four = { CF_ACCOUNT_ID: ACCOUNT, CF_API_TOKEN: TOKEN, CLOUDFLARE: { fetch: async () => new Response(`unknown column blob99\n ${'x'.repeat(400)}`, { status: 422 }) } };
+  const e4 = await aeQuery(four, "SELECT SUM(_sample_interval) AS n FROM mayobe_hits WHERE index1 = 'v' FORMAT JSON").then(() => null, (x) => x);
+  assert.equal(e4.reason, 'status 422');
+  assert.ok(e4.detail.startsWith('unknown column blob99'));
+  assert.ok(e4.detail.length <= 200 && !/\n/.test(e4.detail));
+  assert.match(failureText(e4, four), /^ae_failed \(status 422\): unknown column blob99/);
+  assert.equal(failureText(Object.assign(new Error('ae_failed'), { reason: 'status 400', detail: `bad ${TOKEN}` }), { CF_API_TOKEN: TOKEN }), 'ae_failed (status 400): bad [secret]');
+});
 
 test('cms stats: accountRequestsToday asks for the UTC day of the account and sums the requests', async () => {
   const ae = fakeAe([], { accountRequests: 61234 });

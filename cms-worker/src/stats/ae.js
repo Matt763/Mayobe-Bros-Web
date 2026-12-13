@@ -2,9 +2,15 @@
 // "mayobe_hits") through Cloudflare's SQL API. No dependencies.
 //
 // Queries are BUILT, never typed: aeSelect() accepts only the logical column names of COLUMNS, the aggregates of
-// AGGREGATES, the operators of OPS and values that pass the column's own check; every string value goes through
-// sqlString(). aeQuery() refuses SQL that has a statement separator or a comment outside a string literal. So no text
-// that came from a visitor (a path, a search term) can change a query's shape.
+// AGGREGATES, the operators of OPS and values that pass the column's own check. String values are NEVER escaped (the
+// escape rule of Cloudflare's SQL dialect is not something to bet on: its docs say "standard SQL", ClickHouse also
+// takes backslashes): a value is put between single quotes only when it cannot contain anything to escape. Every value
+// must match a strict pattern (STRICT for path and ref, SAFE for the others: letters, digits, spaces and a few harmless
+// marks), at most a field cap long; a quote of any kind (' " and the Unicode quotes), a backslash, a semicolon, NUL or
+// any control character, '#', '--' and '/*' are refused by construction. A refused value throws AeValueRefused
+// (message 'ae_value_refused'); the caller skips that value (e.g. counts it under "(other)"), it never reaches SQL.
+// aeQuery() then refuses any SQL with a backslash or double quote anywhere, or a quote, separator or comment outside
+// a plain '...' literal. So no text that came from a visitor (a path, a search term) can change a query's shape.
 //
 // Counting: every count is SUM(_sample_interval) (AE may sample rows itself and records how many each row stands for);
 // an estimate from the counter's own 1-in-N sampling is SUM(_sample_interval * double1) (double1 = the rate weight n).
@@ -20,7 +26,7 @@
 //   double1 rate weight n (1, 2 or 4; 1 on 'x' points)                 double2 Dar es Salaam hour 0-23
 // Set-aside ('x') points carry only day, path (when clean), reason and the doubles.
 
-import { cfFetch, credentials, CF_API } from './cf.js';
+import { cfFetchText, credentials, errorDetail, CF_API } from './cf.js';
 
 export const COLUMNS = Object.freeze({
   kind: 'index1',
@@ -61,19 +67,40 @@ const NUMERIC = new Set(['rate', 'hour']);
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ALIAS_RE = /^[a-z][a-z0-9_]{0,30}$/;
 const DATASET_RE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
-const STRING_MAX = 512;
+const STRING_MAX = 200; // the field cap (cleanPath keeps at most 200 characters; terms 60, UTM values less)
+// SQL words and raw AE column names may not be aliases (an alias named blob1 could shadow the column in WHERE).
+const RESERVED_ALIAS = /^(blob\d+|double\d+|index\d+|timestamp|_sample_interval|select|from|where|group|by|order|limit|format|json|and|or|not|in|as|asc|desc|having|union|join|on|is|null|like|between|case|when|then|else|end|distinct|count|sum|max|min|avg)$/i;
+// Paths and referrer hosts: letters, digits and - _ . / ~ ( ) : [ ] space only (no %). A percent-encoded path is skipped.
+const STRICT = { path: /^\/[A-Za-z0-9._~\/-]{0,199}$/, ref: /^[a-z0-9._:()\[\] -]{0,200}$/ };
+// Everything else (channel, UTM, screen, browser, os, places, hashes, event kinds and keys, flags): Unicode letters,
+// marks and digits, space and _ - . , : / ( ) + & @ = ! ? only. No quote, backslash, ;, #, * or control character.
+const SAFE = /^[\p{L}\p{M}\p{N} _\-.,:/()+&@=!?]*$/u;
+// Letters that look like quotes (modifier apostrophes, primes): refused too, in case a parser normalises them.
+const QUOTE_LIKE = /[ʹ-ʼˈˊˋ′-‷]/u;
+
+// A value the whitelist refuses. The caller skips it; it is never put into SQL.
+export class AeValueRefused extends Error {
+  constructor(reason) {
+    super('ae_value_refused');
+    this.name = 'AeValueRefused';
+    this.reason = reason;
+  }
+}
+export const isRefusedValue = (e) => e instanceof AeValueRefused;
 const LIMIT_MAX = 100_000;
 const SQL_MAX = 16_000;
 
 const bad = (reason) => Object.assign(new Error('ae_bad_query'), { reason });
 
-// A ClickHouse string literal. Refuses anything but a string of at most 512 characters without control characters;
-// backslashes and single quotes are escaped.
-export function sqlString(s) {
-  if (typeof s !== 'string') throw bad('not_string');
-  if (s.length > STRING_MAX) throw bad('too_long');
-  if (/[\u0000-\u001f\u007f]/.test(s)) throw bad('control_char');
-  return `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+// Checks one string value for a column ('' = any non-path column) and returns it between single quotes, unescaped.
+// Throws AeValueRefused for anything outside the column's pattern, longer than the cap, or holding '--', '/*' or '*/'.
+export function sqlString(s, col = '') {
+  if (typeof s !== 'string') throw new AeValueRefused('not_string');
+  if (s.length > STRING_MAX) throw new AeValueRefused('too_long');
+  const re = STRICT[col] || SAFE;
+  if (!re.test(s) || QUOTE_LIKE.test(s)) throw new AeValueRefused('character');
+  if (s.includes('--') || s.includes('/*') || s.includes('*/')) throw new AeValueRefused('comment');
+  return `'${s}'`;
 }
 
 function column(name) {
@@ -88,13 +115,13 @@ function literal(col, v) {
   }
   if (col === 'day' && (typeof v !== 'string' || !DAY_RE.test(v))) throw bad('day');
   if (col === 'kind' && !KINDS.includes(v)) throw bad('kind');
-  return sqlString(v);
+  return sqlString(v, col);
 }
 
 function selectItem(item) {
   if (!item || typeof item !== 'object') throw bad('select');
   const as = item.as ?? item.col;
-  if (typeof as !== 'string' || !ALIAS_RE.test(as)) throw bad('alias');
+  if (typeof as !== 'string' || !ALIAS_RE.test(as) || RESERVED_ALIAS.test(as)) throw bad('alias');
   if (item.col !== undefined && item.agg === undefined) return { sql: `${column(item.col)} AS ${as}`, as, group: column(item.col) };
   switch (item.agg) {
     case 'n': return { sql: `SUM(_sample_interval) AS ${as}`, as };
@@ -177,30 +204,32 @@ export function datasetOf(env) {
   return d;
 }
 
-// The SQL with every string literal blanked, to look for what may only appear outside literals.
-const outsideLiterals = (sql) => sql.replace(/'(?:[^'\\]|\\.)*'/g, "''");
+// The SQL with every plain '...' literal blanked (literals never hold an escape: see sqlString).
+const outsideLiterals = (sql) => sql.replace(/'[^']*'/g, "''");
 
 // Runs one SQL statement on the AE SQL API and returns its rows (`data`), numbers as numbers.
 // POST https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/analytics_engine/sql, body = the SQL, bearer
-// CF_API_TOKEN, 10 s timeout. Throws Error('ae_failed') with reason 'status <n>', 'timeout', 'network', 'bad_json',
-// 'not_configured'; Error('ae_bad_query') before any request for SQL that is not one plain SELECT.
-// An empty result is [] (never null).
+// CF_API_TOKEN, 10 s timeout for the whole answer (headers and body). Throws Error('ae_failed') with reason
+// 'status <n>', 'timeout', 'network', 'bad_json', 'not_configured' (a non-200 also carries `detail`: the first 200
+// characters of Cloudflare's error text, which echoes the SQL, never the token); Error('ae_bad_query') before any
+// request for SQL that is not one plain SELECT. An empty result is [] (never null).
 export async function aeQuery(env, sql) {
   if (typeof sql !== 'string' || sql.length > SQL_MAX || !/^SELECT\s/.test(sql)) throw bad('not_select');
+  if (/[\\"\u0000-\u001f\u007f]/.test(sql)) throw bad('character'); // no backslash, double quote or control character anywhere
   const bare = outsideLiterals(sql);
   if (/'/.test(bare.replace(/''/g, ''))) throw bad('quote'); // an unclosed literal
   if (/;|--|\/\*|#/.test(bare)) throw bad('separator');
   const { account, token } = credentials(env, 'ae_failed');
   const url = `${CF_API}/accounts/${account}/analytics_engine/sql`;
-  const res = await cfFetch(env, url, {
+  const { status, text } = await cfFetchText(env, url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'text/plain; charset=utf-8', 'User-Agent': 'mayobe-cms' },
     body: sql,
   }, 'ae_failed');
-  if (res.status !== 200) throw Object.assign(new Error('ae_failed'), { reason: `status ${res.status}` });
+  if (status !== 200) throw Object.assign(new Error('ae_failed'), { reason: `status ${status}`, detail: errorDetail(text) });
   let body;
   try {
-    body = await res.json();
+    body = JSON.parse(text);
   } catch {
     throw Object.assign(new Error('ae_failed'), { reason: 'bad_json' });
   }

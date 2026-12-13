@@ -51,7 +51,7 @@ function tokens(sql) {
       for (;;) {
         if (i >= sql.length) throw new Error('unclosed string');
         const d = sql[i];
-        if (d === '\\') { v += sql[i + 1]; i += 2; continue; }
+        if (d === '\\') throw new Error('backslash in a literal'); // aeSelect never writes one
         if (d === "'") { i++; break; }
         v += d;
         i++;
