@@ -21,8 +21,15 @@
 // - Lists hold at most LIST_CAP rows; `truncated: true` says there were more.
 // - Every request value is checked against a fixed list or pattern before use (400 otherwise); values reach D1 only as
 //   bound parameters and AE only through aeSelect's whitelist. Who may read what: scope.js (403 stats_forbidden).
+// - Comparisons (B1b): overview, dim and events also carry `complete` (the range's number of days ending YESTERDAY) and
+//   `previous` (as many days before that), each with its own estimated, gaps and states, so the app can refuse a
+//   comparison honestly. Complete days only: today is never in either (overview gives it apart as `today`). Days before
+//   the counter existed are gaps there with state 'not_counted' (a comparison needs both sides). Range 'all' has no
+//   previous range: both are null. Every new day series holds null on a gap day, never 0.
 // Cost per request: the session check (2 or 3 D1 calls), ONE D1 batch, at most 2 AE questions, and the site catalog
 // (at most 3 GitHub/site subrequests) on posts, post, realtime (titles) and quality (the share). No per-post loops.
+// Statements per batch: overview 8, posts 9, post 8, dim 6 (5 for 'all'), events 9 (7 for 'all'), search-terms and
+// notfound 5, quality 10.
 import { json, error } from '../http.js';
 import { requireSession } from '../session.js';
 import { catalog } from '../catalog.js';
@@ -132,6 +139,9 @@ const JOBS_SQL = "SELECT day, status, error FROM st_jobs WHERE job = 'rollup' AN
 const SINCE_SQL = "SELECT MIN(day) AS since FROM st_jobs WHERE job = 'rollup' AND status = 'done' AND (error IS NULL OR error <> ?)";
 const HOURS_SQL = 'SELECT day, hour, rate_max FROM st_hour WHERE day BETWEEN ? AND ? AND rate_max > 1 ORDER BY day, hour';
 const CONSENT_SQL = 'SELECT COUNT(*) AS n FROM st_quality_day WHERE day BETWEEN ? AND ? AND consent_accept > 0';
+const CONSENT_DAYS_SQL = 'SELECT day FROM st_quality_day WHERE day BETWEEN ? AND ? AND consent_accept > 0';
+const ENGAGE_DONE_SQL = "SELECT day FROM st_jobs WHERE job = 'engage' AND status = 'done' AND day BETWEEN ? AND ?";
+const NEVER = '9999-12-31'; // binds a statement that must return nothing (keeps the batch's positions fixed)
 
 // The asked range as days. 'all' starts at `since` (known only after the batch): from null until then.
 function rangeOf(key, today) {
@@ -186,6 +196,75 @@ function estimatedOf(hourRows, dataDays, liveHours, today) {
     by.set(today, e);
   }
   return [...by.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
+}
+
+// ---------------- comparison windows (B1b) ----------------
+
+// The two windows a comparison uses, or null for 'all'. Complete days only: both end before today.
+function compareWindows(key, today) {
+  if (!Object.hasOwn(RANGE_DAYS, key)) return null;
+  const len = RANGE_DAYS[key];
+  return {
+    complete: { from: addDays(today, -len), to: addDays(today, -1) },
+    previous: { from: addDays(today, -2 * len), to: addDays(today, -len - 1) },
+  };
+}
+
+// Which days of a window of complete days hold data. Like frame(), except that days before `since` are gaps with state
+// 'not_counted' (the counter did not exist: nothing to compare with). -> { days, data, gaps, states }
+function windowFrame(w, jobsByDay, since) {
+  const out = { days: [], data: [], gaps: [], states: [] };
+  for (let d = w.from; d <= w.to && out.days.length <= MAX_DAYS; d = addDays(d, 1)) {
+    out.days.push(d);
+    if (!since || d < since) {
+      out.gaps.push(d);
+      out.states.push({ day: d, state: 'not_counted' });
+      continue;
+    }
+    const j = jobsByDay.get(d);
+    if (j && j.status === 'done' && j.error !== NO_POINTS) {
+      out.data.push(d);
+      if (typeof j.error === 'string' && j.error.startsWith('trimmed')) out.states.push({ day: d, state: 'trimmed' });
+      continue;
+    }
+    out.gaps.push(d);
+    out.states.push({ day: d, state: !j ? 'pending' : j.status === 'done' ? 'no_points' : j.status });
+  }
+  return out;
+}
+
+// The days of a window (UTC days for engage) the engage job has not finished.
+const engageGapsOf = (wf, engDone) => wf.days.filter((d) => !engDone.has(d));
+
+// Engage rows (kind, n) -> the five engage totals.
+function engageTotals(rows, field = 'n') {
+  const out = { reads: 0, comments: 0, reactions: 0, signups: 0, unsubscribes: 0 };
+  for (const x of rows) {
+    const n = num(x[field]);
+    if (x.kind === 'read') out.reads += n;
+    else if (x.kind === 'comment') out.comments += n;
+    else if (x.kind === 'standing:signup') out.signups += n;
+    else if (x.kind === 'standing:unsubscribe') out.unsubscribes += n;
+    else if (typeof x.kind === 'string' && x.kind.startsWith('standing:reaction:')) out.reactions += n;
+  }
+  return out;
+}
+const nullAll = (o) => Object.fromEntries(Object.keys(o).map((k) => [k, null]));
+
+// The time of day (Dar es Salaam, HH:MM) the live figures run to.
+const eatClock = (now) => new Date(now + 3 * 3600e3).toISOString().slice(11, 16);
+
+// The two comparison windows of a route: { range, estimated, gaps, states, partial } each, or null for 'all'.
+function windowsOf(cw, jobRows, sinceDay, hourRows, consentDays, today) {
+  if (!cw) return { complete: null, previous: null, frames: null };
+  const byDay = new Map(jobRows.map((j) => [j.day, j]));
+  const frames = {};
+  const one = (name) => {
+    const wf = windowFrame(cw[name], byDay, sinceDay);
+    frames[name] = wf;
+    return { range: cw[name], estimated: estimatedOf(hourRows, wf.data, null, today), gaps: wf.gaps, states: wf.states, partial: wf.days.some((d) => consentDays.has(d)) };
+  };
+  return { complete: one('complete'), previous: one('previous'), frames };
 }
 
 function envelope(source, range, f, estimated, partial, extra) {
@@ -260,16 +339,23 @@ export async function overviewRoute(request, _m, env) {
   const p = params(request, { range: RANGES });
   const now = Date.now();
   const today = eatDay(now);
-  const r = rangeOf(p.range || 'week', today);
-  const [jobs, since, pages, visitors, hours, consent] = await env.DB.batch([
-    env.DB.prepare(JOBS_SQL).bind(r.sqlFrom, today),
+  const key = p.range || 'week';
+  const r = rangeOf(key, today);
+  const cw = compareWindows(key, today);
+  const lo = cw ? cw.previous.from : r.sqlFrom; // the range and both comparison windows, read by the same statements
+  const [jobs, since, pages, visitors, hours, consent, engReads, engJobs] = await env.DB.batch([
+    env.DB.prepare(JOBS_SQL).bind(lo, today),
     env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
-    env.DB.prepare('SELECT day, SUM(views) AS v, SUM(views_est) AS e FROM st_page_day WHERE day BETWEEN ? AND ? GROUP BY day').bind(r.sqlFrom, today),
-    env.DB.prepare("SELECT day, n FROM st_event_day WHERE kind = 'site' AND key = 'visitors' AND day BETWEEN ? AND ?").bind(r.sqlFrom, today),
-    env.DB.prepare(HOURS_SQL).bind(r.sqlFrom, today),
-    env.DB.prepare(CONSENT_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare('SELECT day, SUM(views) AS v, SUM(views_est) AS e FROM st_page_day WHERE day BETWEEN ? AND ? GROUP BY day').bind(lo, today),
+    env.DB.prepare("SELECT day, n FROM st_event_day WHERE kind = 'site' AND key = 'visitors' AND day BETWEEN ? AND ?").bind(lo, today),
+    env.DB.prepare(HOURS_SQL).bind(lo, today),
+    env.DB.prepare(CONSENT_DAYS_SQL).bind(lo, today),
+    env.DB.prepare("SELECT day, SUM(n) AS n FROM st_engage_day WHERE kind = 'read' AND day BETWEEN ? AND ? GROUP BY day")
+      .bind(cw ? cw.previous.from : NEVER, cw ? cw.complete.to : NEVER),
+    env.DB.prepare(ENGAGE_DONE_SQL).bind(cw ? cw.previous.from : NEVER, cw ? cw.complete.to : NEVER),
   ]);
   const sinceDay = since.results[0]?.since ?? null;
+  const consentDays = new Set(consent.results.map((x) => x.day));
   const live = await tryLive(async () => ({ ...(await liveHours(env, today, now)), visitors: await liveVisitors(env, today, now) }));
   const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: live ? 'ok' : 'failed' });
   const pv = new Map(pages.results.map((x) => [x.day, x]));
@@ -284,11 +370,66 @@ export async function overviewRoute(request, _m, env) {
     visSum += d === today ? live.visitors : vis.get(d) || 0;
   }
   const estimated = estimatedOf(hours.results, f.data, live?.hours, today);
-  const partial = num(consent.results[0]?.n) > 0 || Boolean(live?.partial);
-  return json(envelope('counter', { from: r.from ?? sinceDay ?? today, to: today }, f, estimated, partial, {
+  const rangeFrom = r.from ?? sinceDay ?? today;
+  const partial = [...consentDays].some((d) => d >= r.sqlFrom && d <= today) || Boolean(live?.partial);
+  // visitors per day of the range: every day of the frame, null on a gap, atLeast on a day with sampled hours
+  const estDays = new Set(estimated.map((e) => e.day));
+  const dataDays = new Set(f.data);
+  const visitorsSeries = [...f.data, ...f.gaps].sort().map((d) => ({
+    day: d,
+    dailyVisitors: !dataDays.has(d) ? null : d === today ? live.visitors : vis.get(d) || 0,
+    atLeast: dataDays.has(d) && estDays.has(d),
+  }));
+  // the comparison windows, from the same rows
+  const w = windowsOf(cw, jobs.results, sinceDay, hours.results, consentDays, today);
+  const engDone = new Set(engJobs.results.map((x) => x.day));
+  const readsByDay = new Map(engReads.results.map((x) => [x.day, num(x.n)]));
+  const win = (name) => {
+    const wf = w.frames[name];
+    const keep = new Set(wf.data);
+    const wEst = new Set(w[name].estimated.map((e) => e.day));
+    const wSeries = [];
+    const wVisitors = [];
+    let v = 0, e = 0, vs = 0;
+    for (const d of wf.days) {
+      if (!keep.has(d)) {
+        wSeries.push({ day: d, views: null, viewsEst: null });
+        wVisitors.push({ day: d, dailyVisitors: null, atLeast: false });
+        continue;
+      }
+      const o = pv.get(d) || { v: 0, e: 0 };
+      wSeries.push({ day: d, views: num(o.v), viewsEst: num(o.e) });
+      wVisitors.push({ day: d, dailyVisitors: vis.get(d) || 0, atLeast: wEst.has(d) });
+      v += num(o.v);
+      e += num(o.e);
+      vs += vis.get(d) || 0;
+    }
+    const any = wf.data.length > 0;
+    const engGaps = engageGapsOf(wf, engDone);
+    return {
+      ...w[name],
+      views: any ? v : null,
+      viewsEst: any ? e : null,
+      visitorsAvg: mean(vs, wf.data.length),
+      // engaged reads: their own source and their own (UTC) days, never added to views
+      engaged: {
+        source: 'engage', readsDay: 'utc',
+        reads: engGaps.length === wf.days.length ? null : wf.days.reduce((s, d) => s + (engDone.has(d) ? readsByDay.get(d) || 0 : 0), 0),
+        gaps: engGaps,
+      },
+      series: wSeries,
+      visitorsSeries: wVisitors,
+    };
+  };
+  return json(envelope('counter', { from: rangeFrom, to: today }, f, estimated, partial, {
     since: sinceDay,
     cards: { views, viewsEst, avgDailyVisitors: mean(visSum, f.data.length), visitorsAtLeast: estimated.length > 0 },
     series,
+    visitorsSeries,
+    complete: cw ? win('complete') : null,
+    previous: cw ? win('previous') : null,
+    // today so far: never part of a comparison; null when the live figures could not be read
+    today: live ? { views: live.views, viewsEst: live.viewsEst, until: eatClock(now) } : null,
   }));
 }
 
@@ -368,6 +509,10 @@ export async function realtimeRoute(request, _m, env) {
 
 const PAGE_SUMS_SQL = `SELECT path, SUM(views) AS v, SUM(views_est) AS e, SUM(visitors) AS vis FROM st_page_day
   WHERE day BETWEEN ? AND ? AND path LIKE '/post/%' GROUP BY path`;
+const SPARK_DAYS = 30;
+// One row per post path: 'day:views:views_est,...' over the spark window (parsed only for the rows returned).
+const SPARK_SQL = `SELECT path, group_concat(day || ':' || views || ':' || views_est) AS d FROM st_page_day
+  WHERE day BETWEEN ? AND ? AND path LIKE '/post/%' GROUP BY path`;
 const POST_ENGAGE_SQL = `SELECT slug, kind, SUM(n) AS n FROM st_engage_day WHERE day BETWEEN ? AND ? AND slug <> ''
   AND kind IN ('read', 'comment') GROUP BY slug, kind`;
 
@@ -385,15 +530,18 @@ export async function postsRoute(request, _m, env) {
   const prev = r.from ? { from: addDays(r.from, -len), to: addDays(r.from, -1) } : null;
   const c = await siteCatalog(env);
   const trend = sort === 'rising' || sort === 'falling';
-  const [jobs, since, sums, prevSums, engage, hours, consent, authors] = await env.DB.batch([
-    env.DB.prepare(JOBS_SQL).bind(r.sqlFrom, today),
+  const sparkW = { from: addDays(today, -SPARK_DAYS), to: addDays(today, -1) }; // the last 30 complete days
+  const lo = r.sqlFrom < sparkW.from ? r.sqlFrom : sparkW.from;
+  const [jobs, since, sums, prevSums, engage, hours, consent, authors, sparks] = await env.DB.batch([
+    env.DB.prepare(JOBS_SQL).bind(lo, today),
     env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
     env.DB.prepare(PAGE_SUMS_SQL).bind(r.sqlFrom, today),
     env.DB.prepare(PAGE_SUMS_SQL).bind(trend ? prev.from : '9999-12-31', trend ? prev.to : '9999-12-31'),
     env.DB.prepare(POST_ENGAGE_SQL).bind(r.sqlFrom, today),
-    env.DB.prepare(HOURS_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(HOURS_SQL).bind(lo, today),
     env.DB.prepare(CONSENT_SQL).bind(r.sqlFrom, today),
     env.DB.prepare(AUTHORS_SQL),
+    env.DB.prepare(SPARK_SQL).bind(sparkW.from, sparkW.to),
   ]);
   const cat = statsCatalog(c, authors.results);
   const scope = statsScope(user, cat);
@@ -442,6 +590,23 @@ export async function postsRoute(request, _m, env) {
   else if (sort === 'falling') chosen = all.filter((x) => x.change < 0).sort((a, b) => a.change - b.change || bySlug(a, b));
   else chosen = all.filter((x) => x.row.date && x.row.date <= old && x.total === 0).sort((a, b) => (a.row.date < b.row.date ? -1 : 1) || bySlug(a, b));
   const list = capList(chosen.map((x) => x.row));
+  // sparklines: only for the rows returned (already in the reader's scope); null on a gap day, 0 on a rolled day the
+  // post had no views
+  const sw = windowFrame(sparkW, new Map(jobs.results.map((j) => [j.day, j])), sinceDay);
+  const swData = new Set(sw.data);
+  const sparkOf = new Map(sparks.results.map((x) => [x.path, x.d]));
+  for (const row of list.rows) {
+    const vals = new Map();
+    const text = sparkOf.get(row.path);
+    if (typeof text === 'string') {
+      for (const part of text.split(',')) {
+        const [d, v, e] = part.split(':');
+        vals.set(d, [Number(v), Number(e)]);
+      }
+    }
+    row.spark = sw.days.map((d) => (swData.has(d) ? num(vals.get(d)?.[0]) : null));
+    row.sparkEst = sw.days.map((d) => (swData.has(d) ? num(vals.get(d)?.[1]) : null));
+  }
   const estimated = estimatedOf(hours.results, f.data, live?.site.hours, today);
   const partial = num(consent.results[0]?.n) > 0 || Boolean(live?.site.partial);
   return json(envelope('counter', { from: r.from ?? sinceDay ?? today, to: today }, f, estimated, partial, {
@@ -451,6 +616,7 @@ export async function postsRoute(request, _m, env) {
     sourceOf: { views: 'counter', viewsEst: 'counter', avgDailyVisitors: 'counter', reads: 'engage', comments: 'engage' },
     readsDay: 'utc', // engaged reads are counted per UTC day
     visitorsThrough: 'rolled', // per-post visitors are counted once a day is rolled up: today's are not in avgDailyVisitors
+    sparkWindow: { range: sparkW, estimated: estimatedOf(hours.results, sw.data, null, today), gaps: sw.gaps, states: sw.states },
     ...list,
   }));
 }
@@ -522,36 +688,65 @@ export async function postRoute(request, m, env) {
 
 // ---------------- GET /v1/stats/dim/:dim ----------------
 
+// Sums over the complete window (cv, ce) and the previous window (pv, pe) in one statement. Binds: complete from/to
+// twice, then previous from/to twice.
+const CMP_COLS = `SUM(CASE WHEN day BETWEEN ? AND ? THEN views ELSE 0 END) AS cv, SUM(CASE WHEN day BETWEEN ? AND ? THEN views_est ELSE 0 END) AS ce,
+  SUM(CASE WHEN day BETWEEN ? AND ? THEN views ELSE 0 END) AS pv, SUM(CASE WHEN day BETWEEN ? AND ? THEN views_est ELSE 0 END) AS pe`;
+const cmpBinds = (cw) => [cw.complete.from, cw.complete.to, cw.complete.from, cw.complete.to, cw.previous.from, cw.previous.to, cw.previous.from, cw.previous.to];
+
 export async function dimRoute(request, m, env) {
   await begin(request, env, 'dim');
   const dim = m[1];
   if (!STAT_DIMS.includes(dim)) throw error(400, 'bad_dim');
   const p = params(request, { range: RANGES });
   const today = eatDay(Date.now());
-  const r = rangeOf(p.range || 'week', today);
+  const key = p.range || 'week';
+  const r = rangeOf(key, today);
+  const cw = compareWindows(key, today);
+  const lo = cw ? cw.previous.from : r.sqlFrom;
   const rowsSql = dim === 'section'
     ? env.DB.prepare(`SELECT section AS key, SUM(views) AS v, SUM(views_est) AS e, 0 AS vis FROM st_page_day
         WHERE day BETWEEN ? AND ? GROUP BY section ORDER BY SUM(views) + SUM(views_est) DESC, section LIMIT ${LIST_CAP + 1}`).bind(r.sqlFrom, today)
     : env.DB.prepare(`SELECT key, SUM(views) AS v, SUM(views_est) AS e, SUM(visitors) AS vis FROM st_dim_day
         WHERE dim = ? AND day BETWEEN ? AND ? GROUP BY key ORDER BY SUM(views) + SUM(views_est) DESC, key LIMIT ${LIST_CAP + 1}`).bind(dim, r.sqlFrom, today);
-  const [jobs, since, rows, hours, consent] = await env.DB.batch([
-    env.DB.prepare(JOBS_SQL).bind(r.sqlFrom, today),
+  // the complete and previous totals of the same keys as the list (same order and cap in the inner select)
+  const cmpSql = !cw ? null : dim === 'section'
+    ? env.DB.prepare(`SELECT section AS key, ${CMP_COLS} FROM st_page_day WHERE day BETWEEN ? AND ? AND section IN (SELECT section FROM st_page_day
+        WHERE day BETWEEN ? AND ? GROUP BY section ORDER BY SUM(views) + SUM(views_est) DESC, section LIMIT ${LIST_CAP + 1}) GROUP BY section`)
+      .bind(...cmpBinds(cw), cw.previous.from, cw.complete.to, r.sqlFrom, today)
+    : env.DB.prepare(`SELECT key, ${CMP_COLS} FROM st_dim_day WHERE dim = ? AND day BETWEEN ? AND ? AND key IN (SELECT key FROM st_dim_day
+        WHERE dim = ? AND day BETWEEN ? AND ? GROUP BY key ORDER BY SUM(views) + SUM(views_est) DESC, key LIMIT ${LIST_CAP + 1}) GROUP BY key`)
+      .bind(...cmpBinds(cw), dim, cw.previous.from, cw.complete.to, dim, r.sqlFrom, today);
+  const [jobs, since, rows, hours, consent, cmp] = await env.DB.batch([
+    env.DB.prepare(JOBS_SQL).bind(lo, today),
     env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
     rowsSql,
-    env.DB.prepare(HOURS_SQL).bind(r.sqlFrom, today),
-    env.DB.prepare(CONSENT_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(HOURS_SQL).bind(lo, today),
+    env.DB.prepare(CONSENT_DAYS_SQL).bind(lo, today),
+    ...(cmpSql ? [cmpSql] : []),
   ]);
   const sinceDay = since.results[0]?.since ?? null;
   const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: 'none' });
-  const list = capList(rows.results.map((x) => ({
-    key: typeof x.key === 'string' ? x.key : '',
-    views: num(x.v),
-    viewsEst: num(x.e),
-    // visitors cannot be summed over grouped rows ('(other)') or over the pages of a section
-    avgDailyVisitors: dim === 'section' || x.key === OTHER_KEY ? null : mean(num(x.vis), f.rolled.length),
-  })));
+  const byKey = new Map((cmp?.results || []).map((x) => [x.key, x]));
+  const list = capList(rows.results.map((x) => {
+    const c = byKey.get(x.key);
+    return {
+      key: typeof x.key === 'string' ? x.key : '',
+      views: num(x.v),
+      viewsEst: num(x.e),
+      // visitors cannot be summed over grouped rows ('(other)') or over the pages of a section
+      avgDailyVisitors: dim === 'section' || x.key === OTHER_KEY ? null : mean(num(x.vis), f.rolled.length),
+      complete: cw ? { views: num(c?.cv), viewsEst: num(c?.ce) } : null,
+      previous: cw ? { views: num(c?.pv), viewsEst: num(c?.pe) } : null,
+    };
+  }));
   const estimated = estimatedOf(hours.results, f.data, null, today);
-  return json(envelope('counter', { from: r.from ?? sinceDay ?? today, to: today }, f, estimated, num(consent.results[0]?.n) > 0, { since: sinceDay, dim, ...list }));
+  const rangeFrom = r.from ?? sinceDay ?? today;
+  const consentDays = new Set(consent.results.map((x) => x.day));
+  const w = windowsOf(cw, jobs.results, sinceDay, hours.results, consentDays, today);
+  return json(envelope('counter', { from: rangeFrom, to: today }, f, estimated, [...consentDays].some((d) => d >= r.sqlFrom && d <= today), {
+    since: sinceDay, dim, complete: w.complete, previous: w.previous, ...list,
+  }));
 }
 
 // ---------------- GET /v1/stats/events ----------------
@@ -560,39 +755,64 @@ export async function eventsRoute(request, _m, env) {
   await begin(request, env, 'events');
   const p = params(request, { range: RANGES });
   const today = eatDay(Date.now());
-  const r = rangeOf(p.range || 'week', today);
-  const [jobs, since, ev, eng, engJobs, hours, consent] = await env.DB.batch([
-    env.DB.prepare(JOBS_SQL).bind(r.sqlFrom, today),
+  const key = p.range || 'week';
+  const r = rangeOf(key, today);
+  const cw = compareWindows(key, today);
+  const lo = cw ? cw.previous.from : r.sqlFrom;
+  const kindsIn = COUNTER_EVENTS.map(() => '?').join(', ');
+  const [jobs, since, ev, eng, engJobs, hours, consent, evCmp, engCmp] = await env.DB.batch([
+    env.DB.prepare(JOBS_SQL).bind(lo, today),
     env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
     env.DB.prepare(`SELECT kind, SUM(n) AS n, SUM(n_est) AS e FROM st_event_day WHERE day BETWEEN ? AND ?
-      AND kind IN (${COUNTER_EVENTS.map(() => '?').join(', ')}) GROUP BY kind`).bind(r.sqlFrom, today, ...COUNTER_EVENTS),
+      AND kind IN (${kindsIn}) GROUP BY kind`).bind(r.sqlFrom, today, ...COUNTER_EVENTS),
     env.DB.prepare('SELECT kind, SUM(n) AS n FROM st_engage_day WHERE day BETWEEN ? AND ? GROUP BY kind').bind(r.sqlFrom, today),
-    env.DB.prepare("SELECT day FROM st_jobs WHERE job = 'engage' AND status = 'done' AND day BETWEEN ? AND ?").bind(r.sqlFrom, today),
-    env.DB.prepare(HOURS_SQL).bind(r.sqlFrom, today),
-    env.DB.prepare(CONSENT_SQL).bind(r.sqlFrom, today),
+    env.DB.prepare(ENGAGE_DONE_SQL).bind(lo, today),
+    env.DB.prepare(HOURS_SQL).bind(lo, today),
+    env.DB.prepare(CONSENT_DAYS_SQL).bind(lo, today),
+    ...(cw ? [
+      env.DB.prepare(`SELECT kind, SUM(CASE WHEN day BETWEEN ? AND ? THEN n ELSE 0 END) AS cv, SUM(CASE WHEN day BETWEEN ? AND ? THEN n_est ELSE 0 END) AS ce,
+        SUM(CASE WHEN day BETWEEN ? AND ? THEN n ELSE 0 END) AS pv, SUM(CASE WHEN day BETWEEN ? AND ? THEN n_est ELSE 0 END) AS pe
+        FROM st_event_day WHERE day BETWEEN ? AND ? AND kind IN (${kindsIn}) GROUP BY kind`)
+        .bind(...cmpBinds(cw), cw.previous.from, cw.complete.to, ...COUNTER_EVENTS),
+      env.DB.prepare(`SELECT kind, SUM(CASE WHEN day BETWEEN ? AND ? THEN n ELSE 0 END) AS cv, SUM(CASE WHEN day BETWEEN ? AND ? THEN n ELSE 0 END) AS pv
+        FROM st_engage_day WHERE day BETWEEN ? AND ? GROUP BY kind`)
+        .bind(cw.complete.from, cw.complete.to, cw.previous.from, cw.previous.to, cw.previous.from, cw.complete.to),
+    ] : []),
   ]);
   const sinceDay = since.results[0]?.since ?? null;
   const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: 'none' });
   const counter = Object.fromEntries(COUNTER_EVENTS.map((k) => [k, 0]));
   const counterEst = Object.fromEntries(COUNTER_EVENTS.map((k) => [k, 0]));
   for (const x of ev.results) { counter[x.kind] = num(x.n); counterEst[x.kind] = num(x.e); }
-  const engage = { reads: 0, comments: 0, reactions: 0, signups: 0, unsubscribes: 0 };
-  for (const x of eng.results) {
-    if (x.kind === 'read') engage.reads += num(x.n);
-    else if (x.kind === 'comment') engage.comments += num(x.n);
-    else if (x.kind === 'standing:signup') engage.signups += num(x.n);
-    else if (x.kind === 'standing:unsubscribe') engage.unsubscribes += num(x.n);
-    else if (typeof x.kind === 'string' && x.kind.startsWith('standing:reaction:')) engage.reactions += num(x.n);
-  }
+  const engage = engageTotals(eng.results);
   // engage days are rolled by their own job: the days of the range (before today) it has not finished
   const engDone = new Set(engJobs.results.map((x) => x.day));
   const engageGaps = [];
   const from = r.from ?? sinceDay ?? today;
   for (let d = from; d < today && engageGaps.length <= MAX_DAYS; d = addDays(d, 1)) if (!engDone.has(d)) engageGaps.push(d);
   const estimated = estimatedOf(hours.results, f.data, null, today);
-  return json(envelope('counter', { from, to: today }, f, estimated, num(consent.results[0]?.n) > 0, {
+  const consentDays = new Set(consent.results.map((x) => x.day));
+  // the comparison windows: counter totals per event, and engage in its own object with its own (UTC) gaps
+  const w = windowsOf(cw, jobs.results, sinceDay, hours.results, consentDays, today);
+  const side = (name, v, e) => {
+    if (!cw) return null;
+    const wf = w.frames[name];
+    const keep = wf.data.length > 0;
+    const c = Object.fromEntries(COUNTER_EVENTS.map((k) => [k, keep ? 0 : null]));
+    const ce = Object.fromEntries(COUNTER_EVENTS.map((k) => [k, keep ? 0 : null]));
+    if (keep) for (const x of evCmp.results) { c[x.kind] = num(x[v]); ce[x.kind] = num(x[e]); }
+    const engGaps = engageGapsOf(wf, engDone);
+    const totals = engageTotals(engCmp.results, v);
+    return {
+      ...w[name], counter: c, counterEst: ce,
+      engage: { source: 'engage', readsDay: 'utc', ...(engGaps.length === wf.days.length ? nullAll(totals) : totals), gaps: engGaps },
+    };
+  };
+  return json(envelope('counter', { from, to: today }, f, estimated, [...consentDays].some((d) => d >= r.sqlFrom && d <= today), {
     since: sinceDay,
     counter, counterEst, engage, engageGaps,
+    complete: side('complete', 'cv', 'ce'),
+    previous: side('previous', 'pv', 'pe'),
     sourceOf: { counter: 'counter', counterEst: 'counter', engage: 'engage' },
     readsDay: 'utc',
   }));
@@ -600,7 +820,7 @@ export async function eventsRoute(request, _m, env) {
 
 // ---------------- GET /v1/stats/search-terms and /v1/stats/notfound ----------------
 
-async function eventList(request, env, route, kinds, shape) {
+async function eventList(request, env, route, kinds, shape, extra = {}) {
   await begin(request, env, route);
   const p = params(request, { range: RANGES });
   const today = eatDay(Date.now());
@@ -608,7 +828,7 @@ async function eventList(request, env, route, kinds, shape) {
   const [jobs, since, rows, hours, consent] = await env.DB.batch([
     env.DB.prepare(JOBS_SQL).bind(r.sqlFrom, today),
     env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
-    env.DB.prepare(`SELECT kind, key, SUM(n) AS n, SUM(n_est) AS e FROM st_event_day WHERE day BETWEEN ? AND ?
+    env.DB.prepare(`SELECT kind, key, SUM(n) AS n, SUM(n_est) AS e, MIN(day) AS first, MAX(day) AS last FROM st_event_day WHERE day BETWEEN ? AND ?
       AND kind IN (${kinds.map(() => '?').join(', ')}) GROUP BY kind, key ORDER BY SUM(n) + SUM(n_est) DESC, key LIMIT ${LIST_CAP + 1}`)
       .bind(r.sqlFrom, today, ...kinds),
     env.DB.prepare(HOURS_SQL).bind(r.sqlFrom, today),
@@ -618,14 +838,16 @@ async function eventList(request, env, route, kinds, shape) {
   const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: 'none' });
   const list = capList(rows.results.map(shape));
   const estimated = estimatedOf(hours.results, f.data, null, today);
-  return json(envelope('counter', { from: r.from ?? sinceDay ?? today, to: today }, f, estimated, num(consent.results[0]?.n) > 0, { since: sinceDay, ...list }));
+  return json(envelope('counter', { from: r.from ?? sinceDay ?? today, to: today }, f, estimated, num(consent.results[0]?.n) > 0, { since: sinceDay, ...extra, ...list }));
 }
 
 export const searchTermsRoute = (request, _m, env) => eventList(request, env, 'search-terms', ['search', 'search_none'],
   (x) => ({ term: String(x.key ?? ''), n: num(x.n), nEst: num(x.e), none: x.kind === 'search_none' }));
 
 export const notFoundRoute = (request, _m, env) => eventList(request, env, 'notfound', ['notfound'],
-  (x) => ({ path: String(x.key ?? ''), n: num(x.n), nEst: num(x.e) }));
+  // firstSeen / lastSeen: the first and last day of the RANGE the path was asked for (seenWithin says so)
+  (x) => ({ path: String(x.key ?? ''), n: num(x.n), nEst: num(x.e), firstSeen: DAY_RE.test(x.first) ? x.first : null, lastSeen: DAY_RE.test(x.last) ? x.last : null }),
+  { seenWithin: 'range' });
 
 // ---------------- GET /v1/stats/quality ----------------
 

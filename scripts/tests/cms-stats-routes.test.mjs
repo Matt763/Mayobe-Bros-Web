@@ -420,7 +420,7 @@ test('stats lists: capped at 200 rows with truncated: true', async () => {
   const r = await get(env, t.owner, '/v1/stats/notfound?range=week');
   assert.equal(r.json.rows.length, LIST_CAP);
   assert.equal(r.json.truncated, true);
-  assert.deepEqual(r.json.rows[0], { path: '/gone-0/', n: 1000, nEst: 0 });
+  assert.deepEqual(r.json.rows[0], { path: '/gone-0/', n: 1000, nEst: 0, firstSeen: day(-1), lastSeen: day(-1) });
   const s = await get(env, t.owner, '/v1/stats/search-terms?range=week');
   assert.equal(s.json.truncated, false);
   assert.deepEqual(s.json.rows, [{ term: 'necta results', n: 5, nEst: 0, none: false }, { term: 'heslb fomu', n: 2, nEst: 0, none: true }]);
@@ -452,8 +452,8 @@ test('stats dim: rows with views and the mean of daily visitors; (other) and sec
   const { env, t } = await world();
   const r = await get(env, t.owner, '/v1/stats/dim/country?range=week');
   assert.deepEqual(r.json.rows, [
-    { key: 'TZ', views: 60, viewsEst: 0, avgDailyVisitors: (8 + 4) / 2 },
-    { key: '(other)', views: 3, viewsEst: 0, avgDailyVisitors: null },
+    { key: 'TZ', views: 60, viewsEst: 0, avgDailyVisitors: (8 + 4) / 2, complete: { views: 60, viewsEst: 0 }, previous: { views: 0, viewsEst: 0 } },
+    { key: '(other)', views: 3, viewsEst: 0, avgDailyVisitors: null, complete: { views: 3, viewsEst: 0 }, previous: { views: 0, viewsEst: 0 } },
   ]);
   const s = await get(env, t.owner, '/v1/stats/dim/section?range=week');
   assert.equal(s.json.rows[0].key, 'post/educational');
@@ -587,4 +587,238 @@ test('stats realtime: an AE answer whose minute is in another shape is refused, 
   assert.deepEqual(ok.json.realtime, { unavailable: false });
   ae.fail = 503;
   assert.deepEqual((await get(env, t.owner, '/v1/stats/realtime')).json.realtime, { unavailable: true, reason: 'ae_unavailable' });
+});
+
+// ---------------- B1b: previous period, visitors per day, post sparklines, 404 first/last seen ----------------
+// Comparison windows use complete days only: `complete` is the same number of days as the range ending YESTERDAY, and
+// `previous` the same number of days before it. Today so far is `today`, apart. 'all' has no previous range (null).
+
+const engageDone = (env, d) => ins(env, "INSERT OR REPLACE INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('engage', ?, 'done', 1, 1, ?, NULL)", d, NOW - 3600e3);
+const span = (a, b) => { const out = []; for (let i = a; i <= b; i++) out.push(day(i)); return out; };
+
+test('stats overview B1b: complete and previous windows end yesterday, with their own estimated, gaps and states', async () => {
+  const { env, t } = await world();
+  const r = await get(env, t.owner, '/v1/stats/overview?range=week');
+  assert.equal(r.status, 200);
+  const c = r.json.complete;
+  assert.deepEqual(c.range, { from: day(-7), to: day(-1) });
+  assert.equal(c.views, 95 + 35 + 20);
+  assert.equal(c.viewsEst, 40);
+  assert.equal(c.visitorsAvg, 20); // (10 + 20 + 30) / 3
+  assert.deepEqual(c.gaps, [day(-5), day(-4), day(-3), day(-2)]);
+  assert.deepEqual(c.estimated, [{ day: day(-1), hours: [9, 10], rate: 4 }]);
+  assert.equal(c.partial, true);
+  assert.deepEqual(c.series.map((x) => x.day), span(-7, -1));
+  for (const g of c.gaps) assert.deepEqual(c.series.find((x) => x.day === g), { day: g, views: null, viewsEst: null }, `${g} is null, never 0`);
+  assert.ok(!c.series.some((x) => x.day === TODAY), 'today is never in a comparison window');
+  // the previous 7 days were before the counter existed: every day a gap named not_counted, no number
+  const p = r.json.previous;
+  assert.deepEqual(p.range, { from: day(-14), to: day(-8) });
+  assert.equal(p.views, null);
+  assert.equal(p.viewsEst, null);
+  assert.equal(p.visitorsAvg, null);
+  assert.deepEqual(p.gaps, span(-14, -8));
+  assert.ok(p.states.every((x) => x.state === 'not_counted'));
+  assert.ok(p.series.every((x) => x.views === null && x.viewsEst === null));
+  // today so far, apart, with the time it runs to
+  assert.equal(r.json.today.views, 3);
+  assert.equal(r.json.today.viewsEst, 4);
+  assert.match(r.json.today.until, /^\d{2}:\d{2}$/);
+  // the B1 fields keep their meaning
+  assert.deepEqual(r.json.series.map((x) => x.day), [day(-6), day(-1), TODAY]);
+  assert.equal(r.json.range.from, day(-6));
+});
+
+test('stats overview B1b: previous window with data, gaps and a sampled day; engaged reads in their own engage object', async () => {
+  const { env, t } = await world();
+  await done(env, day(-10));
+  await pageDay(env, day(-10), pathOf('owners-post'), 12, 6, 3);
+  await siteVisitors(env, day(-10), 9);
+  await ins(env, 'INSERT INTO st_hour (day, hour, views, views_est, rate_max) VALUES (?, 14, 0, 6, 2)', day(-10));
+  await ins(env, "INSERT INTO st_engage_day (day, kind, slug, n) VALUES (?, 'read', 'owners-post', 4)", day(-10));
+  await ins(env, "INSERT INTO st_engage_day (day, kind, slug, n) VALUES (?, 'comment', 'owners-post', 9)", day(-10));
+  for (const d of span(-7, -1)) await engageDone(env, d);
+  await engageDone(env, day(-10));
+  const r = await get(env, t.owner, '/v1/stats/overview?range=week');
+  const p = r.json.previous;
+  assert.equal(p.views, 12);
+  assert.equal(p.viewsEst, 6);
+  assert.equal(p.visitorsAvg, 9);
+  assert.deepEqual(p.estimated, [{ day: day(-10), hours: [14], rate: 2 }]);
+  assert.deepEqual(p.gaps, [...span(-14, -11), day(-9), day(-8)]);
+  const st = Object.fromEntries(p.states.map((x) => [x.day, x.state]));
+  assert.equal(st[day(-12)], 'not_counted');
+  assert.equal(st[day(-9)], 'pending');
+  assert.equal(p.partial, false);
+  assert.deepEqual(p.series.find((x) => x.day === day(-10)), { day: day(-10), views: 12, viewsEst: 6 });
+  // engage stays its own source, never added to counter figures
+  assert.deepEqual(r.json.complete.engaged, { source: 'engage', readsDay: 'utc', reads: 7, gaps: [] });
+  assert.deepEqual(p.engaged, { source: 'engage', readsDay: 'utc', reads: 4, gaps: [...span(-14, -11), day(-9), day(-8)] });
+  assert.equal(r.json.complete.views, 150, 'engaged reads are not in views');
+});
+
+test('stats overview B1b: visitors per day, gap days null, sampled days marked atLeast', async () => {
+  const { env, t } = await world();
+  const r = await get(env, t.owner, '/v1/stats/overview?range=week');
+  assert.deepEqual(r.json.visitorsSeries, [
+    { day: day(-6), dailyVisitors: 20, atLeast: false },
+    { day: day(-5), dailyVisitors: null, atLeast: false },
+    { day: day(-4), dailyVisitors: null, atLeast: false },
+    { day: day(-3), dailyVisitors: null, atLeast: false },
+    { day: day(-2), dailyVisitors: null, atLeast: false },
+    { day: day(-1), dailyVisitors: 10, atLeast: true },
+    { day: TODAY, dailyVisitors: 2, atLeast: true },
+  ]);
+  // the comparison windows carry their own visitors per day
+  assert.ok(r.json.previous.visitorsSeries.every((x) => x.dailyVisitors === null));
+  assert.deepEqual(r.json.complete.visitorsSeries.find((x) => x.day === day(-7)), { day: day(-7), dailyVisitors: 30, atLeast: false });
+});
+
+test('stats overview B1b: range all has previous and complete null; range today compares yesterday with the day before; AE down', async () => {
+  const { env, t, ae } = await world();
+  const all = await get(env, t.owner, '/v1/stats/overview?range=all');
+  assert.equal(all.json.previous, null);
+  assert.equal(all.json.complete, null);
+  assert.equal(all.json.today.views, 3);
+  const td = await get(env, t.owner, '/v1/stats/overview?range=today');
+  assert.deepEqual(td.json.complete.range, { from: day(-1), to: day(-1) });
+  assert.equal(td.json.complete.views, 95);
+  assert.deepEqual(td.json.previous.range, { from: day(-2), to: day(-2) });
+  assert.deepEqual(td.json.previous.gaps, [day(-2)]);
+  assert.equal(td.json.previous.views, null);
+  ae.fail = 503;
+  const down = await get(env, t.owner, '/v1/stats/overview?range=week');
+  assert.equal(down.json.today, null, 'no live figures: no today object, never zeros');
+  assert.equal(down.json.visitorsSeries.at(-1).dailyVisitors, null);
+  assert.equal(down.json.complete.views, 150, 'complete days do not depend on AE');
+});
+
+test('stats posts B1b: spark = the last 30 complete days per row, null on gap days, 0 on a rolled day with no views', async () => {
+  const { env, t } = await world();
+  const r = await get(env, t.owner, '/v1/stats/posts?range=week&sort=weakest');
+  assert.deepEqual(r.json.sparkWindow.range, { from: day(-30), to: day(-1) });
+  const days = span(-30, -1);
+  assert.deepEqual(r.json.sparkWindow.gaps, days.filter((d) => ![day(-7), day(-6), day(-1)].includes(d)));
+  assert.deepEqual(r.json.sparkWindow.estimated, [{ day: day(-1), hours: [9, 10], rate: 4 }]);
+  const want = (vals) => days.map((d) => (d in vals ? vals[d] : null));
+  const best = await get(env, t.owner, '/v1/stats/posts?range=week&sort=best');
+  const pg = best.json.rows.find((x) => x.slug === 'peters-guide');
+  assert.deepEqual(pg.spark, want({ [day(-7)]: 5, [day(-6)]: 10, [day(-1)]: 30 }));
+  assert.deepEqual(pg.sparkEst, want({ [day(-7)]: 0, [day(-6)]: 0, [day(-1)]: 0 }));
+  const op = best.json.rows.find((x) => x.slug === 'owners-post');
+  assert.deepEqual(op.sparkEst, want({ [day(-7)]: 0, [day(-6)]: 0, [day(-1)]: 40 }));
+  // a rolled day with no row for the path is a real 0; a gap day stays null
+  assert.deepEqual(r.json.rows.find((x) => x.slug === 'quiet-post').spark, want({ [day(-7)]: 0, [day(-6)]: 0, [day(-1)]: 0 }));
+  for (const x of [...r.json.rows, ...best.json.rows]) assert.equal(x.spark.length, 30);
+  assert.ok(!JSON.stringify(r.json.sparkWindow).includes('/post/'), 'the window holds no per-path data');
+});
+
+test("stats posts B1b: a publisher's sparks are their own posts only", async () => {
+  const { env, t } = await world();
+  for (const sort of ['best', 'weakest', 'none']) {
+    const r = await get(env, t.pub, `/v1/stats/posts?range=week&sort=${sort}`);
+    assert.equal(r.status, 200);
+    for (const x of r.json.rows) assert.ok(['peters-guide', 'peters-second'].includes(x.slug));
+    const text = JSON.stringify(r.json);
+    for (const [slug] of POSTS.filter(([, , , a]) => a !== 'Peter Pub')) assert.ok(!text.includes(slug) && !text.includes(pathOf(slug)), `${sort}: ${slug}`);
+  }
+  const r = await get(env, t.pub, '/v1/stats/posts?range=week&sort=best');
+  const pg = r.json.rows.find((x) => x.slug === 'peters-guide');
+  assert.equal(pg.spark.at(-1), 30, "Peter's own number, not the owner's 60");
+  assert.ok(!pg.spark.includes(60));
+  assert.equal(r.json.rows.length, 1);
+});
+
+test('stats dim B1b: complete and previous totals per row, with their own estimated and gaps; all -> null', async () => {
+  const { env, t } = await world();
+  await done(env, day(-10));
+  await ins(env, "INSERT INTO st_dim_day (day, dim, key, views, views_est, visitors) VALUES (?, 'country', 'TZ', 15, 2, 3)", day(-10));
+  await ins(env, 'INSERT INTO st_hour (day, hour, views, views_est, rate_max) VALUES (?, 8, 0, 2, 2)', day(-10));
+  await ins(env, "INSERT INTO st_dim_day (day, dim, key, views, views_est, visitors) VALUES (?, 'country', 'TZ', 1, 0, 1)", day(-7));
+  const r = await get(env, t.owner, '/v1/stats/dim/country?range=week');
+  assert.deepEqual(r.json.rows, [
+    { key: 'TZ', views: 60, viewsEst: 0, avgDailyVisitors: (8 + 4) / 2, complete: { views: 61, viewsEst: 0 }, previous: { views: 15, viewsEst: 2 } },
+    { key: '(other)', views: 3, viewsEst: 0, avgDailyVisitors: null, complete: { views: 3, viewsEst: 0 }, previous: { views: 0, viewsEst: 0 } },
+  ]);
+  assert.deepEqual(r.json.complete.range, { from: day(-7), to: day(-1) });
+  assert.deepEqual(r.json.complete.gaps, [day(-5), day(-4), day(-3), day(-2)]);
+  assert.deepEqual(r.json.previous.range, { from: day(-14), to: day(-8) });
+  assert.deepEqual(r.json.previous.gaps, [...span(-14, -11), day(-9), day(-8)]);
+  assert.deepEqual(r.json.previous.estimated, [{ day: day(-10), hours: [8], rate: 2 }]);
+  assert.ok(!r.json.complete.gaps.includes(TODAY) && !r.json.previous.gaps.includes(TODAY));
+  const s = await get(env, t.owner, '/v1/stats/dim/section?range=week');
+  assert.deepEqual(s.json.rows[0].complete, { views: 150, viewsEst: 40 });
+  const all = await get(env, t.owner, '/v1/stats/dim/country?range=all');
+  assert.equal(all.json.previous, null);
+  assert.equal(all.json.complete, null);
+  for (const x of all.json.rows) assert.ok(x.previous === null && x.complete === null);
+});
+
+test('stats events B1b: complete and previous totals per event, engage in its own object with its own gaps', async () => {
+  const { env, t } = await world();
+  await done(env, day(-10));
+  await ins(env, "INSERT INTO st_event_day (day, kind, key, n, n_est) VALUES (?, 'pdf_open', '', 2, 1)", day(-10));
+  await ins(env, "INSERT INTO st_engage_day (day, kind, slug, n) VALUES (?, 'read', 'x', 5)", day(-9));
+  for (const d of span(-7, -1)) await engageDone(env, d);
+  await engageDone(env, day(-9));
+  const r = await get(env, t.owner, '/v1/stats/events?range=week');
+  const c = r.json.complete;
+  assert.deepEqual(c.range, { from: day(-7), to: day(-1) });
+  assert.deepEqual(c.counter, { pdf_open: 4, results_centre: 0, results_cand: 0, search: 5, search_none: 2 });
+  assert.equal(c.counterEst.pdf_open, 8);
+  assert.deepEqual(c.engage, { source: 'engage', readsDay: 'utc', reads: 7, comments: 2, reactions: 3, signups: 0, unsubscribes: 0, gaps: [] });
+  const p = r.json.previous;
+  assert.deepEqual(p.range, { from: day(-14), to: day(-8) });
+  assert.equal(p.counter.pdf_open, 2);
+  assert.equal(p.counterEst.pdf_open, 1);
+  assert.deepEqual(p.gaps, [...span(-14, -11), day(-9), day(-8)]);
+  assert.equal(p.engage.reads, 5);
+  assert.deepEqual(p.engage.gaps, [...span(-14, -10), day(-8)]);
+  // the B1 fields keep their meaning
+  assert.deepEqual(r.json.counter, { pdf_open: 4, results_centre: 0, results_cand: 0, search: 5, search_none: 2 });
+  const all = await get(env, t.owner, '/v1/stats/events?range=all');
+  assert.equal(all.json.previous, null);
+  assert.equal(all.json.complete, null);
+});
+
+test('stats notfound B1b: first and last seen day per path within the range', async () => {
+  const { env, t } = await world();
+  await ins(env, "INSERT INTO st_event_day (day, kind, key, n, n_est) VALUES (?, 'notfound', '/old-page/', 2, 0)", day(-6));
+  await ins(env, "INSERT INTO st_event_day (day, kind, key, n, n_est) VALUES (?, 'notfound', '/old-page/', 2, 0)", day(-20)); // outside the week
+  const r = await get(env, t.owner, '/v1/stats/notfound?range=week');
+  assert.deepEqual(r.json.rows, [{ path: '/old-page/', n: 8, nEst: 0, firstSeen: day(-6), lastSeen: day(-1) }]);
+  assert.equal(r.json.seenWithin, 'range');
+  const m = await get(env, t.owner, '/v1/stats/notfound?range=month');
+  assert.deepEqual(m.json.rows[0], { path: '/old-page/', n: 10, nEst: 0, firstSeen: day(-20), lastSeen: day(-1) });
+  // search terms keep their B1 shape
+  const s = await get(env, t.owner, '/v1/stats/search-terms?range=week');
+  assert.deepEqual(s.json.rows[0], { term: 'necta results', n: 5, nEst: 0, none: false });
+});
+
+test('stats B1b: statements per D1 batch stay bounded (overview 8, posts 9, dim 6, events 9, lists 5)', async () => {
+  const { env, t } = await world();
+  const db = env.DB;
+  let sizes = [];
+  env.DB = { prepare: (sql) => db.prepare(sql), batch: (list) => { sizes.push(list.length); return db.batch(list); }, raw: db.raw };
+  const want = { '/v1/stats/overview?range=week': 8, '/v1/stats/posts?range=week': 9, '/v1/stats/dim/country?range=week': 6,
+    '/v1/stats/dim/section?range=week': 6, '/v1/stats/events?range=week': 9, '/v1/stats/notfound?range=week': 5, '/v1/stats/search-terms?range=week': 5,
+    '/v1/stats/dim/country?range=all': 5, '/v1/stats/events?range=all': 7 };
+  for (const [path, n] of Object.entries(want)) {
+    sizes = [];
+    const r = await get(env, t.owner, path);
+    assert.equal(r.status, 200, path);
+    assert.deepEqual(sizes, [n], path);
+  }
+});
+
+test('stats B1b: a publisher is still refused overview, dim, events and notfound; no new query parameter exists', async () => {
+  const { env, t } = await world();
+  for (const path of ['/v1/stats/overview?range=all', '/v1/stats/overview?range=today', '/v1/stats/dim/country?range=month', '/v1/stats/events?range=year',
+    '/v1/stats/notfound?range=all', '/v1/stats/overview?previous=1']) {
+    const r = await get(env, t.pub, path);
+    assert.equal(r.status, 403, path);
+    assert.deepEqual(r.json, { error: 'stats_forbidden' }, path);
+  }
+  assert.deepEqual((await get(env, t.pub, '/v1/stats/posts?spark=0')).json, { error: 'bad_query' });
+  assert.deepEqual((await get(env, t.owner, '/v1/stats/overview?previous=1')).json, { error: 'bad_query' });
 });
