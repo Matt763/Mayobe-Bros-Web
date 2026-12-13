@@ -39,7 +39,12 @@ test('content/stats-rate.json and the "stats" block of site.config.json have the
   assert.ok(STATS_RATES.includes(rate.rate), 'rate is 0, 1, 2 or 4');
   assert.match(rate.set, /^\d{4}-\d{2}-\d{2}$/);
   assert.equal(typeof rate.reason, 'string');
-  assert.deepEqual(SITE.stats, { enabled: false, consent: 'none', budget: 50000 });
+  // whatever the owner has chosen (on or off, either consent mode, any budget in range): valid, no fixed values pinned
+  assert.deepEqual(Object.keys(SITE.stats).sort(), ['budget', 'consent', 'enabled']);
+  assert.equal(typeof SITE.stats.enabled, 'boolean');
+  assert.ok(['none', 'accept'].includes(SITE.stats.consent));
+  assert.ok(Number.isInteger(SITE.stats.budget) && SITE.stats.budget >= 1 && SITE.stats.budget <= 100000);
+  assert.deepEqual(statsSetting(SITE.stats, rate).errors, []);
 });
 
 test('statsSetting: only rates 0, 1, 2 and 4 and consent "none" | "accept"; every error names its file', () => {
@@ -64,8 +69,21 @@ test('statsSetting: only rates 0, 1, 2 and 4 and consent "none" | "accept"; ever
 });
 
 /* ------------------------------------------------------------ a real build of a temporary copy (--check: nothing written) */
-function checkBuild(edit) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mb-stats-build-'));
+// under ~/.cache when there is a home folder (on this machine /tmp is a small RAM disk), else the system temp folder
+const TMP_BASE = (() => { try { const d = path.join(os.homedir(), '.cache', 'mb-stats-test'); fs.mkdirSync(d, { recursive: true }); return d; } catch { return os.tmpdir(); } })();
+// injected into the temporary copy of the builder only: in --check mode, write a summary of every page the real build made (the stats tags
+// on it, whether it is a redirect stub) and data/stats.json, before it exits without writing anything
+const DUMP = String.raw`if (process.env.MB_STATS_DUMP) {
+  const sum = {};
+  for (const [k, v] of out) {
+    if (k === 'data/stats.json') sum[k] = v;
+    else if (k.endsWith('.html')) sum[k] = { any: (v.match(/js\/stats\.js/g) || []).length, tags: [...v.matchAll(/<script src="[^"]*\/js\/stats\.js(?:\?v=[0-9a-f]+)?" defer data-api="[^"]*"( data-404="1")?><\/script>/g)].map((m) => !!m[1]), stub: /<meta http-equiv="refresh"/.test(v) };
+  }
+  fs.writeFileSync(process.env.MB_STATS_DUMP, JSON.stringify(sum));
+}
+if (CHECK_ONLY) {`;
+function checkBuild(edit, { dump = false } = {}) {
+  const tmp = fs.mkdtempSync(path.join(TMP_BASE, 'mb-stats-build-'));
   try {
     // the builder, its library and the files a test edits are copied (the builder finds the project from its own place); the rest is linked
     const copied = new Set(['scripts', 'content', 'site.config.json']);
@@ -78,7 +96,16 @@ function checkBuild(edit) {
     // everything else is only read by a --check build: a link to the real folder is enough
     for (const name of fs.readdirSync(ROOT)) if (!copied.has(name) && name !== '.git') fs.symlinkSync(path.join(ROOT, name), path.join(tmp, name));
     edit(tmp);
-    return spawnSync(process.execPath, ['--no-warnings', path.join(tmp, 'scripts/build.mjs'), '--check'], { encoding: 'utf8', cwd: tmp, timeout: 120000 });
+    const env = { ...process.env };
+    if (dump) {
+      const f = path.join(tmp, 'scripts/build.mjs'), src = fs.readFileSync(f, 'utf8');
+      assert.equal(src.split('\nif (CHECK_ONLY) {').length, 2, 'one place to hook the summary into');
+      fs.writeFileSync(f, src.replace('\nif (CHECK_ONLY) {', `\n${DUMP}`));
+      env.MB_STATS_DUMP = path.join(tmp, 'dump.json');
+    }
+    const r = spawnSync(process.execPath, ['--no-warnings', path.join(tmp, 'scripts/build.mjs'), '--check'], { encoding: 'utf8', cwd: tmp, timeout: 120000, env });
+    if (dump && r.status === 0) r.pages = JSON.parse(fs.readFileSync(env.MB_STATS_DUMP, 'utf8'));
+    return r;
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -149,54 +176,88 @@ test('the page policy: connect-src already holds the API origin, nothing new, no
   }
 });
 
-/* ------------------------------------------------------------ the built site (last `node scripts/build.mjs`) */
-function htmlFiles(dir, out = []) {
-  if (!fs.existsSync(dir)) return out;
-  for (const n of fs.readdirSync(dir, { withFileTypes: true })) {
-    const f = path.join(dir, n.name);
-    if (n.isDirectory()) htmlFiles(f, out); else if (n.name.endsWith('.html')) out.push(f);
-  }
-  return out;
-}
-const built = fs.existsSync(path.join(ROOT, 'data/stats.json'));
-test('built site: data/stats.json is { rate, consent } from the two source files', { skip: !built && 'run node scripts/build.mjs first' }, () => {
+/* ------------------------------------------------------------ the real build, stats on and off (temporary copies of the config) */
+const intendedOn = !!(SITE.commentsApi && SITE.stats && SITE.stats.enabled === true);
+function assertBuilt(r, on, label) {
+  assert.equal(r.status, 0, `${label}: ${r.stderr}`);
   const rate = JSON.parse(read('content/stats-rate.json')).rate;
-  assert.equal(read('data/stats.json'), JSON.stringify({ rate, consent: (SITE.stats || {}).consent || 'none' }));
-  assert.equal(read('data/stats.json'), '{"rate":1,"consent":"none"}');
-  assert.ok(JSON.parse(read('.build-manifest.json')).files.includes('data/stats.json'), 'a generated file');
-});
-
-test('built site: either every page has exactly one tag (status pages and redirect stubs none) or no page has one', { skip: !built && 'run node scripts/build.mjs first' }, () => {
-  const home = read('index.html');
-  const on = tags(home).length === 1;
-  if (SITE.stats && SITE.stats.enabled === false && !process.env.MB_STATS_BUILD_ON) assert.equal(on, false, 'stats.enabled is false in site.config.json');
-  const files = [path.join(ROOT, 'index.html'), path.join(ROOT, '404.html'), path.join(ROOT, 'results-shell.html'), ...['post', 'category', 'label', 'tag', 'popular', 'search', 'author', 'about', 'past-papers', 'rss', 'sitemap'].flatMap((d) => htmlFiles(path.join(ROOT, d)))];
-  let pagesSeen = 0, stubs = 0;
-  for (const f of files) {
-    const h = fs.readFileSync(f, 'utf8');
-    const stub = /<meta http-equiv="refresh"/.test(h);
-    if (stub) { stubs++; assert.equal(anyStats(h), 0, `redirect stub ${f}`); continue; }
-    pagesSeen++;
-    assert.equal(tags(h).length, on ? 1 : 0, f);
-    assert.equal(anyStats(h), on ? 1 : 0, f);
-    if (on) assert.equal(!!tags(h)[0][2], f.endsWith(`${path.sep}404.html`), `data-404 only on the 404 page: ${f}`);
+  assert.equal(r.pages['data/stats.json'], JSON.stringify({ rate, consent: SITE.stats.consent }), `${label}: data/stats.json is { rate, consent }`);
+  let pages = 0, stubs = 0;
+  for (const [f, x] of Object.entries(r.pages)) {
+    if (f === 'data/stats.json') continue;
+    const status = f === 'manage/index.html' || f === 'newsletter/index.html';
+    if (x.stub || status) { stubs += x.stub ? 1 : 0; assert.equal(x.any, 0, `${label}: no counter on ${f}`); continue; }
+    pages++;
+    assert.equal(x.any, on ? 1 : 0, `${label}: ${f}`);
+    assert.deepEqual(x.tags, on ? [f === '404.html'] : [], `${label}: one tag, data-404 only on the 404 page: ${f}`);
   }
-  assert.ok(pagesSeen > 400, `pages checked: ${pagesSeen}`);
-  for (const f of ['manage/index.html', 'newsletter/index.html']) if (fs.existsSync(path.join(ROOT, f))) assert.equal(anyStats(read(f)), 0, f);
+  assert.ok(pages > 400, `${label}: pages checked: ${pages}`);
+  assert.ok(stubs > 0, `${label}: redirect stubs checked: ${stubs}`);
+  for (const f of ['index.html', '404.html', 'results-shell.html', 'manage/index.html']) assert.ok(f in r.pages, `${label}: ${f} built`);
+}
+test('the real build: the committed setting gives the intended pages, and the opposite setting the opposite', { timeout: 300000 }, () => {
+  assertBuilt(checkBuild(() => {}, { dump: true }), intendedOn, `committed (stats ${intendedOn ? 'on' : 'off'})`);
+  // the other state, from a temporary copy of site.config.json (the real one is never edited)
+  const flip = checkBuild((t) => setJson(t, 'site.config.json', (j) => ({ ...j, stats: { ...j.stats, enabled: !intendedOn } })), { dump: true });
+  assertBuilt(flip, !intendedOn, `flipped (stats ${intendedOn ? 'off' : 'on'})`);
 });
 
 /* ------------------------------------------------------------ in-page changes and events (source) */
-test('in-page page changes announce a new view; events never carry search text from the results app or a candidate number', () => {
-  const pager = read('js/pager.js'), results = read('js/results-app.js'), site = read('js/site.js'), reader = read('js/papers-reader.js');
-  assert.equal((pager.match(/new CustomEvent\('mb:view'\)/g) || []).length, 1, 'pager.js: one dispatch, in swap() (push and popstate)');
-  assert.equal((results.match(/new CustomEvent\('mb:view'\)/g) || []).length, 1, 'results-app.js: one dispatch, in the switcher swapIn() (click and Back/Forward)');
+// the body of a function as written in the file: from its first line to the first line that closes it at the same indent
+function body(src, head) {
+  const i = src.indexOf(head);
+  assert.ok(i >= 0, head);
+  const indent = src.slice(src.lastIndexOf('\n', i) + 1, i);
+  const end = src.indexOf(`\n${indent}}`, i);
+  return src.slice(i, end + indent.length + 2);
+}
+test('in-page page changes announce a new view only once the swap worked (a failed swap falls back to a normal load, which counts itself)', () => {
+  const pager = read('js/pager.js'), results = read('js/results-app.js');
+  assert.equal((pager.match(/new CustomEvent\('mb:view'\)/g) || []).length, 1, 'pager.js: one dispatch');
+  assert.equal((results.match(/new CustomEvent\('mb:view'\)/g) || []).length, 1, 'results-app.js: one dispatch');
+  // pager.js: inside swap() (click and popstate pass there), after the cards were swapped, before finish()
+  const swap = body(pager, 'function swap(next, href, key, push, chip) {');
+  const at = (b, s) => { const k = b.indexOf(s); assert.ok(k >= 0, s); return k; };
+  assert.ok(at(swap, 'swapPage(cur, n, push, fx)') < at(swap, "new CustomEvent('mb:view')"), 'pager: the view after swapPage/swapSection');
+  assert.ok(at(swap, "new CustomEvent('mb:view')") < at(swap, 'finish(moved)'), 'pager: the view before finish');
+  assert.ok(at(swap, 'history.pushState') < at(swap, "new CustomEvent('mb:view')"), 'pager: the address is already the new one');
+  // results-app.js: inside swapIn() (click and Back/Forward), after the new app started; events raised while it started wait for the view
+  const swapIn = body(results, 'function swapIn(page, to, href, push, restoreY) {');
+  assert.ok(at(swapIn, 'statHold = []') < at(swapIn, 'app = start(fresh'), 'results: events held while the app starts');
+  assert.ok(at(swapIn, 'app = start(fresh') < at(swapIn, "new CustomEvent('mb:view')"), 'results: the view after start()');
+  assert.ok(at(swapIn, "new CustomEvent('mb:view')") < at(swapIn, 'of held) count('), 'results: the held events after the view');
+  assert.match(swapIn, /finally \{ statHold = null; \}/, 'results: the hold always ends');
+});
+
+test('events carry only the agreed keys; never search text from the results app or a candidate number', () => {
+  const results = read('js/results-app.js'), site = read('js/site.js'), reader = read('js/papers-reader.js');
   assert.doesNotMatch(results, /MBStats\.event\('search/);
-  assert.doesNotMatch(results, /replaceQuiet[^;]*mb:view|replaceState[^;]*mb:view/);
-  // results_centre and results_cand carry only "<exam>-<year>"
   for (const m of results.matchAll(/stat\('(results_\w+)', ([^)]*)\)/g)) assert.equal(m[2], 'examYear', m[0]);
   assert.match(results, /stat\('results_centre', examYear\)/);
   assert.match(results, /stat\('results_cand', examYear\)/);
   assert.match(reader, /MBStats\.event\('pdf_open', /);
   assert.match(site, /MBStats\.event\(none \? 'search_none' : 'search', /);
-  for (const src of [pager, results, site, reader]) assert.doesNotMatch(src, /[^.\w]MBStats\.event\(/, 'every call goes through window.MBStats (the script is deferred)');
+});
+
+// every call into the counter, run for real: js/stats.js missing (deferred, not loaded yet) or throwing must never break the page
+test('every call into the counter is guarded: no MBStats, or an MBStats.event that throws, never throws into the page', async () => {
+  const vmod = await import('node:vm');
+  const results = read('js/results-app.js'), site = read('js/site.js'), reader = read('js/papers-reader.js');
+  const run = (code, call, MBStats, extra = {}) => {
+    const ctx = vmod.createContext({ window: MBStats === undefined ? {} : { MBStats }, URL, setTimeout: (f) => f(), clearTimeout() {}, ...extra });
+    vmod.runInContext(code, ctx);
+    return vmod.runInContext(call, ctx);
+  };
+  const cases = [
+    ['results-app count()', results.match(/^function count\(kind, key\) \{.*\}$/m)[0], "count('results_centre', 'csee-2025')"],
+    ['site.js countSearch()', `var statTimer = 0;\n${body(site, 'function countSearch(q, none) {')}`, "countSearch('maths', false)"],
+    ['papers-reader countOpen()', body(reader, 'function countOpen(href) {'), "countOpen('https://mayobebros.com/pdf/0123456789abcdef.pdf')"],
+  ];
+  for (const [name, code, call] of cases) {
+    assert.doesNotThrow(() => run(code, call, undefined), `${name}: no MBStats`);
+    assert.doesNotThrow(() => run(code, call, { event() { throw new Error('boom'); } }), `${name}: MBStats.event throws`);
+    const got = [];
+    run(code, call, { event: (k, v) => got.push([k, v]) });
+    assert.equal(got.length, 1, `${name}: one event when MBStats is there`);
+  }
 });

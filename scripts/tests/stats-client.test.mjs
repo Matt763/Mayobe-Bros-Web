@@ -386,10 +386,58 @@ test('events: at most 3 per page view, one per kind+key, unknown kinds dropped; 
   assert.equal(s.sent.filter((x) => x.body.k === 'e').length, 4);
 });
 
-test('events before the view is counted are dropped', async () => {
+test('events raised before the first view is decided wait, then go right after the view, in order and exactly once', async () => {
+  const s = await setup({ visibility: 'hidden', pathname: '/necta-csee-2025/' });
+  s.ctx.MBStats.event('results_centre', 'csee-2025'); // a shared ?centre= link opens the centre before the config is read
+  s.ctx.MBStats.event('results_cand', 'csee-2025');
+  s.ctx.MBStats.event('results_centre', 'csee-2025');
+  assert.equal(s.sent.length, 0, 'nothing before the view');
+  await s.show();
+  assert.deepEqual(s.sent.map((x) => [x.body.k, x.body.ev || '', x.body.p]), [['v', '', '/necta-csee-2025/'], ['e', 'results_centre', '/necta-csee-2025/'], ['e', 'results_cand', '/necta-csee-2025/']], 'view first, then the waiting events, a repeat once');
+  await s.hide(); await s.show(); await s.view();
+  assert.equal(s.sent.length, 3, 'the queue is flushed only once');
+  // the same with the config arriving late (no visibility change involved)
+  const late = await setup({ configOk: false });
+  late.ctx.MBStats.event('pdf_open', 'abcdef0123456789');
+  assert.equal(late.sent.length, 0);
+});
+
+test('the waiting list holds at most 3 events and the per-view cap of 3 still applies', async () => {
   const s = await setup({ visibility: 'hidden' });
-  s.ctx.MBStats.event('search', 'x');
-  assert.equal(s.sent.length, 0);
+  const ev = s.ctx.MBStats.event;
+  ev('search', 'a'); ev('search', 'b'); ev('search', 'c'); ev('search', 'd'); ev('nope', 'x');
+  await s.show();
+  assert.deepEqual(s.sent.filter((x) => x.body.k === 'e').map((x) => x.body.ek), ['a', 'b', 'c'], 'the fourth waits nowhere; unknown kinds never queue');
+  ev('search', 'e');
+  assert.equal(s.sent.filter((x) => x.body.k === 'e').length, 3, 'the queued events used this view\'s 3');
+  // the list itself stops at 3 entries, repeats included: a fourth, new term raised meanwhile is not kept
+  const r = await setup({ visibility: 'hidden' });
+  r.ctx.MBStats.event('search', 'a'); r.ctx.MBStats.event('search', 'a'); r.ctx.MBStats.event('search', 'a'); r.ctx.MBStats.event('search', 'b');
+  await r.show();
+  assert.deepEqual(r.sent.filter((x) => x.body.k === 'e').map((x) => x.body.ek), ['a']);
+});
+
+test('waiting events are dropped, never sent, when counting is off, consent is missing or the view is not sampled', async () => {
+  const cases = [
+    { name: 'rate 0', opts: { config: { rate: 0, consent: 'none' }, visibility: 'hidden' } },
+    { name: 'config unreadable', opts: { configOk: false, visibility: 'hidden' } },
+    { name: 'opted out', opts: { stored: { 'mayobebros-stats-off': '1' }, visibility: 'hidden' } },
+    { name: 'webdriver', opts: { webdriver: true, visibility: 'hidden' } },
+    { name: 'not sampled', opts: { config: { rate: 4, consent: 'none' }, random: 0.9, visibility: 'hidden' } },
+  ];
+  for (const c of cases) {
+    const s = await setup(c.opts);
+    s.ctx.MBStats.event('search', 'x');
+    await s.show(); await s.tick(700000); await s.view();
+    assert.equal(s.sent.filter((x) => x.body.k === 'e').length, 0, c.name);
+  }
+  // consent mode: an event raised before Accept is dropped; after Accept the view goes alone, and later events count
+  const s = await setup({ config: { rate: 1, consent: 'accept' } });
+  s.ctx.MBStats.event('search', 'before');
+  await s.consent('accepted');
+  assert.deepEqual(s.sent.map((x) => x.body.k), ['v'], 'the event raised before Accept is gone');
+  s.ctx.MBStats.event('search', 'after');
+  assert.deepEqual(s.sent.map((x) => x.body.ek || ''), ['', 'after']);
 });
 
 test('#stats-off sets the key and clears the hash; #stats-on removes it; the toggle flips it', async () => {

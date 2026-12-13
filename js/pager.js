@@ -303,11 +303,13 @@
     shownPath = new URL(href, location.href).pathname;
     headSync(next);
     menuSync(next);
-    // the visitor counter (js/stats.js) counts this as a page view when the address is new (a click here and Back / Forward both pass here)
-    doc.dispatchEvent(new CustomEvent('mb:view'));
 
     var fx = animated();
-    finish(sameList ? swapPage(cur, n, push, fx) : swapSection(cur, n, chip, fx));
+    var moved = sameList ? swapPage(cur, n, push, fx) : swapSection(cur, n, chip, fx);
+    // the visitor counter (js/stats.js) counts this as a page view when the address is new (a click here and Back / Forward both
+    // pass here); sent only once the swap worked, because a swap that throws ends in a normal page load, which counts itself
+    doc.dispatchEvent(new CustomEvent('mb:view'));
+    finish(moved);
   }
 
   // A. same list, other page number: only the cards and the number bar change, all in this one task (no layout shift)

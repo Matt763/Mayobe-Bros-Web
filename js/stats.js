@@ -12,7 +12,7 @@
     var api = ((me && me.getAttribute('data-api')) || '').replace(/\/+$/, '');
     var land = loc.pathname, landQ = loc.search;
     // rate -1 = not known yet; ticket: one draw per page show; first: 1 page load, 2 cache restore, 0 in-page swap
-    var rate = -1, at = 0, busy = null, acc = 0, ticket = Math.random(), pending = 1, first = 1, counted = 0, last = '', n = 0, seen = {}, given = '';
+    var rate = -1, at = 0, busy = null, acc = 0, ticket = Math.random(), pending = 1, first = 1, counted = 0, last = '', n = 0, seen = {}, given = '', dec = 0, qd = [];
     var noop = function () {};
     var get = function (k) { try { return w.localStorage.getItem(k); } catch (e) { return null; } };
     var off = function () { return get(KEY) === '1'; };
@@ -62,7 +62,7 @@
     var host = function (s) { return (s || '').toLowerCase().replace(/^www\./, ''); };
     var go = function () {
       if (!pending || d.visibilityState !== 'visible' || d.prerendering) return;
-      if (rate <= 0 || !allowed()) return; // off, not known, opted out or waiting for consent: keep pending
+      if (rate <= 0 || !allowed()) { qd = []; return; } // off, opted out or no consent yet: keep pending, drop early events
       pending = 0;
       var p = first === 1 ? land : loc.pathname, own = loc.origin + '/', m, u = {}, any, q, i;
       if (p !== last) {
@@ -82,6 +82,7 @@
           }
           post(b);
         }
+        if (!dec) { dec = 1; var e = qd; qd = []; for (i = 0; i < e.length; i++) w.MBStats.event(e[i][0], e[i][1]); } // events raised before the first view
       }
       if (first === 1 && loc.pathname !== land) pending = 1; // the page already moved on in place before the landing was counted
       first = 0;
@@ -92,7 +93,9 @@
       try {
         key = String(key == null ? '' : key);
         var id = kind + '|' + key, p = last;
-        if (!counted || n > 2 || seen[id] || EVS.indexOf(',' + kind + ',') < 0 || key.length > 300) return;
+        if (EVS.indexOf(',' + kind + ',') < 0 || key.length > 300) return;
+        if (!dec) { if (qd.length < 3 && (rate < 0 || ok())) qd.push([kind, key]); return; } // wait only while counting may still happen
+        if (!counted || n > 2 || seen[id]) return;
         seen[id] = 1; n++;
         fresh(function () { if (ok()) post({ k: 'e', p: p, ev: kind, ek: key }); });
       } catch (e) {}

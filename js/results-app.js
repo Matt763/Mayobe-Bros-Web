@@ -605,6 +605,11 @@ function setupYears(root) {
 /* One id per document (not per app): history entries made by an earlier app in this same document (before the reader switched to another
    year in place) are still ours, so Back can close a centre. After a reload the id changes and Back is never used to close. */
 const DOC = Math.random().toString(36).slice(2);
+/* Counter events raised while an in-place switch starts the new app wait here, so they follow that page's mb:view (sent only once the
+   new app started: a start that throws ends in a normal page load, which counts itself). */
+let statHold = null;
+/** One event for the visitor counter (js/stats.js is deferred and may be missing); counting never breaks the page. */
+function count(kind, key) { try { if (window.MBStats) window.MBStats.event(kind, key); } catch { /* counting never breaks the page */ } }
 
 /**
  * Starts the app on `root` (div.rs[data-rs]) and returns { destroy }. destroy() removes every window listener the app added, aborts its
@@ -665,7 +670,7 @@ function start(root, opts = {}) {
   // the visitor counter's events (js/stats.js, deferred, so it may not be there yet): only "<exam>-<year>", never a name, a typed search or a
   // candidate number; js/stats.js sends at most one per kind and key in a page view
   const examYear = `${cfg.cat}-${cfg.year}`;
-  const stat = (kind, key) => { try { if (window.MBStats) window.MBStats.event(kind, key); } catch { /* counting never breaks the page */ } };
+  const stat = (kind, key) => { if (statHold) statHold.push([kind, key]); else count(kind, key); };
   let P =profileOf(cfg.cat, null, cfg.kind, cfg.year); // refined with meta.json when a centre loads
   const unit = P.unit;
   const units = P.units;
@@ -1831,10 +1836,13 @@ function createSwitcher(first) {
     root = fresh;
     shown = to.path;
     waitingFor = '';
-    // a new page for the visitor counter (js/stats.js): a click here and Back / Forward both pass here; sent before the new app starts,
-    // so an event it raises (a centre opened from the address) belongs to this view
+    // a new page for the visitor counter (js/stats.js): a click here and Back / Forward both pass here. Sent only once the new app has
+    // started (a start that throws ends in a normal page load, which counts itself); events the start raised (a centre opened from the
+    // address) are held until then, so they belong to this view
+    const held = statHold = [];
+    try { app = start(fresh, { restoreY }); } finally { statHold = null; }
     doc.dispatchEvent(new CustomEvent('mb:view'));
-    app = start(fresh, { restoreY });
+    for (const [kind, key] of held) count(kind, key);
 
     if (m) m.enter(boxesOf(fresh).map((b) => b.firstElementChild).filter(Boolean), null);
     const h1 = fresh.querySelector('[data-rs-title]');
