@@ -128,6 +128,30 @@ export function newsletterSetting(action, flag = false) {
 // On only when there is a comments API to post to.
 export const newsletterOn = (config) => !!(config.commentsApi || '').trim() && config.newsletterAction === 'api';
 
+/* The visitor counter (js/stats.js, Stats phase). site.config.json "stats" = { enabled, consent, budget }: enabled puts the script on every
+   page that has the comments API (it posts to <commentsApi>/v1/hit), consent "none" counts at once, "accept" only after the cookie notice's
+   Accept, budget is the counter's share of the Worker's daily requests (read by the CMS budget guard). content/stats-rate.json =
+   { rate, set: 'YYYY-MM-DD', reason } is the sample rate the guard changes: 0 = off, 1 = every view, 2 or 4 = one view in 2 or 4 (the Worker
+   honours only these). The builder writes { rate, consent } to /data/stats.json, which the script reads. Errors come as [file, message]. */
+export const STATS_RATES = Object.freeze([0, 1, 2, 4]);
+export function statsSetting(stats, rateFile) {
+  const s = stats === undefined || stats === null ? { enabled: false, consent: 'none', budget: 50000 } : stats;
+  const errors = [];
+  const enabled = s.enabled === undefined ? false : s.enabled;
+  const consent = s.consent === undefined ? 'none' : s.consent;
+  const budget = s.budget === undefined ? 50000 : s.budget;
+  if (typeof enabled !== 'boolean') errors.push(['site.config.json', '"stats.enabled" must be true or false (true = the visitor counter js/stats.js is on every page)']);
+  if (consent !== 'none' && consent !== 'accept') errors.push(['site.config.json', '"stats.consent" must be "none" (views are counted at once) or "accept" (only after the reader pressed Accept)']);
+  if (!Number.isInteger(budget) || budget < 1 || budget > 100000) errors.push(['site.config.json', '"stats.budget" must be a whole number from 1 to 100000 (the counter\'s share of the Worker\'s daily requests)']);
+  const r = rateFile && typeof rateFile === 'object' ? rateFile : null;
+  if (!r) errors.push(['content/stats-rate.json', 'must be { "rate": 0 | 1 | 2 | 4, "set": "YYYY-MM-DD", "reason": "..." }']);
+  else {
+    if (!STATS_RATES.includes(r.rate)) errors.push(['content/stats-rate.json', `"rate" must be 0 (counter off), 1 (every view), 2 or 4 (one view in 2 or 4), not ${JSON.stringify(r.rate)}`]);
+    else if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.set)) || typeof r.reason !== 'string') errors.push(['content/stats-rate.json', '"set" must be a date like 2026-12-09 and "reason" a short text']);
+  }
+  return { enabled, consent, budget, rate: r && STATS_RATES.includes(r.rate) ? r.rate : 0, errors };
+}
+
 export function createRenderer(ctx) {
   const { config, categories, posts, pages, authors, versions, heroSets = {}, shareCards = new Map(), emailImages = new Map(), qa = {}, popularRanked = [], resultsLastmod = '', papersSearch = false, paperPages = null } = ctx;
   const base = (config.basePath || '').replace(/\/$/, '');
@@ -136,6 +160,8 @@ export function createRenderer(ctx) {
   const copyGuard = { mode: 'attribute', minChars: 160, ...config.copyGuard };
   const api = (config.commentsApi || '').replace(/\/$/, '');
   const newsletter = newsletterOn(config);
+  // the visitor counter: only with the comments API (it posts to <api>/v1/hit, an origin connect-src already lists) and stats.enabled
+  const statsOn = !!api && !!(config.stats && config.stats.enabled === true);
   const adsenseId = (config.adsense?.client || '').trim();
   const cfToken = /^[a-f0-9]{32}$/.test(config.analytics?.cloudflareToken || '') ? config.analytics.cloudflareToken : ''; // Cloudflare Web Analytics: no cookies, so it loads for every visitor
   const gtmId = /^GTM-[A-Z0-9]{4,12}$/.test(config.analytics?.gtmId || '') ? config.analytics.gtmId : '';
@@ -509,7 +535,7 @@ ${body}
 ${meta.footer === false ? '' : footer()}
 ${SEARCH_MODAL()}
 <script src="${assetUrl('js/motion.js')}" defer></script>
-${config.turnstileSiteKey && !meta.app ? `<script src="${assetUrl('js/turnstile.js')}" defer></script>\n` : ''}${meta.notFound ? `<script src="${assetUrl('js/notfound.js')}" defer></script>\n<script src="${assetUrl('js/notfound-posts.js')}" defer></script>\n` : ''}<script src="${assetUrl('js/site.js')}" defer></script>${meta.heroVideo ? `\n<script src="${assetUrl('js/hero-video.js')}" defer></script>` : ''}${meta.listen ? `\n<script src="${assetUrl('js/listen.js')}" defer></script>` : ''}${meta.listen && copyGuard.mode !== 'off' ? `\n<script src="${assetUrl('js/copy-note.js')}" defer data-copy-mode="${copyGuard.mode}" data-copy-min="${copyGuard.minChars}"></script>` : ''}${!meta.app && body.includes('class="table-wrapper"') ? `\n<script src="${assetUrl('js/tables.js')}" defer></script>` : ''}${!meta.app && (body.includes('class="pagination"') || body.includes('hero-listing')) ? `\n<script src="${assetUrl('js/pager.js')}" defer></script>` : ''}${api && !meta.app ? `\n<script src="${assetUrl('js/engage.js')}" defer></script>` : ''}${api && meta.listen ? `\n<script src="${assetUrl('js/reads.js')}" defer></script>` : ''}${api && meta.contact ? `\n<script src="${assetUrl('js/contact.js')}" defer></script>` : ''}${api && meta.manage ? `\n<script src="${assetUrl('js/manage.js')}" defer></script>` : ''}${newsletter ? `\n<script src="${assetUrl('js/subscribe.js')}" defer></script>` : ''}${(meta.moduleScripts || []).map((f) => `\n<script type="module" src="${assetUrl(f)}"></script>`).join('')}${newsletter && meta.newsletterPage ? `\n<script src="${assetUrl('js/newsletter.js')}" defer></script>` : ''}${cfToken && !meta.manage && !meta.newsletterPage ?`\n<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${cfToken}"}'></script>` : ''}
+${config.turnstileSiteKey && !meta.app ? `<script src="${assetUrl('js/turnstile.js')}" defer></script>\n` : ''}${meta.notFound ? `<script src="${assetUrl('js/notfound.js')}" defer></script>\n<script src="${assetUrl('js/notfound-posts.js')}" defer></script>\n` : ''}<script src="${assetUrl('js/site.js')}" defer></script>${statsOn && !meta.manage && !meta.newsletterPage ? `\n<script src="${assetUrl('js/stats.js')}" defer data-api="${e(api)}"${meta.notFound ? ' data-404="1"' : ''}></script>` : ''}${meta.heroVideo ? `\n<script src="${assetUrl('js/hero-video.js')}" defer></script>` : ''}${meta.listen ? `\n<script src="${assetUrl('js/listen.js')}" defer></script>` : ''}${meta.listen && copyGuard.mode !== 'off' ? `\n<script src="${assetUrl('js/copy-note.js')}" defer data-copy-mode="${copyGuard.mode}" data-copy-min="${copyGuard.minChars}"></script>` : ''}${!meta.app && body.includes('class="table-wrapper"') ? `\n<script src="${assetUrl('js/tables.js')}" defer></script>` : ''}${!meta.app && (body.includes('class="pagination"') || body.includes('hero-listing')) ? `\n<script src="${assetUrl('js/pager.js')}" defer></script>` : ''}${api && !meta.app ? `\n<script src="${assetUrl('js/engage.js')}" defer></script>` : ''}${api && meta.listen ? `\n<script src="${assetUrl('js/reads.js')}" defer></script>` : ''}${api && meta.contact ? `\n<script src="${assetUrl('js/contact.js')}" defer></script>` : ''}${api && meta.manage ? `\n<script src="${assetUrl('js/manage.js')}" defer></script>` : ''}${newsletter ? `\n<script src="${assetUrl('js/subscribe.js')}" defer></script>` : ''}${(meta.moduleScripts || []).map((f) => `\n<script type="module" src="${assetUrl(f)}"></script>`).join('')}${newsletter && meta.newsletterPage ? `\n<script src="${assetUrl('js/newsletter.js')}" defer></script>` : ''}${cfToken && !meta.manage && !meta.newsletterPage ?`\n<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${cfToken}"}'></script>` : ''}
 </body>
 </html>
 `;

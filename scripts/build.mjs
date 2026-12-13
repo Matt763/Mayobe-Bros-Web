@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { parseFrontMatter } from './lib/frontmatter.mjs';
 import { postRefs, postIndexJson } from './lib/post-index.mjs';
 import { markdown, slugify } from './lib/markdown.mjs';
-import { createRenderer, newsletterOn, newsletterSetting } from './lib/render.mjs';
+import { createRenderer, newsletterOn, newsletterSetting, statsSetting } from './lib/render.mjs';
 import { lintPost } from './lib/lint.mjs';
 import { checkPost, checkAuthor, SLUG_RE, bodyFacts, excerptOf, tagsOf } from './lib/validate.mjs';
 import { decodeList } from '../js/results-codec.js';
@@ -119,6 +119,12 @@ if (config.commentsApi && !/^https?:\/\//.test(config.commentsApi)) fail('site.c
   if (nl.action === 'api' && !config.commentsApi) warn('site.config.json', `the newsletter needs "commentsApi"${NEWSLETTER_FLAG ? ' (or --api)' : ''}; the footer keeps the RSS button until it is set`);
 }
 const NEWSLETTER_ON = !errors.length && newsletterOn(config);
+// The visitor counter: site.config.json "stats" and the sample rate in content/stats-rate.json (changed by the CMS budget guard); the
+// builder writes { rate, consent } to data/stats.json, which js/stats.js reads (see statsSetting() in scripts/lib/render.mjs)
+let statsRateFile = null;
+try { statsRateFile = JSON.parse(fs.readFileSync(path.join(ROOT, 'content/stats-rate.json'), 'utf8')); } catch { statsRateFile = null; }
+const STATS = statsSetting(config.stats, statsRateFile);
+for (const [where, msg] of STATS.errors) fail(where, msg);
 if (config.adsense.sidebarSlot && !/^\d{6,20}$/.test(String(config.adsense.sidebarSlot).trim())) warn('site.config.json', '"adsense.sidebarSlot" should be only the numbers of the ad unit (data-ad-slot), for example "1234567890"; the sidebar ad is left out until it is');
 /* ------------------------------------------------- results search pages (front matter `app: results`)
    The nine NECTA results posts show a search app instead of an article (docs/superpowers/specs/2026-11-10-results-app-design.md). The data is
@@ -385,7 +391,7 @@ if (errors.length) {
 
 /* ------------------------------------------------------------------ build */
 const hashFile = (f) => (fs.existsSync(path.join(ROOT, f)) ? crypto.createHash('sha1').update(fs.readFileSync(path.join(ROOT, f))).digest('hex').slice(0, 8) : '');
-const versions = { 'css/style.css': hashFile('css/style.css'), 'css/results.css': hashFile('css/results.css'), 'js/results-app.js': hashFile('js/results-app.js'), 'js/results-codec.js': hashFile('js/results-codec.js'), 'js/motion.js': hashFile('js/motion.js'), 'js/site.js': hashFile('js/site.js'), 'js/engage.js': hashFile('js/engage.js'), 'js/manage.js': hashFile('js/manage.js'), 'js/listen.js': hashFile('js/listen.js'), 'js/pager.js': hashFile('js/pager.js'), 'js/subscribe.js': hashFile('js/subscribe.js'), 'js/turnstile.js': hashFile('js/turnstile.js'), 'js/status-theme.js': hashFile('js/status-theme.js'), 'js/newsletter.js': hashFile('js/newsletter.js'), 'js/notfound.js': hashFile('js/notfound.js'), 'js/notfound-posts.js': hashFile('js/notfound-posts.js'), 'js/reads.js': hashFile('js/reads.js'), 'js/hero-video.js': hashFile('js/hero-video.js') };
+const versions = { 'css/style.css': hashFile('css/style.css'), 'css/results.css': hashFile('css/results.css'), 'js/results-app.js': hashFile('js/results-app.js'), 'js/results-codec.js': hashFile('js/results-codec.js'), 'js/motion.js': hashFile('js/motion.js'), 'js/site.js': hashFile('js/site.js'), 'js/engage.js': hashFile('js/engage.js'), 'js/manage.js': hashFile('js/manage.js'), 'js/listen.js': hashFile('js/listen.js'), 'js/pager.js': hashFile('js/pager.js'), 'js/subscribe.js': hashFile('js/subscribe.js'), 'js/turnstile.js': hashFile('js/turnstile.js'), 'js/status-theme.js': hashFile('js/status-theme.js'), 'js/newsletter.js': hashFile('js/newsletter.js'), 'js/notfound.js': hashFile('js/notfound.js'), 'js/notfound-posts.js': hashFile('js/notfound-posts.js'), 'js/reads.js': hashFile('js/reads.js'), 'js/stats.js': hashFile('js/stats.js'), 'js/hero-video.js': hashFile('js/hero-video.js') };
 if (manifestChanged && !CHECK_ONLY) fs.writeFileSync(manifestFile, `${JSON.stringify(resultsManifest, null, 2)}\n`);
 // Topic photographs: assets/img/topics/<name>-<width>.webp -> { name: [1280, 2560, 3840] }
 const heroSets = {};
@@ -524,6 +530,8 @@ emit('data/post-index.json', postIndexJson(postFiles.map((file) => {
   return [file.replace(/\.[^.]+$/, ''), { b, ...postRefs(data, body) }];
 })));
 emit('data/tags.json', JSON.stringify(R.tagsJson()));
+// what js/stats.js reads before counting: the sample rate (0 = off) and the consent mode; tiny, so a browser may cache it (Pages: 10 minutes)
+emit('data/stats.json', JSON.stringify({ rate: STATS.rate, consent: STATS.consent }));
 if (Object.keys(papersYears).length) emit('data/papers-index.json', JSON.stringify(buildPapersIndex(papersManifest, PAPER_ORDER, Object.fromEntries(Object.entries(PAPER_EXAMS).map(([id, x]) => [id, x.who])), Object.fromEntries(Object.entries(PAPER_EXAMS).filter(([, x]) => x.group).map(([id, x]) => [id, x.group])), PAPER_GROUPS)));
 
 if (CHECK_ONLY) {

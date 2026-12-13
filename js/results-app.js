@@ -662,7 +662,11 @@ function start(root, opts = {}) {
   };
   const primary = cfg.kind === 'primary';
   const CAT = cfg.cat.toUpperCase();
-  let P = profileOf(cfg.cat, null, cfg.kind, cfg.year); // refined with meta.json when a centre loads
+  // the visitor counter's events (js/stats.js, deferred, so it may not be there yet): only "<exam>-<year>", never a name, a typed search or a
+  // candidate number; js/stats.js sends at most one per kind and key in a page view
+  const examYear = `${cfg.cat}-${cfg.year}`;
+  const stat = (kind, key) => { try { if (window.MBStats) window.MBStats.event(kind, key); } catch { /* counting never breaks the page */ } };
+  let P =profileOf(cfg.cat, null, cfg.kind, cfg.year); // refined with meta.json when a centre loads
   const unit = P.unit;
   const units = P.units;
   const $ = (sel, scope) => (scope || root).querySelector(sel);
@@ -1133,6 +1137,8 @@ function start(root, opts = {}) {
     const codeLow = S.ce.code.toLowerCase();
     // the list is needed for the name and to know whether results exist
     const goingIn = prevView !== 'centre';
+    if (goingIn) stat('results_centre', examYear);
+    if (goingIn && route.cno) stat('results_cand', examYear); // "Open result" after a candidate-number lookup
     const enterNow = () => {
       S.view = 'centre';
       R.exam.hidden = true;
@@ -1825,6 +1831,9 @@ function createSwitcher(first) {
     root = fresh;
     shown = to.path;
     waitingFor = '';
+    // a new page for the visitor counter (js/stats.js): a click here and Back / Forward both pass here; sent before the new app starts,
+    // so an event it raises (a centre opened from the address) belongs to this view
+    doc.dispatchEvent(new CustomEvent('mb:view'));
     app = start(fresh, { restoreY });
 
     if (m) m.enter(boxesOf(fresh).map((b) => b.firstElementChild).filter(Boolean), null);

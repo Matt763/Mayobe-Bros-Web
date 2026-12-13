@@ -303,6 +303,8 @@
     shownPath = new URL(href, location.href).pathname;
     headSync(next);
     menuSync(next);
+    // the visitor counter (js/stats.js) counts this as a page view when the address is new (a click here and Back / Forward both pass here)
+    doc.dispatchEvent(new CustomEvent('mb:view'));
 
     var fx = animated();
     finish(sameList ? swapPage(cur, n, push, fx) : swapSection(cur, n, chip, fx));
