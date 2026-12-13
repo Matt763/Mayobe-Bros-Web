@@ -1,0 +1,308 @@
+// js/stats.js: one beacon per visible page view (and per new address after an in-page swap), opt-out, sampling, privacy signals.
+//   node --no-warnings --test scripts/tests/stats-client.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import zlib from 'node:zlib';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'js', 'stats.js');
+const SRC = fs.readFileSync(FILE, 'utf8');
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+async function setup({
+  config = { rate: 1, consent: 'none' }, configOk = true, api = 'https://api.test', visibility = 'visible', prerendering = false,
+  gpc = false, dnt = null, webdriver = false, stored = {}, beacon = true, beaconReturns = true, random = 0.5, notFound = false,
+  pathname = '/post/a/', search = '', hash = '', referrer = '', innerWidth = 390, oddGlobals = false, base = '',
+} = {}) {
+  const sent = [];
+  const writes = [];
+  const fetches = [];
+  const replaced = [];
+  const handlers = { doc: {}, win: {} };
+  const on = (bag) => (t, f) => { (bag[t] = bag[t] || []).push(f); };
+  const fire = (bag, t, e = {}) => { for (const f of bag[t] || []) f(e); };
+  const state = { visibility, prerendering };
+  const loc = { pathname, search, hash, origin: 'https://mayobebros.com', get href() { return this.origin + this.pathname + this.search + this.hash; } };
+  const store = { ...stored };
+  const localStorage = {
+    getItem: (k) => (k in store ? store[k] : null),
+    setItem: (k, v) => { writes.push(['set', k, v]); store[k] = String(v); },
+    removeItem: (k) => { writes.push(['remove', k]); delete store[k]; },
+    clear: () => writes.push(['clear']),
+  };
+  const sessionStorage = { getItem: () => null, setItem: (...a) => writes.push(['session', ...a]), removeItem: (...a) => writes.push(['session-remove', ...a]) };
+  const stateEls = [{ textContent: '' }, { textContent: '' }];
+  const toggles = [];
+  const toggle = { addEventListener: (t, f) => { if (t === 'click') toggles.push(f); } };
+  const script = { getAttribute: (k) => (k === 'data-api' ? api : k === 'data-404' ? (notFound ? '1' : null) : null) };
+  class FakeBlob { constructor(parts, opts) { this.text = parts.join(''); this.type = opts && opts.type; } }
+  const fetchImpl = (url, init) => {
+    fetches.push({ url, init });
+    if (/\/data\/stats\.json$/.test(url)) {
+      if (!configOk) return Promise.reject(new Error('offline'));
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(config) });
+    }
+    sent.push({ url, via: 'fetch', init, body: JSON.parse(init.body) });
+    return Promise.resolve({});
+  };
+  const navigator = { globalPrivacyControl: gpc, doNotTrack: dnt, webdriver };
+  if (beacon) navigator.sendBeacon = function (url, blob) { assert.equal(this, navigator, 'called as a method'); sent.push({ url, via: 'beacon', type: blob.type, body: JSON.parse(blob.text) }); return beaconReturns; };
+  const document = {
+    documentElement: { getAttribute: (k) => (k === 'data-base' ? base : null) },
+    currentScript: script,
+    querySelector: (q) => (/stats\.js/.test(q) ? script : null),
+    querySelectorAll: (q) => (q === '[data-stats-state]' ? stateEls : q === '[data-stats-toggle]' ? [toggle] : []),
+    addEventListener: on(handlers.doc),
+    get visibilityState() { return state.visibility; },
+    get hidden() { return state.visibility !== 'visible'; },
+    get prerendering() { return state.prerendering; },
+    referrer,
+    set cookie(v) { writes.push(['cookie', v]); },
+    get cookie() { return ''; },
+  };
+  const history = { state: null, replaceState: (s, t, u) => { replaced.push(u); const i = u.indexOf('#'); loc.hash = i === -1 ? '' : u.slice(i); }, pushState() {} };
+  const math = Object.create(Math);
+  math.random = () => random;
+  const ctx = {
+    document, navigator, location: loc, history, Blob: FakeBlob, JSON, Math: math, Promise, String, Object, Array, RegExp, Date, encodeURIComponent, decodeURIComponent,
+    fetch: fetchImpl, innerWidth,
+    localStorage, sessionStorage,
+    addEventListener: on(handlers.win),
+  };
+  ctx.window = ctx;
+  if (oddGlobals) { ctx.MBStats = 'taken'; delete ctx.Blob; delete ctx.fetch; navigator.sendBeacon = undefined; Object.defineProperty(ctx, 'localStorage', { get() { throw new Error('denied'); } }); }
+  vm.createContext(ctx);
+  vm.runInContext(SRC, ctx);
+  await flush(); await flush();
+  const views = () => sent.filter((s) => s.body.k === 'v');
+  return {
+    ctx, sent, views, writes, fetches, replaced, stateEls, loc, state, store,
+    async show() { state.visibility = 'visible'; fire(handlers.doc, 'visibilitychange'); await flush(); },
+    async hide() { state.visibility = 'hidden'; fire(handlers.doc, 'visibilitychange'); await flush(); },
+    async endPrerender() { state.prerendering = false; fire(handlers.doc, 'prerenderingchange'); await flush(); },
+    async go(p, q = '') { loc.pathname = p; loc.search = q; },
+    async view() { fire(handlers.doc, 'mb:view'); await flush(); },
+    async consent(v) { fire(handlers.doc, 'mb:consent', { detail: v }); await flush(); },
+    async pageshow(persisted) { fire(handlers.win, 'pageshow', { persisted }); await flush(); },
+    async hashchange(h) { loc.hash = h; fire(handlers.win, 'hashchange'); await flush(); },
+    clickToggle() { toggles.forEach((f) => f({ preventDefault() {} })); },
+  };
+}
+
+test('a visible page sends one view as a text/plain beacon to /v1/hit, with only what the Worker reads', async () => {
+  const s = await setup({ pathname: '/post/educational/x/', innerWidth: 1280 });
+  assert.equal(s.sent.length, 1);
+  assert.equal(s.sent[0].url, 'https://api.test/v1/hit');
+  assert.equal(s.sent[0].via, 'beacon');
+  assert.equal(s.sent[0].type, 'text/plain');
+  assert.deepEqual(s.sent[0].body, { k: 'v', p: '/post/educational/x/', l: 1, n: 1, w: 1280 }, 'no referrer: a direct landing');
+  assert.equal(s.fetches[0].url, '/data/stats.json');
+  await s.hide(); await s.show();
+  assert.equal(s.sent.length, 1, 'hiding and showing the tab is not a new view');
+});
+
+test('the config is read under data-base', async () => {
+  const s = await setup({ base: '/preview' });
+  assert.equal(s.fetches[0].url, '/preview/data/stats.json');
+});
+
+test('a hidden page sends nothing until it becomes visible, then exactly one view', async () => {
+  const s = await setup({ visibility: 'hidden' });
+  assert.equal(s.sent.length, 0);
+  await s.show();
+  assert.equal(s.views().length, 1);
+  await s.hide(); await s.show();
+  assert.equal(s.views().length, 1);
+});
+
+test('a prerendered page waits for prerenderingchange', async () => {
+  const s = await setup({ prerendering: true });
+  assert.equal(s.sent.length, 0);
+  await s.endPrerender();
+  assert.equal(s.views().length, 1);
+});
+
+test('mb:view: the same path adds nothing, a new path adds one, Back to an earlier path adds one', async () => {
+  const s = await setup({ pathname: '/necta-csee-2025/' });
+  await s.view(); await s.view();
+  assert.equal(s.views().length, 1, 'two mb:view for the same address');
+  await s.go('/necta-csee-2025/', '?centre=S0101');
+  await s.view();
+  assert.equal(s.views().length, 1, '?centre= is the same address');
+  await s.go('/necta-csee-2024/');
+  await s.view();
+  assert.equal(s.views().length, 2);
+  assert.deepEqual(s.views()[1].body, { k: 'v', p: '/necta-csee-2024/', n: 1, w: 390, r: 'https://mayobebros.com/' }, 'an in-page swap is internal');
+  await s.go('/necta-csee-2025/');
+  await s.view();
+  assert.equal(s.views().length, 3, 'Back to the earlier results page');
+});
+
+test('an address change without mb:view (replaceState, typing, Show more) adds nothing, even after hide/show', async () => {
+  const s = await setup({ pathname: '/post/' });
+  await s.go('/post/page/2/');
+  await s.hide(); await s.show();
+  assert.equal(s.views().length, 1);
+});
+
+test('mb:view while hidden counts once when the page is shown', async () => {
+  const s = await setup({ pathname: '/a/' });
+  await s.hide();
+  await s.go('/b/');
+  await s.view();
+  assert.equal(s.views().length, 1);
+  await s.show();
+  assert.equal(s.views().length, 2);
+  assert.equal(s.views()[1].body.p, '/b/');
+});
+
+test('pageshow with persisted starts a new page show (one more view); a plain pageshow does not', async () => {
+  const s = await setup();
+  await s.pageshow(false);
+  assert.equal(s.views().length, 1);
+  await s.pageshow(true);
+  assert.equal(s.views().length, 2);
+  assert.equal(s.views()[1].body.l, undefined, 'a restore is not a landing');
+});
+
+test('the opt-out key stops everything; nothing is fetched', async () => {
+  const s = await setup({ stored: { 'mayobebros-stats-off': '1' } });
+  assert.equal(s.sent.length, 0);
+  assert.equal(s.fetches.length, 0);
+  await s.view();
+  s.ctx.MBStats.event('search', 'x');
+  assert.equal(s.sent.length, 0);
+  assert.equal(s.stateEls[0].textContent, 'Visits from this browser are not counted.');
+});
+
+test('rate 0, a bad rate or an unreadable config: nothing is sent', async () => {
+  for (const opts of [{ config: { rate: 0, consent: 'none' } }, { config: { rate: 65 } }, { config: { rate: 1.5 } }, { config: null }, { configOk: false }, { api: '' }]) {
+    const s = await setup(opts);
+    await s.go('/x/'); await s.view();
+    s.ctx.MBStats.event('search', 'x');
+    assert.equal(s.sent.length, 0, JSON.stringify(opts));
+  }
+});
+
+test('sampling: rate 4 with Math.random 0.3 sends nothing, with 0.1 sends with n: 4 (events go with the view)', async () => {
+  const out = await setup({ config: { rate: 4, consent: 'none' }, random: 0.3 });
+  out.ctx.MBStats.event('search', 'maths');
+  await out.go('/b/'); await out.view();
+  assert.equal(out.sent.length, 0);
+  const s = await setup({ config: { rate: 4, consent: 'none' }, random: 0.1 });
+  assert.equal(s.sent.length, 1);
+  assert.equal(s.sent[0].body.n, 4);
+  s.ctx.MBStats.event('search', 'maths');
+  assert.equal(s.sent[1].body.n, 4);
+});
+
+test('Global Privacy Control or Do Not Track: counted with d: 1', async () => {
+  assert.equal((await setup({ gpc: true })).sent[0].body.d, 1);
+  assert.equal((await setup({ dnt: '1' })).sent[0].body.d, 1);
+  assert.equal((await setup({ dnt: '0' })).sent[0].body.d, undefined);
+});
+
+test('navigator.webdriver: nothing is sent', async () => {
+  const s = await setup({ webdriver: true });
+  assert.equal(s.sent.length, 0);
+});
+
+test('consent accept: waits for mb:consent accepted; rejected sends nothing; c: a is set', async () => {
+  const s = await setup({ config: { rate: 1, consent: 'accept' } });
+  assert.equal(s.sent.length, 0);
+  await s.consent('rejected');
+  assert.equal(s.sent.length, 0);
+  await s.consent('accepted');
+  assert.equal(s.sent.length, 1);
+  assert.equal(s.sent[0].body.c, 'a');
+  const before = await setup({ config: { rate: 1, consent: 'accept' }, stored: { 'mayobebros-cookie-consent': 'accepted' } });
+  assert.equal(before.sent.length, 1, 'an earlier Accept counts at once');
+  const none = await setup({ config: { rate: 1, consent: 'none' } });
+  assert.equal(none.sent[0].body.c, undefined);
+});
+
+test('the body never holds the query string or the fragment; only the utm values and the referrer origin', async () => {
+  const s = await setup({ pathname: '/post/a/', search: '?centre=S0101&q=secret&utm_source=WhatsApp&utm_medium=social&utm_campaign=x&utm_content=y', hash: '#frag', referrer: 'https://www.google.com/search?q=private+words' });
+  const raw = JSON.stringify(s.sent[0].body);
+  for (const bad of ['centre', 'S0101', 'secret', 'frag', 'private', '?', '#']) assert.ok(!raw.includes(bad), bad);
+  assert.deepEqual(s.sent[0].body, { k: 'v', p: '/post/a/', n: 1, w: 390, r: 'https://www.google.com/', l: 1, u: { s: 'WhatsApp', m: 'social', c: 'x', t: 'y' } });
+  const internal = await setup({ referrer: 'https://mayobebros.com/post/?q=1' });
+  assert.equal(internal.sent[0].body.r, 'https://mayobebros.com/');
+  assert.equal(internal.sent[0].body.l, undefined, 'from our own site is not a landing');
+  const app = await setup({ referrer: 'android-app://com.whatsapp/' });
+  assert.equal(app.sent[0].body.r, 'android-app://com.whatsapp/');
+});
+
+test('the 404 page marks its view with f: 1', async () => {
+  assert.equal((await setup({ notFound: true })).sent[0].body.f, 1);
+});
+
+test('events: at most 3 per page view, one per kind+key, unknown kinds dropped; a new view resets the cap', async () => {
+  const s = await setup({ pathname: '/post/a/' });
+  const ev = s.ctx.MBStats.event;
+  ev('search', 'maths'); ev('search', 'maths'); ev('nope', 'x'); ev('pdf_open', 'abcdef0123456789'); ev('results_centre', 'csee-2025'); ev('results_cand', 'csee-2025');
+  const events = s.sent.filter((x) => x.body.k === 'e');
+  assert.equal(events.length, 3, 'the fourth event is dropped');
+  assert.deepEqual(events[0].body, { k: 'e', p: '/post/a/', n: 1, w: 390, ev: 'search', ek: 'maths' });
+  await s.go('/post/b/'); await s.view();
+  ev('results_cand', 'csee-2025');
+  assert.equal(s.sent.filter((x) => x.body.k === 'e').length, 4);
+});
+
+test('events before the view is counted are dropped', async () => {
+  const s = await setup({ visibility: 'hidden' });
+  s.ctx.MBStats.event('search', 'x');
+  assert.equal(s.sent.length, 0);
+});
+
+test('#stats-off sets the key and clears the hash; #stats-on removes it; the toggle flips it', async () => {
+  const s = await setup({ hash: '#stats-off', pathname: '/privacy-policy/', search: '?a=1' });
+  assert.deepEqual(s.writes, [['set', 'mayobebros-stats-off', '1']]);
+  assert.deepEqual(s.replaced, ['/privacy-policy/?a=1']);
+  assert.equal(s.loc.hash, '');
+  assert.equal(s.sent.length, 0, 'an opted-out visit is not counted');
+  assert.equal(s.stateEls[1].textContent, 'Visits from this browser are not counted.');
+  await s.hashchange('#stats-on');
+  assert.deepEqual(s.writes.at(-1), ['remove', 'mayobebros-stats-off']);
+  assert.equal(s.stateEls[0].textContent, 'Visits from this browser are counted.');
+  s.clickToggle();
+  assert.deepEqual(s.writes.at(-1), ['set', 'mayobebros-stats-off', '1']);
+  s.clickToggle();
+  assert.deepEqual(s.writes.at(-1), ['remove', 'mayobebros-stats-off']);
+});
+
+test('no storage is ever written except the opt-out key, and no cookie', async () => {
+  const s = await setup({ config: { rate: 1, consent: 'accept' }, stored: { 'mayobebros-cookie-consent': 'accepted' }, gpc: true });
+  await s.go('/b/'); await s.view(); await s.pageshow(true);
+  s.ctx.MBStats.event('search', 'x');
+  assert.ok(s.sent.length >= 3);
+  assert.deepEqual(s.writes, []);
+});
+
+test('no sendBeacon: falls back to one fetch keepalive no-cors; a refused beacon also falls back once', async () => {
+  for (const opts of [{ beacon: false }, { beaconReturns: false }]) {
+    const s = await setup(opts);
+    const f = s.sent.filter((x) => x.via === 'fetch');
+    assert.equal(f.length, 1, JSON.stringify(opts));
+    assert.equal(f[0].url, 'https://api.test/v1/hit');
+    assert.equal(f[0].init.method, 'POST');
+    assert.equal(f[0].init.keepalive, true);
+    assert.equal(f[0].init.mode, 'no-cors');
+    assert.equal(f[0].init.credentials, 'omit');
+  }
+});
+
+test('odd globals (no Blob, no fetch, storage that throws, MBStats taken) never throw', async () => {
+  await assert.doesNotReject(setup({ oddGlobals: true }));
+});
+
+test('ES5 syntax and under 3 KB as sent (gzip, as GitHub Pages serves it); the plain file stays small too', () => {
+  const gz = zlib.gzipSync(SRC, { level: 9 }).length;
+  assert.ok(gz < 3072, `${gz} bytes gzipped`);
+  assert.ok(Buffer.byteLength(SRC) < 5120, `${Buffer.byteLength(SRC)} bytes`);
+  assert.doesNotThrow(() => new vm.Script(SRC));
+  assert.ok(!/=>|\blet\b|\bconst\b|`|\bclass\b/.test(SRC), 'no arrows, let, const, template strings or classes');
+});

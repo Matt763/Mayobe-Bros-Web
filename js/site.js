@@ -603,6 +603,7 @@
       closing = true;
       var value = b.getAttribute('data-consent');
       store(CONSENT, value);
+      try { doc.dispatchEvent(new CustomEvent('mb:consent', { detail: value })); } catch (err) { /* very old browsers */ } // js/stats.js waits for it when consent is 'accept'
       $$('button', wrap).forEach(function (x) { x.disabled = true; });
       // the choice takes effect at once; the card slides away and is then removed
       if (value === 'rejected') adSlots(false);
