@@ -3,15 +3,13 @@
   // under the tab. The server decides who sees what: a publisher gets only their own posts here. One request per tab
   // and range, none on a timer. Rising and Falling on All time ask nothing (no earlier period) and say so. A title
   // opens that post's own numbers (PostStats). A request that failed says so with Retry; the server's refusal has no Retry.
-  import { get } from 'svelte/store';
   import { me } from '../../lib/stores';
   import { cms, safe } from '../../lib/cms';
-  import { createAnswerGuard } from '../../lib/freshAnswer';
-  import { waitFlag } from '../../lib/loading';
+    import { waitFlag } from '../../lib/loading';
   import { reveal } from '../../lib/reveal';
-  import { loadedOf, failedCard, eatDay, effectiveRangeLabel, clampedNote, sourceLabel, type Loaded } from '../../lib/stats';
+  import { failedCard, eatDay, effectiveRangeLabel, clampedNote, sourceLabel, type Loaded } from '../../lib/stats';
   import type { StatsRange } from '../../lib/statsView';
-  import { POST_TABS, postsRequest, emptyText, trendNote, type PostSort } from '../../lib/statsPosts';
+  import { POST_TABS, postsRequest, emptyText, trendNote, compareLine, createPostsController, type PostSort } from '../../lib/statsPosts';
   import PostRankList from './PostRankList.svelte';
   import PostStats from './PostStats.svelte';
   import Loader from '../../ui/Loader.svelte';
@@ -22,25 +20,18 @@
   let sort = $state<PostSort>('best');
   let loaded = $state<Loaded | null>(null);
   let loading = $state(false);
-  const today = eatDay(Date.now());
-  const guard = createAnswerGuard(() => get(me)?.id);
+  let today = $state(eatDay(Date.now()));
   const wait = waitFlag();
   const waitShown = wait.shown;
   $effect.pre(() => wait.set(loading));
+  const ctl = createPostsController({ call: (route, args) => safe(() => cms.call(route as 'stats.posts', args as never)) as never, user: () => $me?.id });
 
-  async function load(s: PostSort, r: StatsRange) {
-    const fresh = guard.begin();
-    loaded = null;
-    const q = postsRequest(s, r);
-    if (!q) {
-      loading = false;
-      return;
-    }
-    loading = true;
-    const a = await safe(() => cms.call('stats.posts', q));
-    if (!fresh()) return;
-    loading = false;
-    loaded = loadedOf(a);
+  function load(s: PostSort, r: StatsRange) {
+    today = eatDay(Date.now()); // read again at each load: a window left open over midnight keeps right ages
+    return ctl.list(s, r, (st) => {
+      loading = st.loading;
+      loaded = st.loaded;
+    });
   }
   $effect(() => {
     if (slug) return; // a post's own view is open: nothing to load for the list
@@ -52,10 +43,30 @@
   const rows = $derived((Array.isArray(answer?.rows) ? answer!.rows : []) as unknown[]);
   const fail = $derived(failedCard(loaded));
   const asked = $derived(postsRequest(sort, range));
-  const rangeLine = $derived(sort === 'none' ? 'Last 30 days' : effectiveRangeLabel(range, answer?.since, answer));
+  const rangeLine = $derived(effectiveRangeLabel(sort === 'none' ? 'month' : range, answer?.since, answer));
+  const compare = $derived(compareLine(answer));
+  const status = $derived(loading ? '' : answer ? `${rows.length} ${rows.length === 1 ? 'post' : 'posts'} in ${tab.label}.` : '');
   const clamp = $derived(clampedNote(answer));
   const note = $derived(trendNote(answer));
   const src = $derived(sourceLabel(typeof answer?.source === 'string' ? answer.source : 'counter'));
+
+  // coming back from a post's numbers, focus returns to the row that was opened
+  let lastOpened: string | null = null;
+  const open = (s: string) => {
+    lastOpened = s;
+    onopen(s);
+  };
+  $effect(() => {
+    if (slug || !lastOpened || !rows.length) return;
+    const want = lastOpened;
+    queueMicrotask(() => {
+      const b = [...document.querySelectorAll<HTMLElement>('[data-testid="rank-row"]')].find((r) => r.dataset.slug === want)?.querySelector<HTMLElement>('button');
+      if (b) {
+        b.focus({ preventScroll: true });
+        lastOpened = null;
+      }
+    });
+  });
 
   function onTabKey(e: KeyboardEvent) {
     const i = POST_TABS.findIndex((t) => t.id === sort);
@@ -79,6 +90,7 @@
       {/each}
     </div>
     <p class="rule" data-testid="posts-rule">{tab.rule}</p>
+    <p class="visually-hidden" role="status" aria-live="polite" data-testid="posts-status">{status}</p>
 
     <section id="posts-list" class="card glass" role="tabpanel" aria-labelledby="posts-tab-{sort}" data-testid="posts-list" use:reveal>
       {#if loading || $waitShown}
@@ -93,9 +105,10 @@
       {:else if answer}
         <p class="range-line">{rangeLine}. Days in Dar es Salaam time.</p>
         {#if clamp}<p class="range-line" data-testid="clamped-note">{clamp}</p>{/if}
+        {#if (sort === 'rising' || sort === 'falling') && compare}<p class="range-line" data-testid="compare-line">{compare}</p>{/if}
         {#if note}<p class="range-line" data-testid="trend-note">{note}</p>{/if}
         {#if rows.length}
-          <PostRankList {rows} sort={sort} {today} onopen={onopen} />
+          <PostRankList {rows} sort={sort} {today} onopen={open} />
           {#if answer.truncated}<p class="range-line">Only the first posts are listed.</p>{/if}
         {:else}
           <p class="none" data-testid="posts-empty">{emptyText(sort, answer, range)}</p>

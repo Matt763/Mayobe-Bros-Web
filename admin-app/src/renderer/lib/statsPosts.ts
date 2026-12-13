@@ -10,7 +10,8 @@
 // - counted and estimated views are never added; a gap is a gap, never 0; shares are whole percents;
 // - the per-post view compares "first 7 days" with "last 7 complete days" in words, only when both are whole, exact
 //   and apart; engagement (source engage, UTC days) and Search Console are separate cards.
-import { countText, formatNumber, type BarRow } from '../charts/scale';
+import { countText, formatNumber, longDay, type BarRow } from '../charts/scale';
+import { createAnswerGuard } from './freshAnswer';
 import { overviewChart, sourceLabel, loadedOf, NOT_COLLECTED, LOAD_FAILED, type Loaded } from './stats';
 import { tickMarks } from './statsCompare';
 import type { StatsRange } from './statsView';
@@ -49,8 +50,9 @@ export const needsRange = (sort: PostSort, range: StatsRange): boolean => isTren
 
 /** The "Stats" row action: a published post; owner and admin on any, a publisher only on their own (by author name,
  * as the Mine filter does). The server refuses the rest anyway. */
-export function canSeeStats(role: string | null | undefined, row: { author: string | null; status: string }, myName: string): boolean {
+export function canSeeStats(role: string | null | undefined, row: { author: string | null; status: string; date?: string | null }, myName: string, today?: string): boolean {
   if (!role || row.status === 'draft') return false;
+  if (today && isDay(row.date) && row.date > today) return false; // scheduled: nothing counted yet
   if (role === 'owner' || role === 'admin') return true;
   return role === 'publisher' && Boolean(myName) && row.author === myName;
 }
@@ -97,7 +99,8 @@ export function rankRow(rowIn: unknown, sort: PostSort, today: string): RankRow 
   const r = obj(rowIn);
   const views = num(r.views);
   const viewsEst = num(r.viewsEst);
-  const small = !(sort === 'none') && views + viewsEst < MIN_ENOUGH;
+  // rising and falling rows already passed the 20-view floor on one side on the server: the floor is for the others
+  const small = sort !== 'none' && !isTrend(sort) && views + viewsEst < MIN_ENOUGH;
   const points = list(r.spark).map((v) => (typeof v === 'number' && Number.isFinite(v) ? v : null));
   const estPts = list(r.sparkEst);
   const est = points.map((_, i) => points[i] !== null && num(estPts[i]) > 0);
@@ -121,8 +124,8 @@ export function rankRow(rowIn: unknown, sort: PostSort, today: string): RankRow 
     notEnough: small,
     change,
     estimatedMark: r.estimated === true,
-    spark: !small && points.some((v) => v !== null) ? { points, est } : null,
-    sparkText: !small && points.length ? sparkText : '',
+    spark: points.some((v) => v !== null) ? { points, est } : null,
+    sparkText: points.length ? sparkText : '',
   };
 }
 
@@ -170,6 +173,8 @@ export function firstLastSentence(answer: unknown, today: string): string {
   const date = obj(a.post).date;
   if (!isDay(date)) return 'This post has no publishing date, so its first days cannot be shown.';
   if (dayNo(today) - dayNo(date) < 14) return 'This post is under 14 days old, so its first 7 days and its last 7 days overlap. They are compared once it is 14 days old.';
+  const late = sinceNote(a);
+  if (late) return `${late.replace(/\.$/, '')}, after this post was published, so its first 7 days cannot be compared.`;
   const first = Array.from({ length: 7 }, (_, i) => addDays(date, i));
   const last = Array.from({ length: 7 }, (_, i) => addDays(today, -7 + i));
   const byDay = new Map<string, { views: number; est: number }>();
@@ -251,4 +256,51 @@ export function postFailure(l: PostLoad | null): { text: string; retry: boolean 
 /** The request of the Posts tab: null when nothing is asked (Rising and Falling on All time). */
 export function postsRequest(sort: PostSort, range: StatsRange): { range: StatsRange; sort: PostSort } | null {
   return needsRange(sort, range) ? null : { range, sort };
+}
+
+/** When the counter started after the post was published, the figures are "since counting began", and this says so. */
+export function sinceNote(answer: unknown): string | null {
+  const a = obj(answer);
+  const date = obj(a.post).date;
+  if (!isDay(a.since) || !isDay(date) || a.since <= date) return null;
+  return `Counting began on ${longDay(a.since)}; views before that day were not counted.`;
+}
+
+/** The periods a Rising or Falling change compares (whole days, today left out). Null when the answer has none. */
+export function compareLine(answer: unknown): string | null {
+  const a = obj(answer);
+  const cur = obj(obj(obj(a.compareWindow).complete).range);
+  const prev = obj(a.compare);
+  if (!isDay(cur.from) || !isDay(cur.to) || !isDay(prev.from) || !isDay(prev.to)) return null;
+  return `Change is for whole days: ${longDay(cur.from)} to ${longDay(cur.to)}, against ${longDay(prev.from)} to ${longDay(prev.to)}. Today is left out.`;
+}
+
+// ---------- the panels' loading (no Svelte here: unit tested with a stubbed bridge) ----------
+
+export interface PostsLoadState { loading: boolean; loaded: Loaded | null }
+export interface PostLoadState { loading: boolean; loaded: PostLoad | null }
+
+/** What the Posts panel and the post view do with answers: one guard per kind, so an answer that comes late (another
+ * tab, range or post was asked for since, or another person signed in) is dropped and never shown. */
+export function createPostsController(deps: { call: (route: string, args: unknown) => Promise<Answered>; user: () => number | string | null | undefined }) {
+  const listGuard = createAnswerGuard(deps.user);
+  const postGuard = createAnswerGuard(deps.user);
+  return {
+    async list(sort: PostSort, range: StatsRange, set: (s: PostsLoadState) => void): Promise<void> {
+      const fresh = listGuard.begin();
+      const q = postsRequest(sort, range);
+      if (!q) return set({ loading: false, loaded: null });
+      set({ loading: true, loaded: null });
+      const a = await deps.call('stats.posts', q);
+      if (!fresh()) return;
+      set({ loading: false, loaded: loadedOf(a) });
+    },
+    async post(slug: string, set: (s: PostLoadState) => void): Promise<void> {
+      const fresh = postGuard.begin();
+      set({ loading: true, loaded: null });
+      const a = await deps.call('stats.post', { slug, range: 'since-publish' });
+      if (!fresh()) return;
+      set({ loading: false, loaded: postLoadOf(a) });
+    },
+  };
 }

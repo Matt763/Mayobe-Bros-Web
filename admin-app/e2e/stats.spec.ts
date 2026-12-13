@@ -91,7 +91,7 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await nav(win, 'Stats').click();
   await expect(win.getByRole('heading', { name: 'Stats', level: 1 })).toBeVisible();
   const tabs = win.getByTestId('stats-tabs');
-  await expect(tabs.getByRole('tab')).toHaveText(['Overview', 'Real time']);
+  await expect(tabs.getByRole('tab')).toHaveText(['Overview', 'Real time', 'Posts']);
   const range = win.getByTestId('stats-range');
   await expect(range.getByRole('button', { name: 'Now' })).toBeVisible();
   await range.getByRole('button', { name: /^Month/ }).click();
@@ -149,8 +149,29 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await expect(normal.locator('td').first()).toHaveText(/^[\d,]+$/);
 
   // the table has a CSV of what it shows (a file made on this computer; the gap day says "No data")
-  const [csv] = await Promise.all([win.waitForEvent('download'), chart.getByTestId('csv-download').click()]);
-  expect(csv.suggestedFilename()).toMatch(/\.csv$/);
+  // (Playwright has no 'download' event for an Electron window: the link's click is caught in the page instead)
+  await win.evaluate(() => {
+    const w = window as unknown as { __csv?: { name: string; text: Promise<string> } };
+    const make = URL.createObjectURL.bind(URL);
+    const blobs = new Map<string, Blob>();
+    URL.createObjectURL = (o: Blob | MediaSource) => {
+      const u = make(o);
+      blobs.set(u, o as Blob);
+      return u;
+    };
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download && blobs.has(this.href)) w.__csv = { name: this.download, text: blobs.get(this.href)!.text() };
+      else click.call(this);
+    };
+  });
+  await chart.getByTestId('csv-download').click();
+  const csv = await win.evaluate(async () => {
+    const c = (window as unknown as { __csv?: { name: string; text: Promise<string> } }).__csv;
+    return c ? { name: c.name, text: await c.text } : null;
+  });
+  expect(csv?.name).toMatch(/\.csv$/);
+  expect(csv?.text).toContain('\r\n');
 
   // the view is remembered for this person only
   const keys = await win.evaluate(() => Object.keys(localStorage));
@@ -166,15 +187,18 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await expect(rt).toHaveAttribute('aria-selected', 'true');
   await expect(rt).toBeFocused();
   await expect(rt).toHaveAttribute('tabindex', '0');
+  const pt = tabs.getByRole('tab', { name: 'Posts' });
+  await win.keyboard.press('ArrowRight');
+  await expect(pt).toBeFocused();
   await win.keyboard.press('ArrowRight'); // wraps
   await expect(ov).toBeFocused();
-  await win.keyboard.press('ArrowLeft');
-  await expect(rt).toBeFocused();
+  await win.keyboard.press('ArrowLeft'); // wraps back
+  await expect(pt).toBeFocused();
   await win.keyboard.press('Home');
   await expect(ov).toBeFocused();
   await expect(ov).toHaveAttribute('aria-selected', 'true');
   await win.keyboard.press('End');
-  await expect(rt).toBeFocused();
+  await expect(pt).toBeFocused();
   await win.keyboard.press('Home');
   await expect(ov).toHaveAttribute('aria-selected', 'true');
   await expect(win.getByTestId('stats-overview')).toBeVisible();

@@ -4,7 +4,7 @@
   // when the server sends them, Search Console (its own card). The chart starts on the publishing day (a marker names
   // it day 0); "first 7 days" and "last 7 complete days" are said in words; the top 5 sources are a bar list.
   import { sourceLabel, cardText, estimatedNote, clampedNote, gapNote, NOT_COLLECTED, type Estimated } from '../../lib/stats';
-  import { postChart, postMarks, firstLastSentence, postSourceRows, engageCards, searchCard, ageText } from '../../lib/statsPosts';
+  import { postChart, postMarks, firstLastSentence, postSourceRows, engageCards, searchCard, ageText, sinceNote } from '../../lib/statsPosts';
   import { examMarkers } from '../../charts/markers';
   import { longDay } from '../../charts/scale';
   import ChartFrame from '../../charts/ChartFrame.svelte';
@@ -25,6 +25,8 @@
   const engage = $derived(engageCards(answer));
   const search = $derived(searchCard(answer));
   const gaps = $derived(gapNote(answer.gaps));
+  const late = $derived(sinceNote(answer));
+  const since = $derived(late ? 'since counting began' : 'since it was published');
   const clamp = $derived(clampedNote(answer));
   const src = (id: unknown) => sourceLabel(typeof id === 'string' ? id : '');
   const note = $derived.by(() => {
@@ -43,12 +45,13 @@
       {#if post.date}Published {longDay(post.date)} ({ageText(post.date, today)}).{/if}
       Days in Dar es Salaam time.
     </p>
+    {#if late}<p class="muted" data-testid="post-since">{late}</p>{/if}
     {#if clamp}<p class="muted" data-testid="post-clamped">{clamp}</p>{/if}
   </header>
 
   <div class="cards">
     <section class="card glass" aria-labelledby="ps-views" data-testid="post-card-views">
-      <h3 id="ps-views">Views since it was published</h3>
+      <h3 id="ps-views">Views {since}</h3>
       <p class="value" class:none={views.value === NOT_COLLECTED}>{views.value}</p>
       {#if views.note}<p class="note">{views.note}</p>{/if}
       <p class="source" data-source={answer.sourceOf?.cards ?? 'counter'}>Source: {src(answer.sourceOf?.cards ?? 'counter')}</p>
@@ -75,7 +78,7 @@
 
   <section class="card glass chart" data-testid="post-chart">
     {#if sentence}<p class="sentence" data-testid="post-first-last">{sentence}</p>{/if}
-    <ChartFrame title="Views per day since it was published" source={src(answer.source ?? 'counter')} {note} footer="Days: Dar es Salaam time (UTC+3). The diamond marks the day it was published." table={chart.table}>
+    <ChartFrame title={`Views per day ${since}`} source={src(answer.source ?? 'counter')} {note} footer={`Days: Dar es Salaam time (UTC+3).${late ? '' : ' The diamond marks the day it was published.'}`} table={chart.table}>
       <LineChart series={chart.series} days={chart.days} estimatedDays={chart.estimatedDays} partialDays={chart.partialDays} partialNote="Dotted: today so far" {marks} {markers} />
     </ChartFrame>
   </section>

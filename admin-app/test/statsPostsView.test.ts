@@ -26,10 +26,10 @@ describe('PostRankList', () => {
     expect(t).toContain('Last 30 complete days: 10 counted views.');
     expect(h).not.toContain('rank-few');
   });
-  it('under 20 views says "Not enough data yet" and draws no sparkline', () => {
+  it('under 20 views says "Not enough data yet" and still draws the sparkline', () => {
     const h = html(PostRankList, { rows: [row({ views: 7 })], sort: 'weakest', today: TODAY });
     expect(text(h)).toContain('Not enough data yet');
-    expect(h).not.toContain('rank-spark');
+    expect(h).toContain('rank-spark');
   });
   it('rising row: the absolute change first, the percent only from 50 on the smaller side', () => {
     const small = html(PostRankList, { rows: [row({ complete: { views: 60, viewsEst: 0 }, previous: { views: 12, viewsEst: 0 } })], sort: 'rising', today: TODAY });
@@ -37,6 +37,12 @@ describe('PostRankList', () => {
     expect(text(small)).not.toContain('%');
     const big = html(PostRankList, { rows: [row({ complete: { views: 150, viewsEst: 0 }, previous: { views: 100, viewsEst: 0 } })], sort: 'rising', today: TODAY });
     expect(text(big)).toContain('+50 views, from 100 to 150 (+50%)');
+  });
+  it('a falling row from 100 to 5 shows its drop and its sparkline, never "Not enough data yet"', () => {
+    const h = html(PostRankList, { rows: [row({ views: 5, complete: { views: 5, viewsEst: 0 }, previous: { views: 100, viewsEst: 0 } })], sort: 'falling', today: TODAY });
+    expect(text(h)).toContain('-95 views, from 100 to 5');
+    expect(h).not.toContain('rank-few');
+    expect(h).toContain('rank-spark');
   });
   it('an estimated comparison is marked "estimated"', () => {
     const h = html(PostRankList, { rows: [row({ complete: { views: 80, viewsEst: 0 }, previous: { views: 60, viewsEst: 0 }, estimated: true })], sort: 'rising', today: TODAY });
@@ -94,6 +100,15 @@ describe('PostStatsView', () => {
     const h = html(PostStatsView, { answer: answer({ search: { clicks: 12, impressions: 900 } }), today: TODAY });
     expect(h).toContain('post-card-search');
     expect(text(h)).toContain('Source: Google Search Console');
+  });
+  it('a post older than the counter is labelled "since counting began" with the day, and the diamond sentence goes', () => {
+    const late = answer({ since: '2026-11-25', series: answer().series.slice(5), range: { from: '2026-11-25', to: TODAY } });
+    const t = text(html(PostStatsView, { answer: late, today: TODAY }));
+    expect(t).toContain('Views since counting began');
+    expect(t).toContain('Counting began on 25 November 2026; views before that day were not counted.');
+    expect(t).not.toContain('Views since it was published');
+    expect(t).not.toContain('The diamond marks');
+    expect(t).not.toContain('no figures yet');
   });
   it('a clamped answer says what range it really shows', () => {
     const h = html(PostStatsView, { answer: answer({ clamped: { from: '2026-11-20', to: TODAY, asked: 'year', reason: 'rows_budget' } }), today: TODAY });

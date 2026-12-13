@@ -70,10 +70,10 @@ describe('rankRow', () => {
     expect(r.sparkText).toMatch(/last 30 complete days/i);
     expect(r.sparkText).toMatch(/1 day without figures/);
   });
-  it('under 20 views: "Not enough data yet", no sparkline; 1 to 4 views say fewer than 5', () => {
+  it('under 20 views: "Not enough data yet" but the sparkline stays; 1 to 4 views say fewer than 5', () => {
     const r = rankRow(row({ views: 4 }), 'best', TODAY);
     expect(r.notEnough).toBe(true);
-    expect(r.spark).toBeNull();
+    expect(r.spark?.points).toEqual([1, 2, null, 4]);
     expect(r.views).toBe('fewer than 5 counted views');
     expect(rankRow(row({ views: 19 }), 'weakest', TODAY).notEnough).toBe(true);
     expect(rankRow(row({ views: 20 }), 'weakest', TODAY).notEnough).toBe(false);
@@ -91,6 +91,12 @@ describe('rankRow', () => {
     expect(f.change?.main).toBe('-60 views, from 70 to 10');
     expect(f.change?.pct).toBeNull();
     expect(f.estimatedMark).toBe(false);
+  });
+  it('a Falling row with few views now is NOT "not enough data": it already passed the 20-view floor on the earlier side', () => {
+    const f = rankRow(row({ views: 5, complete: { views: 5, viewsEst: 0 }, previous: { views: 100, viewsEst: 0 } }), 'falling', TODAY);
+    expect(f.change?.main).toBe('-95 views, from 100 to 5');
+    expect(f.notEnough).toBe(false);
+    expect(f.spark).not.toBeNull();
   });
   it('the no-readers tab says there were no views, and is not "not enough data"', () => {
     const r = rankRow(row({ views: 0, spark: [0, 0], sparkEst: [0, 0] }), 'none', TODAY);
@@ -259,5 +265,119 @@ describe('what a request came back as', () => {
     expect(postsRequest('rising', 'all')).toBeNull();
     expect(postsRequest('best', 'all')).toEqual({ range: 'all', sort: 'best' });
     expect(postsRequest('falling', 'month')).toEqual({ range: 'month', sort: 'falling' });
+  });
+});
+
+import { compareLine, sinceNote, createPostsController } from '../src/renderer/lib/statsPosts';
+
+describe('compareLine: which periods a change compares', () => {
+  it('names the whole days on both sides', () => {
+    const a = { range: { from: '2026-12-07', to: TODAY }, compare: { from: '2026-11-30', to: '2026-12-06' }, compareWindow: { complete: { range: { from: '2026-12-06', to: '2026-12-12' } } } };
+    expect(compareLine(a)).toBe('Change is for whole days: 6 December 2026 to 12 December 2026, against 30 November 2026 to 6 December 2026. Today is left out.');
+  });
+  it('is null when the answer carries no comparison', () => {
+    expect(compareLine({})).toBeNull();
+  });
+});
+
+describe('sinceNote: counting began after the post was published', () => {
+  it('says so, with the day, when the counter started after the publishing day', () => {
+    const a = { since: '2026-12-01', post: { date: '2026-11-20' } };
+    expect(sinceNote(a)).toBe('Counting began on 1 December 2026; views before that day were not counted.');
+  });
+  it('is null when counting began on or before the publishing day, or the day is unknown', () => {
+    expect(sinceNote({ since: '2026-11-20', post: { date: '2026-11-20' } })).toBeNull();
+    expect(sinceNote({ since: '2026-11-01', post: { date: '2026-11-20' } })).toBeNull();
+    expect(sinceNote({ post: { date: '2026-11-20' } })).toBeNull();
+  });
+  it('the first/last sentence blames the counter, not "no figures yet", when counting began late', () => {
+    const a = answer({ since: '2026-11-25', series: answer().series.slice(5), range: { from: '2026-11-25', to: TODAY } });
+    expect(firstLastSentence(a, TODAY)).toMatch(/counting began/i);
+    expect(firstLastSentence(a, TODAY)).not.toMatch(/no figures yet/);
+  });
+});
+
+describe('canSeeStats: a scheduled post has no numbers yet', () => {
+  it('a future date hides the action', () => {
+    expect(canSeeStats('owner', { author: 'S', status: 'live', date: '2999-01-01' }, 'S', TODAY)).toBe(false);
+    expect(canSeeStats('owner', { author: 'S', status: 'live', date: TODAY }, 'S', TODAY)).toBe(true);
+  });
+});
+
+// ---------- the container behaviour, with a stubbed bridge ----------
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+type R = { ok: true; data: unknown } | { ok: false; status: number; error: string };
+
+describe('createPostsController (what the Posts panel and the post view do with answers)', () => {
+  it('a 403 for a post leaves the refusal sentence and no data', async () => {
+    const c = createPostsController({ call: async () => ({ ok: false, status: 403, error: 'stats_forbidden' }), user: () => 1 });
+    const seen: unknown[] = [];
+    await c.post('other', (st) => seen.push(st));
+    const last = seen[seen.length - 1] as { loading: boolean; loaded: { state: string } };
+    expect(last.loading).toBe(false);
+    expect(last.loaded.state).toBe('refused');
+    expect(postFailure(last.loaded as never)?.text).toBe(POST_REFUSED);
+    expect(JSON.stringify(last)).not.toContain('series');
+  });
+  it('asks the post route for since-publish', async () => {
+    const calls: unknown[][] = [];
+    const c = createPostsController({ call: async (...a) => (calls.push(a), { ok: true, data: {} }), user: () => 1 });
+    await c.post('abc', () => {});
+    expect(calls[0]).toEqual(['stats.post', { slug: 'abc', range: 'since-publish' }]);
+  });
+  it('a slow older list answer never overwrites a newer one (tabs or ranges switched quickly)', async () => {
+    const slow = deferred<R>();
+    const fast = deferred<R>();
+    const queue = [slow, fast];
+    const c = createPostsController({ call: () => queue.shift()!.promise, user: () => 1 });
+    const states: { loading: boolean; loaded: { state: string; data?: any } | null }[] = [];
+    const set = (st: any) => states.push(st);
+    const a = c.list('best', 'week', set);
+    const b = c.list('weakest', 'month', set);
+    fast.resolve({ ok: true, data: { sort: 'weakest' } });
+    await b;
+    slow.resolve({ ok: true, data: { sort: 'best' } });
+    await a;
+    const last = states[states.length - 1];
+    expect(last.loaded?.data?.sort).toBe('weakest');
+    expect(states.filter((x) => x.loaded?.data?.sort === 'best')).toHaveLength(0);
+  });
+  it('the same for the per-post view', async () => {
+    const slow = deferred<R>();
+    const fast = deferred<R>();
+    const queue = [slow, fast];
+    const c = createPostsController({ call: () => queue.shift()!.promise, user: () => 1 });
+    const states: any[] = [];
+    const a = c.post('one', (st) => states.push(st));
+    const b = c.post('two', (st) => states.push(st));
+    fast.resolve({ ok: true, data: { post: { slug: 'two' } } });
+    await b;
+    slow.resolve({ ok: true, data: { post: { slug: 'one' } } });
+    await a;
+    expect(states[states.length - 1].loaded.data.post.slug).toBe('two');
+    expect(states.some((x) => x.loaded?.data?.post?.slug === 'one')).toBe(false);
+  });
+  it('an answer that arrives after another person signed in is dropped', async () => {
+    let user = 1;
+    const slow = deferred<R>();
+    const c = createPostsController({ call: () => slow.promise, user: () => user });
+    const states: any[] = [];
+    const p = c.list('best', 'week', (st) => states.push(st));
+    user = 2;
+    slow.resolve({ ok: true, data: { rows: [] } });
+    await p;
+    expect(states.some((x) => x.loaded)).toBe(false);
+  });
+  it('Rising on All time asks nothing and is not loading', async () => {
+    let n = 0;
+    const c = createPostsController({ call: async () => (n++, { ok: true, data: {} }), user: () => 1 });
+    const states: any[] = [];
+    await c.list('rising', 'all', (st) => states.push(st));
+    expect(n).toBe(0);
+    expect(states[states.length - 1]).toEqual({ loading: false, loaded: null });
   });
 });

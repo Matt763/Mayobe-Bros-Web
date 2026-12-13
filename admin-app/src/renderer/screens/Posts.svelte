@@ -10,6 +10,7 @@
   import { cms, safe } from '../lib/cms';
   import { me, posts, postRows, postsState, postRequest, statsPostRequest, openPage } from '../lib/stores';
   import { canSeeStats } from '../lib/statsPosts';
+  import { eatDay } from '../lib/stats';
   import { get } from 'svelte/store';
   import {
     asSite, asDraft, filterPosts, today, statusChip, readOnlyReason, loadDensity, saveDensity,
@@ -421,7 +422,7 @@
                       {#if !r.readOnly}
                         <Button variant="ghost" size="sm" icon="pen-line" disabled={busy} aria-label="Edit {nameOf(r)}" onclick={() => open(r)}>Edit</Button>
                       {/if}
-                      {#if canSeeStats($me?.role, r, myName)}
+                      {#if canSeeStats($me?.role, r, myName, eatDay(Date.now()))}
                         <button type="button" class="icon-btn" data-testid="row-stats" aria-label="Stats for {nameOf(r)}" title="Stats"
                           onclick={() => openStats(r)}><Icon name="chart-column" size={16} /></button>
                       {/if}
