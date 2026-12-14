@@ -223,3 +223,112 @@ test('no real key, token, account id or address is written in these docs', () =>
     }
   }
 });
+
+// ---------------- fix round 1: commands, numbers and promises are checked against the code ----------------
+
+const DOCS_WITH_COMMANDS = () => [[CHECKLIST, checklist()], ['cms-worker/README.md', cmsReadme()], ['CLAUDE.md', claude()]];
+
+test('every "cd X && npx wrangler" command uses the directory of its own database or Worker', () => {
+  let seen = 0;
+  for (const [f, t] of DOCS_WITH_COMMANDS()) {
+    for (const m of t.matchAll(/cd (worker|cms-worker) && npx wrangler ([^\n`]*)/g)) {
+      seen += 1;
+      const [, dir, rest] = m;
+      if (/mayobe-engage/.test(rest)) assert.equal(dir, 'worker', `${f}: engage database run from ${dir}: ${m[0]}`);
+      if (/mayobe-cms/.test(rest)) assert.equal(dir, 'cms-worker', `${f}: cms database run from ${dir}: ${m[0]}`);
+      if (/secret put (CF_API_TOKEN|ENGAGE_ADMIN_TOKEN|GOOGLE_[A-Z_]+)/.test(rest)) assert.equal(dir, 'cms-worker', `${f}: CMS secret set from ${dir}: ${m[0]}`);
+      if (/secret put ADMIN_TOKEN/.test(rest)) assert.equal(dir, 'worker', `${f}: engage secret set from ${dir}`);
+    }
+  }
+  assert.ok(seen >= 6, `only ${seen} commands found`);
+});
+
+test('every secret put in the checklist sits in a step that works in cms-worker, never in worker', () => {
+  const blocks = checklist().split(/\n(?=\d+\. )/);
+  let n = 0;
+  for (const b of blocks) {
+    if (!/wrangler secret put/.test(b)) continue;
+    n += 1;
+    assert.ok(/cms-worker/.test(b), `a secret is set in a step that never names cms-worker: ${b.slice(0, 60)}`);
+    assert.ok(!/cd worker\b(?!-)/.test(b), 'a CMS secret is set from the worker folder');
+  }
+  assert.ok(n >= 2);
+});
+
+test('the cron written in the docs is the cron in wrangler.jsonc', () => {
+  const m = read('cms-worker/wrangler.jsonc').match(/"crons":\s*\["([^"]+)"\]/);
+  assert.ok(m, 'no cron in cms-worker/wrangler.jsonc');
+  for (const [f, t] of DOCS_WITH_COMMANDS()) {
+    assert.ok(t.includes(m[1]), `${f} does not name the cron ${m[1]}`);
+    for (const x of t.matchAll(/`(\*\/\d+ \* \* \* \*)`/g)) assert.equal(x[1], m[1], `${f}: another cron string`);
+  }
+});
+
+test('the rate-limit rule numbers are the same in the checklist, the extension prompt and the hit route comment', () => {
+  const WAF = { requests: 40, seconds: 10 }; // the rule made on 2026-12-13; the one place the number is decided
+  const m = read('worker/src/hit.js').match(/(\d+) requests per (\d+) seconds per IP/);
+  assert.ok(m, 'hit.js comment lost the rule');
+  assert.deepEqual([Number(m[1]), Number(m[2])], [WAF.requests, WAF.seconds]);
+  const c = section(checklist(), 'B. Cloudflare');
+  const n = c.match(/(\d+) requests per (\d+) seconds per IP/);
+  assert.ok(n, 'checklist step 8 lost the rule');
+  assert.deepEqual([Number(n[1]), Number(n[2])], [WAF.requests, WAF.seconds]);
+  assert.ok(/Stats hit flood brake/.test(c) && /If it is there/.test(c), 'step 8 must say to check for the existing rule first');
+  if (exists('docs/stats-connections-extension-prompt.md')) assert.ok(new RegExp(`Requests: ${WAF.requests}\\. Period: ${WAF.seconds} seconds`).test(read('docs/stats-connections-extension-prompt.md')));
+});
+
+test('the status codes the checklist expects from curl are the codes of the real routes', () => {
+  const hitStatus = read('worker/src/hit.js').match(/new Response\(null, \{ status: (\d+)/)[1];
+  const adminStatus = read('worker/src/index.js').match(/fail\('Unauthorized\.', (\d+)/)[1];
+  let checked = 0;
+  for (const m of checklist().matchAll(/curl [^\n]*?(\/v1\/hit|\/v1\/admin\/stats-day)[^\n]*\n\s*You should see: `(\d{3})`/g)) {
+    checked += 1;
+    assert.equal(m[2], m[1] === '/v1/hit' ? hitStatus : adminStatus, `curl of ${m[1]} expects ${m[2]}`);
+  }
+  assert.equal(checked, 2, 'both curl checks must be found');
+});
+
+test('retention and timing claims in CLAUDE.md follow the code constants', () => {
+  const s = stripTicks(claude());
+  const num = (file, name) => Number(read(file).match(new RegExp(`export const ${name} = ([0-9_]+)`))[1].replace(/_/g, ''));
+  assert.ok(s.includes(`older than ${num('cms-worker/src/stats/rollup.js', 'LOST_AFTER_DAYS')} days`), 'LOST_AFTER_DAYS');
+  assert.ok(s.includes(`${num('cms-worker/src/stats/rollup.js', 'GIVE_UP_TRIES')} failed attempts`), 'GIVE_UP_TRIES');
+  assert.ok(s.includes(`${num('cms-worker/src/stats/rollup.js', 'MAX_DAYS_PER_RUN')} days a run`), 'MAX_DAYS_PER_RUN');
+  assert.ok(s.includes(`from 0${num('cms-worker/src/stats/cron.js', 'ENGAGE_FROM_HOUR')}:00`), 'ENGAGE_FROM_HOUR');
+  assert.ok(s.includes(`${num('cms-worker/src/stats/cwa.js', 'BACKFILL_DAYS')} days back`), 'BACKFILL_DAYS');
+  assert.ok(s.includes(`${num('cms-worker/src/stats/gsc.js', 'KEEP_MONTHS')} months kept`), 'KEEP_MONTHS');
+  assert.equal(Number(read('js/stats.js').match(/AGE = (\d+)/)[1]) / 60000, 10, 'js/stats.js re-reads the rate when 10 minutes old');
+  assert.ok(/10 minutes old|cached 10 minutes/.test(s));
+});
+
+test('the rollback is safe to follow: UTC date, a build check, no force push, and the full stop is complete', () => {
+  const r = section(checklist(), 'Rollback');
+  assert.ok(/date -u \+%F/.test(r) && /UTC \(the date in London\)/.test(r), 'the set date must be the UTC date');
+  assert.ok(/node scripts\/build\.mjs --check/.test(r), 'build --check before the push');
+  assert.ok(/git pull --rebase/.test(r) && /never force-push/i.test(r));
+  assert.ok(/analytics_engine_datasets/.test(r) && /cd worker && npx wrangler deploy/.test(r), 'stopping the Worker writing');
+  assert.ok(/rate to 0 \(above\) AND/.test(r.replace(/\n\s*/g, ' ')), 'the full stop needs rate 0 AND enabled false');
+  assert.ok(/date in UTC/.test(claude()) && /analytics_engine_datasets/.test(claude()));
+  // the claims behind it
+  assert.ok(!/stats-rate|stats\.json/.test(read('worker/src/hit.js').replace(/\/\/[^\n]*/g, '')), 'the route reads no rate file');
+  assert.ok(read('scripts/build.mjs').includes("emit('data/stats.json', JSON.stringify({ rate: STATS.rate"), 'stats.json carries the rate file value');
+  assert.ok(/analytics_engine_datasets/.test(read('worker/wrangler.jsonc')) && /!env\.STATS/.test(read('worker/src/hit.js')));
+});
+
+test('the checklist is consistent with itself and with the older checklist, and old promises are gone', () => {
+  const k = checklist();
+  assert.ok(/appears at the first write/.test(k) && !/appears only after the first counted visit/.test(k));
+  assert.ok(k.indexOf('private window') > 0 && k.indexOf('private window') < k.indexOf('#stats-off'), 'the counted visit comes before the opt-out');
+  assert.ok(!/twice without harm/.test(k), '0015 is not safe to run twice');
+  assert.ok(!/No longer needed/.test(k), 'an internal note is left in the checklist');
+  assert.ok(/Ctrl\+C/.test(k) && /never use `< \.admin-token`/.test(k) && /type `y`/.test(k));
+  assert.ok(!/all safe to run twice/.test(cmsReadme()), 'README: 0015 cannot be repeated');
+  assert.ok(/0015[^\n]*duplicate column/.test(cmsReadme()) && /duplicate column/.test(k));
+  assert.ok(/worktree-admin-cms/.test(k) && /already applied/.test(k) && /recorded `failed`/.test(k));
+  const old = read(OLD_CHECKLIST);
+  assert.ok(/0014. to .0017/.test(old) && /recorded .failed./.test(old), 'the older checklist must tell about 0014 to 0017 and the failed jobs before the secrets');
+  assert.ok(!/until the Stats phase/.test(read('CLAUDE.md')), 'CLAUDE.md still says the Search Console line is unknown until the Stats phase');
+  assert.ok(/rows_read/.test(k) && /tested on made-up data only/.test(k) && !/the first reads almost nothing/.test(k));
+  assert.ok(!/`data\/stats\.json`, the two policy pages/.test(k), 'data/stats.json is not a tracked file');
+  assert.ok(/git pull --rebase/.test(k.split('## Rollback')[0]), 'step 19 needs the rejected-push advice');
+});

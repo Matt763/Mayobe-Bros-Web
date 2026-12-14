@@ -35,7 +35,8 @@ Full details for every step: `cms-worker/README.md` ("Deploy checklist" and "Los
 8. **Owner only.** `npx wrangler d1 create mayobe-cms`, then put the printed `database_id` into `cms-worker/wrangler.jsonc`.
 9. **Owner only.** `npx wrangler r2 bucket create cms-media`.
 10. **Owner only.** `npx wrangler d1 migrations apply mayobe-cms --remote` on this NEW, empty database.
-    Check after: it lists migrations `0001` to `0013` as applied (0013 assumes no older data).
+    Check after: it lists migrations `0001` to `0013` as applied (0013 assumes no older data). If you deploy from the branch `worktree-admin-cms`, that
+    folder also holds `0014` to `0017` (the Stats tables): they are applied in the same command and the list then runs to `0017`. That is correct.
 
 ## D. Email for the one-time passwords (OTPs)
 
@@ -62,7 +63,9 @@ Full details for every step: `cms-worker/README.md` ("Deploy checklist" and "Los
 
 ## F. Put the server live
 
-21. **Owner only.** `npx wrangler deploy` in `cms-worker/`.
+21. **Owner only.** `npx wrangler deploy` in `cms-worker/`. From that branch the Worker also starts the stats cron (every 15 minutes). Until you set the
+    two stats secrets (`docs/superpowers/plans/2026-12-14-stats-go-live-checklist.md`, step 12), its `guard` and `rollup` jobs are recorded `failed`
+    in the database every 15 minutes. That is expected and harmless.
 22. Check it answers: `curl -s https://mayobe-cms.mattmclean763.workers.dev/v1/nothing` prints `{"error":"not_found"}`.
 
 ## G. Your owner account

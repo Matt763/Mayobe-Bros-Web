@@ -17,6 +17,12 @@ Needs first: the admin app and its server must be live, meaning steps up to 21 o
 `docs/superpowers/plans/2026-12-09-owner-go-live-checklist.md` are done (the database `mayobe-cms`, the GitHub App and the five base secrets).
 The Stats part is a second deploy of the same server.
 
+Which checkout you deploy from: the Stats code lives on the branch `worktree-admin-cms` (the admin app and server branch; later `main`, once it
+is merged). That checkout already holds migrations `0001` to `0017` and the `*/15 * * * *` cron in `cms-worker/wrangler.jsonc`. If you set up
+the server from it with the earlier checklist, then `0014` to `0017` were already applied in its step 10 and the cron started in its step 21, with
+no stats secret yet: step 11 below then says "nothing to apply", which is correct. Until the secrets of step 12 are set, the `guard` and `rollup`
+rows in Data quality are recorded `failed` every 15 minutes. That is expected and harmless.
+
 The owner's helper prompt for the Cloudflare and Google screens is `docs/stats-connections-extension-prompt.md` (a local file, not committed).
 It does the clicking in the consoles; you copy every secret yourself.
 
@@ -40,19 +46,20 @@ It does the clicking in the consoles; you copy every secret yourself.
 ## B. Cloudflare (owner only)
 
 4. **Account id.** Cloudflare dashboard > Account Home > the account that holds mayobebros.com > the account id (32 characters).
-   Put it into `cms-worker/wrangler.jsonc` as the value of `CF_ACCOUNT_ID` (now `FILL-IN-cloudflare-account-id`).
+   Put it into `cms-worker/wrangler.jsonc` as the value of `CF_ACCOUNT_ID` (now `FILL-IN-cloudflare-account-id`). Keep the quotes and the comma at the end of the line.
    You should see: the file no longer holds `FILL-IN` on that line. The id is not a secret.
 5. **Web Analytics site tag.** Cloudflare dashboard > Web Analytics > mayobebros.com: the site tag (32 characters). Put it into
-   `cms-worker/wrangler.jsonc` as `CWA_SITE_TAG`. It must equal the `token` in the Web Analytics snippet the site already loads
+   `cms-worker/wrangler.jsonc` as `CWA_SITE_TAG`. Keep the quotes and the comma at the end of the line, for example `"CWA_SITE_TAG": "FILL-IN-your-tag",` (the last line of the list has no comma). It must equal the `token` in the Web Analytics snippet the site already loads
    (`analytics.cloudflareToken` in `site.config.json`); if they differ, the site tag belongs to another entry.
    You should see: the two values are equal.
 6. **The read-only token.** My Profile > API Tokens > Create Token > Custom: one permission only, **Account > Account Analytics > Read**,
    limited to this account. Copy the value into your password manager at once; Cloudflare shows it once.
    You should see: a token with exactly one permission. Never give it write permissions.
 7. **Analytics Engine.** Cloudflare dashboard > Workers and Pages > Analytics Engine.
-   You should see: it is turned on for the account. The dataset `mayobe_hits` appears only after the first counted visit.
-8. **The rate-limit rule** (free plan, one rule): domain mayobebros.com > Security > WAF > rate limiting rules. Path equals `/v1/hit`,
-   40 requests per 10 seconds per IP, block for 10 seconds. A blocked beacon is only not counted; no page is blocked.
+   You should see: it is turned on for the account. The dataset `mayobe_hits` appears at the first write; the test in step 10 makes that first write.
+8. **The rate-limit rule** (free plan, one rule only). First look: domain mayobebros.com > Security > WAF > rate limiting rules. A rule named
+   "Stats hit flood brake" was made on 2026-12-13 (path equals `/v1/hit`, 40 requests per 10 seconds per IP, block for 10 seconds). If it is there
+   and active, do nothing. If it is not there, make it with exactly those numbers. A blocked beacon is only not counted; no page is blocked.
    Important: this rule covers addresses on mayobebros.com only. The site sends its beacons to the Worker's own address
    (`commentsApi` in `site.config.json`, a `workers.dev` address), so the rule does **not** protect them today. What protects the
    account today: the flood brake in the Worker (soft, per Cloudflare location), the guard (switches the counter off at 85,000 requests
@@ -65,7 +72,7 @@ It does the clicking in the consoles; you copy every secret yourself.
 Order matters: tables first, then secrets, then the code that uses them.
 
 9. **The counter's table (engage Worker).**
-   `cd worker && npx wrangler d1 migrations apply mayobe-engage --remote`
+   `cd worker && npx wrangler d1 migrations apply mayobe-engage --remote` (wrangler asks to apply; type `y`)
    You should see: `0011_stats_salt.sql` applied (earlier ones already applied, nothing else new). It adds one small table for the day's secret.
 10. **Deploy the engage Worker** (adds the visit route `/v1/hit`, the Analytics Engine binding `STATS` and the day route for the cron).
     `cd worker && npx wrangler deploy`
@@ -74,20 +81,21 @@ Order matters: tables first, then secrets, then the code that uses them.
     Then: `curl -s -o /dev/null -w "%{http_code}\n" https://mayobe-engage.mattmclean763.workers.dev/v1/admin/stats-day?day=2026-12-01`
     You should see: `401` (the day route needs the admin token).
 11. **The CMS tables, in this order.**
-    `cd cms-worker && npx wrangler d1 migrations apply mayobe-cms --remote`
-    You should see these four applied, in this order: `0014_stats.sql` (the daily totals and the cron's own tables),
+    `cd cms-worker && npx wrangler d1 migrations apply mayobe-cms --remote` (wrangler asks to apply; type `y`)
+    You should see these four applied, in this order (or "no migrations to apply" if they were applied already, see the top of this file): `0014_stats.sql` (the daily totals and the cron's own tables),
     `0015_published_author.sql` (who published a post, so a publisher sees only their own posts), `0016_stats_external.sql`
-    (Search Console), `0017_stats_cwa.sql` (Cloudflare Web Analytics). Each can be applied twice without harm.
+    (Search Console), `0017_stats_cwa.sql` (Cloudflare Web Analytics). Wrangler applies each file once. Do not run one by hand a second time: `0015`
+    adds two columns and a second run fails with "duplicate column" (no damage done); the other three can be repeated.
 12. **Set the two secrets the counter needs** (inside `cms-worker/`; the command asks for the value):
     `npx wrangler secret put CF_API_TOKEN` (paste the token from step 6)
-    `npx wrangler secret put ENGAGE_ADMIN_TOKEN` (the same value as the engage Worker's `ADMIN_TOKEN`; it is in your git-ignored `.admin-token` file, or in your password manager)
+    `npx wrangler secret put ENGAGE_ADMIN_TOKEN` (the same value as the engage Worker's `ADMIN_TOKEN`; paste it at the prompt from your password manager or your git-ignored `.admin-token` file, with no space or new line at the end; never use `< .admin-token`)
     You should see: each command ends with `Success`. `npx wrangler secret list` now shows `CF_API_TOKEN` and `ENGAGE_ADMIN_TOKEN` besides the five base names.
 13. **Deploy the CMS server** (starts the cron that runs every 15 minutes).
     `cd cms-worker && npx wrangler deploy`
     You should see: the deploy output lists the schedule `*/15 * * * *`. The Worker has used 2 of the account's 5 cron triggers (engage 1, cms 1).
-14. **Open the site once** after step 17 (a first counted visit makes the dataset). Until then the guard and the rollup may be recorded as
-    failed in Data quality because the dataset does not exist yet. That is expected. If it is still failing an hour after the first visit,
-    tell Claude.
+    If the deploy stops with an error about Analytics Engine, stop and ask Claude.
+14. **Wait for the first runs.** The dataset already exists (step 10). In the first few minutes the guard and the rollup may be recorded as
+    `failed` in Data quality. That is expected. If they are still failing one hour after step 19, tell Claude.
 
 ## D. The site (owner only; push only when you decide)
 
@@ -103,21 +111,23 @@ Order matters: tables first, then secrets, then the code that uses them.
     You should see: the changed files. The committed built pages were already out of date compared with `js/site.js` before this work (a plain
     build rewrites about 2,277 files), and with the counter on every page also gains one script line, so expect **a very large list**. If the built
     pages are no longer tracked in git (step 3 of the earlier checklist is done), the list is short and only the source files appear.
-    Ask Claude to sort the list for you: the files you meant to change (`site.config.json`, `data/stats.json`, the two policy pages, the pages
-    that load the script) and the files changed only because the site was out of date. Add files by name or review the list first.
+    Ask Claude to sort the list for you: the files you meant to change (`site.config.json`, the two policy pages, the pages
+    that load the script; `data/stats.json` is made by the build and is not tracked in git) and the files changed only because the site was out of date. Add files by name or review the list first.
     The empty file `css/Mayobe AI` is yours: leave it alone and do not commit it.
 19. **Owner only.** Commit and push the way you always do (with the ancestor check from the earlier checklist). Policies and the counter
-    go live together.
+    go live together. The guard may already have committed `content/stats-rate.json` on `main`: if the push is rejected, run `git pull --rebase`
+    and push again. Never force-push.
     You should see: GitHub Actions "Build and deploy" finishes; opening `https://mayobebros.com/data/stats.json` shows `{"rate":1,"consent":"none"}`
     (or `accept`).
-20. Open your own site in a browser window. To keep your own visits out of the numbers, open
-    `https://mayobebros.com/privacy-policy/#stats-off` once in every browser you use (the app's Account page has the same link).
-    You should see: "Visits from this browser are not counted." Do this before you test, or your test visit is counted.
+20. First make one counted visit: open `https://mayobebros.com/` in a private window (it has no opt-out saved, so it is counted) and close it.
+    Then, to keep your own visits out of the numbers, open `https://mayobebros.com/privacy-policy/#stats-off` once in every normal browser you
+    use (the app's Account page has the same link). Do it in this order: opting out first means the visit above would not be counted.
+    You should see: "Visits from this browser are not counted." in the normal browser.
 
 ## E. The next morning (check it worked)
 
 21. Open the admin app > Stats > Data quality.
-    You should see: yesterday as rolled up (a day with no visits is a gap, never a zero), the sources listed as connected or not connected, the
+    You should see: yesterday as rolled up (a day with no visits is a gap, never a zero; the first rolled-up day is only partly counted if the site went live part-way through it), the sources listed as connected or not connected, the
     set-aside numbers (bots, floods, bad requests) small compared with the views, and the last time each job ran. "Not connected" means the
     server has no credentials for that source. "Connected, nothing saved yet" means it has credentials and no day is stored yet. "Failing" means the
     last attempt was refused or timed out, with a short reason; older numbers stay on screen.
@@ -130,23 +140,27 @@ Order matters: tables first, then secrets, then the code that uses them.
     You should see: the same order of size (LCP of 1 to 4 seconds is normal). If LCP shows thousands of seconds, or no number
     while visits are fine, the unit or a field name is wrong; tell Claude. The field names and the units were written from Cloudflare's
     documentation and not from a live answer.
-24. **The four by-hand checks of the Cloudflare queries** (Claude sits with you; the token is read from a hidden prompt):
+24. **The by-hand checks of the Cloudflare queries** (Claude sits with you; the token is read from a hidden prompt):
     a. One Analytics Engine question: `read -s CF_API_TOKEN; export CF_API_TOKEN` then
        `curl -s "https://api.cloudflare.com/client/v4/accounts/FILL-IN-ACCOUNT-ID/analytics_engine/sql" -H "Authorization: Bearer $CF_API_TOKEN" --data "SELECT blob1 AS day, SUM(_sample_interval) AS n FROM mayobe_hits WHERE index1 = 'v' GROUP BY blob1 ORDER BY n DESC LIMIT 5 FORMAT JSON"`
        then `unset CF_API_TOKEN`. You should see: JSON with a row for yesterday whose `n` is about the views Data quality shows.
-    b. (No longer needed.) The earlier plan asked for a quote test; the code now refuses quote characters instead of escaping them.
-    c. The account request count: in the Cloudflare GraphQL explorer run the query `ACCOUNT_REQUESTS_QUERY` from `cms-worker/src/stats/cf.js`
+    b. The account request count: in the Cloudflare GraphQL explorer run the query `ACCOUNT_REQUESTS_QUERY` from `cms-worker/src/stats/cf.js`
        (accountTag = your account id, start and end = today's UTC midnight and now). You should see: a number close to the Worker requests in the dashboard.
-    d. After the first cron runs: `cd cms-worker && npx wrangler d1 execute mayobe-cms --remote --command "SELECT job, day, status, tries, rows, error FROM st_jobs ORDER BY at DESC LIMIT 20"`
-       and `npx wrangler tail` for a minute. You should see: `guard` and `rollup` rows as `done` (or `failed` with a short reason, never a secret) and
+    c. After the first cron runs: `cd cms-worker && npx wrangler d1 execute mayobe-cms --remote --command "SELECT job, day, status, tries, rows, error FROM st_jobs ORDER BY at DESC LIMIT 20"`
+       and `npx wrangler tail` for a minute (press Ctrl+C to stop). You should see: `guard` and `rollup` rows as `done` (or `failed` with a short reason, never a secret) and
        no "subrequest" or CPU-limit errors in the log.
-25. **Check the rows guard on the real database** (once there are a few weeks of data; this was tested on a different SQL engine, not on Cloudflare's D1).
-    The guard stops a wide range from reading too many rows (the free plan allows 5,000,000 reads a day for the account; one request may read at most 150,000).
-    `cd cms-worker && npx wrangler d1 execute mayobe-cms --remote --json --command "SELECT COUNT(*) AS n FROM st_page_day WHERE (SELECT 0) <> 0 AND day BETWEEN '2000-01-01' AND '2100-01-01'"`
-    then the same command without `(SELECT 0) <> 0 AND`. You can also put `EXPLAIN QUERY PLAN` in front of the first one and let Claude read the plan. In each answer read `rows_read` in the `meta` part.
-    You should see: the first reads almost nothing, the second reads about the size of the table. If both read the whole table, the guard does not
-    skip the scan on D1: tell Claude (the Stats screens stay correct, a very long range just costs more reads). The error `503 rows_budget`
-    (a range too wide even after shrinking) has never been seen live and is not tested on the real database.
+25. **Check the rows guard against the real database** (after a few weeks of data; the guard was tested only on a local SQLite).
+    The free plan allows 5,000,000 D1 reads a day for the account; one Stats request may read at most 150,000 by the server's estimate. Since
+    2026-12-14 the server first reads only small tables, works the estimate out, and sends the big statements only when they fit. D1's own
+    `rows_read` also counts index entries, so the estimate is a guide and not D1's exact figure.
+    a. A request that fits (about a week): `cd cms-worker && npx wrangler d1 execute mayobe-cms --remote --json --command "SELECT COUNT(*) AS n FROM st_page_day WHERE day >= '2026-12-01'"`
+       (use a date a week back). Read `rows_read` in the `meta` part.
+    b. A year: the same command with a date a year back (or `'2000-01-01'`). Read `rows_read` again. You can put `EXPLAIN QUERY PLAN` in front to let Claude
+       read which index is used.
+    You should see: both numbers far under 150,000. A request over the estimate would send none of the big statements: it would read only the
+    small tables (a few hundred rows) and the answer would say it was shortened (`clamped`), or answer `503 rows_budget` when even one day did not fit.
+    With this site's real data an over-budget request is hard to reach, so that path is tested on made-up data only and has never been seen live.
+    If `rows_read` in (b) is above 150,000, tell Claude.
 
 ## F. Search Console (optional, later; owner only)
 
@@ -178,13 +192,21 @@ Order matters: tables first, then secrets, then the code that uses them.
 
 ## Rollback (owner only)
 
-- **Stop the counting quickly (a brake, not a stop).** Set `content/stats-rate.json` to `{ "rate": 0, "set": "<today>", "reason": "stopped by the owner" }`
-  and push. Pages stop sending within about 20 minutes (the script re-reads the file every 10 minutes at most). This is the only time to edit that
-  file by hand. **The guard undoes this at the next 00:00 UTC** (it follows the real usage again and commits `"rate": 1` when usage is low),
-  as long as the CMS server's cron runs. For a lasting stop use the next line.
-- **Full stop.** Set `stats.enabled` to false (`"stats": { "enabled": false, ... }`) in `site.config.json`, rebuild and push: the script, the policy sections and the opt-out button
-  disappear together. The Worker routes can stay (they only answer 204 and write nothing useful). The guard may keep committing the rate file; that is
-  harmless while the counter is off.
+- **Stop the counting quickly (a brake, not a stop).** Set `content/stats-rate.json` to `{ "rate": 0, "set": "FILL-IN-today-UTC", "reason": "stopped by the owner" }`.
+  The `set` date must be **today's date in UTC (the date in London), not Tanzania's date**: run `date -u +%F` to read it. Between 00:00 and 03:00 in
+  Tanzania the two dates differ, and with the wrong date the guard treats the file as stale and commits `"rate": 1` within 15 minutes.
+  Run `node scripts/build.mjs --check` before you push (a typo makes the build fail on every deploy until the guard repairs the file).
+  Push. If the push is rejected because the guard committed on `main`, run `git pull --rebase` and push again; never force-push.
+  Pages stop sending within about 10 to 20 minutes (the script re-reads the file when its copy is 10 minutes old, and the site must redeploy first).
+  This is the only time to edit that file by hand. **The guard undoes this at the next 00:00 UTC** (it follows the real usage again and commits
+  `"rate": 1` when usage is low), as long as the CMS server's cron runs. For a lasting stop use the next line.
+- **Full stop.** Set the rate to 0 (above) AND set `stats.enabled` to false (`"stats": { "enabled": false, ... }`) in `site.config.json`, run
+  `node scripts/build.mjs --check`, rebuild and push: the script, the policy sections and the opt-out button disappear together. Setting
+  `stats.enabled` to false alone does not stop pages that are already loaded: `data/stats.json` still takes its rate from the rate file, and a page keeps
+  sending until its HTML is refreshed. The Worker's route has no rate check: it still writes one Analytics Engine point per call (and 204 to the sender).
+  To stop the Worker writing at all, remove `analytics_engine_datasets` from `worker/wrangler.jsonc` and run `cd worker && npx wrangler deploy`
+  (without the binding the route answers 204 and writes nothing). Pages take about 10 to 20 minutes to stop sending. The guard may keep committing the
+  rate file while the cron runs; that is harmless while the counter is off.
 - Stop the 15-minute cron only if you must: deploy `cms-worker` with `"triggers": { "crons": [] }`. It also stops the other cron jobs.
 - The rollup tables are kept. Deleting them is a separate decision: it would erase history that no longer exists in Analytics Engine after 3 months.
 

@@ -55,7 +55,7 @@
 //       counted, set aside or bad, uses one request and writes one AE point. The only hard protection is a Cloudflare WAF rate-limiting
 //       rule on /v1/hit that the OWNER creates in the dashboard. The Free plan allows 1 such rule, matching on Path only (no method),
 //       counting by IP, period 10 s, block for 10 s (https://developers.cloudflare.com/waf/rate-limiting-rules/, checked 2026-12-13):
-//         (http.request.uri.path eq "/v1/hit")     20 requests per 10 seconds per IP -> Block 10 s
+//         (http.request.uri.path eq "/v1/hit")     40 requests per 10 seconds per IP -> Block 10 s (the rule made on 2026-12-13; 20 was tight for carrier NAT)
 //       A blocked beacon only goes uncounted (no page is blocked); readers behind one carrier address on a results day may be
 //       under-counted, which is the price of a hard cap.
 //

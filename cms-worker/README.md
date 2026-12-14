@@ -288,12 +288,12 @@ everything was tested against fakes and a local SQLite.** Details for Claude: `C
 
 Run every `wrangler` command with `NODE_OPTIONS=--dns-result-order=ipv4first`. Only the owner runs them.
 
-### Migrations (all safe to run twice)
+### Migrations (wrangler applies each file once; `0014`, `0016` and `0017` can be repeated by hand, `0015` cannot)
 
 | File | What it adds |
 | --- | --- |
 | `0014_stats.sql` | The daily rollup tables (`st_page_day`, `st_dim_day`, `st_page_src_day`, `st_event_day`, `st_engage_day`, `st_hour`, `st_quality_day`) and the cron's own tables (`st_jobs`, `st_rate_log`, `st_budget`, `st_lock`). |
-| `0015_published_author.sql` | `drafts.published_author_id` and `published_author`: who published a post, so a publisher sees only their own posts. No backfill: older posts are in nobody's publisher scope. |
+| `0015_published_author.sql` | `drafts.published_author_id` and `published_author` (two `ALTER TABLE ADD COLUMN`; a second run by hand fails with "duplicate column", no damage): who published a post, so a publisher sees only their own posts. No backfill: older posts are in nobody's publisher scope. |
 | `0016_stats_external.sql` | Search Console: `st_gsc_page_day`, `st_gsc_query_day`, `st_gsc_inspect`. |
 | `0017_stats_cwa.sql` | Cloudflare Web Analytics: `st_cwa_day`. |
 
@@ -316,7 +316,7 @@ Claude never sets a secret and no secret is written in any file. The base secret
 `GH_INSTALLATION_ID`) are above. The guard commits `content/stats-rate.json` through the same GitHub App (Contents write), so no new key exists.
 Tests and the dev server put fakes on `env` (`CLOUDFLARE`, `GOOGLE`, `GITHUB`, `STATS_SUBREQ`, `CF_TIMEOUT_MS`); they are not settings.
 
-### What runs every 15 minutes
+### What runs every 15 minutes (`*/15 * * * *`)
 
 In this order: `guard` (lowers the counter's send rate before the free plan runs out; Cloudflare's allowance is a UTC day), `rollup`
 (up to 3 finished days, newest first), `engage` (yesterday's comments, reactions, reads and sign-ups, from 01:00 Dar es Salaam),
