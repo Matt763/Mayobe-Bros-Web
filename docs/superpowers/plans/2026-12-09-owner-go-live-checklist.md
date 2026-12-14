@@ -43,7 +43,9 @@ prints nothing secret, and never runs wrangler or sets a secret itself. Nothing 
 9. **Owner only.** `npx wrangler r2 bucket create cms-media`.
 10. **Owner only.** `npx wrangler d1 migrations apply mayobe-cms --remote` on this NEW, empty database.
     Check after: it lists migrations `0001` to `0013` as applied (0013 assumes no older data). If you deploy from the branch `worktree-admin-cms`, that
-    folder also holds `0014` to `0017` (the Stats tables): they are applied in the same command and the list then runs to `0017`. That is correct.
+    folder also holds `0014` to `0017` (the Stats tables) and `0018_username_first_run.sql` (usernames, the first run and temporary passwords): they are
+    applied in the same command and the list then runs to `0018`. That is correct. If `0001` to `0017` are already applied, the same command applies
+    only `0018`, once (it is not idempotent; wrangler records it, so it is never run twice).
 
 ## D. Email for the one-time passwords (OTPs)
 
@@ -76,19 +78,30 @@ prints nothing secret, and never runs wrangler or sets a secret itself. Nothing 
     in the database every 15 minutes. That is expected and harmless.
 22. Check it answers: `curl -s https://mayobe-cms.mattmclean763.workers.dev/v1/nothing` prints `{"error":"not_found"}`.
 
-## G. Your owner account
+## G. Your owner account (the first run: no invitation key; design 2026-12-14)
 
-23. **Owner only.** In `cms-worker/`: `read -s CMS_PEPPER; export CMS_PEPPER` (paste the same PEPPER value).
-24. **Owner only.** `node scripts/owner-invite.mjs --email <your email> --name "<your name as on the site>"`.
-    It prints an invitation key (shown once) and two `npx wrangler d1 execute mayobe-cms --remote ...` commands.
-25. **Owner only.** Run the two printed commands in the order shown, then `unset CMS_PEPPER`.
+You choose an **initial password** (8 characters or more; make it long, it only has to last 24 hours). It is typed into your shell
+without echo, used once by the script, and never written in a file, an argument, a log or this repository. Pick a **username** too
+(3 to 30 of `a-z 0-9 . _ -`, not a reserved word such as `admin`, `owner` or `ceo`).
+
+23. **Owner only.** In `cms-worker/` (use the same PEPPER value as the Worker's secret; Node 24.7 or newer, or run `npm ci` in `admin-app/` first):
+    `read -rs CMS_PEPPER; read -rs CMS_FIRST_PASSWORD; export CMS_PEPPER CMS_FIRST_PASSWORD`
+    (nothing shows as you type; paste the PEPPER, press Enter, then type the initial password and press Enter).
+24. **Owner only.** `node scripts/owner-invite.mjs --first-run --email <your email> --name "<your name as on the site>" --username <your username>`.
+    It prints two `npx wrangler d1 execute mayobe-cms --remote ...` commands (and no secret). It refuses a secret given as an argument.
+25. **Owner only.** Run the two printed commands in the order shown, then `unset CMS_PEPPER CMS_FIRST_PASSWORD`.
+    Check after: the second command ends with `success`; the first fails with a UNIQUE error if run twice (a first run happens once).
+    If the 24 hours pass before step 28, run steps 23 to 25 again with `--renew-first-run --email <your email>` instead of step 24 (a new 24 hours, a new salt).
 
 ## H. The app on your Ubuntu computer
 
 26. Build it pointed at the server: in `admin-app/`, `CMS_URL=https://mayobe-cms.mattmclean763.workers.dev npm run build`.
 27. Start it: `npx electron-vite preview` (installers come in Phase 6).
     Check after: the sign-in window opens and shows the Mayobe Bros Admin screen.
-28. **Owner only.** Accept the invite: your email, the invitation key, a new password, then the email OTP sent to you.
+28. **Owner only.** Sign in for the first time: your username and the initial password. The server emails a **temporary password** (12 characters,
+    valid 15 minutes, only to your own address). Type it with the new password you want (10 characters or more, 2 capitals, 2 lower-case letters, 3 digits,
+    1 symbol, no spaces: the app checks this), then sign in with the new password and the email OTP sent to you.
+    (The older way still works: `--email <your email> --name "<name>"` makes a 7-day invitation key, accepted with your email and the key.)
 29. **Owner only.** Finish setup: profile, the authenticator OTP (scan the QR code with your phone's app), and save the
     backup OTPs somewhere safe (the app offers a text file), then confirm they are saved.
     Check after: the Dashboard opens with the gold owner theme.
@@ -107,6 +120,9 @@ prints nothing secret, and never runs wrangler or sets a secret itself. Nothing 
 - **Paused after wrong tries:** it lifts by itself within an hour. To clear it now, or after 100 wrong OTPs in a row
   (that lock does not lift by itself): in `cms-worker/`, `node scripts/owner-invite.mjs --email <your email> --unlock`,
   then run the two commands it prints (no `CMS_PEPPER` needed).
+- **The first run lapsed** (24 hours passed, or the temporary password expired before you used it) and you have no password yet:
+  `read -rs CMS_PEPPER; read -rs CMS_FIRST_PASSWORD; export CMS_PEPPER CMS_FIRST_PASSWORD`, then
+  `node scripts/owner-invite.mjs --renew-first-run --email <your email>`, run the three commands it prints, `unset CMS_PEPPER CMS_FIRST_PASSWORD`.
 - **Wrong OTPs but the right password** (someone may know your password), **or password, authenticator and backup OTPs
   all lost:** `read -s CMS_PEPPER; export CMS_PEPPER`, then
   `node scripts/owner-invite.mjs --email <your email> --reset`, run the printed commands in order, `unset CMS_PEPPER`,

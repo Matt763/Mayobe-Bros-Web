@@ -2,16 +2,20 @@
 // Users are never deleted (audit rows and drafts point at them): they are deactivated. Every change is audited,
 // never with a code, key or token in the detail.
 import { json, error, readJson, noContent } from './http.js';
-import { inviteHash } from './crypto.js';
-import { createInvite, newInviteCode, newSalt, normEmail, INVITE_DAYS } from './auth.js';
+import { tempHash } from './crypto.js';
+import { createInvite, newSalt, normEmail } from './auth.js';
 import { accountKey } from './lockout.js';
 import { requireSession, setupDone, recordEnds } from './session.js';
 import { tidy, nameKey, HIDDEN } from './profile.js';
 import { catalog } from './catalog.js';
 import { audit } from './audit.js';
+import { checkUsername } from './username.js';
+import { newTempPassword, TEMP_RESET_MS } from './temp-password.js';
+import { TEMP_UPSERT } from './first-run.js';
+import { sendMail, tempPasswordEmail } from './mail.js';
+import { countDaily } from './challenge.js';
 
 const JSON_LIMIT = 64 * 1024; // same as JSON_LIMIT in index.js (not imported: index.js imports this file)
-const DAY = 24 * 3600 * 1000;
 const TEAM_ROLES = ['admin', 'publisher']; // the roles the owner can give; never a second owner
 const AUDIT_DEFAULT = 50;
 const AUDIT_MAX = 100;
@@ -27,7 +31,7 @@ const userById = (env, id) => env.DB.prepare('SELECT * FROM users WHERE id = ?')
 // (login_fails 'acct:<email>' until in the future) or the lock after 100 wrong OTPs is set: the owner's Unlock clears both.
 function entryOf(u, lastSeen, acctUntil, now) {
   const locked = u.otp_locked_at != null || (acctUntil != null && acctUntil > now);
-  return { id: u.id, email: u.email, name: u.name, role: u.role, active: u.active === 1, setupDone: setupDone(u), lastSeen: lastSeen ?? null, locked };
+  return { id: u.id, email: u.email, username: u.username ?? null, name: u.name, role: u.role, active: u.active === 1, setupDone: setupDone(u), lastSeen: lastSeen ?? null, locked };
 }
 
 const LOCK_UNTIL = "(SELECT f.until FROM login_fails f WHERE f.key = 'acct:' || lower(trim(u.email)))";
@@ -39,7 +43,7 @@ async function entry(env, id) {
   return entryOf(u, u.last_seen, u.acct_until, Date.now());
 }
 
-// GET /v1/team -> [{id, email, name, role, active, setupDone, lastSeen, locked}]
+// GET /v1/team -> [{id, email, username, name, role, active, setupDone, lastSeen, locked}] (username: null when none)
 export async function teamListRoute(request, _m, env) {
   await owner(env, request);
   const { results } = await env.DB.prepare(
@@ -49,16 +53,19 @@ export async function teamListRoute(request, _m, env) {
   return json(results.map((u) => entryOf(u, u.last_seen, u.acct_until, now)));
 }
 
-// POST /v1/team/invite {email, name, role: admin|publisher} -> {code, linksTo?} (the invitation key, shown once; only
+// POST /v1/team/invite {email, name, role: admin|publisher, username?} -> {code, linksTo?} (the invitation key, shown once; only
 // its keyed hash is stored; linksTo = the slug of the site author the user will be linked to). 400 bad_request for unknown keys or wrong
 // types; 422 fields for values (a name equal, as compared by nameKey, to a user's or to a site author's other than the
-// one it links to is taken); 409 user_exists for any existing email (a reset is the way back in);
-// 503 catalog_unavailable when the site's authors cannot be read.
+// one it links to is taken; a username that is not 3 to 30 of a-z 0-9 . _ - or is a reserved word, see username.js);
+// 409 user_exists for any existing email (a reset is the way back in); 409 username_taken for a username (any case) that
+// belongs to someone already; 503 catalog_unavailable when the site's authors cannot be read. The username is optional
+// (a person without one signs in by email); the app asks for it.
 export async function inviteRoute(request, _m, env) {
   const { user } = await owner(env, request);
   const body = await readJson(request, JSON_LIMIT);
-  if (!Object.keys(body).every((k) => ['email', 'name', 'role'].includes(k))) return error(400, 'bad_request');
+  if (!Object.keys(body).every((k) => ['email', 'name', 'role', 'username'].includes(k))) return error(400, 'bad_request');
   if (typeof body.email !== 'string' || typeof body.name !== 'string' || typeof body.role !== 'string') return error(400, 'bad_request');
+  if (own(body, 'username') && typeof body.username !== 'string') return error(400, 'bad_request');
 
   const email = normEmail(body.email);
   const name = tidy(body.name);
@@ -67,9 +74,16 @@ export async function inviteRoute(request, _m, env) {
   if (HIDDEN.test(body.name.trim())) fields.name = 'Name has hidden characters.';
   else if ([...name].length < 2 || [...name].length > 60) fields.name = 'Name needs 2 to 60 characters.';
   if (!TEAM_ROLES.includes(body.role)) fields.role = 'Role must be admin or publisher.';
+  let username = null;
+  if (own(body, 'username')) {
+    const c = checkUsername(body.username);
+    if (c.ok) username = c.username;
+    else fields.username = c.reason === 'reserved' ? 'That username is not available.' : 'Username needs 3 to 30 letters, digits, dots, underscores or hyphens.';
+  }
   if (Object.keys(fields).length) return invalid(fields);
 
   if (await env.DB.prepare('SELECT 1 FROM users WHERE email = ?').bind(email).first()) return error(409, 'user_exists');
+  if (username && await env.DB.prepare('SELECT 1 FROM users WHERE lower(username) = ?').bind(username).first()) return error(409, 'username_taken');
 
   let authors;
   try {
@@ -95,11 +109,12 @@ export async function inviteRoute(request, _m, env) {
 
   let code;
   try {
-    code = await createInvite(env, { email, name, role: body.role }, { nameKey: key, onlyNew: true });
+    code = await createInvite(env, { email, name, role: body.role }, { nameKey: key, onlyNew: true, username });
   } catch (e) {
     if (e?.code === 'user_exists') return error(409, 'user_exists');
     const msg = String(e?.message);
     if (/name_key/.test(msg)) return invalid({ name: 'That name is taken.' }); // an invite at the same moment
+    if (/username/.test(msg)) return error(409, 'username_taken'); // the same username at the same moment
     if (/UNIQUE/i.test(msg)) return error(409, 'user_exists');
     throw e;
   }
@@ -150,31 +165,42 @@ export async function patchRoute(request, m, env) {
   return json(await entry(env, u.id));
 }
 
-// POST /v1/team/:id/reset -> {code}. Clears the password (with a new salt), the phone code (secret, pending secret,
-// last step), the recovery codes and the account lockout, ends every session, forgets the person's devices (the next
-// sign-in from any of them alerts again) and gives a new invite code (same format
-// and 7 days as an invite). Keeps the profile, author link, name and drafts. The user goes through first-login setup
-// again. A deactivated user is 409 inactive (reactivate first).
+// POST /v1/team/:id/reset -> {temp, expiresIn: 86400, emailed}. Clears the password (with a new salt), the authenticator
+// (secret, pending secret, last step), the backup OTPs and the account lockout, ends every session, forgets the person's
+// devices (the next sign-in from any of them alerts again), and makes a TEMPORARY PASSWORD valid 24 hours (temp-password.js):
+// returned ONCE here, to the owner, and emailed to the member's own address (emailed: false when the send failed or was
+// held back: the owner still has it; the failure is audited mail.fail with the error code only). It replaces any earlier
+// invitation or temporary password (one credential per person). The member then uses it with POST /v1/temp-password/accept
+// to create a new password and goes through first-login setup again (the authenticator included). Keeps the profile,
+// author link, username, name and drafts. A deactivated user is 409 inactive (reactivate first). Owner only; the owner is
+// never a target (403 forbidden). Audited team.reset without the password.
 export async function resetRoute(request, m, env) {
   const { user } = await owner(env, request);
   const u = await member(env, m[1]);
-  if (u.active !== 1) return error(409, 'inactive'); // reactivate first; an inactive user could not accept the code
-  const code = newInviteCode();
+  if (u.active !== 1) return error(409, 'inactive'); // reactivate first; an inactive user could not use the password
+  const now = Date.now();
+  const temp = newTempPassword();
   await env.DB.batch([
     env.DB.prepare(
-      "UPDATE users SET pw_hash = NULL, salt = ?, totp_enc = NULL, totp_on = 0, totp_pending = NULL, totp_pending_at = NULL, totp_last_step = 0, otp_fails = 0, otp_locked_at = NULL WHERE id = ? AND role != 'owner'",
+      "UPDATE users SET pw_hash = NULL, salt = ?, totp_enc = NULL, totp_on = 0, totp_pending = NULL, totp_pending_at = NULL, totp_last_step = 0, otp_fails = 0, otp_locked_at = NULL, bootstrap_hash = NULL, bootstrap_expires_at = NULL WHERE id = ? AND role != 'owner'",
     ).bind(newSalt(), u.id),
     env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind(accountKey(u.email)),
     env.DB.prepare('DELETE FROM recovery_codes WHERE user_id = ?').bind(u.id),
     ...recordEnds(env, 'reset', 'user_id = ?', [u.id]),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id),
-    env.DB.prepare('UPDATE devices SET removed_at = ? WHERE user_id = ? AND removed_at IS NULL').bind(Date.now(), u.id),
-    env.DB.prepare(
-      'INSERT INTO invites (user_id, code_hash, expires_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at',
-    ).bind(u.id, await inviteHash(env.PEPPER, code), Date.now() + INVITE_DAYS * DAY),
+    env.DB.prepare('UPDATE devices SET removed_at = ? WHERE user_id = ? AND removed_at IS NULL').bind(now, u.id),
+    env.DB.prepare(TEMP_UPSERT).bind(u.id, await tempHash(env.PEPPER, temp), now + TEMP_RESET_MS, now),
   ]);
   await audit(env, user.id, 'team.reset', target(u.id));
-  return json({ code });
+  let emailed = false;
+  if (await countDaily(env, now)) {
+    const sent = await sendMail(env, { to: u.email, ...tempPasswordEmail({ password: temp, purpose: 'reset', at: now }) });
+    emailed = sent.ok;
+    if (!sent.ok) await audit(env, u.id, 'mail.fail', target(u.id), { code: sent.code });
+  } else {
+    await audit(env, u.id, 'mail.fail', target(u.id), { code: 'E_DAILY_LIMIT_CMS' });
+  }
+  return json({ temp, expiresIn: TEMP_RESET_MS / 1000, emailed });
 }
 
 // POST /v1/team/:id/unlock (owner only) -> {ok: true}. Clears the person's ACCOUNT lockout (count, lock and doubling),

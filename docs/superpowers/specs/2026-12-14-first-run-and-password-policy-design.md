@@ -1,0 +1,175 @@
+# First-run sign-in, usernames, temporary passwords and the password policy (design, 2026-12-14)
+
+Owner's request (paraphrased, nothing secret in this file): the CEO's first sign-in uses the username `mclean.mbaga` and an initial password the CEO chose (a
+phone number). Typing them makes the server email a temporary password; entering that opens "create your new password" (new + confirm), then the login
+window returns and the CEO signs in with the new credentials. First time only, CEO only. Nobody else can reset a password except the CEO, who can reset a
+member's password and generate a temporary one from the member's username. The password format is 2 uppercase, 2 lowercase, 3 digits, 1 symbol, at least
+10 characters; while typing, each rule is checked off with smooth animation, and when the format is complete the button moves from a dimmed state to a clickable one.
+
+This builds on `2026-12-08-admin-cms-app-design.md` (login and roles) and `2026-12-09-admin-app-redesign-design.md` (screens). Nothing here is deployed.
+
+## Facts about the current system (checked in code 2026-12-14)
+
+- The app (main process, `admin-app/src/main/kdf.ts`) derives a key from the password with Argon2id and the user's salt. The server stores only
+  `HMAC-SHA-256(PEPPER, key)` as `users.pw_hash`. **The server never sees a password, so it cannot check the password format. The app enforces it.**
+  A modified client could set a weak password; this is stated in the docs, not hidden.
+- Sign-in identifies a person by **email** (`POST /v1/login`, `users.email`). There is no username yet.
+- The invitation key is a one-time credential: 16 characters, sent raw to the server, stored as `HMAC(PEPPER, "inv:" + key)` in `invites`, 7 days.
+  A temporary password is the same idea, with a different shape and delivery.
+- The second factors stay: the authenticator OTP (every role must turn it on during setup) and the email OTP on a new device. This design replaces
+  only how a person gets their FIRST password. It does not remove any second factor.
+
+## Decisions
+
+1. **Username.** New column `users.username` (lowercase letters, digits, dot, underscore, hyphen; 3 to 30 characters; unique; migration `0018`).
+   The sign-in window takes "Username or email" and accepts either (email keeps working, so nothing existing breaks). The owner's is `mclean.mbaga`.
+   Team invitations ask the CEO for the member's username.
+2. **Temporary password.** Random, 12 characters, always satisfies the password policy and avoids look-alike characters (no `0 O 1 l I`); valid 15 minutes
+   for the first run and 24 hours for a CEO reset; one use; 5 wrong tries end it; stored only as `HMAC(PEPPER, "tmp:" + text)`; emailed ONLY to the
+   address on the account (never to an address a visitor typed); never in a subject, a log or the audit trail. It is not a login password: it only
+   opens the "create your new password" step (like the invitation key does).
+3. **First run (CEO only, once).** The owner-run script `owner-invite.mjs` gets a first-run option. The CEO's initial password is read from the
+   environment variable `CMS_FIRST_PASSWORD` that the owner fills with a hidden prompt (`read -rs`), exactly as `CMS_PEPPER` is. **It is never an argument,
+   never a file, never printed, never in the repository, the tests (they use a made-up value), the docs, the audit trail or a log.** The script derives
+   the key the way the app does and prints only SQL holding `HMAC(PEPPER, "boot:" + key)` (`users.bootstrap_hash`) with an expiry of 24 hours (the owner
+   runs the script again to renew). When the CEO types the username and that initial password, the server compares the key to `bootstrap_hash` through the
+   same lockout and constant-time path as a normal sign-in; on a match it sends the temporary-password email and answers that the email is on its way.
+   Wrong username, wrong password, expired or already-used first run: ONE generic answer and one counted try, so nothing says which part was wrong or
+   whether a first run exists. At most 1 such email per 5 minutes and 5 a day per account. When the CEO creates the new password, `bootstrap_hash`
+   is set to NULL for good: the first-run path then does not exist for that account.
+4. **Create the new password.** Screen after the temporary password is accepted: new password + confirm, live checklist, button gated by the policy and by
+   the two fields matching. Success stores the new key as `pw_hash`, clears the temporary password and `bootstrap_hash`, ends any other session, writes an
+   audit line (`auth.password_created`, no secret) and returns to the **sign-in window** with the username filled in and a calm note. The CEO then signs
+   in as normal (email OTP on that new device, then the authenticator setup, as today).
+5. **CEO resets a member (CEO only, already server-enforced for the team routes).** Team > Reset password: the server clears the password, authenticator,
+   backup OTPs, sessions and devices (as the reset does now), makes a temporary password (24 hours), **emails it to the member and shows it to the CEO
+   once** (a copy button; "Give it to them yourself if the email does not arrive"). The member opens the sign-in window, chooses "I have a temporary
+   password", enters username and temporary password, creates a new password, returns to the sign-in window. There is no self-service "forgot password":
+   the sign-in window says "Forgot your password? Ask the CEO to reset it." The owner (CEO) who loses access uses the owner break-glass script.
+6. **Password policy** (in the app: `lib/passwordPolicy.ts`, shared by the checklist and by the main process, which refuses a weak password before
+   deriving a key): at least 2 uppercase letters, 2 lowercase letters, 3 digits, 1 symbol (any printable character that is not a letter or digit,
+   space allowed), at least 10 characters, at most 128. Letters are Unicode-aware for "uppercase / lowercase" only if it stays simple: the policy counts
+   ASCII A-Z, a-z, 0-9 for the three letter and digit rules and treats everything else printable as a symbol. It applies wherever a password is
+   CREATED: first run, member reset, the account "change password", and invitations. It does NOT gate the sign-in button: the CEO's initial password (a
+   number) cannot satisfy it, and a sign-in must never tell anyone what a password looks like. The sign-in button turns on when both fields have text.
+7. **The checklist and the button (design).** Five rule rows (2 uppercase, 2 lowercase, 3 numbers, 1 symbol, 10 characters). Each row's ring fills with a
+   drawn check (stroke) the moment the rule is met and un-draws if it stops being met; a slim 5-segment strength track fills in step; the confirm field
+   shows a match tick. The primary button is dimmed and non-clickable ("under-highlighted") until everything is met, then lifts into the full style (a
+   spring, one sheen sweep, a focus ring). Only `transform` and `opacity` animate; every keyframe name is unique (`pw-*`); reduced motion shows the end state at
+   once; the state is also readable without colour (icons and text), a polite live region says "Rule met" / "Rule not met" once per change, and the disabled
+   button says why through `aria-describedby`. Show/hide password toggle, caps-lock hint, paste allowed.
+8. **Wording** (enforced by `admin-app/test/wording.test.ts`): "temporary password", "new password", "one-time password (OTP)" for OTPs, never the word
+   "code" (except "QR code"), no "Sorry", "Please" or a word followed by "!". Error texts are short: "Username or password is incorrect." for any failed
+   first-run or sign-in step.
+
+## What is NOT changed
+
+Authenticator OTP, backup OTPs, email OTP on new devices, device rules, lockouts, sessions, roles, the invitation key for members (kept as it is; the
+CEO may later choose to use temporary passwords for invitations too), the Resend sender. No new dependency without the owner's word.
+
+## Known limits (to state in the docs)
+
+- The format is enforced in the app, not on the server (the server never sees a password).
+- The CEO's initial password is a low-entropy shared secret: it is only valid for 24 hours, only triggers an email to the CEO's own address, goes
+  through the lockout counters, and is destroyed at first use. Anyone who knows the username and that value can cause one email to the CEO (rate-limited)
+  but cannot read it.
+- A temporary password is emailed in plain text by the owner's own decision; it is short-lived, single-use and useless without the username.
+
+## Test plan (summary)
+
+Server: migration 0018; username login and email login; first run (match, no match, expired, used, rate-limited mails, generic answers, constant-time path);
+temporary password (policy-shaped, one use, 5 tries, expiry, mail goes only to the account address, never in subject/log/audit); create-password route
+(clears bootstrap, ends sessions); CEO reset (owner only; member and admin refused); the owner script (hidden-input rule, no secret printed, SQL shape,
+expiry, refuses missing env value). App: policy unit tests (every boundary), checklist component states and animation hooks (reduced motion), screens flow
+in Playwright (first run to sign-in window), wording test, main-process refusal of a weak password, Team reset dialog. Mutations on each rule.
+
+## API contract (server, built 2026-12-14; every value below is made up)
+
+All bodies are JSON. Errors are `{ "error": "<id>" }` (plus the fields named). Statuses and ids are what `cms-worker/src` answers today
+(`cms-worker/src/login.js`, `first-run.js`, `auth.js`, `team.js`; pinned by `scripts/tests/cms-first-run.test.mjs`). The server route is
+`POST /v1/auth/login` (this design's first draft said `/v1/login`; the code is the truth). Nothing here is deployed.
+
+**Naming.** `identifier` = a username or an email, any case, spaces around it ignored, at most 254 characters. The older field `email` is still
+accepted wherever `identifier` is (when both are sent they must be equal, else `400 bad_request`). The app may keep sending `email` until it
+moves to `identifier`.
+
+### 1. `POST /v1/auth/salt` (no session)
+
+Request `{ "identifier": "mclean.mbaga" }`. Answer `200 { "salt": "<22-char base64url>", "kdf": { "alg": "argon2id", "m": 65536, "t": 3, "p": 4, "len": 32 } }`.
+The same salt answers a person's username and their email. An unknown name gets a stable made-up salt of the same shape (so existence does not
+leak). `400 bad_request` for a missing, non-string, empty, too long or two-different-names request. **This is the lookup the app uses before
+deriving ANY key**: the initial password's key for the first run, the new password's key in section 3, and every sign-in. The salt of an account
+does not change when the password is created (only a reset or `--renew-first-run` makes a new one).
+
+### 2. `POST /v1/auth/login` (the first run)
+
+Request (the first call of a sign-in, no `challenge`, no OTP in it):
+```json
+{ "identifier": "mclean.mbaga", "key": "<43-char base64url Argon2id key of the INITIAL password>", "deviceId": "<43-char base64url>", "deviceName": "Ubuntu laptop" }
+```
+- If the account is an **owner with no password yet**, a first-run hash that has not expired, and the key matches it: `200` with NO `token`:
+  ```json
+  { "stage": "temp_password", "maskedEmail": "o•••@e•••.com", "expiresIn": 900, "resendIn": 300 }
+  ```
+  A temporary password was made and emailed to the account's own address (subject `Your Mayobe Bros Admin temporary password`). `expiresIn` is the
+  temporary password's life in seconds; `resendIn` is when the app may ask again (send the same request). **The same 200 is answered when the email limits held
+  the email back (1 every 5 minutes, 5 every 24 hours per person, the CMS's 200 a day) or when the send failed (audited `mail.fail`)**, so a screen must
+  say "Check your email" and offer "Send it again" only after `resendIn`; it cannot know whether one was sent. A normal sign-in answer has a `token`; this one has `stage`.
+- Everything else is as before: `400 bad_request` (also for `identifier`/`email` missing or different, a challenge or OTP without a challenge), `400 bad_key`,
+  `401 sign_in_failed`, `429 locked { "retryAfter": 900 }`, and the second-step answers (`401 otp_needed ...`).
+- **Wrong username, wrong initial password, an expired first run, an already-used one, a request that carries a `challenge` or an OTP, and any account that
+  is not a pending owner are ALL `401 { "error": "sign_in_failed" }`**: one counted try (the same account budget as a wrong password, the same statements,
+  the same HMAC work, no difference in the body). The app cannot and must not distinguish them.
+
+### 3. `POST /v1/temp-password/accept` (no session): "create your new password"
+
+Request:
+```json
+{ "identifier": "mclean.mbaga", "tempPassword": "Ab3!Ab3&Ab3k", "key": "<43-char base64url Argon2id key of the NEW password, derived with the account's salt from section 1>" }
+```
+The policy (2 capitals, 2 lower-case, 3 digits, 1 symbol, 10 to 128 characters) is checked by the app BEFORE it derives; the server only sees `key`.
+`tempPassword` is trimmed by the server (a pasted space or line break does no harm) and may be at most 64 characters.
+
+- `200 { "ok": true, "username": "mclean.mbaga" }` (`username` is `null` for a person who has none). The new password is stored; the temporary password and the first run
+  are gone for good; every session of the person is ended; the account's lockout count is cleared; audited `auth.password_created`
+  (`{ "source": "first_run" }` or `{ "source": "reset" }`, nothing secret). The app then returns to the sign-in window with the username filled in. The person signs in with the
+  new password: authenticator or email OTP on this new device, then setup, exactly as for an invited person.
+- `400 bad_request` (a field missing, wrong type, or too long), `400 bad_key` (`key` is not 43 base64url characters),
+  `400 password_not_new` (the new password's key equals the owner's INITIAL password's key; the try is not used up, ask for another password).
+- `401 { "error": "temp_password_invalid" }` for a wrong, expired, already-used or unknown temporary password, an unknown person, a person who already has a password
+  or an inactive one: **one answer, the same work**. Each wrong try counts: after **5 tries on one temporary password it is dead** (even the right text; sign in again
+  with the initial password to get a new one, or ask the owner for a reset). A wrong try also counts against the NETWORK's lockout (5 per window).
+- `429 { "error": "locked", "retryAfter": 900 }` when the network's lockout is running (shared with sign-in).
+
+### 4. The CEO's reset: `POST /v1/team/:id/reset` (session, owner only)
+
+No body. `200 { "temp": "Ab3!Ab3&Ab3k", "expiresIn": 86400, "emailed": true }`. `temp` is shown to the CEO **once** (there is no way to read it again; a second reset makes a
+new one and kills the first). `emailed: false` means the send failed or was held back: the CEO gives it to the member. The member uses it with section 3 (`identifier` = their
+username or email). It replaces any earlier invitation key or temporary password. Errors: `403 forbidden` (the caller is not the owner, or the target is the owner), `404 not_found`,
+`409 inactive` (reactivate the person first), `401` without a session. The answer no longer has `code`. Audited `team.reset` (no secret).
+
+### 5. Team and `me`
+
+- `GET /v1/team` entries gain `"username": "ana.writer" | null`: `{ id, email, username, name, role, active, setupDone, lastSeen, locked }`.
+- `POST /v1/team/invite` accepts an optional `"username"`:
+  `{ "email": "ana@example.com", "name": "Ana Writer", "role": "publisher", "username": "ana.writer" }` -> `200 { "code": "<16-char invitation key>" }` (unchanged; the key flow is kept).
+  Errors: `422 { "error": "invalid", "fields": { "username": "Username needs 3 to 30 letters, digits, dots, underscores or hyphens." } }` for a bad shape,
+  `422 ... "That username is not available."` for a reserved word (`admin`, `owner`, `root`, `system`, `support`, `mayobe`, `ceo`, ... and spellings with `.`, `_`, `-` added),
+  `409 { "error": "username_taken" }` (any case), `400 bad_request` when `username` is not a string. The username is stored lower case.
+- Every `me` object (`GET /v1/me`, and the `me` of a sign-in or an accept answer) gains `"username": string | null` next to `email`.
+
+### 6. Unchanged
+
+`POST /v1/setup/accept` (invitation keys) works as before and takes only invitation-kind credentials (a temporary password is refused there with `400 invite_invalid`). The
+second factors, device rules, lockouts and session lengths are unchanged. `POST /v1/auth/unlock` and the password change use the same lockout as before.
+
+### 7. What the app must handle
+
+1. Sign-in screen: send `identifier` (username or email). On `200` with `stage: "temp_password"` open the "temporary password" step; on `200` with a `token`
+   continue as before.
+2. "Create your new password": `POST /v1/auth/salt` with the same `identifier`, derive the new key, `POST /v1/temp-password/accept`; on `200` go back to the sign-in
+   window with the username filled in.
+3. Team: add the username field to the invite; show the reset's `temp` once with a copy button and the line "Give it to them yourself if the email does not arrive" when
+   `emailed` is `false`.
+4. Tests: `admin-app/test/routes.test.ts` fails until the app's `ROUTES` table has an entry for `POST /v1/temp-password/accept` (it checks that every server route has
+   exactly one). `Team.svelte` reads `.code` from the reset answer and must read `.temp` instead.

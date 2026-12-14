@@ -4,6 +4,7 @@
 
 import { route, error } from './http.js';
 import { saltRoute, acceptRoute } from './auth.js';
+import { tempAcceptRoute } from './first-run.js';
 import { loginRoute, unlockRoute, logoutRoute, passwordRoute } from './login.js';
 import { meRoute, sessionsRoute, endSessionRoute } from './session.js';
 import { teamListRoute, inviteRoute, patchRoute, resetRoute, unlockMemberRoute, teamSessionsRoute, teamEndSessionsRoute, auditRoute } from './team.js';
@@ -35,6 +36,7 @@ const ROUTES = [
   ['POST', /^\/v1\/auth\/unlock$/, unlockRoute],
   ['POST', /^\/v1\/auth\/logout$/, logoutRoute],
   ['POST', /^\/v1\/setup\/accept$/, acceptRoute],
+  ['POST', /^\/v1\/temp-password\/accept$/, tempAcceptRoute],
   ['POST', /^\/v1\/setup\/recovery-ack$/, recoveryAckRoute],
   ['POST', /^\/v1\/setup\/recovery-regenerate$/, recoveryRegenerateRoute],
   ['GET', /^\/v1\/me$/, meRoute],

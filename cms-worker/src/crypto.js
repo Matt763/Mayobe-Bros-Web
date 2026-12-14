@@ -91,6 +91,14 @@ export const backupHash = (pepper, userId, norm) => hmacHex(pepper, `rk:${userId
 // The stored form of an invitation key (normalised with normOtp), keyed with the PEPPER.
 export const inviteHash = (pepper, norm) => hmacHex(pepper, `inv:${norm}`);
 
+// The stored form of a temporary password (its text as emailed, never changed), keyed with the PEPPER. The "tmp:" label
+// keeps it apart from an invitation key's "inv:" and from the first run's "boot:".
+export const tempHash = (pepper, text) => hmacHex(pepper, `tmp:${text}`);
+
+// The stored form of the owner's first-run password: the Argon2id KEY the app derives from it (43 characters), keyed with
+// the PEPPER. The script scripts/owner-invite.mjs writes it, the Worker compares it at sign-in.
+export const bootHash = (pepper, key) => hmacHex(pepper, `boot:${key}`);
+
 // Constant-time string compare: always walks the longer length, folds the length difference into the result.
 // Anything that is not a string is never equal (no coercion: null must not equal "null").
 export function safeEqual(a, b) {

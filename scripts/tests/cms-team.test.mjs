@@ -94,7 +94,7 @@ test('cms team: list shows every user with setupDone and lastSeen, never secrets
   const r = await call(env, 'GET', '/v1/team', { token: owner.token });
   assert.equal(r.status, 200);
   assert.equal(r.json.length, 4);
-  for (const u of r.json) assert.deepEqual(Object.keys(u).sort(), ['active', 'email', 'id', 'lastSeen', 'locked', 'name', 'role', 'setupDone']);
+  for (const u of r.json) assert.deepEqual(Object.keys(u).sort(), ['active', 'email', 'id', 'lastSeen', 'locked', 'name', 'role', 'setupDone', 'username']);
   const p = r.json.find((u) => u.id === pub.id);
   assert.deepEqual([p.email, p.role, p.active, p.setupDone], ['pub@example.com', 'publisher', true, true]);
   assert.equal(typeof p.lastSeen, 'number');
@@ -215,7 +215,9 @@ test('cms team: reset clears password, TOTP and recovery codes, keeps the profil
   const before = await row(env, admin.id);
   const r = await call(env, 'POST', `/v1/team/${admin.id}/reset`, { token: owner.token });
   assert.equal(r.status, 200);
-  assert.match(r.json.code, CODE_RE);
+  // the CEO's reset gives a TEMPORARY PASSWORD (24 hours), not an invitation key (design 2026-12-14; cms-first-run.test.mjs)
+  assert.equal(r.json.code, undefined);
+  assert.match(r.json.temp, /^[A-Za-z0-9!#$%&*+=?@_-]{12}$/);
   const u = await row(env, admin.id);
   assert.deepEqual([u.pw_hash, u.totp_enc, u.totp_on, u.totp_pending, u.totp_pending_at, u.totp_last_step], [null, null, 0, null, null, 0]);
   assert.notEqual(u.salt, before.salt);
@@ -224,10 +226,12 @@ test('cms team: reset clears password, TOTP and recovery codes, keeps the profil
   assert.equal(await sessionCount(env, admin.id), 0);
   assert.equal((await call(env, 'GET', '/v1/posts', { token: admin.token })).status, 401);
   const [a] = await audits(env, 'team.reset');
-  assert.ok(!a.detail_json.includes(r.json.code));
+  assert.ok(!a.detail_json.includes(r.json.temp));
 
-  // setup again: the code gives a session that stops at the gate until TOTP is back on
-  const acc = await acceptInvite(env, { email: 'admin@example.com', code: r.json.code, key: KEY });
+  // setup again: the temporary password makes a new password; the next sign-in stops at the gate until TOTP is back on
+  const made = await call(env, 'POST', '/v1/temp-password/accept', { body: { identifier: 'admin@example.com', tempPassword: r.json.temp, key: KEY } });
+  assert.deepEqual([made.status, made.json], [200, { ok: true, username: null }]);
+  const acc = await signIn(env, { email: 'admin@example.com', key: KEY });
   assert.equal(acc.status, 200);
   assert.deepEqual(acc.json.me.setup, { password: true, totp: false, totpRequired: true, recoveryAcked: true, profile: true });
   const g = await call(env, 'GET', '/v1/posts', { token: acc.json.token });

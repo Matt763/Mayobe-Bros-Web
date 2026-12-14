@@ -4,8 +4,9 @@
 // The lockout itself (reserve, fail, succeeded) is in lockout.js, the challenges and the email OTP in challenge.js.
 // Error ids keep the internal word "code" nowhere a person reads it; the app turns each id into its own sentence.
 import { json, error, readJson, noContent } from './http.js';
-import { hmacHex, safeEqual, sha256Hex, totpCode, unseal, normOtp, backupHash } from './crypto.js';
-import { normEmail, isKey, meOf } from './auth.js';
+import { hmacHex, safeEqual, sha256Hex, totpCode, unseal, normOtp, backupHash, bootHash } from './crypto.js';
+import { identOf, findUser, isKey, meOf } from './auth.js';
+import { startFirstRun } from './first-run.js';
 import { startSession, requireSession, SESSION_MS } from './session.js';
 import { audit } from './audit.js';
 import { oneLine } from './mail.js';
@@ -21,7 +22,6 @@ export { netKey };
 const JSON_LIMIT = 64 * 1024;
 const NO_HASH = '0'.repeat(64); // compared against when there is no password, so every refusal does the same work
 const DEVICE_MAX = 80;
-const EMAIL_MAX = 254;
 export const UNLOCK_TRIES = 5; // wrong passwords one session may give to unlock; the 5th ends it
 
 // The stored TOTP secret, or null when it is missing or cannot be opened (sign-in then fails closed).
@@ -83,9 +83,17 @@ const otpNeededTotp = async (env, id, u, deviceHash, now) => json({
   error: 'otp_needed', challenge: id, stage: 'totp', need: { totp: true, email: await deviceNeedsEmail(env, u.id, deviceHash, now) },
 }, 401);
 
-// POST /v1/auth/login (owner's decisions 2026-12-09). Body {email, key, deviceId, deviceName?, challenge?, totp?,
-// backup?, emailOtp?}; deviceId (43 characters base64url) is required; at most one of totp, backup, emailOtp.
-// Every request carries the key, checked first through the lockout (wrong key or unknown email: 401 sign_in_failed).
+// POST /v1/auth/login (owner's decisions 2026-12-09, 2026-12-14). Body {identifier, key, deviceId, deviceName?, challenge?,
+// totp?, backup?, emailOtp?}; identifier is a username or an email (any case; the older field name `email` is still
+// accepted, and when both are given they must be equal); deviceId (43 characters base64url) is required; at most one of
+// totp, backup, emailOtp. Every request carries the key, checked first through the lockout (wrong key or unknown account:
+// 401 sign_in_failed). The lockout belongs to the ACCOUNT, whichever name was typed: a username and its email share one
+// budget (keyed by the account's email; an unknown name is keyed as typed).
+//   0. The owner's first run: a person with no password yet whose first-run hash (users.bootstrap_hash, 24 hours, made by
+//      scripts/owner-invite.mjs --first-run) matches the key, and no challenge or OTP in the request: 200 {stage:
+//      "temp_password", maskedEmail, expiresIn: 900, resendIn: 300}; a temporary password was emailed to the account's own
+//      address (first-run.js; the same answer when the email limits held it back or the send failed). Any other
+//      request with a wrong, expired or used first-run key is an ordinary refusal: 401 sign_in_failed, counted.
 //   1. No challenge: a new challenge. With the authenticator on: 401 {error: "otp_needed", challenge, stage: "totp",
 //      need: {totp: true, email: <this device needs an email OTP>}}; NOTHING is emailed. Without it (first-login
 //      setup follows): every device, known or new, gets 401 {error: "otp_needed", challenge, stage: "email",
@@ -105,25 +113,34 @@ const otpNeededTotp = async (env, id, u, deviceHash, now) => json({
 // asks for the next OTP gives the lockout tries back; the full sign-in clears the account's count.
 export async function loginRoute(request, _m, env, ctx) {
   const body = await readJson(request, JSON_LIMIT);
-  const { email, key, totp, backup, emailOtp, challenge, deviceId } = body;
+  const { key, totp, backup, emailOtp, challenge, deviceId } = body;
+  const ident = identOf(body);
   const device = deviceOf(body.deviceName);
-  if (typeof email !== 'string' || typeof key !== 'string' || device === null) return error(400, 'bad_request');
+  if (!ident || typeof key !== 'string' || device === null) return error(400, 'bad_request');
   const given = [totp, backup, emailOtp].filter((v) => v !== undefined);
   if (given.some((v) => typeof v !== 'string') || given.length > 1) return error(400, 'bad_request');
   if (!isDeviceId(deviceId) || (challenge !== undefined && !isChallengeId(challenge))) return error(400, 'bad_request');
   if (challenge === undefined && given.length) return error(400, 'bad_request');
   if (!isKey(key)) return error(400, 'bad_key');
-  if (normEmail(email).length > EMAIL_MAX) return error(400, 'bad_request');
 
   const now = Date.now();
-  // The try is taken BEFORE any password or OTP work; a locked or used-up key answers 429.
-  const { wait, slots } = await reserve(env, lockKeys(request, email), now);
+  const u = await findUser(env, ident);
+  // The try is taken BEFORE any password or OTP work; a locked or used-up key answers 429. The account key is the email of
+  // the account the name belongs to (so a username and an email share one budget); an unknown name is keyed as typed.
+  const { wait, slots } = await reserve(env, lockKeys(request, u ? u.email : ident), now);
   if (wait) return lockedAnswer(wait);
 
-  const u = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(normEmail(email)).first();
-  // Unknown email, no password yet, wrong key, inactive user: one path, the same HMAC and compare.
+  // Unknown account, no password yet, wrong key, inactive user: one path, the same two HMACs and compares (the password's
+  // and the owner's first run's), whatever exists.
   const match = safeEqual(await hmacHex(env.PEPPER, key), u?.pw_hash ?? NO_HASH);
-  if (!(match && u && u.pw_hash != null && u.active === 1)) return (await fail(env, slots, now, u?.id, 'password', undefined, ctx)).res;
+  const firstRun = safeEqual(await bootHash(env.PEPPER, key), u?.bootstrap_hash ?? NO_HASH);
+  if (!(match && u && u.pw_hash != null && u.active === 1)) {
+    if (firstRun && u && u.role === 'owner' && u.active === 1 && u.pw_hash == null && u.bootstrap_hash != null && u.bootstrap_expires_at > now
+      && challenge === undefined && !given.length) {
+      return startFirstRun(env, u, slots, now);
+    }
+    return (await fail(env, slots, now, u?.id, 'password', undefined, ctx)).res;
+  }
   // 100 wrong OTPs in a row locked the account until the owner clears it: nothing more is checked or sent.
   if (u.otp_locked_at != null) { await refundAll(env, slots); return error(403, 'account_locked'); }
 

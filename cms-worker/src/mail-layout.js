@@ -29,6 +29,15 @@ export function otpBlock(shown) {
     + '</td></tr></table>';
 }
 
+// A temporary password: the same tinted block as the OTP, but sized for 12 characters (it must fit a 320 px phone on one
+// line: 26 px monospace with 2 px spacing is about 210 px) and shown exactly as it must be typed.
+export function secretBlock(shown) {
+  return `<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="margin:8px 0 12px;"><tr>`
+    + `<td class="mb-quote mb-otp" align="center" bgcolor="${L.quote}" style="background:${L.quote};border-left:4px solid ${L.quoteRule};border-radius:0 10px 10px 0;padding:22px 8px;">`
+    + `<span class="mb-heading" style="font-family:${FONT_MONO};font-size:26px;line-height:1.3;font-weight:bold;letter-spacing:2px;color:${L.heading};white-space:nowrap;">${esc(shown)}</span>`
+    + '</td></tr></table>';
+}
+
 // Label / value rows; the label stacks above the value on phones.
 export function details(rows) {
   const tr = rows.map(([k, v]) => `<tr><td class="mb-muted mb-rule mb-dt" width="96" style="padding:10px 16px 8px 0;border-top:1px solid ${L.rule};width:96px;vertical-align:top;${SANS}font-size:14px;line-height:1.6;font-weight:bold;color:${L.muted};">${esc(k)}</td>`

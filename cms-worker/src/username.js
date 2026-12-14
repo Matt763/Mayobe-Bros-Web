@@ -1,0 +1,29 @@
+// Usernames (owner's decision 2026-12-14). A person signs in with a username OR their email; the username is lowercase
+// letters, digits, dot, underscore and hyphen, 3 to 30 characters, unique. Pure functions, no dependencies: the Worker, the
+// owner's script (scripts/owner-invite.mjs) and the tests all use this one file. The database has its own CHECK and unique
+// index behind it (migration 0018).
+
+export const USERNAME_MIN = 3;
+export const USERNAME_MAX = 30;
+const SHAPE = /^[a-z0-9._-]+$/;
+
+// Names nobody may take: roles, the company, and the words that look like staff, system or mail accounts. A name is also
+// refused when it only differs by dots, underscores or hyphens ("ad.min", "mayobe_bros").
+export const RESERVED = new Set([
+  'admin', 'administrator', 'owner', 'root', 'system', 'support', 'mayobe', 'mayobebros', 'ceo', 'staff', 'team', 'moderator',
+  'mod', 'editor', 'publisher', 'security', 'help', 'info', 'contact', 'billing', 'postmaster', 'webmaster', 'hostmaster',
+  'abuse', 'noreply', 'api', 'www', 'mail', 'email', 'null', 'undefined', 'anonymous', 'guest', 'superuser', 'sysadmin',
+  'official', 'service', 'bot',
+]);
+
+// A typed username as compared and stored: trimmed, lower case.
+export const normUsername = (s) => String(s ?? '').trim().toLowerCase();
+
+// { ok: true, username } for a good one, else { ok: false, reason: 'shape' | 'reserved' }. Anything that is not a string is a bad shape.
+export function checkUsername(raw) {
+  if (typeof raw !== 'string') return { ok: false, reason: 'shape' };
+  const username = normUsername(raw);
+  if (username.length < USERNAME_MIN || username.length > USERNAME_MAX || !SHAPE.test(username)) return { ok: false, reason: 'shape' };
+  if (RESERVED.has(username) || RESERVED.has(username.replace(/[._-]/g, ''))) return { ok: false, reason: 'reserved' };
+  return { ok: true, username };
+}

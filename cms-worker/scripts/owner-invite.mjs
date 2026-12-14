@@ -7,10 +7,24 @@
 // The invitation key is stored keyed with the Worker's PEPPER secret (HMAC-SHA-256(PEPPER, "inv:" + key)), so the
 // first and --reset need it in the environment variable CMS_PEPPER (the same value as `wrangler secret put PEPPER`).
 // Later people are invited from the app; this script only makes or resets the owner.
-import { randomBytes, createHmac } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+//
+// THE OWNER'S FIRST RUN (owner's decision 2026-12-14): no invitation key. The owner chooses an initial password, puts it
+// and the PEPPER in the environment ONLY (never as an argument: the shell would keep it in its history and the process
+// list), and runs
+//   read -rs CMS_PEPPER; read -rs CMS_FIRST_PASSWORD; export CMS_PEPPER CMS_FIRST_PASSWORD
+//   node cms-worker/scripts/owner-invite.mjs --first-run --email you@example.com --name "Your Name" --username your.name
+//   ...run the two printed wrangler commands...; unset CMS_PEPPER CMS_FIRST_PASSWORD
+// The script derives the KEY the admin app derives from that password (Argon2id over the owner's salt) and stores only
+// HMAC-SHA-256(PEPPER, "boot:" + key) with 24 hours (users.bootstrap_hash). The password is never printed or stored.
+// In the app the owner signs in with the username and that password; the Worker emails a temporary password to the
+// owner's email; with it the owner creates the real password. --renew-first-run gives a lapsed first run (or a lost
+// initial password) a new 24 hours, same rules.
+import nodeCrypto, { randomBytes, createHmac } from 'node:crypto'; // default import: argon2Sync is missing on Node before 24.7
+import { realpathSync, existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { checkUsername } from '../src/username.js';
 
 const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; // same as cms-worker/src/auth.js
 const CODE_LEN = 16; // same as INVITE_LEN in cms-worker/src/auth.js
@@ -85,34 +99,155 @@ export function ownerResetSql({ email, pepper, now = Date.now(), rand = randomBy
   const t = Math.trunc(now);
   const owner = `(SELECT id FROM users WHERE email = ${sqlText(e)} AND role = 'owner' AND active = 1)`;
   const sql = [
-    `UPDATE users SET pw_hash = NULL, salt = ${sqlText(salt)}, totp_enc = NULL, totp_on = 0, totp_pending = NULL, totp_pending_at = NULL, totp_last_step = 0 WHERE id = ${owner};`,
+    `UPDATE users SET pw_hash = NULL, salt = ${sqlText(salt)}, totp_enc = NULL, totp_on = 0, totp_pending = NULL, totp_pending_at = NULL, totp_last_step = 0, bootstrap_hash = NULL, bootstrap_expires_at = NULL WHERE id = ${owner};`,
     `DELETE FROM recovery_codes WHERE user_id = ${owner};`,
     `DELETE FROM sessions WHERE user_id = ${owner};`,
     `UPDATE devices SET removed_at = ${t} WHERE user_id = ${owner} AND removed_at IS NULL;`,
     ...ownerUnlockSql({ email: e }).sql,
-    `INSERT INTO invites (user_id, code_hash, expires_at) SELECT id, ${sqlText(hash)}, ${t + INVITE_MS} FROM users WHERE id = ${owner} ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at;`,
+    `INSERT INTO invites (user_id, code_hash, expires_at, kind, tries, created_at) SELECT id, ${sqlText(hash)}, ${t + INVITE_MS}, 'invite', 0, ${t} FROM users WHERE id = ${owner} ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, kind = 'invite', tries = 0, created_at = excluded.created_at;`,
   ];
   return { code, salt, sql, commands: sql.map(command) };
 }
 
+// ---------- the owner's first run ----------
+
+export const FIRST_RUN_MS = 24 * 3600 * 1000;
+export const FIRST_PASSWORD_MIN = 8; // the initial password only has to be hard to guess for 24 hours; the real one follows the policy
+export const FIRST_PASSWORD_MAX = 1024; // the app's own guard (kdf.ts MAX_PASSWORD)
+// The server's key-derivation parameters: cms-worker/src/auth.js KDF and admin-app/src/main/kdf.ts SERVER_KDF (a test pins all three).
+export const FIRST_RUN_KDF = Object.freeze({ alg: 'argon2id', m: 65536, t: 3, p: 4, len: 32 });
+
+const bootHash = (pepper, key) => createHmac('sha256', pepper).update(`boot:${key}`).digest('hex');
+
+// What the app does with a salt (kdf.ts saltBytes): canonical base64url, 16 to 64 bytes.
+function saltBytes(s) {
+  if (typeof s !== 'string' || !/^[A-Za-z0-9_-]{22,86}$/.test(s) || s.length % 4 === 1) throw new Error('The salt is not valid.');
+  const bytes = Buffer.from(s, 'base64url');
+  if (bytes.length < 16 || bytes.length > 64 || bytes.toString('base64url') !== s) throw new Error('The salt is not valid.');
+  return bytes;
+}
+
+// hash-wasm is the app's own engine (admin-app/node_modules, installed by `npm ci` in admin-app/): not a dependency of this script.
+const appRequire = createRequire(new URL('../../admin-app/package.json', import.meta.url));
+export const hasWasmEngine = () => existsSync(fileURLToPath(new URL('../../admin-app/node_modules/hash-wasm/package.json', import.meta.url)));
+export const hasNodeEngine = () => typeof nodeCrypto.argon2Sync === 'function';
+
+// key = base64url(Argon2id(NFC(password), salt bytes)), 43 characters: EXACTLY what the admin app derives
+// (admin-app/src/main/kdf.ts deriveKey) for the same password and salt. Two engines give the same bytes (a test compares
+// both with the app's, byte for byte): Node's own crypto.argon2Sync (Node 24.7 or newer, nothing to install; used first,
+// so the owner needs no `npm ci` for this) and hash-wasm from admin-app/node_modules (the app's engine; used on an older
+// Node). `engine` is 'auto' (default), 'node' or 'wasm'. Never logs or returns the password.
+export async function deriveFirstKey(password, saltB64url, { engine = 'auto' } = {}) {
+  if (typeof password !== 'string' || password.length === 0 || password.length > FIRST_PASSWORD_MAX) throw new Error('The initial password is not valid.');
+  const salt = saltBytes(saltB64url);
+  const msg = password.normalize('NFC');
+  const k = FIRST_RUN_KDF;
+  const use = engine === 'auto' ? (hasNodeEngine() ? 'node' : 'wasm') : engine;
+  if (use === 'node') {
+    if (!hasNodeEngine()) throw new Error('This Node has no crypto.argon2Sync (needs Node 24.7 or newer). Update Node, or run `npm ci` in admin-app/ and try again.');
+    const out = nodeCrypto.argon2Sync('argon2id', { message: Buffer.from(msg, 'utf8'), nonce: salt, parallelism: k.p, tagLength: k.len, memory: k.m, passes: k.t });
+    return Buffer.from(out).toString('base64url');
+  }
+  if (!hasWasmEngine()) throw new Error('No Argon2 engine: use Node 24.7 or newer, or run `npm ci` in admin-app/ and try again.');
+  const { argon2id } = appRequire('hash-wasm');
+  const out = await argon2id({ password: msg, salt, parallelism: k.p, iterations: k.t, memorySize: k.m, hashLength: k.len, outputType: 'binary' });
+  return Buffer.from(out).toString('base64url');
+}
+
+function checkFirstSecrets(pepper, password) {
+  if (typeof pepper !== 'string' || pepper.length < MIN_PEPPER) throw new Error('CMS_PEPPER is missing or too short.');
+  if (typeof password !== 'string' || password.length < FIRST_PASSWORD_MIN) throw new Error(`CMS_FIRST_PASSWORD is missing or shorter than ${FIRST_PASSWORD_MIN} characters.`);
+  if (password.length > FIRST_PASSWORD_MAX) throw new Error('CMS_FIRST_PASSWORD is too long.');
+}
+
+function checkUsernameArg(raw) {
+  const c = checkUsername(raw);
+  if (c.ok) return c.username;
+  throw new Error(c.reason === 'reserved' ? 'Username is not available (a reserved word).' : 'Username needs 3 to 30 letters, digits, dots, underscores or hyphens.');
+}
+
+// The first owner with a first run instead of an invitation key. Prints (returns) 2 statements: the owner's row (name,
+// username, a new salt, bootstrap_hash = HMAC(PEPPER, "boot:" + key), 24 hours; the email is UNIQUE, so a second run of the
+// same statement fails) and one audit row. `derive(password, salt)` makes the key (default deriveFirstKey); a test may pass
+// a stand-in. Returns { salt, sql, commands }; never the password, the key or the hash in the audit row.
+export async function ownerFirstRunSql({ email, name, username, pepper, password, now = Date.now(), rand = randomBytes, derive = deriveFirstKey }) {
+  const e = checkEmail(email);
+  if (typeof name !== 'string') throw new Error('Email, name and username are required.');
+  const n = name.trim();
+  if (n.length < 2 || n.length > 60 || NAME_BAD.test(n)) throw new Error('Name must be 2 to 60 characters.');
+  const u = checkUsernameArg(username);
+  checkFirstSecrets(pepper, password);
+  const salt = Buffer.from(rand(16)).toString('base64url');
+  const key = await derive(password, salt);
+  const t = Math.trunc(now);
+  const sql = [
+    `INSERT INTO users (email, name, username, role, salt, created_at, bootstrap_hash, bootstrap_expires_at) VALUES (${sqlText(e)}, ${sqlText(n)}, ${sqlText(u)}, 'owner', ${sqlText(salt)}, ${t}, ${sqlText(bootHash(pepper, key))}, ${t + FIRST_RUN_MS});`,
+    `INSERT INTO audit (at, actor_id, action, target, detail_json) SELECT ${t}, NULL, 'owner.first_run_prepared', 'user:' || id, '{}' FROM users WHERE email = ${sqlText(e)};`,
+  ];
+  return { salt, sql, commands: sql.map(command) };
+}
+
+// A new 24 hours for the owner who still has NO password (the first run lapsed, or the initial password was changed):
+// a new salt, a new first-run hash, the owner's lockout and any temporary password cleared. Does nothing for an owner who
+// already has a password (every statement applies only while pw_hash IS NULL; that case is --reset). 3 statements.
+export async function ownerRenewFirstRunSql({ email, pepper, password, now = Date.now(), rand = randomBytes, derive = deriveFirstKey }) {
+  const e = checkEmail(email);
+  checkFirstSecrets(pepper, password);
+  const salt = Buffer.from(rand(16)).toString('base64url');
+  const key = await derive(password, salt);
+  const t = Math.trunc(now);
+  const pending = `SELECT id FROM users WHERE email = ${sqlText(e)} AND role = 'owner' AND active = 1 AND pw_hash IS NULL`;
+  const sql = [
+    `DELETE FROM invites WHERE kind = 'temp' AND user_id IN (${pending});`,
+    `DELETE FROM login_fails WHERE key = ${sqlText(`acct:${e}`)} AND EXISTS (${pending});`,
+    `UPDATE users SET salt = ${sqlText(salt)}, bootstrap_hash = ${sqlText(bootHash(pepper, key))}, bootstrap_expires_at = ${t + FIRST_RUN_MS}, otp_fails = 0, otp_locked_at = NULL WHERE id IN (${pending});`,
+  ];
+  return { salt, sql, commands: sql.map(command) };
+}
+
+// True when a command-line argument carries a secret: the NAME of an option that would hold one, or the VALUE of
+// CMS_FIRST_PASSWORD or CMS_PEPPER anywhere in an argument (even inside another option's value). Never returns the argument.
+export function refuseSecretArgs(argv, secrets = []) {
+  const named = /^-{0,2}(?:cms[-_])?(?:first[-_])?(?:pass(?:word|phrase|wd)?|secret|pepper|key|token)(?:$|=)/i;
+  return argv.some((a) => typeof a === 'string' && (named.test(a) || /^CMS_[A-Z_]+=/.test(a) || secrets.some((s) => typeof s === 'string' && s.length >= 8 && a.includes(s))));
+}
+
 const USAGE = `Usage:
-  node cms-worker/scripts/owner-invite.mjs --email <email> --name "<name>"   the first owner
+  node cms-worker/scripts/owner-invite.mjs --first-run --email <email> --name "<name>" --username <username>
+                                                              the first owner, with a first run (no invitation key)
+  node cms-worker/scripts/owner-invite.mjs --renew-first-run --email <email>   the owner's first run lapsed: a new 24 hours
+  node cms-worker/scripts/owner-invite.mjs --email <email> --name "<name>"   the first owner, with an invitation key (older way)
   node cms-worker/scripts/owner-invite.mjs --email <email> --reset           the owner lost access: new invitation
   node cms-worker/scripts/owner-invite.mjs --email <email> --unlock          clear the owner's sign-in locks only
-The first owner and --reset need CMS_PEPPER in the environment (the Worker's PEPPER secret).
-It prints SQL and wrangler commands; it never runs wrangler. Invite other people from the admin app.`;
+Secrets are read from environment variables ONLY, never from arguments (an argument stays in the shell history and the
+process list): CMS_PEPPER (the Worker's PEPPER secret) for everything but --unlock, and CMS_FIRST_PASSWORD (the owner's
+initial password, 8 or more characters) for --first-run and --renew-first-run. Set them without echo:
+  read -rs CMS_PEPPER; read -rs CMS_FIRST_PASSWORD; export CMS_PEPPER CMS_FIRST_PASSWORD
+and unset them afterwards. It prints SQL and wrangler commands; it never runs wrangler or prints a secret.
+Invite other people from the admin app.`;
 
-function main() {
+const SECRET_ARGS = 'A password or key is never given as an argument. Set CMS_PEPPER and CMS_FIRST_PASSWORD as environment variables (read -rs CMS_FIRST_PASSWORD; export CMS_FIRST_PASSWORD) and run the script again with no secret on the command line.';
+
+async function main() {
+  const argv = process.argv.slice(2);
+  // Before anything else, and without echoing the argument: a secret on the command line is refused.
+  if (refuseSecretArgs(argv, [process.env.CMS_FIRST_PASSWORD, process.env.CMS_PEPPER])) {
+    console.error(SECRET_ARGS);
+    process.exit(1);
+  }
   let values;
   try {
     ({ values } = parseArgs({
+      args: argv,
       options: {
-        email: { type: 'string' }, name: { type: 'string' }, role: { type: 'string' },
+        email: { type: 'string' }, name: { type: 'string' }, username: { type: 'string' }, role: { type: 'string' },
+        'first-run': { type: 'boolean' }, 'renew-first-run': { type: 'boolean' },
         reset: { type: 'boolean' }, unlock: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
       },
     }));
   } catch {
-    console.error(USAGE);
+    // Not the error's own text: it can quote the argument.
+    console.error(`${SECRET_ARGS}\n\n${USAGE}`);
     process.exit(1);
   }
   if (values.help) {
@@ -123,15 +258,24 @@ function main() {
     console.error('This script only invites the owner. Invite other people from the app.');
     process.exit(1);
   }
-  if (values.reset && values.unlock) {
-    console.error('Use --reset or --unlock, not both (--reset also clears the lock).');
+  const modes = ['first-run', 'renew-first-run', 'reset', 'unlock'].filter((m) => values[m]);
+  if (modes.length > 1) {
+    console.error(`Use only one of --${modes.join(', --')}.`);
+    process.exit(1);
+  }
+  if (values.username !== undefined && !values['first-run']) {
+    console.error('--username is for --first-run only. Give people their username when you invite them in the app.');
     process.exit(1);
   }
   let out;
   try {
     if (values.unlock) out = ownerUnlockSql({ email: values.email });
     else if (values.reset) out = ownerResetSql({ email: values.email, pepper: process.env.CMS_PEPPER });
-    else out = ownerInviteSql({ email: values.email, name: values.name, pepper: process.env.CMS_PEPPER });
+    else if (values['first-run']) {
+      out = await ownerFirstRunSql({ email: values.email, name: values.name, username: values.username, pepper: process.env.CMS_PEPPER, password: process.env.CMS_FIRST_PASSWORD });
+    } else if (values['renew-first-run']) {
+      out = await ownerRenewFirstRunSql({ email: values.email, pepper: process.env.CMS_PEPPER, password: process.env.CMS_FIRST_PASSWORD });
+    } else out = ownerInviteSql({ email: values.email, name: values.name, pepper: process.env.CMS_PEPPER });
   } catch (err) {
     console.error(err.message);
     process.exit(1);
@@ -142,7 +286,10 @@ function main() {
   console.log(`\nRun ${out.commands.length === 1 ? 'this command' : 'these commands'} in cms-worker/, in this order:`);
   for (const c of out.commands) console.log(c);
   if (out.code) console.log('\nThen accept the invitation in the admin app with your email and this invitation key.');
-  else console.log('\nThen sign in again in the admin app.');
+  else if (values['first-run'] || values['renew-first-run']) {
+    console.log('\nThen: unset CMS_PEPPER CMS_FIRST_PASSWORD');
+    console.log('Open the admin app, sign in with your username and your initial password within 24 hours, and create your password with the temporary password emailed to you.');
+  } else console.log('\nThen sign in again in the admin app.');
 }
 
 const self = fileURLToPath(import.meta.url);

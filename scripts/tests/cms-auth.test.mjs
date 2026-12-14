@@ -76,7 +76,7 @@ test('cms auth: accept with the right code returns a token and me; sets pw_hash,
   assert.match(r.json.token, /^[A-Za-z0-9_-]{43}$/);
   const u = await user(env, 'ana@example.com');
   assert.deepEqual(r.json.me, {
-    id: u.id, email: 'ana@example.com', name: 'Ana', role: 'admin',
+    id: u.id, email: 'ana@example.com', username: null, name: 'Ana', role: 'admin',
     setup: { password: true, totp: false, totpRequired: true, recoveryAcked: true, profile: false },
     profile: null,
   });

@@ -5,7 +5,7 @@
 // tracking, one picture (the logo). Every value put into a message is cleaned (control characters and line breaks
 // become spaces, so a device name can never start a new header or line) and, in the HTML, escaped. The word "code" is
 // never shown to a person (owner's decision 2026-12-09): "one-time password (OTP)" on first mention, then "OTP".
-import { shell, kicker, heading, para, otpBlock, details, callout } from './mail-layout.js';
+import { shell, kicker, heading, para, otpBlock, secretBlock, details, callout } from './mail-layout.js';
 
 const NAME_MAX = 80;
 const DEVICE_SHOWN = 40; // a device name in the OTP email: at most this many characters
@@ -48,9 +48,9 @@ export function when(ms) {
 
 // One email from structured parts: the HTML (layout) and a plain-text twin written from the same parts, in the same
 // order: intro, OTP, OTP note, rows, tail, the "not you" panel. Every value is plain text here; mail-layout escapes it.
-function compose({ subject, kick, title, preheader, intro = [], otp = null, otpNote = null, rows = [], tail = [], notYou = null }) {
+function compose({ subject, kick, title, preheader, intro = [], otp = null, otpNote = null, secret = false, rows = [], tail = [], notYou = null }) {
   const bodyHtml = kicker(kick) + heading(title) + intro.map((t) => para(t)).join('')
-    + (otp ? otpBlock(otp) + para(otpNote, { muted: true, size: 14, mb: 20 }) : '')
+    + (otp ? (secret ? secretBlock : otpBlock)(otp) + para(otpNote, { muted: true, size: 14, mb: 20 }) : '')
     + (rows.length ? details(rows) : '') + tail.map((t) => para(t)).join('')
     + (notYou ? callout(notYou[0], notYou.slice(1)) : '');
   const out = [...intro, ...(otp ? [otp, otpNote] : []), ...(rows.length ? [rows.map(([k, v]) => `${k}: ${v}`).join('\n')] : []), ...tail, ...(notYou ? notYou.slice(1) : [])];
@@ -150,6 +150,33 @@ export function alertEmail({ name, device, at }) {
     intro: ['Someone signed in to Mayobe Bros Admin from a new device.'],
     rows: [['Person', oneLine(name) || 'Not named'], ['Device', oneLine(device, DEVICE_SHOWN) || 'Not named'], ['Time', when(at)]],
     notYou: ['Was this not you?', 'If this was not you, change your password and tell the owner.'],
+  });
+}
+
+const TEMP_SUBJECT = 'Your Mayobe Bros Admin temporary password';
+
+// The temporary password (the owner's first run, or a reset by the owner). password: the 12 characters, shown in a block and
+// repeated on a line of their own in the plain text; purpose: 'first_run' (valid 15 minutes) or 'reset' (24 hours); at: ms.
+// The password is never in the subject. It is useless without the person's username, which the email does not repeat.
+export function tempPasswordEmail({ password, purpose = 'reset', at }) {
+  const first = purpose === 'first_run';
+  const valid = first ? '15 minutes' : '24 hours';
+  return compose({
+    subject: TEMP_SUBJECT,
+    kick: first ? 'First sign-in' : 'Password reset',
+    title: 'Your temporary password',
+    preheader: `Your temporary password is inside. It expires in ${valid}.`,
+    intro: [first
+      ? 'Your temporary password to finish your first sign-in to Mayobe Bros Admin:'
+      : 'The owner reset your Mayobe Bros Admin password. Your temporary password:'],
+    otp: password,
+    secret: true,
+    otpNote: `It expires in ${valid}. Use it once, to create your new password.`,
+    rows: [['Time', when(at)]],
+    tail: ['Never share this temporary password. Mayobe Bros never asks for it.'],
+    notYou: first
+      ? ['Was this not you?', 'If you did not just start a sign-in, do not use this temporary password. It stops working by itself.', 'Then renew the first sign-in with a new initial password (see "Usernames, first run and temporary passwords" in the CMS README).']
+      : ['Was this not you?', 'If you did not expect a reset, do not use this temporary password.', 'Then tell the owner.'],
   });
 }
 

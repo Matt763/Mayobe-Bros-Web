@@ -56,6 +56,77 @@ Note for the app: the authenticator confirm route (`POST /v1/me/totp/confirm`) s
 `code_invalid` and `code_expired`; the app shows them as "OTP is incorrect." and "OTP has expired." (it never shows the
 word "code").
 
+### Usernames, first run and temporary passwords (owner's decisions 2026-12-14)
+
+Design: `docs/superpowers/specs/2026-12-14-first-run-and-password-policy-design.md` (its "API contract" section lists every
+route, body and error id the app builds against). Migration `0018_username_first_run.sql`.
+
+**Usernames.** A person signs in with a username **or** their email. A username is 3 to 30 of `a-z 0-9 . _ -`
+(typed in any case, stored lower case), unique without regard to case, and never one of the reserved words
+(`admin`, `owner`, `root`, `system`, `support`, `mayobe`, `ceo` ... and any spelling of them with dots, underscores
+or hyphens added, see `src/username.js`). The owner chooses it for the team when inviting (`POST /v1/team/invite
+{username}`; optional on the server today, a person without one signs in by email). `POST /v1/auth/login` and
+`POST /v1/auth/salt` take `identifier` (the older `email` field still works; both given must be equal). The lockout belongs to the
+account, not to what was typed: a username and its email share one budget (one `acct:<email>` row), so alternating the
+two gives an attacker nothing. An unknown name is counted like a known one, and every refusal answers the same
+`401 sign_in_failed` after the same statements.
+
+**The owner's first run (no invitation key).** The first owner gets in with an initial password they choose, **typed
+only into the environment, never as an argument** (an argument stays in the shell history and the process list). The real
+value is never written in the repository, a test, a document or a log.
+
+1. Apply the migration (once, after the earlier ones): `npx wrangler d1 migrations apply mayobe-cms --remote`.
+2. Deploy the Worker (`npx wrangler deploy`) and have `PEPPER` set (steps 6 and 7 of the deploy checklist).
+3. From `cms-worker/`, with the same `PEPPER` as the Worker's secret:
+   ```
+   read -rs CMS_PEPPER; read -rs CMS_FIRST_PASSWORD; export CMS_PEPPER CMS_FIRST_PASSWORD
+   node scripts/owner-invite.mjs --first-run --email <your email> --name "<your name as on the site>" --username <your username>
+   ```
+   `read -rs` shows nothing as you type; paste or type the initial password (8 characters or more) at the second prompt.
+   The script derives the Argon2id key the app derives from that password (Node 24.7 or newer, nothing to install; on an older
+   Node it uses the app's own `hash-wasm` from `admin-app/node_modules`, so run `npm ci` in `admin-app/` first), stores only
+   `HMAC-SHA-256(PEPPER, "boot:" + key)` with a 24-hour expiry, and prints two `wrangler d1 execute` commands. It never
+   prints the password, the key, the hash input or the PEPPER, and it refuses any argument that looks like a secret or
+   contains the value of either variable.
+4. Run the two printed `npx wrangler d1 execute mayobe-cms --remote --command "..."` commands, in order.
+5. `unset CMS_PEPPER CMS_FIRST_PASSWORD`.
+6. In the app, within 24 hours: type your username and the initial password. The Worker emails a **temporary password**
+   (12 characters, valid 15 minutes, to your own address only) and the app asks for it with the **new password** you want.
+   `POST /v1/temp-password/accept` stores it, deletes the first run (`bootstrap_hash` becomes NULL for good) and every session; then you
+   sign in as usual (password, email OTP on this new device, then setup: authenticator, backup OTPs, profile).
+7. If the 24 hours pass, or the temporary password is not used in time: run `--renew-first-run` (same two variables, same steps 3 to 5):
+   `node scripts/owner-invite.mjs --renew-first-run --email <your email>`. It gives a **new salt and a new 24 hours** to an owner who
+   still has no password, clears the owner's lockout and any temporary password, and does nothing to an owner who has one (then
+   `--reset`, below). The initial password may be the same or a new one.
+
+The old way (`--email <email> --name "<name>"`, an invitation key valid 7 days) still works and is unchanged, and so is
+`--reset` (break-glass; it also closes a first run that was never finished). The app's own accept screen for invitation keys
+still serves everyone invited by the owner.
+
+**Temporary passwords** (12 characters from an alphabet without `0 O 1 l I`, at least 2 capitals, 2 lower-case letters, 3 digits and
+1 symbol, drawn by rejection sampling so no value is more likely than another; `src/temp-password.js`). Only
+`HMAC-SHA-256(PEPPER, "tmp:" + text)` is stored, in the `invites` table with `kind = 'temp'` (one credential per person: a temporary
+password replaces an invitation key and the reverse). It is a way to **create a password**, never a way to sign in. It is used once,
+dies after 5 wrong tries and at its expiry (15 minutes for the first run, 24 hours for a reset), is never in a subject, a log,
+the audit trail or an error, and is emailed to the account's own address only (never an address the request named). The first-run email is limited to
+**1 every 5 minutes and 5 every 24 hours per person**, and counts against the CMS's 200 a day; when a limit holds an email back or the send
+fails, the answer is the same `200 {stage: "temp_password"}` and nothing is sent (a failed send is audited `mail.fail` with the error
+code only, and does not use up the slot, so a retry can go at once). The **password policy** (at least 10 characters, 2 capitals,
+2 lower-case letters, 3 digits, 1 symbol; no spaces) lives in the app, which refuses a weaker new password before it derives a key;
+the server only ever sees the 43-character Argon2id key and cannot check it. The server refuses one thing it can: the new password cannot be the
+initial password (`400 password_not_new`, found by comparing keys, and it does not use a try).
+
+**The CEO's reset** (`POST /v1/team/:id/reset`, owner only; admin and publisher get `403 forbidden`, and the owner is never a target).
+It clears the member's password, authenticator, backup OTPs, lockout and devices, ends their sessions, and makes a temporary
+password valid **24 hours**: returned **once** to the owner as `{temp, expiresIn, emailed}` and emailed to the member
+(`emailed: false` when the send failed or was held back; the owner still has it and can pass it on). The member then
+uses `POST /v1/temp-password/accept` and goes through setup again.
+
+**What this does not do.** A username is not secret and not checked against the people already on a mailing list or
+elsewhere. The 24-hour first-run window is a risk window: whoever has the initial password in that time and knows the username can ask for a temporary
+password, but it goes only to the owner's email, and they still need the temporary password itself and 5 tries at it;
+use a long initial password and run the steps promptly. Nothing here was run against the live Cloudflare account, the live Resend, or the live D1.
+
 ### Publish status
 
 `GET /v1/status/<40-hex commit>[?slug=<post slug>]` (any signed-in user) answers
@@ -140,7 +211,9 @@ export NODE_OPTIONS=--dns-result-order=ipv4first
    `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key-pkcs8.pem`. Keep the files out of every repository; delete them once the secrets are set.
 3. `npx wrangler d1 create mayobe-cms`, then put the printed `database_id` into `wrangler.jsonc`.
 4. `npx wrangler r2 bucket create cms-media`
-5. `npx wrangler d1 migrations apply mayobe-cms --remote`
+5. `npx wrangler d1 migrations apply mayobe-cms --remote` (applies `0001` to `0018`, each once; `0018_username_first_run.sql` adds
+   usernames, the first-run columns and the temporary-password bookkeeping. It is **not idempotent**: wrangler records it as applied, so it is
+   never run twice, and a second run by hand fails with "duplicate column name")
 5a. **Email for the sign-in one-time passwords (OTPs)** (Resend, the same account and verified domain the newsletter uses; secret `RESEND_API_KEY`, variable `MAIL_FROM`):
    1. **First look at the domain's DMARC record** (Cloudflare dashboard > mayobebros.com > DNS > Records, a `TXT` record
       named `_dmarc`) and write down what it says. The newsletter is sent by Resend from the same domain, so nothing new
@@ -168,15 +241,16 @@ export NODE_OPTIONS=--dns-result-order=ipv4first
    ```
 7. `npx wrangler deploy`
 8. Check it answers: `curl -s https://mayobe-cms.mattmclean763.workers.dev/v1/nothing` prints `{"error":"not_found"}`.
-9. Make the owner's invite (still in `cms-worker/`). The invitation key is stored keyed with the same `PEPPER` you set
-   as a secret, so give it to the script without it landing in your shell history:
+9. Make the owner's first run (still in `cms-worker/`). Nothing secret goes in an argument or in your shell history:
    ```
-   read -s CMS_PEPPER; export CMS_PEPPER
-   node scripts/owner-invite.mjs --email <your email> --name "<your name as on the site>"
-   unset CMS_PEPPER
+   read -rs CMS_PEPPER; read -rs CMS_FIRST_PASSWORD; export CMS_PEPPER CMS_FIRST_PASSWORD
+   node scripts/owner-invite.mjs --first-run --email <your email> --name "<your name as on the site>" --username <your username>
+   unset CMS_PEPPER CMS_FIRST_PASSWORD
    ```
-   It prints the invitation key and two `wrangler d1 execute` commands; run them in order, then accept the invite in
-   the app.
+   (`CMS_FIRST_PASSWORD` is the initial password you choose; run `unset` after the two commands it prints.) It prints
+   two `wrangler d1 execute` commands: run them in order, then sign in to the app with your username and the initial password
+   within 24 hours; see "Usernames, first run and temporary passwords" above for the rest. The older invitation key
+   (`--email <your email> --name "<name>"`, valid 7 days, accepted in the app with the email OTP) still works.
 
 ### Lost access (owner)
 

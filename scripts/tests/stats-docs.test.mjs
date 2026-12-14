@@ -81,7 +81,7 @@ test('the worker README Stats section names the binding, the route and its migra
 });
 
 test('every stats migration is named in the checklist, the README and CLAUDE.md', () => {
-  const migs = fs.readdirSync(path.join(ROOT, 'cms-worker/migrations')).filter((f) => /^00(1[4-9]|[2-9]\d)_.*\.sql$/.test(f));
+  const migs = fs.readdirSync(path.join(ROOT, 'cms-worker/migrations')).filter((f) => /^001[4-7]_.*\.sql$/.test(f));
   assert.ok(migs.length >= 4, 'expected 0014 to 0017');
   for (const m of migs) {
     assert.ok(checklist().includes(m), `checklist misses ${m}`);
@@ -96,7 +96,7 @@ test('every stats migration is named in the checklist, the README and CLAUDE.md'
 test('CLAUDE.md names every stats table and every cron job', () => {
   const s = claude();
   const tables = new Set();
-  for (const f of fs.readdirSync(path.join(ROOT, 'cms-worker/migrations')).filter((x) => /^00(1[4-9]|[2-9]\d)_/.test(x))) {
+  for (const f of fs.readdirSync(path.join(ROOT, 'cms-worker/migrations')).filter((x) => /^001[4-7]_/.test(x))) {
     for (const m of read(`cms-worker/migrations/${f}`).matchAll(/CREATE TABLE IF NOT EXISTS (st_[a-z_]+)/g)) tables.add(m[1]);
   }
   assert.ok(tables.size >= 15, `only ${tables.size} tables found`);

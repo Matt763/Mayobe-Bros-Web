@@ -21,6 +21,24 @@ const NO_HASH = '0'.repeat(64); // compared against when there is no invite, so 
 
 export const normEmail = (e) => e.trim().toLowerCase();
 
+const IDENT_MAX = 254;
+
+// The account a request names, as typed: `identifier` (a username or an email) or the older `email` field, trimmed and
+// lower case. null when it is missing, not a string, empty, longer than an email can be, or when both fields are given
+// and differ (a request that names two accounts names none).
+export function identOf(body) {
+  const { identifier, email } = body;
+  if (identifier !== undefined && email !== undefined && identifier !== email) return null;
+  const v = identifier !== undefined ? identifier : email;
+  if (typeof v !== 'string') return null;
+  const ident = v.trim().toLowerCase();
+  return ident && ident.length <= IDENT_MAX ? ident : null;
+}
+
+// The user a username or an email names (already trimmed and lower case, see identOf), or null. A username never holds
+// an "@" and an email always does, so at most one row can match.
+export const findUser = (env, ident) => env.DB.prepare('SELECT * FROM users WHERE email = ?1 OR lower(username) = ?1').bind(ident).first();
+
 function b64url(bytes) {
   let bin = '';
   for (const b of bytes) bin += String.fromCharCode(b);
@@ -77,6 +95,7 @@ export function meOf(u) {
   return {
     id: u.id,
     email: u.email,
+    username: u.username ?? null,
     name: u.name,
     role: u.role,
     setup: {
@@ -102,8 +121,9 @@ function userExists() {
 // Never takes over an account: a user who has a password is refused, and a pending user (no password yet) is
 // re-invited (the earlier invite replaced) only with the same name and role. Password reset is a separate flow.
 // Options: nameKey is stored on a new user (UNIQUE: a taken key makes the INSERT throw); onlyNew refuses any existing
-// email, pending or not (the team route: re-inviting is done with a reset).
-export async function createInvite(env, { email, name, role }, { nameKey = null, onlyNew = false } = {}) {
+// email, pending or not (the team route: re-inviting is done with a reset); username (already checked, see
+// username.js) is stored on a new user (UNIQUE: a taken one makes the INSERT throw); a pending person keeps theirs.
+export async function createInvite(env, { email, name, role }, { nameKey = null, onlyNew = false, username = null } = {}) {
   if (!ROLES.includes(role)) throw new Error('bad role');
   if (typeof email !== 'string' || typeof name !== 'string') throw new Error('bad invite');
   const e = normEmail(email);
@@ -112,26 +132,29 @@ export async function createInvite(env, { email, name, role }, { nameKey = null,
   const old = await env.DB.prepare('SELECT id, name, role, pw_hash FROM users WHERE email = ?').bind(e).first();
   if (old && (onlyNew || old.pw_hash != null || old.role !== role || old.name !== n)) throw userExists();
   if (!old) {
-    await env.DB.prepare('INSERT INTO users (email, name, name_key, role, salt, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(e, n, nameKey, role, newSalt(), now)
+    await env.DB.prepare('INSERT INTO users (email, name, name_key, username, role, salt, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(e, n, nameKey, username, role, newSalt(), now)
       .run();
   }
   const u = await env.DB.prepare('SELECT id FROM users WHERE email = ? AND pw_hash IS NULL').bind(e).first();
   if (!u) throw userExists();
   const code = newInviteCode();
   await env.DB.prepare(
-    'INSERT INTO invites (user_id, code_hash, expires_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at',
-  ).bind(u.id, await inviteHash(env.PEPPER, code), now + INVITE_DAYS * DAY).run();
+    `INSERT INTO invites (user_id, code_hash, expires_at, kind, tries, created_at) VALUES (?1, ?2, ?3, 'invite', 0, ?4)
+     ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, kind = 'invite', tries = 0, created_at = excluded.created_at`,
+  ).bind(u.id, await inviteHash(env.PEPPER, code), now + INVITE_DAYS * DAY, now).run();
   return code;
 }
 
-// POST /v1/auth/salt {email} -> {salt, kdf}. A known and an unknown email get answers of the same shape.
+// POST /v1/auth/salt {identifier} (a username or an email; the older {email} still works) -> {salt, kdf}. The same
+// salt answers a person's username and their email. A known and an unknown name get answers of the same shape (an
+// unknown one gets a stable made-up salt). This one lookup also serves the first run and "create your new password".
 export async function saltRoute(request, _m, env) {
   const body = await readJson(request, JSON_LIMIT);
-  if (typeof body.email !== 'string') return error(400, 'bad_request');
-  const email = normEmail(body.email);
-  const fake = await fakeSalt(env, email); // computed for every email, so both paths do the same work
-  const u = await env.DB.prepare('SELECT salt FROM users WHERE email = ?').bind(email).first();
+  const ident = identOf(body);
+  if (!ident) return error(400, 'bad_request');
+  const fake = await fakeSalt(env, ident); // computed for every name, so both paths do the same work
+  const u = await env.DB.prepare('SELECT salt FROM users WHERE email = ?1 OR lower(username) = ?1').bind(ident).first();
   return json({ salt: u?.salt || fake, kdf: KDF });
 }
 
@@ -162,7 +185,7 @@ export async function acceptRoute(request, _m, env, ctx) {
   const net = await reserve(env, [requestNet(request)], now);
   if (net.wait) return lockedAnswer(net.wait);
   const row = await env.DB.prepare(
-    'SELECT u.id, u.active, u.otp_locked_at, i.code_hash AS invite_hash, i.expires_at AS invite_expires FROM users u LEFT JOIN invites i ON i.user_id = u.id WHERE u.email = ?',
+    'SELECT u.id, u.active, u.otp_locked_at, i.code_hash AS invite_hash, i.expires_at AS invite_expires FROM users u LEFT JOIN invites i ON i.user_id = u.id AND i.kind = \'invite\' WHERE u.email = ?',
   ).bind(e).first();
   // One path for every refusal (unknown email, no invite, wrong, used or expired key, inactive user):
   // the key is always hashed and compared.
@@ -209,10 +232,10 @@ export async function acceptRoute(request, _m, env, ctx) {
   const pwHash = await hmacHex(env.PEPPER, key);
   const [claimed] = await env.DB.batch([
     env.DB.prepare(
-      'UPDATE users SET pw_hash = ? WHERE id = ? AND active = 1 AND pw_hash IS NULL AND EXISTS (SELECT 1 FROM invites WHERE user_id = ? AND code_hash = ? AND expires_at > ?) RETURNING id',
+      'UPDATE users SET pw_hash = ? WHERE id = ? AND active = 1 AND pw_hash IS NULL AND EXISTS (SELECT 1 FROM invites WHERE user_id = ? AND code_hash = ? AND kind = \'invite\' AND expires_at > ?) RETURNING id',
     ).bind(pwHash, row.id, row.id, given, now),
     env.DB.prepare('UPDATE users SET otp_fails = 0 WHERE id = ? AND pw_hash = ?').bind(row.id, pwHash),
-    env.DB.prepare('DELETE FROM invites WHERE user_id = ? AND code_hash = ?').bind(row.id, given),
+    env.DB.prepare("DELETE FROM invites WHERE user_id = ? AND code_hash = ? AND kind = 'invite'").bind(row.id, given),
   ]);
   if (!claimed?.results?.length) return error(400, 'invite_invalid');
   const dev = await rememberDevice(env, row.id, deviceHash, name, now, true);
