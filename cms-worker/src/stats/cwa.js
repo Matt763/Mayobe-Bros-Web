@@ -5,27 +5,41 @@
 // "Adaptive" datasets, counted by its own beacon, so its numbers differ from the counter's and are never added to them.
 //
 // Cloudflare GraphQL Analytics API, account level (the query is sent to https://api.cloudflare.com/client/v4/graphql):
-//   rumPageloadEventsAdaptiveGroups(limit, filter: { siteTag, datetime_geq, datetime_lt })  { count  sum { visits } }
-//       count = page loads (page views), sum.visits = visits.
-//   rumWebVitalsEventsAdaptiveGroups(limit, filter: { siteTag, datetime_geq, datetime_lt }) { quantiles {
-//       largestContentfulPaintP75  interactionToNextPaintP75  cumulativeLayoutShiftP75 } }
-// VERIFICATION STATUS (see the task report): the dataset names, the siteTag / datetime filters, `count`, and the
-// "P75" quantile naming pattern with LCP/INP in MICROSECONDS and a NEGATIVE value meaning "no data" are confirmed by
-// Cloudflare's changelog (2026-10-13 sub-parts post: datasets, percentiles P25..P999, microseconds, negative = n/a) and
-// by two public implementations; `sum { visits }` and the exact quantile field names are NOT in any page I could read
-// from Cloudflare itself, and no real answer was seen. If a name is wrong, Cloudflare answers with a GraphQL error: the
-// page-load question's error fails the day (recorded, plain sentence, retried hourly); the vitals question's error
-// leaves the day's three vitals NULL and says so in the day's st_jobs row. Nothing is ever stored as 0 for it.
-// Units are converted in ONE place (US_PER_MS) so a wrong guess is one constant.
+//   rumPageloadEventsAdaptiveGroups(limit, filter: { siteTag, bot: 0, datetime_geq, datetime_lt })
+//       { count  sum { visits }  avg { sampleInterval } }       count = page loads (page views), sum.visits = visits
+//   rumWebVitalsEventsAdaptiveGroups(limit, filter: { same })
+//       { quantiles { largestContentfulPaintP75  interactionToNextPaintP75  cumulativeLayoutShiftP75 } }
+// Names and units were confirmed by the review of the first commit (Cloudflare's changelog 2026-10-13 and a public mirror
+// of the introspected schema): LCP and INP in MICROSECONDS (negative = no data), CLS a score, `avg { sampleInterval }`
+// on both datasets, and the filter `bot: uint8` (0 = not a likely bot). `bot: 0` is on purpose: the numbers are for real
+// visitors. Whether the Cloudflare dashboard's own totals exclude bots is UNVERIFIED: compare one day after the first run.
+// Units are converted in ONE place (US_PER_MS). No real answer has been seen.
 //
-// The API's own sampling: the Adaptive datasets are sampled by design (Cloudflare's "Sampling" page: nodes with
-// "Adaptive" in the name are sampled and scaled up), so every row is stored with sampled = 1.
+// Sampling: the sample interval of the page-load answer is stored. sampled = 1 when it is above 1 (or the answer left it
+// out: the dataset is Adaptive, so unknown is assumed sampled), 0 when it is 1 (every event counted).
 //
 // Job `cwa` (filled in by withCwaJobs(), like withGscJobs): one UTC day a run, the NEWEST day between the floor and the
-// newest day that is not settled: yesterday in UTC (an hour after midnight, so the day is closed), then a forward gap
-// from an outage, then older days back 30 days. Settled = 'done', 'lost' (Cloudflare refused the date: 400 or a
-// "too old" answer) or 'gave_up' (failed 6 times). A day is written in ONE atomic batch (delete + insert + st_jobs row).
-// Cost of a run: the plan read (1), two Cloudflare questions (2), the batch (1) = 4.
+// newest day that is not settled: yesterday in UTC (asked from 03:00 UTC, so late beacons have had time), then a forward
+// gap from an outage, then older days back 30 days. Settled = 'done', 'lost' (Cloudflare will not answer for a day that is
+// old enough to be outside its window) or 'gave_up'. A day is written in ONE atomic batch (delete + insert + st_jobs row).
+// Cost of a run: the plan read (1), two Cloudflare questions (2), the batch (1) = 4. An EMPTY day costs up to 2 more (see below).
+//
+// What counts as a failure of the DAY (and so towards giving it up after 6 tries): only HTTP 400 that Cloudflare answers
+// for a day inside the safe window (the last 28 days). Everything else is about the connection, not the day, and is
+// recorded 'failed' with tries unchanged and retried every hour, so a rotated token or a wrong field name can never use
+// up the older days: refusals (401/403, no account, GraphQL authorisation), schema and GraphQL errors, timeouts, network
+// errors, 5xx and 429. HTTP 400 for a day older than the safe window is 'lost' at once (never retried, never zeros).
+// The failure of a day is recorded by the job itself (the cron then reports it but does not write the row).
+//
+// Empty answers. An answer with no page loads is not stored as "0 visits" on its own: Cloudflare returns an empty list
+// both for a quiet day and for a site tag that matches nothing. So for an empty day the job first looks for proof that the
+// tag has events: a saved day with visits, else ONE wider question (the 7 days ending that day). Proven: 0 is a real 0
+// (no vitals question is asked). Not proven: failed with MSG_NO_TAG, nothing written. When the run's budget is too short
+// for that check, the day is saved with visits NULL ("no events recorded"), never 0.
+//
+// Vitals. The vitals question may fail on its own only in ways that mean "this dataset will not answer" (a schema or
+// authorisation error of the dataset, or a 400): the vitals are then NULL and the day's row says so. A refusal of the
+// token, a timeout, a network error, 429 or 5xx is NOT stored: nothing is written and the whole day is retried.
 // Secrets: CF_API_TOKEN and CF_ACCOUNT_ID are read through credentials() (cf.js); neither, nor the site tag, is ever put
 // into an error, a log line or a response: every failure is one of the fixed sentences below.
 
@@ -35,15 +49,20 @@ import { failureText, utcDay } from './cron.js';
 export const CWA_TZ = 'UTC';
 export const CWA_COST = 4;
 export const BACKFILL_DAYS = 30; // the newest day and the 29 before it
-export const DELAY_MS = 3600e3; // yesterday is asked for an hour after it ended
+export const SAFE_DAYS = 28; // a 400 for a day inside the last 28 days is not "outside the window"
+export const DELAY_MS = 3 * 3600e3; // yesterday is asked for from 03:00 UTC
 export const RETRY_MS = 3600e3;
 export const GIVE_UP_TRIES = 6;
+export const PROBE_DAYS = 7;
 export const US_PER_MS = 1000; // Cloudflare's LCP and INP quantiles are in microseconds
 export const MSG_REFUSED = 'Cloudflare refused the token for Web Analytics';
-export const MSG_NO_TAG = 'The Web Analytics site tag was not found';
+export const MSG_NO_TAG = 'The Web Analytics site tag was not found or has no data yet';
 export const MSG_OTHER = 'Cloudflare could not answer the Web Analytics question';
-export const MSG_LOST = "Cloudflare would not answer for this day (outside its window)";
+export const MSG_UNREACHABLE = 'Cloudflare could not be reached for Web Analytics';
+export const MSG_LOST = 'Cloudflare would not answer for this day (outside its window)';
+export const MSG_400 = 'Cloudflare answered 400';
 export const MSG_NO_VITALS = 'Page speed numbers were not available for this day';
+export const MSG_NO_EVENTS = 'No page loads were recorded for this day';
 const DAY_MS = 86_400_000;
 const SETTLED = new Set(['done', 'lost', 'gave_up']);
 const SITE_TAG_RE = /^[0-9a-f]{32}$/;
@@ -81,10 +100,12 @@ export function cwaConnected(env) {
   }
 }
 
-/** The newest UTC day the job works on: yesterday, once it has been over for an hour. */
+/** The newest UTC day the job works on: yesterday, once it has been over for 3 hours. */
 export const latestDay = (now) => addDays(utcDay(now - DELAY_MS), -1);
 /** The oldest day the job asks for. */
 export const floorDay = (now) => addDays(latestDay(now), 1 - BACKFILL_DAYS);
+/** Days older than this may be refused by Cloudflare as outside its window; newer ones may not. */
+export const safeDay = (now) => addDays(latestDay(now), 1 - SAFE_DAYS);
 
 /** [start, end) of a UTC day as Cloudflare's Time values. */
 export function dayBounds(day) {
@@ -93,13 +114,14 @@ export function dayBounds(day) {
 
 // ---------------- the questions ----------------
 
-const FILTER = '{ siteTag: $siteTag, datetime_geq: $start, datetime_lt: $end }';
+const FILTER = '{ siteTag: $siteTag, bot: 0, datetime_geq: $start, datetime_lt: $end }';
 export const PAGELOAD_QUERY = `query CwaPageloads($accountTag: string!, $siteTag: string!, $start: Time!, $end: Time!) {
   viewer {
     accounts(filter: { accountTag: $accountTag }) {
       pages: rumPageloadEventsAdaptiveGroups(limit: 1, filter: ${FILTER}) {
         count
         sum { visits }
+        avg { sampleInterval }
       }
     }
   }
@@ -118,59 +140,80 @@ export const VITALS_QUERY = `query CwaVitals($accountTag: string!, $siteTag: str
   }
 }`;
 
-// An error from a Cloudflare question. status = the HTTP status (0 for a GraphQL error inside a 200); status 400 means
-// "Cloudflare will not answer for this date"; fatal = the credential or the site tag is wrong: stop, never "no vitals".
-const cwaError = (message, status, extra = {}) => Object.assign(new Error(message), { status }, extra);
+// An error from a Cloudflare question. `kind` says what it is about (see the header): 'refused' (HTTP 401/403, no account),
+// 'refused_gql' (a GraphQL authorisation error), 'bad400' (HTTP 400, or a GraphQL error that says the range is too old),
+// 'no_tag' (the site tag is unknown), 'dataset' (any other GraphQL error: a schema or dataset problem) and 'transient'
+// (timeout, network, 429, 5xx, an answer that is not JSON).
+const cwaError = (message, kind, extra = {}) => Object.assign(new Error(message), { kind }, extra);
 
 const TOO_OLD_RE = /older than|too old|time range|exceeds? the (maximum|allowed)|retention|not allowed.*(days|period)|cannot query data/i;
 
 function graphqlProblem(errors) {
   const text = errors.map((e) => `${e?.message || ''} ${e?.extensions?.code || ''}`).join(' ');
-  if (/authz|not authorized|unauthorized|does not have access|permission/i.test(text)) return cwaError(MSG_REFUSED, 403, { fatal: true });
-  if (/site ?tag|siteTag/i.test(text) && /not found|unknown|invalid|no such/i.test(text)) return cwaError(MSG_NO_TAG, 404, { fatal: true });
-  if (TOO_OLD_RE.test(text)) return cwaError(MSG_LOST, 400);
-  return cwaError(MSG_OTHER, 200);
+  if (/authz|not authorized|unauthorized|does not have access|permission/i.test(text)) return cwaError(MSG_REFUSED, 'refused_gql');
+  if (/site ?tag|siteTag/i.test(text) && /not found|unknown|invalid|no such/i.test(text)) return cwaError(MSG_NO_TAG, 'no_tag');
+  if (TOO_OLD_RE.test(text)) return cwaError(MSG_400, 'bad400');
+  return cwaError(MSG_OTHER, 'dataset');
 }
 
-// One GraphQL question for one day. Returns the account's object. Fixed sentences only: never the answer's text.
-async function ask(env, query, day) {
-  const { account, token } = credentials(env, 'cwa_failed');
-  const { start, end } = dayBounds(day);
-  const { status, text } = await cfFetchText(env, GRAPHQL_URL, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'User-Agent': 'mayobe-cms' },
-    body: JSON.stringify({ query, variables: { accountTag: account, siteTag: cwaSiteTag(env), start, end } }),
-  }, 'cwa_failed');
-  if (status === 401 || status === 403) throw cwaError(MSG_REFUSED, status, { fatal: true });
-  if (status === 400) {
-    if (/site ?tag/i.test(text) && /not found|unknown|invalid/i.test(text)) throw cwaError(MSG_NO_TAG, 400, { fatal: true });
-    throw cwaError(MSG_LOST, 400);
+// One GraphQL question over [start, end). Returns the account's object. Fixed sentences only: never the answer's text.
+async function ask(env, query, start, end) {
+  let account;
+  let token;
+  try {
+    ({ account, token } = credentials(env, 'cwa_failed'));
+  } catch {
+    throw cwaError(MSG_REFUSED, 'refused');
   }
-  if (status !== 200) throw cwaError(`Cloudflare answered ${status}`, status);
+  let res;
+  try {
+    res = await cfFetchText(env, GRAPHQL_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'User-Agent': 'mayobe-cms' },
+      body: JSON.stringify({ query, variables: { accountTag: account, siteTag: cwaSiteTag(env), start, end } }),
+    }, 'cwa_failed');
+  } catch (e) {
+    if (e?.message === 'budget') throw e;
+    throw cwaError(MSG_UNREACHABLE, 'transient');
+  }
+  const { status, text } = res;
+  if (status === 401 || status === 403) throw cwaError(MSG_REFUSED, 'refused');
+  if (status === 400) {
+    if (/site ?tag/i.test(text) && /not found|unknown|invalid/i.test(text)) throw cwaError(MSG_NO_TAG, 'no_tag');
+    throw cwaError(MSG_400, 'bad400');
+  }
+  if (status !== 200) throw cwaError(`Cloudflare answered ${status}`, 'transient');
   let body;
   try {
     body = JSON.parse(text);
   } catch {
-    throw cwaError(MSG_OTHER, 200);
+    throw cwaError(MSG_OTHER, 'transient');
   }
   if (Array.isArray(body?.errors) && body.errors.length) throw graphqlProblem(body.errors);
   const accounts = body?.data?.viewer?.accounts;
   // a token without access to the account (or a wrong account id) gets no account back
-  if (!Array.isArray(accounts) || !accounts.length) throw cwaError(MSG_REFUSED, 403, { fatal: true });
+  if (!Array.isArray(accounts) || !accounts.length) throw cwaError(MSG_REFUSED, 'refused');
   return accounts[0];
 }
 
 const count = (v) => {
   const n = Number(v);
-  if (!Number.isFinite(n) || n < 0) throw cwaError(MSG_OTHER, 200);
+  if (!Number.isFinite(n) || n < 0) throw cwaError(MSG_OTHER, 'dataset');
   return Math.round(n);
 };
 
-/** The page-load group of the answer -> { visits, pageviews }. No group = Cloudflare saw no page loads that day (0). */
+/**
+ * The page-load group of the answer -> { visits, pageviews, empty, interval }. `empty` = no group, or a group with no
+ * page loads: Cloudflare recorded nothing (a quiet day or a tag that matches nothing; the caller tells them apart).
+ * interval is Cloudflare's average sample interval, or null when the answer did not carry a usable one.
+ */
 export function pageloadsOf(acc) {
   const g = Array.isArray(acc?.pages) ? acc.pages[0] : null;
-  if (!g) return { visits: 0, pageviews: 0 };
-  return { visits: count(g.sum?.visits ?? 0), pageviews: count(g.count ?? 0) };
+  if (!g) return { visits: 0, pageviews: 0, empty: true, interval: null };
+  const visits = count(g.sum?.visits ?? 0);
+  const pageviews = count(g.count ?? 0);
+  const i = g.avg?.sampleInterval;
+  return { visits, pageviews, empty: visits === 0 && pageviews === 0, interval: typeof i === 'number' && Number.isFinite(i) && i > 0 ? i : null };
 }
 
 /** The vitals group -> { lcp, inp, cls }: ms, ms, score; a missing or negative ("no data") value is null, never 0. */
@@ -184,30 +227,53 @@ export function vitalsOf(acc) {
   return { lcp: time(q?.largestContentfulPaintP75), inp: time(q?.interactionToNextPaintP75), cls: score(q?.cumulativeLayoutShiftP75) };
 }
 
-const upsertJob = (env, day, status, rows, at, error) => env.DB.prepare(
-  `INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('cwa', ?, ?, 1, ?, ?, ?)
-   ON CONFLICT (job, day) DO UPDATE SET status = excluded.status, tries = st_jobs.tries + 1,
+// bump = how much `tries` grows: 1 for a success, a lost day and a failure of the day; 0 for a failure that is not about the day.
+const upsertJob = (env, day, status, rows, at, error, bump = 1) => env.DB.prepare(
+  `INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('cwa', ?, ?, ?, ?, ?, ?)
+   ON CONFLICT (job, day) DO UPDATE SET status = excluded.status, tries = st_jobs.tries + excluded.tries,
      rows = CASE WHEN excluded.status = 'done' THEN excluded.rows ELSE st_jobs.rows END, at = excluded.at, error = excluded.error`,
-).bind(day, status, rows, at, error);
+).bind(day, status, bump, rows, at, error);
+
+const SWALLOW = new Set(['dataset', 'refused_gql', 'bad400', 'no_tag']); // the vitals dataset will not answer: NULL, with a note
 
 /**
- * Fetches one UTC day and writes it, idempotently, in one batch with its st_jobs row. The page-load question must
- * succeed; the vitals question may fail on its own (then the vitals are NULL and the row says so). Returns 1.
+ * Fetches one UTC day and writes it, idempotently, in one batch with its st_jobs row (see the header for the rules on
+ * empty days and on the vitals question). Returns 1.
  */
 export async function storeDay(env, day, now) {
-  const pages = pageloadsOf(await ask(env, PAGELOAD_QUERY, day));
+  const { start, end } = dayBounds(day);
+  const pages = pageloadsOf(await ask(env, PAGELOAD_QUERY, start, end));
+  let { visits, pageviews } = pages;
   let vitals = { lcp: null, inp: null, cls: null };
   let note = null;
-  try {
-    vitals = vitalsOf(await ask(env, VITALS_QUERY, day));
-  } catch (e) {
-    if (e?.fatal || e?.message === 'budget') throw e;
-    note = MSG_NO_VITALS;
+  if (pages.empty) {
+    // evidence + probe + batch: enough budget left? else the day is "no events recorded" (NULL), never a guessed 0
+    const room = env.STATS_SUBREQ ? env.STATS_SUBREQ.left() : Infinity;
+    if (room >= 3) {
+      let proven = !!(await env.DB.prepare('SELECT 1 AS ok FROM st_cwa_day WHERE visits > 0 LIMIT 1').first());
+      if (!proven) {
+        const wide = await ask(env, PAGELOAD_QUERY, `${addDays(day, 1 - PROBE_DAYS)}T00:00:00Z`, end);
+        proven = !pageloadsOf(wide).empty;
+      }
+      if (!proven) throw cwaError(MSG_NO_TAG, 'no_tag');
+    } else {
+      visits = null;
+      pageviews = null;
+      note = MSG_NO_EVENTS;
+    }
+  } else {
+    try {
+      vitals = vitalsOf(await ask(env, VITALS_QUERY, start, end));
+    } catch (e) {
+      if (!SWALLOW.has(e?.kind)) throw e; // a refusal of the token, a timeout, 429, 5xx: the day is retried, nothing is stored
+      note = MSG_NO_VITALS;
+    }
   }
+  const sampled = pages.interval === null || pages.interval > 1 ? 1 : 0;
   await env.DB.batch([
     env.DB.prepare('DELETE FROM st_cwa_day WHERE day = ?').bind(day),
-    env.DB.prepare('INSERT INTO st_cwa_day (day, visits, pageviews, lcp_p75, inp_p75, cls_p75, sampled) VALUES (?, ?, ?, ?, ?, ?, 1)')
-      .bind(day, pages.visits, pages.pageviews, vitals.lcp, vitals.inp, vitals.cls),
+    env.DB.prepare('INSERT INTO st_cwa_day (day, visits, pageviews, lcp_p75, inp_p75, cls_p75, sampled, sample_interval) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(day, visits, pageviews, vitals.lcp, vitals.inp, vitals.cls, sampled, pages.interval),
     upsertJob(env, day, 'done', 1, now, note),
   ]);
   return 1;
@@ -243,20 +309,27 @@ const cwaDue = async (env, now) => {
   return plan !== null;
 };
 
+/** What a failure of a day becomes: { status, text, bump } (see the header: only a 400 inside the window counts). */
+export function classify(e, day, now, tries, env) {
+  if (e?.kind === 'bad400') {
+    if (day < safeDay(now)) return { status: 'lost', text: MSG_LOST, bump: 1 };
+    return { status: tries + 1 >= GIVE_UP_TRIES ? 'gave_up' : 'failed', text: MSG_400, bump: 1 };
+  }
+  return { status: 'failed', text: failureText(e, env), bump: 0 };
+}
+
 async function cwaRun(env, now) {
   const plan = plans.get(env) ?? (await planDay(env, now));
   if (!plan) return { rows: 0 };
-  if (plan.kind === 'target') return { rows: await storeDay(env, plan.day, now), day: plan.day }; // a failure is recorded by the cron
   try {
     return { rows: await storeDay(env, plan.day, now), day: plan.day };
   } catch (e) {
     if (e?.message === 'budget') throw e;
-    // an older day failed: say so on ITS day and let the newest day's row stand (the cron would overwrite it)
-    const error = failureText(e, env);
-    console.error(`stats cwa: day ${plan.day} failed: ${error}`);
-    const status = e?.status === 400 ? 'lost' : plan.tries + 1 >= GIVE_UP_TRIES ? 'gave_up' : 'failed';
-    await upsertJob(env, plan.day, status, 0, now, status === 'lost' ? MSG_LOST : error).run();
-    return { rows: 0, day: plan.day };
+    // the failure is written on ITS day (the newest day's row is never overwritten by an older day's failure)
+    const c = classify(e, plan.day, now, plan.tries, env);
+    if (c.status !== 'lost') console.error(`stats cwa: day ${plan.day} failed: ${c.text}`);
+    await upsertJob(env, plan.day, c.status, 0, now, c.text, c.bump).run();
+    return c.status === 'lost' ? { rows: 0, day: plan.day } : { rows: 0, day: plan.day, failed: c.text };
   }
 }
 
@@ -264,4 +337,3 @@ async function cwaRun(env, now) {
 export function withCwaJobs(base) {
   return base.map((j) => (j.name === 'cwa' ? { ...j, cost: CWA_COST, record: false, dayOf: (now) => latestDay(now), due: cwaDue, run: cwaRun } : j));
 }
-

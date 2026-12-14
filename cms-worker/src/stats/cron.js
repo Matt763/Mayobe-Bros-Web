@@ -152,6 +152,14 @@ export async function runCron(env, ctx, now = Date.now(), jobs = JOBS) {
           continue;
         }
         const res = await job.run(jenv, now, ctx);
+        // a job that recorded its own failure (cwa: it decides whether a failure counts toward giving a day up) says so
+        // with { failed: 'fixed sentence' }: reported like a throw, but its st_jobs row is left as the job wrote it
+        if (job.record === false && typeof res?.failed === 'string') {
+          const error = failureText(res.failed, env);
+          console.error(`stats cron: job ${job.name} failed: ${error}`);
+          out.failed.push({ name: job.name, error });
+          continue;
+        }
         if (job.record !== false) {
           await recordJob(book, job.name, res?.day || day, 'done', { rows: res?.rows ?? 0, at: now });
         }

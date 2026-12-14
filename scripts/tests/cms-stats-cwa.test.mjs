@@ -18,6 +18,7 @@ import {
   withCwaJobs, cwaSiteTag, cwaConnected, latestDay, floorDay, dayBounds, vitalStatus, storeDay, vitalsOf, pageloadsOf,
   BACKFILL_DAYS, MSG_REFUSED, MSG_NO_TAG, PAGELOAD_QUERY,
 } from '../../cms-worker/src/stats/cwa.js';
+import * as CWA from '../../cms-worker/src/stats/cwa.js'; // new exports are read as CWA.X so a missing one fails an assertion, not the import
 import { ACCOUNT } from '../../cms-worker/test/fake-ae.mjs';
 
 const MIGRATIONS = new URL('../../cms-worker/migrations/', import.meta.url);
@@ -38,27 +39,40 @@ function fakeCf() {
     calls: [], status: 200, errors: null, accounts: undefined, version: 1,
     // per day: { visits, pageviews, lcp (us), inp (us), cls } or null = no group; hooks to change an answer by day
     day: (d) => ({ visits: 40 * c.version, pageviews: 90, lcp: 2_400_000, inp: 180_000, cls: 0.05 }),
+    interval: 10, // avg sampleInterval of the page-load group; null = the field is left out of the answer
     failDay: {}, // day -> { status } | { errors }
+    failNth: null, // { n, status } | { n, throw }: the n-th request (1 = first) of the run fails that way
     noVitals: false, vitalsErrors: null, dropToken: false,
   };
   c.fetch = async (url, init = {}) => {
     const body = JSON.parse(init.body);
-    const { start } = body.variables;
+    const { start, end } = body.variables;
     c.calls.push({ url: String(url), auth: init.headers?.Authorization, query: body.query, vars: body.variables });
     const d = start.slice(0, 10);
+    const isVitals = body.query.includes('rumWebVitalsEventsAdaptiveGroups');
+    if (c.failNth && c.calls.length === c.failNth.n) {
+      if (c.failNth.throw) throw new TypeError('network down');
+      return new Response('{"errors":[{"message":"unavailable"}]}', { status: c.failNth.status });
+    }
     const f = c.failDay[d];
     if (c.status !== 200) return new Response('{"errors":[{"message":"nope"}]}', { status: c.status });
     if (f?.status) return new Response('{"errors":[{"message":"bad"}]}', { status: f.status });
-    const isVitals = body.query.includes('rumWebVitalsEventsAdaptiveGroups');
     if (f?.errors && !isVitals) return Response.json({ data: null, errors: f.errors });
     if (isVitals && c.vitalsErrors) return Response.json({ data: null, errors: c.vitalsErrors });
     if (c.errors) return Response.json({ data: null, errors: c.errors });
     const accounts = c.accounts !== undefined ? c.accounts : [{}];
     if (!accounts.length) return Response.json({ data: { viewer: { accounts } } });
-    const x = c.day(d);
     const acc = {};
-    if (isVitals) acc.vitals = x && !c.noVitals ? [{ quantiles: { largestContentfulPaintP75: x.lcp, interactionToNextPaintP75: x.inp, cumulativeLayoutShiftP75: x.cls } }] : [];
-    else acc.pages = x ? [{ count: x.pageviews, sum: { visits: x.visits } }] : [];
+    if (isVitals) {
+      const x = c.day(d);
+      acc.vitals = x && !c.noVitals ? [{ quantiles: { largestContentfulPaintP75: x.lcp, interactionToNextPaintP75: x.inp, cumulativeLayoutShiftP75: x.cls } }] : [];
+    } else {
+      // a question over several days (the probe) holds events when any of its days has some
+      const span = Math.round((Date.parse(end) - Date.parse(start)) / DAY_MS);
+      let x = null;
+      for (let i = 0; i < span && !x; i++) x = c.day(addDays(d, i));
+      acc.pages = x ? [{ count: x.pageviews, sum: { visits: x.visits }, ...(c.interval === null ? {} : { avg: { sampleInterval: c.interval } }) }] : [];
+    }
     return Response.json({ data: { viewer: { accounts: [acc] } } });
   };
   return c;
@@ -112,12 +126,13 @@ test('cwa: migration 0017 applies after 0016, twice, with nullable vitals', () =
   for (const n of names) db.exec(fs.readFileSync(new URL(n, MIGRATIONS), 'utf8'));
   db.exec(fs.readFileSync(new URL('0017_stats_cwa.sql', MIGRATIONS), 'utf8'));
   const info = db.prepare('PRAGMA table_info(st_cwa_day)').all();
-  assert.deepEqual(info.map((c) => c.name), ['day', 'visits', 'pageviews', 'lcp_p75', 'inp_p75', 'cls_p75', 'sampled']);
+  assert.deepEqual(info.map((c) => c.name), ['day', 'visits', 'pageviews', 'lcp_p75', 'inp_p75', 'cls_p75', 'sampled', 'sample_interval']);
   assert.deepEqual(info.filter((c) => c.pk).map((c) => c.name), ['day']);
-  for (const n of ['lcp_p75', 'inp_p75', 'cls_p75']) assert.equal(info.find((c) => c.name === n).notnull, 0, n);
-  db.exec("INSERT INTO st_cwa_day (day, visits, pageviews) VALUES ('2026-12-01', 1, 2)");
+  for (const n of ['visits', 'pageviews', 'lcp_p75', 'inp_p75', 'cls_p75', 'sample_interval']) assert.equal(info.find((c) => c.name === n).notnull, 0, n);
+  db.exec("INSERT INTO st_cwa_day (day) VALUES ('2026-12-01')");
   const r = db.prepare('SELECT * FROM st_cwa_day').get();
   assert.equal(r.lcp_p75, null);
+  assert.equal(r.visits, null); // no events recorded is not 0
   assert.equal(r.sampled, 1);
 });
 
@@ -154,8 +169,8 @@ test('cwa: the site tag must be 32 hex characters; the placeholder is not connec
   assert.equal(cwaConnected({ CF_ACCOUNT_ID: ACCOUNT, CF_API_TOKEN: TOKEN }), false);
   assert.equal(cwaConnected({ CWA_SITE_TAG: SITE_TAG, CF_ACCOUNT_ID: 'FILL-IN-cloudflare-account-id', CF_API_TOKEN: TOKEN }), false);
   assert.equal(latestDay(NOW), TARGET);
-  assert.equal(latestDay(Date.parse('2026-12-13T00:30:00Z')), '2026-12-11'); // the day just ended is given an hour first
-  assert.equal(latestDay(Date.parse('2026-12-13T01:00:00Z')), '2026-12-12');
+  assert.equal(latestDay(Date.parse('2026-12-13T02:59:00Z')), '2026-12-11'); // the day just ended is given 3 hours for late beacons
+  assert.equal(latestDay(Date.parse('2026-12-13T03:00:00Z')), '2026-12-12');
   assert.equal(floorDay(NOW), addDays(TARGET, -(BACKFILL_DAYS - 1)));
   assert.deepEqual(dayBounds('2026-12-31'), { start: '2026-12-31T00:00:00Z', end: '2027-01-01T00:00:00Z' });
 });
@@ -166,8 +181,10 @@ test('vitalsOf and pageloadsOf: microseconds to ms, negative or missing = null (
   assert.deepEqual(vitalsOf({ vitals: [] }), { lcp: null, inp: null, cls: null });
   assert.deepEqual(vitalsOf({}), { lcp: null, inp: null, cls: null });
   assert.deepEqual(vitalsOf({ vitals: [{ quantiles: { cumulativeLayoutShiftP75: 0 } }] }), { lcp: null, inp: null, cls: 0 }); // a real 0 score is kept
-  assert.deepEqual(pageloadsOf({ pages: [{ count: 90, sum: { visits: 40 } }] }), { visits: 40, pageviews: 90 });
-  assert.deepEqual(pageloadsOf({ pages: [] }), { visits: 0, pageviews: 0 });
+  assert.deepEqual(pageloadsOf({ pages: [{ count: 90, sum: { visits: 40 }, avg: { sampleInterval: 10 } }] }), { visits: 40, pageviews: 90, empty: false, interval: 10 });
+  assert.deepEqual(pageloadsOf({ pages: [{ count: 90, sum: { visits: 40 } }] }).interval, null);
+  assert.deepEqual(pageloadsOf({ pages: [] }), { visits: 0, pageviews: 0, empty: true, interval: null });
+  assert.equal(pageloadsOf({ pages: [{ count: 0, sum: { visits: 0 } }] }).empty, true);
 });
 
 // ---------------- the day job ----------------
@@ -183,6 +200,26 @@ test('cwa job: not connected (no site tag, no token, placeholder) = not due, no 
   }
 });
 
+test('cwa job: the declared cost is the real number of calls of a normal run (4 plus the lease)', async () => {
+  const { env } = setup();
+  const r = await runAt(env, NOW);
+  assert.equal(r.subrequests, CWA.CWA_COST + 2); // the lease is taken and given back
+  assert.equal(CWA.CWA_COST, 4);
+  assert.equal(JOBS.find((j) => j.name === 'cwa').cost, CWA.CWA_COST); // cron.js repeats the number
+  assert.equal(only('cwa')[0].cost, CWA.CWA_COST);
+});
+
+test('cwa job: sampled follows the sample interval: above 1 is sampled, 1 is not, a missing field is assumed sampled', async () => {
+  for (const [interval, sampled, stored] of [[10, 1, 10], [1, 0, 1], [null, 1, null]]) {
+    const { env, cf } = setup();
+    cf.interval = interval;
+    await runAt(env, NOW);
+    const r = await dayRow(env, TARGET);
+    assert.equal(r.sampled, sampled, `interval ${interval}`);
+    assert.equal(r.sample_interval, stored, `interval ${interval}`);
+  }
+});
+
 test('cwa job: asks for yesterday (UTC) with the site tag and the exact day bounds; stores sampled = 1; within the budget', async () => {
   const { env, cf } = setup();
   const r = await runAt(env, NOW);
@@ -194,12 +231,14 @@ test('cwa job: asks for yesterday (UTC) with the site tag and the exact day boun
     assert.ok(c.url.endsWith('/graphql'));
     assert.equal(c.auth, `Bearer ${TOKEN}`);
     assert.deepEqual(c.vars, { accountTag: ACCOUNT, siteTag: SITE_TAG, start: '2026-12-12T00:00:00Z', end: '2026-12-13T00:00:00Z' });
-    assert.match(c.query, /siteTag: \$siteTag, datetime_geq: \$start, datetime_lt: \$end/);
+    assert.match(c.query, /siteTag: \$siteTag, bot: 0, datetime_geq: \$start, datetime_lt: \$end/);
   }
   assert.match(cf.calls[0].query, /rumPageloadEventsAdaptiveGroups/);
+  assert.match(cf.calls[0].query, /avg \{ sampleInterval \}/);
+  for (const c of cf.calls) assert.match(c.query, /bot: 0/); // real visitors only (the dashboard's own bot setting is unverified)
   assert.match(cf.calls[1].query, /rumWebVitalsEventsAdaptiveGroups/);
   const row = { ...(await dayRow(env, TARGET)) };
-  assert.deepEqual(row, { day: TARGET, visits: 40, pageviews: 90, lcp_p75: 2400, inp_p75: 180, cls_p75: 0.05, sampled: 1 });
+  assert.deepEqual(row, { day: TARGET, visits: 40, pageviews: 90, lcp_p75: 2400, inp_p75: 180, cls_p75: 0.05, sampled: 1, sample_interval: 10 });
   const job = await jobRow(env, TARGET);
   assert.equal(job.status, 'done');
   assert.equal(job.error, null);
@@ -228,10 +267,12 @@ test('cwa job: after the newest day, ONE older day per run, newest first, and it
     if (!r.ran.length) break;
     days.push(cf.calls[0].vars.start.slice(0, 10));
   }
-  assert.equal(days.length, BACKFILL_DAYS);
+  assert.equal(days.length, 30);
+  assert.equal(CWA.BACKFILL_DAYS, 30);
+  assert.equal(floorDay(NOW), '2026-11-13');
   assert.deepEqual(days.slice(0, 3), [TARGET, addDays(TARGET, -1), addDays(TARGET, -2)]);
   assert.equal(days[BACKFILL_DAYS - 1], floorDay(NOW));
-  assert.equal(await count(env, 'st_cwa_day'), BACKFILL_DAYS);
+  assert.equal(await count(env, 'st_cwa_day'), 30);
   // a day later the new target is added, the oldest is not asked again
   const next = await runAt(env, NOW + DAY_MS);
   assert.deepEqual(next.ran, ['cwa']);
@@ -327,49 +368,175 @@ test('cwa job: GraphQL errors name the problem plainly: not authorised, site tag
   assert.equal(rb.failed[0].error, MSG_NO_TAG);
 });
 
-test('cwa job: a vitals question that fails on its own leaves the vitals NULL and says so; the visits are kept', async () => {
-  const { env, cf } = setup();
-  cf.vitalsErrors = [{ message: 'unknown field "interactionToNextPaintP75"' }];
-  const r = await runAt(env, NOW);
-  assert.deepEqual(r.failed, []);
-  const row = { ...(await dayRow(env, TARGET)) };
-  assert.deepEqual(row, { day: TARGET, visits: 40, pageviews: 90, lcp_p75: null, inp_p75: null, cls_p75: null, sampled: 1 });
-  const j = await jobRow(env, TARGET);
-  assert.equal(j.status, 'done');
-  assert.equal(j.error, 'Page speed numbers were not available for this day');
-  // but a refusal on the vitals question is not hidden
-  const b = setup();
-  b.cf.vitalsErrors = [{ message: 'not authorized', extensions: { code: 'authz' } }];
-  assert.equal((await runAt(b.env, NOW)).failed[0].error, MSG_REFUSED);
-  assert.equal(await count(b.env, 'st_cwa_day'), 0); // nothing half written
+test('cwa job: a vitals question the dataset refuses or does not know leaves the vitals NULL and says so; the visits are kept', async () => {
+  for (const errors of [[{ message: 'unknown field "interactionToNextPaintP75"' }], [{ message: 'not authorized', extensions: { code: 'authz' } }]]) {
+    const { env, cf } = setup();
+    cf.vitalsErrors = errors;
+    const r = await runAt(env, NOW);
+    assert.deepEqual(r.failed, []);
+    const row = { ...(await dayRow(env, TARGET)) };
+    assert.deepEqual(row, { day: TARGET, visits: 40, pageviews: 90, lcp_p75: null, inp_p75: null, cls_p75: null, sampled: 1, sample_interval: 10 });
+    const j = await jobRow(env, TARGET);
+    assert.equal(j.status, 'done');
+    assert.equal(j.error, 'Page speed numbers were not available for this day');
+  }
 });
 
-test('cwa job: a day with no vitals data stores NULL (never 0); no page loads at all stores 0 visits and NULL vitals', async () => {
+test('cwa job: a vitals question that fails for a moment (503, 429, network) is not stored: nothing is written and the day is retried', async () => {
+  for (const failNth of [{ n: 2, status: 503 }, { n: 2, status: 429 }, { n: 2, throw: true }, { n: 2, status: 401 }]) {
+    const { env, cf } = setup();
+    cf.failNth = failNth;
+    const r = await runAt(env, NOW);
+    assert.equal(r.failed.length, 1, JSON.stringify(failNth));
+    assert.equal(await count(env, 'st_cwa_day'), 0, 'nothing half written');
+    const j = await jobRow(env, TARGET);
+    assert.equal(j.status, 'failed');
+    assert.equal(j.tries, 0, 'a failure that is not about the day does not count');
+    cf.failNth = null;
+    assert.deepEqual((await runAt(env, NOW + 61 * 60e3)).ran, ['cwa']);
+    const row = await dayRow(env, TARGET);
+    assert.equal(row.lcp_p75, 2400, 'the retry stored the speed numbers');
+  }
+});
+
+test('cwa job: a day whose vitals are all "no data" stores NULL vitals (never 0), the visits are kept', async () => {
   const { env, cf } = setup();
   cf.day = (d) => ({ visits: 5, pageviews: 7, lcp: -1, inp: -1, cls: -1 });
   await runAt(env, NOW);
-  assert.deepEqual({ ...(await dayRow(env, TARGET)) }, { day: TARGET, visits: 5, pageviews: 7, lcp_p75: null, inp_p75: null, cls_p75: null, sampled: 1 });
-  const b = setup();
-  b.cf.day = () => null;
-  await runAt(b.env, NOW);
-  assert.deepEqual({ ...(await dayRow(b.env, TARGET)) }, { day: TARGET, visits: 0, pageviews: 0, lcp_p75: null, inp_p75: null, cls_p75: null, sampled: 1 });
+  assert.deepEqual({ ...(await dayRow(env, TARGET)) }, { day: TARGET, visits: 5, pageviews: 7, lcp_p75: null, inp_p75: null, cls_p75: null, sampled: 1, sample_interval: 10 });
 });
 
-test('cwa job: an older day that keeps failing is given up after 6 tries and stops pausing the job', async () => {
+test('cwa job: an empty day for a tag that has never shown an event is a wrong or empty tag: failed, nothing written, the plain sentence', async () => {
+  const { env, cf } = setup();
+  cf.day = () => null; // not one event on any day
+  const r = await runAt(env, NOW);
+  assert.deepEqual(r.failed, [{ name: 'cwa', error: CWA.MSG_NO_TAG }]);
+  assert.equal(CWA.MSG_NO_TAG, 'The Web Analytics site tag was not found or has no data yet');
+  assert.equal(await count(env, 'st_cwa_day'), 0);
+  const j = await jobRow(env, TARGET);
+  assert.equal(j.status, 'failed');
+  assert.equal(j.tries, 0);
+  assert.equal(cf.calls.length, 2); // the day, then ONE wider probe (7 days); the vitals question is not asked
+  assert.deepEqual([cf.calls[1].vars.start, cf.calls[1].vars.end], ['2026-12-06T00:00:00Z', '2026-12-13T00:00:00Z']);
+  assert.ok(!JSON.stringify(j).includes(SITE_TAG));
+});
+
+test('cwa job: an empty day where the probe finds events in the week is a real 0; the vitals are NULL', async () => {
+  const { env, cf } = setup();
+  cf.day = (d) => (d === '2026-12-10' ? { visits: 3, pageviews: 4, lcp: 2_000_000, inp: 100_000, cls: 0.01 } : null);
+  const r = await runAt(env, NOW);
+  assert.deepEqual(r.failed, []);
+  assert.deepEqual({ ...(await dayRow(env, TARGET)) }, { day: TARGET, visits: 0, pageviews: 0, lcp_p75: null, inp_p75: null, cls_p75: null, sampled: 1, sample_interval: null });
+  assert.equal((await jobRow(env, TARGET)).status, 'done');
+});
+
+test('cwa job: an empty day after a day with events was saved needs no probe: the tag is proven, 0 is real', async () => {
+  const { env, cf } = setup();
+  await runAt(env, NOW); // TARGET, with events
+  cf.day = () => null;
+  cf.calls.length = 0;
+  const r = await runAt(env, NOW + 20 * 60e3); // the day before
+  assert.deepEqual(r.failed, []);
+  assert.equal(cf.calls.length, 1); // no probe, no vitals question
+  assert.equal((await dayRow(env, addDays(TARGET, -1))).visits, 0);
+});
+
+test('cwa job: an empty day when the budget is too short for the check is saved as NULL (no events recorded), not 0', async () => {
+  const { env, cf } = setup();
+  cf.day = () => null;
+  const tight = { ...env, STATS_SUBREQ: { left: () => 2, spend() {} } };
+  await storeDay(tight, TARGET, NOW);
+  const r = await dayRow(env, TARGET);
+  assert.equal(r.visits, null);
+  assert.equal(r.pageviews, null);
+  assert.equal((await jobRow(env, TARGET)).error, CWA.MSG_NO_EVENTS);
+});
+
+test('cwa job: an older day Cloudflare refuses (400, inside the window) is given up after 6 tries and stops pausing the job', async () => {
   const { env, cf } = setup();
   await runAt(env, NOW);
   const old = addDays(TARGET, -1);
-  cf.failDay[old] = { status: 500 };
+  cf.failDay[old] = { status: 400 };
   let t = NOW + 20 * 60e3;
   for (let i = 0; i < 6; i++) {
+    assert.equal((await jobRow(env, old))?.status ?? 'none', i === 0 ? 'none' : 'failed', `before try ${i + 1}`);
     await runAt(env, t);
     t += 61 * 60e3;
   }
-  assert.equal((await jobRow(env, old)).status, 'gave_up');
+  const j = await jobRow(env, old);
+  assert.equal(j.status, 'gave_up');
+  assert.equal(j.tries, 6);
   cf.calls.length = 0;
   const r = await runAt(env, t);
   assert.deepEqual(r.ran, ['cwa']);
   assert.equal(cf.calls[0].vars.start.slice(0, 10), addDays(TARGET, -2));
+});
+
+test('cwa job: failures that are not about the day (403, 500, timeout, schema error) never count toward giving up', async () => {
+  const modes = [
+    (cf) => { cf.status = 403; },
+    (cf) => { cf.status = 500; },
+    (cf) => { cf.failNth = { n: cf.calls.length + 1, throw: true }; },
+    (cf) => { cf.errors = [{ message: 'unknown field "sum"' }]; },
+  ];
+  for (const set of modes) {
+    const { env, cf } = setup();
+    await runAt(env, NOW);
+    const old = addDays(TARGET, -1);
+    let t = NOW + 20 * 60e3;
+    for (let i = 0; i < 8; i++) {
+      cf.status = 200; cf.errors = null; cf.failNth = null;
+      set(cf);
+      await runAt(env, t);
+      t += 61 * 60e3;
+    }
+    const j = await jobRow(env, old);
+    assert.equal(j.status, 'failed', set.toString());
+    assert.equal(j.tries, 0, set.toString());
+    // when it works again the same day is the one fetched
+    cf.status = 200; cf.errors = null; cf.failNth = null;
+    cf.calls.length = 0;
+    assert.deepEqual((await runAt(env, t)).ran, ['cwa']);
+    assert.equal(cf.calls[0].vars.start.slice(0, 10), old);
+    assert.equal((await jobRow(env, old)).status, 'done');
+  }
+});
+
+test('cwa job: a 400 on a day inside the safe window is a plain failure that is retried; on an old day it is lost; a lost day is settled', async () => {
+  const { env, cf } = setup();
+  const near = addDays(TARGET, -1);
+  cf.failDay[near] = { status: 400 };
+  cf.failDay[floorDay(NOW)] = { status: 400 };
+  await runAt(env, NOW);
+  await runAt(env, NOW + 20 * 60e3);
+  const j = await jobRow(env, near);
+  assert.equal(j.status, 'failed');
+  assert.equal(j.error, 'Cloudflare answered 400');
+  assert.equal(CWA.SAFE_DAYS, 28);
+  // run on through the window: the old day is lost once, then never asked again, and the rest is filled in
+  cf.failDay[near] = undefined;
+  let t = NOW + 90 * 60e3;
+  for (let i = 0; i < 40; i++) {
+    await runAt(env, t);
+    t += 20 * 60e3;
+  }
+  const old = await jobRow(env, floorDay(NOW));
+  assert.equal(old.status, 'lost');
+  assert.equal(old.error, CWA.MSG_LOST);
+  assert.equal(cf.calls.filter((c) => c.vars.start.startsWith(floorDay(NOW))).length, 1);
+  assert.equal(await count(env, 'st_cwa_day'), 29);
+});
+
+test('cwa job: the newest day failing again and again does not stop older days once it is given up (only counted failures)', async () => {
+  const { env, cf } = setup();
+  cf.failDay[TARGET] = { status: 400 };
+  let t = NOW;
+  for (let i = 0; i < 8; i++) {
+    await runAt(env, t);
+    t += 61 * 60e3;
+  }
+  assert.equal((await jobRow(env, TARGET)).status, 'gave_up');
+  assert.ok(await dayRow(env, addDays(TARGET, -1)), 'an older day was fetched');
 });
 
 // ---------------- routes ----------------
@@ -416,22 +583,27 @@ test('GET /v1/stats/speed: shape, daily values, latest and median with status wo
   assert.equal(j.source, 'cloudflare-web-analytics');
   assert.equal(j.connected, true);
   assert.equal(j.tz, 'UTC');
-  assert.equal(j.sampled, true);
+  assert.equal(j.sampled, true); // the sampled dataset
   assert.deepEqual(j.range, { from: day(-3), to: day(0) });
   assert.equal(j.since, day(-3));
   assert.deepEqual(j.gaps, [day(-1)]);
   assert.deepEqual(j.states, [{ day: day(-1), state: 'pending' }]);
   assert.equal(j.clamped, null);
   assert.deepEqual(j.days.map((d) => d.day), [day(-3), day(-2), day(-1), day(0)]);
-  assert.deepEqual(j.days[2], { day: day(-1), visits: null, pageviews: null, sampled: null, lcp: null, inp: null, cls: null }); // a gap is never 0
-  assert.deepEqual(j.days[3], { day: day(0), visits: 5, pageviews: 6, sampled: true, lcp: 3000, inp: null, cls: 0.1 }); // NULL stays null
+  assert.deepEqual(j.days[2], { day: day(-1), visits: null, pageviews: null, sampled: null, sampleInterval: null, lcp: null, inp: null, cls: null }); // a gap is never 0
+  assert.deepEqual(j.days[3], { day: day(0), visits: 5, pageviews: 6, sampled: true, sampleInterval: null, lcp: 3000, inp: null, cls: 0.1 }); // NULL stays null
   assert.deepEqual(j.totals, { visits: 35, pageviews: 76 });
   assert.deepEqual(j.latest.lcp, { value: 3000, status: 'needs-work', day: day(0) });
   assert.deepEqual(j.latest.inp, { value: 250, status: 'needs-work', day: day(-2) }); // the newest day that HAS an inp
   assert.deepEqual(j.latest.cls, { value: 0.1, status: 'good', day: day(0) });
   assert.deepEqual(j.median.lcp, { value: 3000, status: 'needs-work', days: 3 });
   assert.deepEqual(j.median.inp, { value: 200, status: 'good', days: 2 }); // (150 + 250) / 2
-  assert.match(j.note, /75th percentile of one day/);
+  assert.equal(j.note, undefined);
+  const n = j.notes.find((x) => x.id === 'p75');
+  assert.match(n.text, /75th percentile of one day/);
+  assert.match(n.text, /median/);
+  assert.equal(j.state, 'ok');
+  assert.equal(j.lastError, null);
   assert.equal(j.vitalsNote, null);
 });
 
@@ -568,4 +740,79 @@ test('dev: seedCwa makes UTC days with one gap and one day without speed; cwaCon
   await devControl(null, 'POST', '/__dev/cwa', { data: 'full' }, null, null, null, null, null, cwa);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM st_cwa_day').get().n, 44);
   assert.equal((await devControl(null, 'POST', '/__dev/cwa', { data: 'bogus' }, null, null, null, null, null, cwa)).status, 400);
+});
+
+// ---------------- the route says what is going on (fix round 1) ----------------
+
+test('GET /v1/stats/speed: connected but the job fails with nothing saved says so, in a fixed sentence (state failing)', async () => {
+  const { env, team, cf } = await routeSetup();
+  cf.status = 403;
+  await runAt(env, NOW);
+  const r = await get(env, team.owner, '/v1/stats/speed?range=month');
+  assert.equal(r.status, 200);
+  assert.equal(r.json.connected, true);
+  assert.equal(r.json.state, 'failing');
+  assert.equal(r.json.lastError, MSG_REFUSED);
+  assert.equal(r.json.totals, null);
+  assert.deepEqual(r.json.days, []);
+  assertNoSecret(JSON.stringify(r.json), 'the answer');
+  // nothing saved and nothing failed: no error, state empty
+  const e = await routeSetup();
+  const r2 = await get(e.env, e.team.owner, '/v1/stats/speed?range=month');
+  assert.equal(r2.json.state, 'empty');
+  assert.equal(r2.json.lastError, null);
+});
+
+test('GET /v1/stats/speed: with data and a newer failure the data stays and the failure is named; a later success clears it', async () => {
+  const { env, team } = await routeSetup();
+  await cwaDone(env, day(-2), { lcp: 2000 });
+  await ins(env, "INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('cwa', ?, 'failed', 0, 0, ?, ?)", day(0), Date.now() + 1000, MSG_REFUSED);
+  const r = await get(env, team.owner, '/v1/stats/speed?range=week');
+  assert.equal(r.json.state, 'failing');
+  assert.equal(r.json.lastError, MSG_REFUSED);
+  assert.equal(r.json.days.length, 3);
+  await cwaDone(env, day(0), { lcp: 2000 }); // the day is done now
+  const r2 = await get(env, team.owner, '/v1/stats/speed?range=week');
+  assert.equal(r2.json.state, 'ok');
+  assert.equal(r2.json.lastError, null);
+});
+
+test('GET /v1/stats/speed: range=today says plainly that the newest day is yesterday (UTC); the notes are a stable list', async () => {
+  const { env, team } = await routeSetup();
+  await cwaDone(env, day(0), { lcp: 2000 });
+  const t = await get(env, team.owner, '/v1/stats/speed?range=today');
+  assert.equal(t.json.asked, 'today');
+  assert.deepEqual(t.json.range, { from: day(0), to: day(0) });
+  const n = t.json.notes.find((x) => x.id === 'today');
+  assert.match(n.text, /not available yet/);
+  assert.match(n.text, /yesterday/);
+  assert.ok(t.json.notes.some((x) => x.id === 'p75'));
+  const w = await get(env, team.owner, '/v1/stats/speed?range=week');
+  assert.equal(w.json.asked, 'week');
+  assert.ok(!w.json.notes.some((x) => x.id === 'today'));
+  for (const x of w.json.notes) assert.deepEqual(Object.keys(x).sort(), ['id', 'text']);
+});
+
+test('GET /v1/stats/speed: sampled days carry their interval and a note; a no-events day is null visits, not 0, and not in the totals', async () => {
+  const { env, team } = await routeSetup();
+  await cwaDone(env, day(-1), { visits: 10, pageviews: 20, lcp: 2000 });
+  await ins(env, 'UPDATE st_cwa_day SET sample_interval = 10, sampled = 1 WHERE day = ?', day(-1));
+  await ins(env, "INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('cwa', ?, 'done', 1, 1, ?, ?)", day(0), Date.now(), CWA.MSG_NO_EVENTS);
+  await ins(env, 'INSERT INTO st_cwa_day (day, sampled) VALUES (?, 1)', day(0));
+  const r = await get(env, team.owner, '/v1/stats/speed?range=week');
+  assert.equal(r.json.days[0].sampleInterval, 10);
+  assert.deepEqual([r.json.days[1].visits, r.json.days[1].pageviews], [null, null]);
+  assert.deepEqual(r.json.totals, { visits: 10, pageviews: 20 });
+  assert.deepEqual(r.json.gaps, []);
+  assert.ok(r.json.notes.some((x) => x.id === 'sampled'));
+  assert.ok(r.json.notes.some((x) => x.id === 'no-events'));
+});
+
+test('GET /v1/stats/speed: an old failure followed by a newer success is not shown as failing', async () => {
+  const { env, team } = await routeSetup();
+  await ins(env, "INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('cwa', ?, 'failed', 0, 0, ?, ?)", day(-1), Date.now() - 5000, MSG_REFUSED);
+  await cwaDone(env, day(0), { lcp: 2000 }); // done now, after the failure
+  const r = await get(env, team.owner, '/v1/stats/speed?range=week');
+  assert.equal(r.json.state, 'ok');
+  assert.equal(r.json.lastError, null);
 });

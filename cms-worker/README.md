@@ -245,8 +245,8 @@ none of these, so the routes answer `connected: false`. Apply migration `0016_st
 ### Cloudflare Web Analytics (Stats, Task C3; the owner sets these by hand)
 
 The stats cron can save the visits, page views and the three Core Web Vitals (LCP, INP, CLS, the 75th percentile of each
-day) that Cloudflare Web Analytics measured in real visitors' browsers, one finished **UTC** day a run (yesterday, an hour
-after midnight; then one older day per run, 30 days back). These are Cloudflare's own sampled numbers: a separate source
+day) that Cloudflare Web Analytics measured in real visitors' browsers, one finished **UTC** day a run (yesterday, from 03:00 UTC so late beacons are in;
+then one older day per run, 30 days back). These are Cloudflare's own sampled numbers: a separate source
 that is never added to the counter's. It does nothing until all three are set; until then the app shows "not connected".
 
 | Name | Kind | What it is |
@@ -262,3 +262,11 @@ GraphQL field names (`rumPageloadEventsAdaptiveGroups` with `sum { visits }`, `r
 live answer. After the first run look at `st_jobs` (job `cwa`): a day with "Page speed numbers were not available for this
 day" means the vitals question was refused (a field name is wrong) while visits are fine. LCP and INP are read as
 microseconds (one constant, `US_PER_MS` in `src/stats/cwa.js`) and a negative value means "no data". Local development never calls Cloudflare.
+
+What the job does when things go wrong (so you can read `st_jobs`, job `cwa`): a refused token, a wrong field name, a timeout or a
+5xx is recorded `failed` and retried every hour, and it **never** uses up older days (only a 400 that Cloudflare answers for a day
+inside the last 28 days counts toward giving that day up after 6 tries; a 400 for an older day is `lost`). A site tag that matches
+nothing is not stored as 0 visits: an empty day is checked once against the 7 days before it and, if the tag has never shown an
+event, the job records "The Web Analytics site tag was not found or has no data yet" and writes nothing. Visits count real
+visitors only (`bot: 0`); compare one day with the Cloudflare dashboard after the first run to confirm they match. The sample
+interval of each day is saved (`sample_interval`; `sampled` is 1 when it is above 1).

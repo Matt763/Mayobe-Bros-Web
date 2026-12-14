@@ -1275,7 +1275,14 @@ export async function indexingRoute(request, _m, env) {
 
 const SPEED_METRICS = ['lcp', 'inp', 'cls'];
 const SPEED_COL = { lcp: 'lcp_p75', inp: 'inp_p75', cls: 'cls_p75' };
-export const SPEED_NOTE = 'Each speed value is the 75th percentile of one day, as Cloudflare reports it. A value for several days cannot be worked out from daily values, so "latest" is the newest day with data and "median" is the middle of the daily values in the range.';
+// The notes are a stable list of { id, text } the screen can show beside the numbers: 'p75' (always), 'today' (range=today),
+// 'sampled' (some day is an estimate) and 'no-events' (a day with no events recorded).
+export const SPEED_NOTES = Object.freeze({
+  p75: 'Each speed value is the 75th percentile of one day, as Cloudflare reports it. A value for several days cannot be worked out from daily values, so "latest" is the newest day with data and "median" is the middle of the daily values in the range, not a 75th percentile of the range.',
+  today: 'Today is not available yet: Cloudflare\'s day (UTC) is saved after it has ended. This shows yesterday (UTC), the newest day saved.',
+  sampled: 'Visits and page views are estimates: Cloudflare counts a sample of page loads and scales it up, so a day can be off by a few events.',
+  'no-events': 'A day marked "no events recorded" has no visits or page views to show: Cloudflare sent none and the site could not be checked further. It is not counted as 0.',
+});
 
 function medianOf(values) {
   const v = values.slice().sort((a, b) => a - b);
@@ -1294,11 +1301,13 @@ export async function speedRoute(request, _m, env) {
 async function speedAnswer(env, key, clamp, latest) {
   const from = key === 'all' ? null : addDays(latest, 1 - RANGE_DAYS[key]);
   const sqlFrom = from ?? '0000-01-01';
-  const [jobs, since, series, note] = await env.DB.batch([
+  const [jobs, since, series, note, failure, doneAt] = await env.DB.batch([
     env.DB.prepare("SELECT day, status FROM st_jobs WHERE job = 'cwa' AND day BETWEEN ? AND ?").bind(sqlFrom, latest),
     env.DB.prepare("SELECT MIN(day) AS since FROM st_jobs WHERE job = 'cwa' AND status = 'done'"),
-    env.DB.prepare(`SELECT day, visits, pageviews, lcp_p75, inp_p75, cls_p75, sampled FROM st_cwa_day WHERE day BETWEEN ? AND ? ORDER BY day LIMIT ${MAX_DAYS + 1}`).bind(sqlFrom, latest),
+    env.DB.prepare(`SELECT day, visits, pageviews, lcp_p75, inp_p75, cls_p75, sampled, sample_interval FROM st_cwa_day WHERE day BETWEEN ? AND ? ORDER BY day LIMIT ${MAX_DAYS + 1}`).bind(sqlFrom, latest),
     env.DB.prepare("SELECT error FROM st_jobs WHERE job = 'cwa' AND status = 'done' AND error IS NOT NULL AND day BETWEEN ? AND ? ORDER BY day DESC LIMIT 1").bind(sqlFrom, latest),
+    env.DB.prepare("SELECT error, at FROM st_jobs WHERE job = 'cwa' AND status IN ('failed', 'gave_up') ORDER BY at DESC LIMIT 1"),
+    env.DB.prepare("SELECT MAX(at) AS at FROM st_jobs WHERE job = 'cwa' AND status = 'done'"),
   ]);
   const sinceDay = since.results[0]?.since ?? null;
   const status = new Map(jobs.results.map((j) => [j.day, j.status]));
@@ -1315,9 +1324,12 @@ async function speedAnswer(env, key, clamp, latest) {
   for (let d = start; sinceDay && d <= latest && days.length <= MAX_DAYS; d = addDays(d, 1)) {
     const x = have.get(d);
     if (status.get(d) === 'done' && x) {
-      visits += num(x.visits);
-      pageviews += num(x.pageviews);
-      const row = { day: d, visits: num(x.visits), pageviews: num(x.pageviews), sampled: x.sampled === 1 };
+      // NULL visits = no events recorded: stays null, is not added, never 0
+      const v = typeof x.visits === 'number' ? x.visits : null;
+      const pv = typeof x.pageviews === 'number' ? x.pageviews : null;
+      if (v !== null) visits += v;
+      if (pv !== null) pageviews += pv;
+      const row = { day: d, visits: v, pageviews: pv, sampled: x.sampled === 1, sampleInterval: typeof x.sample_interval === 'number' ? x.sample_interval : null };
       for (const m of SPEED_METRICS) {
         const raw = x[SPEED_COL[m]];
         const v = typeof raw === 'number' && Number.isFinite(raw) ? raw : null; // NULL stays null, never 0
@@ -1326,7 +1338,7 @@ async function speedAnswer(env, key, clamp, latest) {
       }
       days.push(row);
     } else {
-      days.push({ day: d, visits: null, pageviews: null, sampled: null, lcp: null, inp: null, cls: null });
+      days.push({ day: d, visits: null, pageviews: null, sampled: null, sampleInterval: null, lcp: null, inp: null, cls: null });
       gaps.push(d);
       states.push({ day: d, state: status.has(d) ? status.get(d) : 'pending' });
     }
@@ -1339,16 +1351,24 @@ async function speedAnswer(env, key, clamp, latest) {
     latestOut[m] = newest[m] ? { ...word(m, newest[m].value), day: newest[m].day } : null;
     medianOut[m] = vals[m].length ? { ...word(m, round4(medianOf(vals[m]))), days: vals[m].length } : null;
   }
+  // the newest failure that is newer than the last success: said in a fixed sentence (it is already one; masked anyway)
+  const f = failure.results[0];
+  const lastError = f && typeof f.error === 'string' && num(f.at) > num(doneAt.results[0]?.at) ? failureText(f.error, env) : null;
+  const notes = [{ id: 'p75', text: SPEED_NOTES.p75 }];
+  if (key === 'today') notes.push({ id: 'today', text: SPEED_NOTES.today });
+  if (days.some((d) => d.sampled === true)) notes.push({ id: 'sampled', text: SPEED_NOTES.sampled });
+  if (days.some((d) => d.sampled !== null && d.visits === null)) notes.push({ id: 'no-events', text: SPEED_NOTES['no-events'] });
   return {
     res: json({
-      source: 'cloudflare-web-analytics', connected: true, tz: CWA_TZ, sampled: true,
+      source: 'cloudflare-web-analytics', connected: true, tz: CWA_TZ, sampled: true, asked: clamp?.asked ?? key,
+      state: lastError ? 'failing' : sinceDay ? 'ok' : 'empty', lastError,
       range, since: sinceDay, estimated: [], gaps, states, partial: false, clamped: clampedOf(clamp, range),
       days,
       totals: days.some((d) => d.visits !== null) ? { visits, pageviews } : null,
       latest: latestOut,
       median: medianOut,
       vitalsNote: note.results[0]?.error ?? null,
-      note: SPEED_NOTE,
+      notes,
     }),
   };
 }
