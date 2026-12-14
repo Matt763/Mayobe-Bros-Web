@@ -7,6 +7,7 @@
 // mb-admin-draft-<id> by setId() when the server has made the draft.
 import { writable, type Readable } from 'svelte/store';
 import type { CallResult } from '../../shared/ipc';
+import { serverErrorText } from './serverErrors';
 
 export type SaveStatus = 'saved' | 'saving' | 'offline' | 'conflict' | 'error';
 
@@ -251,6 +252,13 @@ export function autosave(firstId: string, opts: AutosaveOptions): Autosave {
     if (r.status === 422 && r.fields) {
       const fields = r.fields;
       problem.set({ message: Object.values(fields)[0] ?? AUTOSAVE_TEXT.error, fields });
+      status.set('error');
+      return false;
+    }
+    // a refusal with its own sentence (too many drafts, too many pictures, rate limit...): said plainly, the text stays on this computer
+    const own = r.status >= 400 && r.status < 500 && r.status !== 401 ? serverErrorText(r) : null;
+    if (own) {
+      problem.set({ message: own });
       status.set('error');
       return false;
     }

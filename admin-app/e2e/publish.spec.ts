@@ -384,6 +384,8 @@ test('the post was deleted while it was being edited: the conflict view offers "
   await win.getByLabel('Search posts').fill('Ajira Portal');
   await win.getByRole('button', { name: title, exact: true }).click();
   await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
+  // the server now refuses a named author who is not on the team (hardening 2026-12-14): this fixture post names someone else
+  await win.getByLabel('Author', { exact: true }).selectOption({ label: NAME });
   await typeAtEnd('\n\nA line added before the post was deleted.');
   await dev('/__dev/github/move-head', { files: { [`content/posts/${slug}.md`]: null } });
   const before = (await commits()).length;
@@ -411,4 +413,35 @@ test('the post was deleted while it was being edited: the conflict view offers "
   const list = await commits();
   expect(list).toHaveLength(before + 1);
   expect(fileOf(list[before], `content/posts/${slug}.md`)).toContain('A line added before the post was deleted.');
+});
+
+test('the draft was saved elsewhere after this editor read it: nothing is published, the banner says so, Reload keeps the text and Put my text back restores it', async () => {
+  test.setTimeout(180_000);
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await openPost(SLUG);
+  await typeAtEnd('\n\nA line that must survive the reload.');
+  const before = (await commits()).length;
+  // another computer saved the same draft: its revision moves on (the dev database stands in for that save)
+  const db = new DatabaseSync(join(server.dataDir, 'cms.sqlite'));
+  // (that save also took the sentence out: the server's version differs from what this editor shows)
+  const moved = db.prepare("UPDATE drafts SET rev = rev + 1, body = replace(body, ?, '') WHERE slug = ? AND status = 'draft'").run('\n\nA line that must survive the reload.', SLUG);
+  db.close();
+  expect(Number(moved.changes)).toBeGreaterThan(0);
+
+  await win.getByRole('button', { name: 'Update', exact: true }).click();
+  const pd = dialog();
+  await expect(pd).toBeVisible();
+  const why = pd.getByLabel('Reason for publishing with warnings');
+  if (await why.count()) await why.fill('Adding one line to the plan.');
+  await pd.getByRole('button', { name: 'Publish', exact: true }).click();
+  const banner = win.getByRole('alert').filter({ hasText: 'This post changed after you opened it. Reload it to see the changes.' });
+  await expect(banner).toBeVisible({ timeout: 20_000 });
+  expect((await commits()).length).toBe(before);
+
+  await banner.getByRole('button', { name: 'Reload', exact: true }).click();
+  await expect(win.getByText('Your earlier text is kept on this computer.')).toBeVisible({ timeout: 20_000 });
+  await expect(body()).not.toContainText('A line that must survive the reload.');
+  await win.getByRole('button', { name: 'Put my text back', exact: true }).click();
+  await expect(body()).toContainText('A line that must survive the reload.');
+  await expect(win.getByRole('button', { name: 'Put my text back', exact: true })).toHaveCount(0);
 });

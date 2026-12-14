@@ -5,6 +5,7 @@
 // Only type imports: e2e/picture.spec.ts bundles this file alone and runs toWebp in Electron.
 import { isReservedName } from '../../shared/reserved';
 import type { CallResult } from '../../shared/ipc';
+import { serverErrorText } from './serverErrors';
 
 export const MAX_SIDE = 1400;
 export const MAX_BYTES = 250_000;
@@ -188,7 +189,7 @@ export function uploadError(r: Extract<CallResult, { ok: false }>): string {
   }
   if (r.error === 'picture_exists') return PICTURE_TEXT.nameTaken;
   if (r.error === 'not_open') return PICTURE_TEXT.notOpen;
-  return PICTURE_TEXT.uploadFailed;
+  return serverErrorText(r) ?? PICTURE_TEXT.uploadFailed;
 }
 
 /** Uploads under the first free name; a name the server says is held by a different picture (picture_exists: another

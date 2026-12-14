@@ -47,6 +47,8 @@ export function cleanData(v: unknown, depth = 0): unknown {
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) o[k] = cleanData(x, depth + 1);
   return o;
 }
+/** Answer keys that hold a post's own text (the two versions in a conflict). */
+const POST_TEXT_KEYS: ReadonlySet<string> = new Set(['draft', 'live']);
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 /** 401 answers that mean "a wrong password or OTP", not "this session is gone". */
 const NOT_SIGNED_OUT = new Set([
@@ -331,8 +333,13 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     }
     const { ok: _ok, status: _status, error: _error, fields, ...rest } = answer;
     // what the server says is shown as text: control and bidi characters out, at most ERROR_TEXT_MAX characters each (Electron review M6)
-    const cleanRest = cleanDeep(rest) as Record<string, unknown>;
+    // the two versions of a post in a 409 live_changed answer are real text (line breaks matter): they are cleaned like a success answer
+    const cleanRest: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rest)) cleanRest[cleanText(k).slice(0, 60)] = POST_TEXT_KEYS.has(k) ? cleanData(v) : cleanDeep(v);
     const out: CallResult = { ...cleanRest, ok: false, status: res.status, error: cleanText(error) };
+    // Retry-After (whole seconds, 1 to 86,400) when the answer's own body did not say: a 429 tells the person how long to wait
+    const header = Number(res.headers.get('retry-after'));
+    if (typeof out.retryAfter !== 'number' && Number.isInteger(header) && header >= 1 && header <= 86_400) out.retryAfter = header;
     if (fields && typeof fields === 'object' && !Array.isArray(fields)) {
       const f: Record<string, string> = {};
       for (const [k, v] of Object.entries(fields)) if (typeof v === 'string') f[cleanText(k).slice(0, 60)] = cleanText(v);

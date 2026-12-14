@@ -29,6 +29,8 @@
   import { toolEdit, toolKeymap, type ToolKind, type Command } from '../lib/toolbar';
   import { textStats, readingGrade, checksPassed } from '../lib/textstats';
   import FieldsForm from '../components/FieldsForm.svelte';
+  import { frontMatterProblems } from '../lib/rules';
+  import { SERVER_TEXT } from '../lib/serverErrors';
   import EditorTop from '../components/editor/EditorTop.svelte';
   import StatsStrip from '../components/editor/StatsStrip.svelte';
   import CoverBlock from '../components/editor/CoverBlock.svelte';
@@ -49,7 +51,7 @@
   import { reveal } from '../lib/reveal';
   import { waitFlag } from '../lib/loading';
   import {
-    PUBLISH_TEXT, REASON_MIN, reasonLength, asPublished, asConflict, publishProblem, clearLocalCopies, postUrl, type Conflict,
+    PUBLISH_TEXT, REASON_MIN, reasonLength, asPublished, asConflict, publishProblem, clearLocalCopies, postUrl, EARLIER_TEXT, keepEarlierText, readEarlierText, dropEarlierText, type Conflict,
   } from '../lib/publish';
 
   let {
@@ -505,7 +507,11 @@
 
   const asItems = (list: string[]): CheckItem[] => list.map((m) => ({ m, ...locate(m, settled.body) }));
   const merge = (a: CheckItem[], b: CheckItem[]) => [...a, ...b.filter((x) => !a.some((y) => y.m === x.m))];
-  const dialogErrors = $derived(merge(asItems(checksResult.errors), serverErrors));
+  // what the server would refuse in the front matter (featured by a publisher, hidden characters, a date too far ahead, aliases,
+  // pictures a new post may not use): said here, on the field and in the publish dialog, before anything is sent
+  const ruleProblems = $derived(frontMatterProblems(settled.data, { role: $me?.role, live: !!draft?.liveSlug }));
+  const ruleItems = $derived(Object.entries(ruleProblems).map(([k, m]) => ({ m: `${FIELD_NAMES[k as CheckField] ?? k}: ${m}`, field: k as CheckField })));
+  const dialogErrors = $derived(merge(merge(asItems(checksResult.errors), ruleItems), serverErrors));
   const dialogWarnings = $derived(merge(asItems(checksResult.warnings), serverWarnings));
   const publishDisabled = $derived(!saver || saveStatus === 'conflict' || (isNew && !touched) || !!conflictData || publishBusy);
   // a post on the site: Update after a change in this visit, Re-publish (the same text again) before one
@@ -556,7 +562,8 @@
       return;
     }
     publishMsg = PUBLISH_TEXT.saving;
-    const req: { reason?: string; baseBlob?: string; asNew?: true } = {};
+    // the revision this editor last loaded or saved: the server refuses (409 draft_changed) when the draft moved on since
+    const req: { rev: number; reason?: string; baseBlob?: string; asNew?: true } = { rev: saver.rev() };
     if (reason.trim()) req.reason = reason.trim();
     if (ackBase) req.baseBlob = ackBase;
     if (ackNew) req.asNew = true;
@@ -579,6 +586,14 @@
       };
       await tick();
       document.getElementById('bs-title')?.focus();
+      return;
+    }
+    if (!r.ok && r.error === 'draft_changed') {
+      // the draft was saved elsewhere after this editor read it: nothing was published. The text stays; Reload keeps a copy of it.
+      publishOpen = false;
+      publishMsg = '';
+      changedAfterOpen = true;
+      saver.startConflict(typeof r.rev === 'number' ? r.rev : saver.rev(), snapshot());
       return;
     }
     const c = r.ok ? null : asConflict(r);
@@ -649,13 +664,41 @@
     await saver.flush();
   }
 
+  // 409 draft_changed from a publish: the conflict banner says so, and Reload keeps the person's text on this computer
+  let changedAfterOpen = $state(false);
+  let earlierKept = $state(false);
   async function reload() {
+    const id = draft?.id;
+    let kept = false;
+    if (changedAfterOpen && id) kept = keepEarlierText(globalThis.localStorage ?? null, id, $me?.id ?? 0, saver?.rev() ?? 0, snapshot());
+    changedAfterOpen = false;
     saver?.discard();
     notice = '';
     await load();
+    earlierKept = kept;
+    if (kept) {
+      notice = EARLIER_TEXT.kept;
+      noticePinned = true;
+    }
+  }
+
+  function putBack() {
+    const id = draft?.id;
+    const mine = id ? readEarlierText(globalThis.localStorage ?? null, id, $me?.id ?? 0) : null;
+    if (!mine || !id) return;
+    data = { ...mine.data };
+    if (typeof mine.slug === 'string' && !slugLocked) slug = mine.slug;
+    setText(mine.body);
+    touched = true;
+    changed();
+    dropEarlierText(globalThis.localStorage ?? null, id);
+    earlierKept = false;
+    notice = '';
+    noticePinned = false;
   }
 
   async function keepMine() {
+    changedAfterOpen = false;
     await saver?.keepMine();
   }
 
@@ -871,10 +914,10 @@
     <p class="form-error" role="alert">{loadError}</p>
     <button type="button" class="btn btn-secondary" onclick={load}>Try again</button>
   {/if}
-  {#if notice}<p class="notice" class:pinned={noticePinned} role="status">{notice}</p>{/if}
+  {#if notice}<p class="notice" class:pinned={noticePinned} role="status">{notice}{#if earlierKept} <button type="button" class="link-btn" onclick={putBack}>{EARLIER_TEXT.putBack}</button>{/if}</p>{/if}
   {#if conflict}
     <div class="banner" role="alert">
-      <p>{AUTOSAVE_TEXT.conflict}</p>
+      <p>{changedAfterOpen ? SERVER_TEXT.draftChanged : AUTOSAVE_TEXT.conflict}</p>
       <div class="row">
         <button type="button" class="btn btn-secondary btn-sm" onclick={reload}>Reload</button>
         <button type="button" class="btn btn-primary btn-sm" onclick={keepMine}>Keep mine</button>
@@ -956,7 +999,7 @@
       {/if}
 
       <SidePanel open={panelOpen && !focusMode}>
-        <FieldsForm bind:this={fields} bind:data {slug} {site} {canPickAuthor} {myName} live={!!draft.liveSlug} onChange={changed} {taken} {media} {ensureDraft} {onMedia}
+        <FieldsForm bind:this={fields} bind:data {slug} {site} {canPickAuthor} canFeature={canPickAuthor} fieldErrors={{ ...(problem?.fields ?? {}), ...ruleProblems }} {myName} live={!!draft.liveSlug} onChange={changed} {taken} {media} {ensureDraft} {onMedia}
           share={liveRow ? sharePack : undefined}>
           {#snippet checks()}
             <QualityPanel errors={checksResult.errors} warnings={checksResult.warnings} body={settled.body} onPick={pick} links={broken} />

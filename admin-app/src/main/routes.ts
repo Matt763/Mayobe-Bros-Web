@@ -196,9 +196,10 @@ export const ROUTES = Object.freeze({
   'media.put': r('PUT', '/v1/drafts/:draftId/media/:name', P.media, { raw: 'image/webp', body: webp(MEDIA_MAX) }),
   'media.get': r('GET', '/v1/drafts/:draftId/media/:name', P.media, { bytes: true }),
   'media.delete': r('DELETE', '/v1/drafts/:draftId/media/:name', P.media),
+  // rev: the draft's revision the person last loaded or saved (the server answers 409 draft_changed when it moved on);
   // baseBlob: after a 409 live_changed, the live version's blob id the person chose to publish over ("Use my version")
   'drafts.publish': r('POST', '/v1/drafts/:draftId/publish', P.draftId, {
-    body: z.strictObject({ reason: str(2000).nullable().optional(), baseBlob: z.string().regex(/^[0-9a-f]{40}$/).optional(), asNew: z.literal(true).optional() }).optional(),
+    body: z.strictObject({ rev: z.number().int().min(1).max(2_000_000_000), reason: str(2000).nullable().optional(), baseBlob: z.string().regex(/^[0-9a-f]{40}$/).optional(), asNew: z.literal(true).optional() }),
   }),
   status: r('GET', '/v1/status/:oid', P.status),
   // AdSense readiness facts (owner and admin; the server refuses a publisher)

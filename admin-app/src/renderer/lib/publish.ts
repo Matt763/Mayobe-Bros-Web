@@ -2,7 +2,8 @@
 // into types (cms-worker/src/publish.js and status.js), the conflict view's line diff and field table, and the local
 // copies to clear after a publish. Pure (no bridge calls), so it is unit tested.
 import type { CallResult } from '../../shared/ipc';
-import { KEY_PREFIX, storageKey, NEW_DRAFT, type KeyValueStore } from './autosave';
+import { serverErrorText } from './serverErrors';
+import { KEY_PREFIX, storageKey, NEW_DRAFT, readStored, type KeyValueStore } from './autosave';
 
 type Fail = Extract<CallResult, { ok: false }>;
 
@@ -297,7 +298,10 @@ export function fieldRows(live: Record<string, unknown>, draft: Record<string, u
 export function clearLocalCopies(storage: KeyValueStore | null, draftId: string, clientKey: string | null | undefined): void {
   if (!storage) return;
   try {
-    if (draftId) storage.removeItem(storageKey(draftId));
+    if (draftId) {
+      storage.removeItem(storageKey(draftId));
+      storage.removeItem(storageKey(earlierId(draftId)));
+    }
     if (!clientKey) return;
     const raw = storage.getItem(`${KEY_PREFIX}${NEW_DRAFT}`);
     if (!raw) return;
@@ -310,6 +314,39 @@ export function clearLocalCopies(storage: KeyValueStore | null, draftId: string,
     if (key === clientKey) storage.removeItem(storageKey(NEW_DRAFT));
   } catch {
     /* storage refused: nothing to clear */
+  }
+}
+
+// ---------- the text kept when a post changed under the editor (409 draft_changed) ----------
+
+export const EARLIER_TEXT = Object.freeze({
+  kept: 'Your earlier text is kept on this computer.',
+  putBack: 'Put my text back',
+});
+const earlierId = (draftId: string) => `mine-${draftId}`;
+
+/** Keeps the person's unsaved text (as the autosave copy does, under its own key) before the draft is reloaded. */
+export function keepEarlierText(storage: KeyValueStore | null, draftId: string, userId: number, rev: number, snap: { data: Record<string, unknown>; body: string; slug?: string }): boolean {
+  try {
+    if (!storage) return false;
+    storage.setItem(storageKey(earlierId(draftId)), JSON.stringify({ v: 1, userId, rev, at: Date.now(), ...snap }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The kept text of this person for this draft, or null. */
+export function readEarlierText(storage: KeyValueStore | null, draftId: string, userId: number) {
+  const s = readStored(storage, earlierId(draftId));
+  return s && s.userId === userId ? s : null;
+}
+
+export function dropEarlierText(storage: KeyValueStore | null, draftId: string): void {
+  try {
+    storage?.removeItem(storageKey(earlierId(draftId)));
+  } catch {
+    /* storage refused: nothing to drop */
   }
 }
 
@@ -333,10 +370,9 @@ export function publishProblem(r: Fail): { message: string; errors: string[]; wa
     case 'index_stale':
     case 'catalog_unavailable': return say('GitHub could not be reached. Try again.');
     case 'forbidden': return say('Only the owner and admins can publish.');
-    case 'blocked': return say('This change cannot be published from the app.');
     case 'network':
     case 'timeout': return say('The server could not be reached. Try again.');
-    default: return say('The post could not be published. Try again.');
+    default: return say(serverErrorText(r) ?? 'The post could not be published. Try again.');
   }
 }
 

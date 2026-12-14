@@ -27,6 +27,8 @@
     onMedia,
     checks,
     share,
+    canFeature = true,
+    fieldErrors = {},
   }: {
     data: Record<string, unknown>;
     /** The post's slug (the picture names start with it). */
@@ -45,6 +47,10 @@
     checks: Snippet;
     /** The Share pack card's content (Plan 1b Task 8); no card without it. */
     share?: Snippet;
+    /** Only owners and admins can feature a post (the server refuses a publisher). */
+    canFeature?: boolean;
+    /** A sentence per front-matter field that the server refused or the editor's own rules found, shown under that field. */
+    fieldErrors?: Record<string, string>;
   } = $props();
 
   // the cover picker, for a picture dropped or pasted onto the cover block above the text
@@ -117,6 +123,10 @@
   const count = (k: string) => s(k).length;
 </script>
 
+{#snippet fe(k: string)}
+  {#if fieldErrors[k]}<p class="field-error" id="f-{k}-err" role="alert">{fieldErrors[k]}</p>{/if}
+{/snippet}
+
 {#snippet head(id: string, icon: IconName, title: string)}
   <h2 class="pc-title" id={id} tabindex="-1"><Icon name={icon} size={16} />{title}</h2>
 {/snippet}
@@ -129,18 +139,21 @@
   </div>
   <div class="field">
     <span class="label">Home page</span>
-    <label class="check"><input id="f-featured" type="checkbox" checked={data.featured === true} onchange={(e) => set('featured', e.currentTarget.checked)} />Editor's pick</label>
+    <label class="check"><input id="f-featured" type="checkbox" checked={data.featured === true} disabled={!canFeature} aria-describedby={!canFeature || fieldErrors.featured ? 'f-featured-why' : undefined} onchange={(e) => set('featured', e.currentTarget.checked)} />Editor's pick</label>
+    {#if !canFeature}<p class="hint" id="f-featured-why">{fieldErrors.featured ?? 'Only an admin can feature a post.'}{data.featured === true ? ' This post is featured now, so an admin has to publish your changes.' : ''}</p>{:else}{@render fe('featured')}{/if}
   </div>
   <div class="field">
     <label for="f-date">Date</label>
     <input id="f-date" type="text" value={s('date')} oninput={(e) => set('date', e.currentTarget.value)} placeholder="YYYY-MM-DD" aria-describedby="f-date-hint" inputmode="numeric" />
     <p class="hint" id="f-date-hint">YYYY-MM-DD</p>
+    {@render fe('date')}
   </div>
   {#if live || s('updated')}
     <div class="field">
       <label for="f-updated">Updated</label>
       <input id="f-updated" type="text" value={s('updated')} oninput={(e) => set('updated', e.currentTarget.value)} placeholder="YYYY-MM-DD" aria-describedby="f-updated-hint" inputmode="numeric" />
       <p class="hint" id="f-updated-hint">Only for a meaningful change to a published post.</p>
+      {@render fe('updated')}
     </div>
   {/if}
   <div class="field">
@@ -153,6 +166,7 @@
       <input id="f-author" class="one-line" type="text" value={s('author') || myName} title={s('author') || myName} readonly aria-describedby="f-author-hint" />
       <p class="hint" id="f-author-hint">Posts carry the name of the person who writes them.</p>
     {/if}
+    {@render fe('author')}
   </div>
 </section>
 
@@ -261,6 +275,7 @@
     <label for="f-aliases">Old addresses</label>
     <input id="f-aliases" type="text" value={list('aliases').join(', ')} onchange={(e) => set('aliases', e.currentTarget.value.split(',').map((x) => x.trim()).filter(Boolean))} aria-describedby="f-aliases-hint" spellcheck="false" />
     <p class="hint" id="f-aliases-hint">Only after renaming a post. Old slugs, separated by commas.</p>
+    {@render fe('aliases')}
   </div>
 </section>
 

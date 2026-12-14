@@ -108,7 +108,7 @@ export interface CheckResult {
 /** The fields of the form a message can point at; 'body' is the text editor. */
 export type CheckField =
   | 'title' | 'slug' | 'date' | 'updated' | 'category' | 'label' | 'section' | 'excerpt' | 'metaTitle' | 'metaDescription'
-  | 'image' | 'imageAlt' | 'imageFocus' | 'heroImage' | 'heroImageAlt' | 'emailImage' | 'emailImageAlt' | 'tags' | 'featured' | 'body';
+  | 'image' | 'imageAlt' | 'imageFocus' | 'heroImage' | 'heroImageAlt' | 'emailImage' | 'emailImageAlt' | 'tags' | 'featured' | 'author' | 'aliases' | 'imageSource' | 'body';
 
 export function runChecks(data: Record<string, unknown>, body: string, site: CheckSite): CheckResult {
   const assets = new Set(site.assetNames);
@@ -183,7 +183,7 @@ export const FIELD_NAMES: Record<CheckField, string> = {
   title: 'Title', slug: 'Slug', date: 'Date', updated: 'Updated', category: 'Category', label: 'Label', section: 'Section',
   excerpt: 'Excerpt', metaTitle: 'Search title', metaDescription: 'Search description', image: 'Cover picture', imageAlt: 'Cover alt text',
   imageFocus: 'Link preview focus', heroImage: 'Hero picture', heroImageAlt: 'Hero alt text', emailImage: 'Email picture',
-  emailImageAlt: 'Email alt text', tags: 'Tags', featured: "Editor's pick", body: 'Text',
+  emailImageAlt: 'Email alt text', tags: 'Tags', featured: "Editor's pick", author: 'Author', aliases: 'Old addresses', imageSource: 'Picture source', body: 'Text',
 };
 
 /** The field a message belongs to and, for the body, the line (1-based) when it can be found. */

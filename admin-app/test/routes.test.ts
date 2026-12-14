@@ -83,23 +83,55 @@ describe('call', () => {
 
   it('publish carries the reason and, after a conflict, the live blob id it publishes over', async () => {
     const { api, fetch } = await signedIn();
-    await expect(api.call('drafts.publish', { draftId: 'd1' }, { reason: 'x', baseBlob: 'nope' })).rejects.toThrow();
-    await expect(api.call('drafts.publish', { draftId: 'd1' }, { baseBlob: 'A'.repeat(40) })).rejects.toThrow();
-    await expect(api.call('drafts.publish', { draftId: 'd1' }, { other: 1 })).rejects.toThrow();
+    await expect(api.call('drafts.publish', { draftId: 'd1' }, { rev: 1, reason: 'x', baseBlob: 'nope' })).rejects.toThrow();
+    await expect(api.call('drafts.publish', { draftId: 'd1' }, { rev: 1, baseBlob: 'A'.repeat(40) })).rejects.toThrow();
+    await expect(api.call('drafts.publish', { draftId: 'd1' }, { rev: 1, other: 1 })).rejects.toThrow();
     expect(fetch).not.toHaveBeenCalled();
     fetch.mockResolvedValueOnce(jsonRes({ commit: 'c'.repeat(40), url: 'https://mayobebros.com/post/a/b/' }));
-    await api.call('drafts.publish', { draftId: 'd1' }, { reason: 'A reason of some length.', baseBlob: 'a'.repeat(40) });
-    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ reason: 'A reason of some length.', baseBlob: 'a'.repeat(40) });
+    await api.call('drafts.publish', { draftId: 'd1' }, { rev: 3, reason: 'A reason of some length.', baseBlob: 'a'.repeat(40) });
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ rev: 3, reason: 'A reason of some length.', baseBlob: 'a'.repeat(40) });
   });
 
   it('publish as a new post (the post it came from is gone) sends asNew: true and nothing else for it', async () => {
     const { api, fetch } = await signedIn();
-    await expect(api.call('drafts.publish', { draftId: 'd1' }, { asNew: 'yes' })).rejects.toThrow();
-    await expect(api.call('drafts.publish', { draftId: 'd1' }, { asNew: false })).rejects.toThrow();
+    await expect(api.call('drafts.publish', { draftId: 'd1' }, { rev: 1, asNew: 'yes' })).rejects.toThrow();
+    await expect(api.call('drafts.publish', { draftId: 'd1' }, { rev: 1, asNew: false })).rejects.toThrow();
     expect(fetch).not.toHaveBeenCalled();
     fetch.mockResolvedValueOnce(jsonRes({ commit: 'c'.repeat(40), url: 'https://mayobebros.com/post/a/b/' }));
-    await api.call('drafts.publish', { draftId: 'd1' }, { reason: 'A reason of some length.', asNew: true });
-    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ reason: 'A reason of some length.', asNew: true });
+    await api.call('drafts.publish', { draftId: 'd1' }, { rev: 2, reason: 'A reason of some length.', asNew: true });
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ rev: 2, reason: 'A reason of some length.', asNew: true });
+  });
+
+  it('publish needs the draft revision: a positive whole number, in every call (hardening 2026-12-14)', async () => {
+    const { api, fetch } = await signedIn();
+    for (const bad of [undefined, {}, { rev: 0 }, { rev: -1 }, { rev: 1.5 }, { rev: '3' }, { rev: null }, { rev: 3_000_000_000 }]) {
+      await expect(api.call('drafts.publish', { draftId: 'd1' }, bad as never)).rejects.toThrow();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockResolvedValueOnce(jsonRes({ commit: 'c'.repeat(40) }));
+    await api.call('drafts.publish', { draftId: 'd1' }, { rev: 7 });
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ rev: 7 });
+  });
+
+  it('every JSON body is sent as application/json; a 429 with Retry-After says how long to wait', async () => {
+    const { api, fetch } = await signedIn();
+    fetch.mockResolvedValueOnce(jsonRes({ commit: 'c'.repeat(40) }));
+    await api.call('drafts.publish', { draftId: 'd1' }, { rev: 1 });
+    expect(new Headers(fetch.mock.calls[0][1].headers).get('content-type')).toBe('application/json');
+    fetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'rate_limited' }), { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '37' } }));
+    const r = await api.call('drafts.publish', { draftId: 'd1' }, { rev: 1 });
+    expect(r).toMatchObject({ ok: false, status: 429, error: 'rate_limited', retryAfter: 37 });
+    fetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'rate_limited' }), { status: 429, headers: { 'retry-after': '99999999' } }));
+    expect(await api.call('drafts.publish', { draftId: 'd1' }, { rev: 1 })).not.toHaveProperty('retryAfter');
+  });
+
+  it('the two versions in a 409 live_changed answer keep their line breaks; other refusal text is flattened', async () => {
+    const { api, fetch } = await signedIn();
+    const draft = { data: { title: 'T' }, body: 'line one\n\n## Heading\nline three' };
+    fetch.mockResolvedValueOnce(jsonRes({ error: 'live_changed', draft, live: { oid: 'a'.repeat(40), data: {}, body: 'live one\nlive two' }, message: 'a\nb' }, 409));
+    const r = await api.call('drafts.publish', { draftId: 'd1' }, { rev: 1 });
+    expect(r).toMatchObject({ ok: false, status: 409, error: 'live_changed', draft, live: { body: 'live one\nlive two' } });
+    expect((r as { message?: string }).message).toBe('a b');
   });
 
   it('a new post carries its request key to the server', async () => {
