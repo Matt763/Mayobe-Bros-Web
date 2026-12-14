@@ -444,3 +444,40 @@ export function createDayClock(opts: {
     },
   };
 }
+
+// ---------- Google Search: "Good position, few clicks" (Task C2) ----------
+
+/** One word or page of the Search Console answer (stats/routes.js searchAnswer rows). A figure Google did not give is null. */
+export interface SearchRow { key: string; clicks: number; impressions: number; ctr: number | null; position: number | null }
+
+export const REWRITE_HINT = 'Rewrite the title and description.';
+export const REWRITE_RULE =
+  'Shown when a word or page ranks at position 10 or better, was shown at least 100 times in the range, and its click rate is under half the median click rate of the other rows within one place of its position (at least 3 of them).';
+const REWRITE = { maxPosition: 10, minImpressions: 100, ctrFactor: 0.5, near: 1, minOthers: 3 } as const;
+
+const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const rateOf = (r: SearchRow): number | null => (fin(r.impressions) && r.impressions > 0 && fin(r.clicks) ? r.clicks / r.impressions : null);
+const median = (xs: number[]): number => {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+/**
+ * Rows that rank well but earn few clicks: position <= 10, impressions >= 100, and a click rate UNDER half the median
+ * click rate of the other rows whose position is within 1 place of this one (rows with no position or no impressions
+ * are left out of the comparison, never counted as 0%; with fewer than 3 such rows there is nothing to compare with
+ * and the row is not listed). The biggest chance (most impressions) comes first. Pure: the rows are not changed.
+ */
+export function rewriteCandidates(rows: SearchRow[]): SearchRow[] {
+  const usable = (rows ?? []).filter((r) => r && fin(r.position) && rateOf(r) !== null);
+  return usable
+    .filter((r) => {
+      const p = r.position as number;
+      if (p > REWRITE.maxPosition || r.impressions < REWRITE.minImpressions) return false;
+      const others = usable.filter((o) => o !== r && Math.abs((o.position as number) - p) <= REWRITE.near).map((o) => rateOf(o) as number);
+      if (others.length < REWRITE.minOthers) return false;
+      return (rateOf(r) as number) < median(others) * REWRITE.ctrFactor;
+    })
+    .sort((a, b) => b.impressions - a.impressions || String(a.key).localeCompare(String(b.key)));
+}

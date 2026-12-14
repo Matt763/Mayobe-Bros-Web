@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { ROUTES, STATS_RANGES, STATS_SORTS, STATS_DIMS, type RouteName } from '../src/main/routes';
+import { ROUTES, STATS_RANGES, STATS_SORTS, STATS_DIMS, STATS_SEARCH_BY, type RouteName } from '../src/main/routes';
 import { createApi, cmsBaseUrl, MAX_RESPONSE } from '../src/main/api';
 
 const TOKEN = 'T'.repeat(42) + 'A';
@@ -142,6 +142,11 @@ describe('call', () => {
       ['stats.searchTerms', { q: 'x' }],
       ['stats.notfound', { range: ['week'] }],
       ['stats.quality', { range: 'month', path: '/v1/team' }],
+      ['stats.search', { range: 'week', by: 'ip' }],
+      ['stats.search', { range: 'week', by: 'page&x=1' }],
+      ['stats.search', { range: 'since-publish' }],
+      ['stats.search', { range: 'week', by: 'page', extra: '1' }],
+      ['stats.indexing', { range: 'week' }],
     ];
     for (const [n, p] of bad) {
       expect(ROUTES[n], n).toBeTruthy(); // refused for its value, not as an unknown route
@@ -163,6 +168,9 @@ describe('call', () => {
     await api.call('stats.searchTerms', { range: 'week' });
     await api.call('stats.notfound', { range: 'week' });
     await api.call('stats.quality', { range: 'month' });
+    await api.call('stats.search', { range: 'month', by: 'query' });
+    await api.call('stats.search', { by: 'page' });
+    await api.call('stats.indexing');
     expect(calls.map((c) => c.url.slice(BASE.length))).toEqual([
       '/v1/stats/overview?range=today',
       '/v1/stats/overview',
@@ -175,6 +183,9 @@ describe('call', () => {
       '/v1/stats/search-terms?range=week',
       '/v1/stats/notfound?range=week',
       '/v1/stats/quality?range=month',
+      '/v1/stats/search?range=month&by=query',
+      '/v1/stats/search?by=page',
+      '/v1/stats/indexing',
     ]);
     for (const c of calls) expect(c.init.method).toBe('GET');
   });
@@ -190,6 +201,7 @@ describe('call', () => {
     };
     expect([...STATS_RANGES]).toEqual(list(routesSrc, 'RANGES'));
     expect([...STATS_SORTS]).toEqual(list(routesSrc, 'SORTS'));
+    expect([...STATS_SEARCH_BY]).toEqual([...routesSrc.match(/const SEARCH_BY = Object\.freeze\(\[([^\]]*)\]/)![1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
     expect(routesSrc).toContain("export const STAT_DIMS = Object.freeze([...DIMS, 'landing', 'section']);");
     expect([...STATS_DIMS]).toEqual([...list(rollupSrc, 'DIMS'), 'landing', 'section']);
   });

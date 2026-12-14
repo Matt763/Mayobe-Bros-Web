@@ -3,7 +3,7 @@ import { postBars } from '../src/renderer/lib/statsPanels';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  formatNumber, formatTick, countText, countCell, wholePercent, formatPercent, plural, hourLabel, clock24, formatTsh, FEW,
+  formatNumber, formatTick, countText, countCell, wholePercent, formatPercent, plural, hourLabel, clock24, formatTsh, formatRate, FEW,
 } from '../src/renderer/lib/format';
 
 describe('format: grouping', () => {
@@ -87,6 +87,15 @@ describe('format: TSh', () => {
     expect(formatTsh(0.4)).toBe('TSh 0');
     expect(formatTsh(0.5)).toBe('TSh 1');
     expect(formatTsh(Number.NaN)).toBe('');
+  });
+});
+
+describe('formatRate', () => {
+  it('one decimal percent', () => {
+    expect(formatRate(0.004)).toBe('0.4%');
+    expect(formatRate(0.2)).toBe('20.0%');
+    expect(formatRate(0)).toBe('0.0%');
+    expect(formatRate(Number.NaN)).toBe('');
   });
 });
 

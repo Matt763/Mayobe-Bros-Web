@@ -20,12 +20,15 @@ export const STATS_SORTS = Object.freeze(['best', 'weakest', 'rising', 'falling'
 export const STATS_DIMS = Object.freeze([
   'channel', 'ref', 'utm_source', 'utm_medium', 'utm_campaign', 'country', 'region', 'city', 'screen', 'browser', 'os', 'landing', 'section',
 ] as const);
+/** stats/routes.js SEARCH_BY: the two lists of the Google Search answer. */
+export const STATS_SEARCH_BY = Object.freeze(['page', 'query'] as const);
 const range = z.enum(STATS_RANGES).optional();
 const S = {
   range: z.strictObject({ range }),
   posts: z.strictObject({ range, sort: z.enum(STATS_SORTS).optional() }),
   post: z.strictObject({ slug: SLUG, range: z.enum([...STATS_RANGES, 'since-publish']).optional() }),
   dim: z.strictObject({ dim: z.enum(STATS_DIMS), range }),
+  search: z.strictObject({ range, by: z.enum(STATS_SEARCH_BY).optional() }),
 };
 
 const P = {
@@ -178,6 +181,9 @@ export const ROUTES = Object.freeze({
   'stats.searchTerms': r('GET', '/v1/stats/search-terms', S.range),
   'stats.notfound': r('GET', '/v1/stats/notfound', S.range),
   'stats.quality': r('GET', '/v1/stats/quality', S.range),
+  // Google Search Console, saved by the server (owner and admin; a publisher is refused)
+  'stats.search': r('GET', '/v1/stats/search', S.search),
+  'stats.indexing': r('GET', '/v1/stats/indexing', P.none),
 } satisfies Record<string, RouteDef>);
 
 export type RouteName = keyof typeof ROUTES;

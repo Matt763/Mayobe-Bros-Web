@@ -1,13 +1,14 @@
 <script lang="ts">
   // AdSense readiness (spec 5.7), owner and admin: a checklist where every line is computed from real facts. The site's
-  // files come from GET /v1/readiness, the posts from this session's quality report (lib/qualityRun.ts). Each line has a
+  // files come from GET /v1/readiness, the posts from this session's quality report (lib/qualityRun.ts), and the indexed
+  // articles from GET /v1/stats/indexing (Google's own checks through Search Console). Each line has a
   // state with its word and icon (Pass, Fail, Not known), a detail, and where to fix it: a screen of the app, or a page
   // of the site (opened in the browser through the app's external-link rule: https on the site's own host only). The
   // summary never says "Ready" while a line fails or is not known (lib/readiness.ts).
   import { onMount } from 'svelte';
   import { cms, safe } from '../lib/cms';
   import { quality, hydrateQuality, qualityView } from '../lib/qualityRun';
-  import { asFacts, readinessLines, readinessSummary, approvalText, type ReadinessFacts, type ReadyLine, type ReadyState } from '../lib/readiness';
+  import { asFacts, asIndexing, readinessLines, readinessSummary, approvalText, type ReadinessFacts, type IndexingFacts, type ReadyLine, type ReadyState } from '../lib/readiness';
   import { when } from '../lib/team';
   import type { Page } from '../lib/stores';
   import PageHeader from '../ui/PageHeader.svelte';
@@ -20,6 +21,8 @@
   let { onGo }: { onGo: (p: Page) => void } = $props();
 
   let facts = $state<ReadinessFacts | null>(null);
+  // Google's last inspections of the articles (null: the route failed, so the line says it cannot be read)
+  let indexing = $state<IndexingFacts | null>(null);
   let loading = $state(true);
   let failed = $state(false);
   // the check's loader (the summary line is its one status) keeps its minimum time before the answer shows
@@ -30,14 +33,15 @@
 
   async function load() {
     loading = true;
-    const r = await safe(() => cms.call('readiness.get'));
+    const [r, ix] = await Promise.all([safe(() => cms.call('readiness.get')), safe(() => cms.call('stats.indexing'))]);
     facts = r.ok ? asFacts(r.data) : null;
+    indexing = ix.ok ? asIndexing(ix.data) : null;
     failed = !facts;
     loading = false;
   }
 
   const report = $derived($quality.status === 'done' ? $quality.rows : null);
-  const lines = $derived(readinessLines(facts, report));
+  const lines = $derived(readinessLines(facts, report, indexing));
   const summary = $derived(readinessSummary(lines));
   const ready = $derived(lines.every((l) => l.state === 'pass'));
 

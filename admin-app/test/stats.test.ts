@@ -7,6 +7,7 @@ import {
   isRealtimeUnavailable, minuteLabel, minuteRows, listRows, createCallBudget, mayAutoRefresh, newestPublished,
   CALLS_KEY, DAILY_CALLS, REFRESH_MS, IDLE_STOP_MS, LOWER_ESTIMATE, type Estimated,
   loadedOf, failedCard, readsCard, gapNote, msToNextDay, createDayClock, LOAD_FAILED, STATS_REFUSED,
+  rewriteCandidates, REWRITE_HINT, REWRITE_RULE, type SearchRow,
 } from '../src/renderer/lib/stats';
 
 const EST: Estimated = [{ day: '2026-12-10', hours: [14, 15, 16, 17], rate: 4 }];
@@ -335,5 +336,69 @@ describe('fix round 1: failures, refusals, gap days and the day', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// ---------- C2: "Good position, few clicks" ----------
+
+const row = (key: string, position: number | null, impressions: number, clicks: number): SearchRow =>
+  ({ key, position, impressions, clicks, ctr: impressions > 0 ? clicks / impressions : null });
+// four healthy neighbours at positions 3 to 5 with 10% to 20% click rates: their median is about 15%
+const NEIGHBOURS = [row('n1', 3.2, 500, 100), row('n2', 3.9, 400, 60), row('n3', 4.6, 300, 45), row('n4', 5.0, 200, 40)];
+
+describe('rewriteCandidates: a good position and few clicks', () => {
+  it('picks the row at position 4 with 300 impressions and 0.5% clicks; skips the one at position 30', () => {
+    const a = row('the-candidate', 4, 300, 1.5); // 0.5%
+    const far = row('far-away', 30, 300, 0);
+    expect(rewriteCandidates([...NEIGHBOURS, a, far]).map((r) => r.key)).toEqual(['the-candidate']);
+  });
+  it('position 10 counts, 10.01 and 11 do not', () => {
+    const near = [row('m1', 9.5, 400, 40), row('m2', 10, 400, 36), row('m3', 10.2, 400, 38)]; // click rate about 9-10%
+    expect(rewriteCandidates([...near, row('p10', 10, 300, 0)]).map((r) => r.key)).toEqual(['p10']);
+    expect(rewriteCandidates([...near, row('p1001', 10.01, 300, 0)])).toEqual([]);
+    expect(rewriteCandidates([...near, row('p11', 11, 300, 0)])).toEqual([]);
+  });
+  it('100 impressions count, 99 do not', () => {
+    expect(rewriteCandidates([...NEIGHBOURS, row('i100', 4, 100, 0)]).map((r) => r.key)).toEqual(['i100']);
+    expect(rewriteCandidates([...NEIGHBOURS, row('i99', 4, 99, 0)])).toEqual([]);
+  });
+  it('the click rate must be UNDER half the median of the others nearby (exactly half is not under)', () => {
+    // the others' click rates: 20%, 20%, 20%, 20%: median 20%, half is 10%
+    const same = [row('s1', 4, 100, 20), row('s2', 4.2, 100, 20), row('s3', 3.8, 100, 20), row('s4', 4.5, 100, 20)];
+    expect(rewriteCandidates([...same, row('half', 4, 1000, 100)])).toEqual([]); // 10% = half
+    expect(rewriteCandidates([...same, row('under', 4, 1000, 99)]).map((r) => r.key)).toEqual(['under']); // 9.9%
+  });
+  it('"a similar position" means within one place; a far-off row does not set the bar', () => {
+    // the only healthy rows are at position 8 and 9: they say nothing about a row at position 3 (more than 1 apart)
+    const far = [row('f1', 8, 400, 80), row('f2', 8.5, 400, 80), row('f3', 9, 400, 80)];
+    expect(rewriteCandidates([...far, row('top', 3, 300, 0)])).toEqual([]);
+    expect(rewriteCandidates([...far, row('eight', 8, 300, 0)]).map((r) => r.key)).toEqual(['eight']); // the other two of the three
+  });
+  it('with fewer than 3 other rows nearby there is nothing to compare with: no candidate', () => {
+    expect(rewriteCandidates([row('a', 4, 500, 0), row('b', 4.1, 500, 50), row('c', 4.2, 500, 50)])).toEqual([]);
+    expect(rewriteCandidates([row('only', 4, 500, 0)])).toEqual([]);
+    expect(rewriteCandidates([])).toEqual([]);
+  });
+  it('a row with no position or no click rate is never a candidate, and null is not 0', () => {
+    expect(rewriteCandidates([...NEIGHBOURS, row('nopos', null, 500, 0)])).toEqual([]);
+    expect(rewriteCandidates([...NEIGHBOURS, { key: 'noctr', position: 4, impressions: 500, clicks: 0, ctr: null }]).map((r) => r.key)).toEqual(['noctr']); // the rate is worked out from clicks and impressions
+    expect(rewriteCandidates([...NEIGHBOURS, { key: 'nulls', position: 4, impressions: null, clicks: null, ctr: null } as unknown as SearchRow])).toEqual([]);
+    // a neighbour without a rate (no impressions) is left out of the median, not counted as 0%
+    const quiet = [row('q1', 4, 0, 0), row('q2', 4, 0, 0), row('q3', 4, 0, 0)];
+    expect(rewriteCandidates([...quiet, row('x', 4, 500, 0)])).toEqual([]);
+  });
+  it('lists the biggest chance first and does not change the rows it was given', () => {
+    const a = row('small', 4, 150, 0);
+    const b = row('big', 4.4, 900, 0);
+    const input = [...NEIGHBOURS, a, b];
+    const copy = JSON.stringify(input);
+    expect(rewriteCandidates(input).map((r) => r.key)).toEqual(['big', 'small']);
+    expect(JSON.stringify(input)).toBe(copy);
+  });
+  it('says what to do, and the rule in words', () => {
+    expect(REWRITE_HINT).toBe('Rewrite the title and description.');
+    expect(REWRITE_RULE).toContain('position 10 or better');
+    expect(REWRITE_RULE).toContain('100');
+    expect(REWRITE_RULE).toContain('half');
   });
 });

@@ -29,6 +29,9 @@
 //   POST /__dev/fail {path: "/v1/...", count: 0..20}  the next `count` requests whose path starts with `path` are
 //        answered 500 server_error (or `status`: 403 stats_forbidden, 503 rows_budget) without reaching the Worker: for the Stats failure cards and Retry
 //        (e2e/stats.spec.ts); count 0 ends it
+//   POST /__dev/gsc {connected?: bool, indexing?: "good"|"low"|"stale"|"none"}  with --seed-stats: Search Console as
+//        connected or not (the property is taken out and put back), and the saved inspections as 93% indexed and fresh
+//        (good), 80% indexed (low), the same but 20 days old (stale) or none (e2e/stats.spec.ts). No Google call is ever made.
 //   GET  /__dev/stats/calls  with --seed-stats: { realtime, ae }, the real-time questions (the ones by minute) and all
 //        Analytics Engine questions asked so far (e2e/stats.spec.ts proves Real time stops asking without focus)
 import fs from 'node:fs';
@@ -45,6 +48,7 @@ import { makeR2 } from './test/helpers.mjs';
 import { FakeGitHub } from './test/fake-github.mjs';
 import { fakeAe, point, ACCOUNT } from './test/fake-ae.mjs';
 import { ownerInviteSql } from './scripts/owner-invite.mjs';
+import { latestDay, addDays as gscAddDay, ARTICLE_PATH_RE } from './src/stats/gsc.js';
 
 const HOST = '127.0.0.1'; // this machine only
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -207,7 +211,7 @@ export function failingGitHub(fake) {
 export const isLoopback = (addr) => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 
 // The dev-only controls of the fake GitHub (see the top of this file). Answers {status, json}.
-export async function devControl(fake, method, url, body = {}, failing = null, slow = null, stats = null, fail = null) {
+export async function devControl(fake, method, url, body = {}, failing = null, slow = null, stats = null, fail = null, gsc = null) {
   const path = new URL(url, 'http://dev').pathname;
   const bad = (msg) => ({ status: 400, json: { error: 'bad_request', message: msg } });
   const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -250,6 +254,13 @@ export async function devControl(fake, method, url, body = {}, failing = null, s
     if (input.path !== null && (typeof input.path !== 'string' || !POST_PATH_RE.test(input.path))) return bad('path');
     failing.state.path = input.path;
     return { status: 200, json: { failing: input.path } };
+  }
+  if (method === 'POST' && path === '/__dev/gsc' && gsc) {
+    if (input.connected !== undefined && typeof input.connected !== 'boolean') return bad('connected');
+    if (input.indexing !== undefined && !['good', 'low', 'stale', 'none'].includes(input.indexing)) return bad('indexing');
+    if (input.connected !== undefined) gsc.setConnected(input.connected);
+    if (input.indexing !== undefined) gsc.setIndexing(input.indexing);
+    return { status: 200, json: { connected: gsc.connected(), indexing: input.indexing ?? null } };
   }
   if (method === 'GET' && path === '/__dev/stats/calls' && stats) {
     return { status: 200, json: { realtime: stats.counts.realtime, ae: stats.counts.ae } };
@@ -431,6 +442,104 @@ export function seedStats(db, files, now = Date.now(), total = 400) {
   return total;
 }
 
+/** The made-up Search Console figures of the dev server (development only): 120 Search Console days (Pacific Time)
+ * ending at the newest one the server shows, one day with no figures (a gap) and one failed day, 14 words and the
+ * pages of seedPages, and one URL Inspection answer for every article of the fake site. A few words are made so the
+ * "Good position, few clicks" list has a real answer: one near position 4 that gets almost no clicks, one at
+ * position 30 that gets none (too far down to count). */
+export const GSC_QUERIES = [
+  // [wording, impressions a day, position, click rate]
+  ['matokeo ya kidato cha nne 2025', 80, 3.2, 0.25],
+  ['necta csee results', 60, 4.1, 0.004],
+  ['form four results', 40, 4.8, 0.15],
+  ['necta results 2025', 55, 3.6, 0.2],
+  ['combination ya pcb', 30, 5.0, 0.1],
+  ['jobs for pcb combination', 30, 8.2, 0.03],
+  ['matokeo ya darasa la saba', 45, 5.6, 0.12],
+  ['tcu guidebook 2026', 90, 30, 0],
+  ['how to apply to a tanzanian university', 20, 12.4, 0.02],
+  ['necta past papers physics', 35, 9.5, 0.01],
+  ['kidato cha sita results', 25, 3.9, 0.18],
+  ['tamisemi selection form one', 28, 6.4, 0.09],
+  [LONG.term, 6, 14.5, 0.03],
+  ['mayobe bros', 12, 1.2, 0.5],
+];
+export function seedGsc(db, files, now = Date.now(), total = 120) {
+  const newest = latestDay(now);
+  const gap = gscAddDay(newest, -9);
+  const failed = gscAddDay(newest, -20);
+  const pages = seedPages(files, eatDayOf(now));
+  const insPage = db.prepare('INSERT OR REPLACE INTO st_gsc_page_day (day, page, clicks, impressions, position) VALUES (?, ?, ?, ?, ?)');
+  const insQuery = db.prepare('INSERT OR REPLACE INTO st_gsc_query_day (day, query, clicks, impressions, position) VALUES (?, ?, ?, ?, ?)');
+  const insJob = db.prepare('INSERT OR REPLACE INTO st_jobs (job, day, status, tries, rows, at, error) VALUES (?, ?, ?, 1, ?, ?, ?)');
+  db.exec('BEGIN');
+  try {
+    for (const t of ['st_gsc_page_day', 'st_gsc_query_day']) db.exec(`DELETE FROM ${t}`);
+    db.exec("DELETE FROM st_jobs WHERE job IN ('gsc', 'inspect')");
+    for (let i = total - 1; i >= 0; i--) {
+      const day = gscAddDay(newest, -i);
+      if (day === gap) continue; // no row of any kind: a gap
+      if (day === failed) {
+        insJob.run('gsc', day, 'failed', 0, now, 'Search Console refused the service account');
+        continue;
+      }
+      const r = stream(Number(day.replaceAll('-', '')) + 7);
+      let n = 0;
+      for (const [q, imp, pos, rate] of GSC_QUERIES) {
+        const impressions = Math.max(1, Math.round(imp * (0.8 + 0.4 * r())));
+        insQuery.run(day, q, Math.round(impressions * rate * (0.85 + 0.3 * r())), impressions, Math.round((pos + (r() - 0.5) * 0.6) * 10) / 10);
+        n += 1;
+      }
+      for (const [k, p] of pages.entries()) {
+        const impressions = Math.round((p.slug ? 40 + 30 * r() : 150) * (1 - k * 0.03));
+        insPage.run(day, p.path, Math.round(impressions * (p.slug ? 0.05 + 0.04 * r() : 0.12)), impressions, Math.round((3 + k * 1.4 + r()) * 10) / 10);
+        n += 1;
+      }
+      insJob.run('gsc', day, 'done', n, now, null);
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+  return total;
+}
+
+/** The dev controls of Search Console: the property taken out of the env and put back, and the saved inspections of
+ * the fake site's articles made good / low / stale / none (never a call to Google). */
+export function gscControls(db, env, files, now = () => Date.now()) {
+  const property = env.GSC_PROPERTY;
+  let list = [];
+  try {
+    list = JSON.parse(files.get('data/search.json') || '[]');
+  } catch { /* no posts */ }
+  const urls = (Array.isArray(list) ? list : [])
+    .filter((p) => p && typeof p.u === 'string' && ARTICLE_PATH_RE.test(p.u) && files.has(`content/posts/${p.s}.md`))
+    .map((p) => `${env.SITE_ORIGIN}${p.u}`);
+  const setIndexing = (mode) => {
+    db.exec('DELETE FROM st_gsc_inspect');
+    if (mode === 'none') return;
+    const ins = db.prepare('INSERT INTO st_gsc_inspect (url, verdict, coverage, checked_at) VALUES (?, ?, ?, ?)');
+    const share = mode === 'low' ? 0.8 : 0.93;
+    const at = now() - (mode === 'stale' ? 20 : 1) * 86_400_000;
+    db.exec('BEGIN');
+    urls.forEach((u, i) => {
+      const ok = i < Math.floor(urls.length * share);
+      ins.run(u, ok ? 'PASS' : 'NEUTRAL', ok ? 'Submitted and indexed' : 'Crawled - currently not indexed', at);
+    });
+    db.exec('COMMIT');
+  };
+  return {
+    count: urls.length,
+    connected: () => Boolean(env.GSC_PROPERTY),
+    setConnected(on) {
+      if (on) env.GSC_PROPERTY = property;
+      else delete env.GSC_PROPERTY;
+    },
+    setIndexing,
+  };
+}
+
 /** A fake Analytics Engine for the dev server (env.CLOUDFLARE): today's views by hour and the last 30 minutes, made
  * afresh from the clock on every question; `counts` holds the questions asked (realtime = the ones by minute). */
 export function liveStatsAe(files, now = () => Date.now()) {
@@ -537,11 +646,18 @@ async function main() {
     ...secrets(dir),
   };
   let stats = null;
+  let gsc = null;
   if (opt['seed-stats']) {
     const days = seedStats(db, files);
     longTitles(fake.files, eatDayOf(Date.now())); // the fake GitHub holds its own copy of the files
     stats = liveStatsAe(files);
     Object.assign(env, { CLOUDFLARE: stats, CF_ACCOUNT_ID: ACCOUNT, CF_API_TOKEN: 'dev-only-not-a-token', STATS_DATASET: 'mayobe_hits' });
+    // Search Console: made-up days and inspections, a property and a placeholder credential so the routes answer
+    // "connected"; the cron does not run here, and any Google call that was made would be refused (never real).
+    seedGsc(db, files);
+    Object.assign(env, { GSC_PROPERTY: 'sc-domain:mayobebros.com', GOOGLE_SA_KEY: 'dev-only-not-a-key', GOOGLE: { fetch: async () => new Response('{}', { status: 503 }) } });
+    gsc = gscControls(db, env, files);
+    gsc.setIndexing('good');
     console.log(`Stats seeded (development only): ${days} days of made-up figures, a fake Analytics Engine for today and real time.`);
   }
 
@@ -559,7 +675,7 @@ async function main() {
           } catch {
             input = null;
           }
-          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input, failing, slow, stats, fail);
+          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input, failing, slow, stats, fail, gsc);
         }
         res.writeHead(out.status, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(out.json));

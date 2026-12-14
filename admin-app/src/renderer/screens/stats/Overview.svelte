@@ -5,7 +5,7 @@
   // published; then the line chart of the range with gap days drawn as gaps and sampled days dashed and named.
   // A figure the server has not collected says "Not collected yet." (never 0 or a dash). A request that FAILED says
   // "Could not load this." with Retry on its own card (the others keep what they loaded); the server's refusal (403)
-  // says so without Retry. Search Console cards come with Part C and are not shown before. Three requests per range
+  // says so without Retry. The Search Console figures (clicks, impressions, average position, top words, indexed articles) are their own group at the foot, GoogleCards.svelte, with their own source (Task C2). Three requests per range
   // (overview, events, the newest post), none on a timer; "today" is read again at each load and at Dar es Salaam
   // midnight (which loads the range again).
   // B4b: a comparison chip on Views, Average daily visitors and Engaged reads (complete days against the days before,
@@ -33,6 +33,7 @@
   import { chipFor, canGroupByWeek, weekGapNote, todaySoFarText, groupWeeks, tickMarks, overviewSentence, weeklySummary, weekLabel } from '../../lib/statsCompare';
   import ComparisonChip from './ComparisonChip.svelte';
   import GranSwitch from './GranSwitch.svelte';
+  import GoogleCards from './GoogleCards.svelte';
   import ChartFrame from '../../charts/ChartFrame.svelte';
   import LineChart from '../../charts/LineChart.svelte';
   import Sparkline from '../../charts/Sparkline.svelte';
@@ -287,6 +288,8 @@
           </ul>
         </section>
       {/if}
+
+      <GoogleCards {range} />
     </div>
   {/if}
 </div>

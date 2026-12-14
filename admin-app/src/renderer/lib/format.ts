@@ -40,6 +40,11 @@ export function formatPercent(part: number, whole: number): string {
   return `${wholePercent(part, whole)}%`;
 }
 
+/** A rate (0.004) as a percent with one decimal ('0.4%'): click rates are small, so a whole percent would hide them. */
+export function formatRate(rate: number): string {
+  return Number.isFinite(rate) ? `${(rate * 100).toFixed(1)}%` : '';
+}
+
 /** '3 views' / '1 view' with the number grouped. */
 export function plural(n: number, one: string, many: string): string {
   return `${formatNumber(n)} ${n === 1 ? one : many}`;

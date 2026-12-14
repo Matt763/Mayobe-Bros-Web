@@ -4,6 +4,8 @@
 // "Ready" while any line fails or is unknown. Pure, so every rule is unit tested with a passing and a failing fixture.
 import type { Page } from './pages';
 import { coverIssues, type QualityRow } from './quality';
+import { longDay } from '../charts/scale';
+import { formatNumber } from './format';
 
 export const SITE = 'https://mayobebros.com';
 
@@ -12,6 +14,17 @@ export interface ReadinessFacts {
   policyPages: { slug: string; exists: boolean; inFooter: boolean }[];
   adsTxt: boolean;
   authors: { name: string; bio: boolean; photo: boolean }[];
+}
+
+/** GET /v1/stats/indexing, as the checklist reads it: Google's last inspections of the articles (Search Console). */
+export interface IndexingFacts {
+  connected: boolean;
+  articles: number | null;
+  inspected: number | null;
+  indexed: number | null;
+  /** ISO times: the oldest and the newest inspection counted. */
+  checkedFrom: string | null;
+  checkedTo: string | null;
 }
 
 export type ReadyState = 'pass' | 'fail' | 'unknown';
@@ -45,12 +58,56 @@ export function asFacts(v: unknown): ReadinessFacts | null {
   };
 }
 
+const count = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null);
+const iso = (v: unknown): string | null => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : null);
+
+/** The indexing route's answer, or null when it does not have the documented shape (a counts that is not a whole
+ * number, a negative one or a text becomes null: "not known", never 0). */
+export function asIndexing(v: unknown): IndexingFacts | null {
+  if (!isObj(v) || typeof v.connected !== 'boolean') return null;
+  if (!v.connected) return { connected: false, articles: null, inspected: null, indexed: null, checkedFrom: null, checkedTo: null };
+  return { connected: true, articles: count(v.articles), inspected: count(v.inspected), indexed: count(v.indexed), checkedFrom: iso(v.checkedFrom), checkedTo: iso(v.checkedTo) };
+}
+
+/** The line passes at 90% of the inspected articles indexed (integer maths below), and the oldest inspection may be this old. */
+export const INSPECTION_MAX_AGE_DAYS = 8;
+const dayOf = (t: string) => (Number.isFinite(Date.parse(t)) ? longDay(new Date(t).toISOString().slice(0, 10)) : '');
+
+const NOT_CONNECTED = 'Search Console is not connected. The owner sets it up on the server.';
+
+/** The "Indexed articles" line: Google's own verdict (URL Inspection) of the articles, checked a few at a time. */
+function indexedLine(ix: IndexingFacts | null | undefined, now: number): ReadyLine {
+  const id = 'search-console';
+  const text = 'Indexed articles';
+  if (!ix) return { id, text, state: 'unknown', detail: 'The indexing figures could not be read. Check the connection and try again.' };
+  if (!ix.connected) return { id, text, state: 'unknown', detail: NOT_CONNECTED };
+  const { articles, inspected, indexed } = ix;
+  if (articles === null || inspected === null || indexed === null || inspected === 0 || articles === 0) {
+    return { id, text, state: 'unknown', detail: 'No article has been checked yet. Google is asked about a few articles a day.' };
+  }
+  const [d1, d2] = [dayOf(ix.checkedFrom ?? ''), dayOf(ix.checkedTo ?? '')];
+  const dates = d1 && d2 ? `Checked between ${d1} and ${d2}.` : '';
+  const pct = Math.round((indexed / inspected) * 100);
+  const facts = `${formatNumber(indexed)} of ${formatNumber(inspected)} checked articles are indexed (${pct}%).`;
+  const from = ix.checkedFrom ? Date.parse(ix.checkedFrom) : NaN;
+  if (!Number.isFinite(from)) return { id, text, state: 'unknown', detail: `${facts} The date of the oldest check is not known.` };
+  if (now - from > INSPECTION_MAX_AGE_DAYS * 86_400_000) {
+    return { id, text, state: 'unknown', detail: `${facts} ${dates} The oldest check is more than ${INSPECTION_MAX_AGE_DAYS} days old, so this is not counted.` };
+  }
+  // most of the articles must have been asked about, or a few lucky ones would decide the line (integer maths: no rounding at the edge)
+  if (inspected * 10 < articles * 9) {
+    return { id, text, state: 'unknown', detail: `Only ${formatNumber(inspected)} of ${formatNumber(articles)} articles have been checked so far. ${facts} ${dates}` };
+  }
+  if (indexed * 10 >= inspected * 9) return { id, text, state: 'pass', detail: `${facts} ${dates}` };
+  return { id, text, state: 'fail', detail: `${facts} ${dates} Google says it has not indexed the rest. Fix the pages Search Console lists, then wait for the next check.` };
+}
+
 const n = (k: number, one: string, many: string) => `${k.toLocaleString('en')} ${k === 1 ? one : many}`;
 const NO_FACTS = 'The site files could not be read. Check the connection and try again.';
 const NO_REPORT = 'Run the quality report to check this.';
 
 /** The checklist, in READY_IDS order. `facts`: null when the route failed. `quality`: null until a report ran. */
-export function readinessLines(facts: ReadinessFacts | null, quality: QualityRow[] | null): ReadyLine[] {
+export function readinessLines(facts: ReadinessFacts | null, quality: QualityRow[] | null, indexing: IndexingFacts | null | undefined = undefined, now: number = Date.now()): ReadyLine[] {
   const lines: ReadyLine[] = [];
   const unknownFact = (id: string, text: string): ReadyLine => ({ id, text, state: 'unknown', detail: NO_FACTS });
 
@@ -137,8 +194,8 @@ export function readinessLines(facts: ReadinessFacts | null, quality: QualityRow
   else if (facts.adsTxt) lines.push({ id: 'ads-txt', text: txt, state: 'pass', detail: 'ads.txt is in the site files.' });
   else lines.push({ id: 'ads-txt', text: txt, state: 'fail', detail: 'No ads.txt at the root of the site files.', fix: 'site', href: `${SITE}/ads.txt` });
 
-  // 9. needs Search Console
-  lines.push({ id: 'search-console', text: 'Indexed pages and thin pages', state: 'unknown', detail: 'Needs Search Console, which the app does not connect to yet.' });
+  // 9. Google's own verdict on the articles (Search Console, URL Inspection); never a pass without it
+  lines.push(indexedLine(indexing === undefined ? { connected: false, articles: null, inspected: null, indexed: null, checkedFrom: null, checkedTo: null } : indexing, now));
   return lines;
 }
 

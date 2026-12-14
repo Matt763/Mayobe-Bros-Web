@@ -20,6 +20,7 @@ import { setupTeam, OWNER_EMAIL } from './support/owner';
 
 test.describe.configure({ mode: 'serial' });
 
+const TERM = 'matokeo ya kidato cha nne mwaka 2025 shule za sekondari mkoa wa kilimanjaro wilaya ya moshi';
 const BIO =
   'Writes and checks guides on study, careers and small business for readers in Tanzania. Every fact is compared with an official source before it goes out.';
 const OWNER_PW = 'saffron-delta-orchard-47';
@@ -49,6 +50,12 @@ async function calls(): Promise<{ realtime: number; ae: number }> {
 /** The dev server answers the next `count` requests to `path` with a server error (dev-only, loopback control). */
 async function failNext(path: string, count: number, status?: number) {
   const res = await fetch(`${server.url}/__dev/fail`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path, count, ...(status ? { status } : {}) }) });
+  expect(res.status).toBe(200);
+}
+
+/** The dev server's Search Console controls (dev only): the property taken out or put back, the saved inspections. */
+async function gsc(body: { connected?: boolean; indexing?: 'good' | 'low' | 'stale' | 'none' }) {
+  const res = await fetch(`${server.url}/__dev/gsc`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   expect(res.status).toBe(200);
 }
 
@@ -91,7 +98,7 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await nav(win, 'Stats').click();
   await expect(win.getByRole('heading', { name: 'Stats', level: 1 })).toBeVisible();
   const tabs = win.getByTestId('stats-tabs');
-  await expect(tabs.getByRole('tab')).toHaveText(['Overview', 'Real time', 'Posts', 'Pages', 'Traffic sources', 'Audience', 'Engagement', 'Site search', '404 pages', 'Data quality']);
+  await expect(tabs.getByRole('tab')).toHaveText(['Overview', 'Real time', 'Posts', 'Pages', 'Traffic sources', 'Audience', 'Engagement', 'Google Search', 'Site search', '404 pages', 'Data quality']);
   const range = win.getByTestId('stats-range');
   await expect(range.getByRole('button', { name: 'Now' })).toBeVisible();
   await range.getByRole('button', { name: /^Month/ }).click();
@@ -376,6 +383,146 @@ test('owner: Pages, Traffic sources, Audience, Engagement, Site search and 404 p
   await expect(win.getByTestId('panel-status')).toContainText('Last 7 days', { timeout: 20_000 });
 });
 
+test('owner: Google Search: Words and Pages, two separate charts, the Pacific-Time note, the rewrite list, a gap day as "No data"; the Overview has its own Google group', async () => {
+  test.setTimeout(240_000);
+  await gsc({ connected: true, indexing: 'good' });
+  const win = await apps[0].firstWindow();
+  const tabs = win.getByTestId('stats-tabs');
+  const range = win.getByTestId('stats-range');
+  await range.getByRole('button', { name: /^Month/ }).click();
+  await tabs.getByRole('tab', { name: 'Google Search', exact: true }).click();
+  const view = win.getByTestId('google-view');
+  await expect(view.getByTestId('google-card-clicks')).toContainText('Source: Google Search Console', { timeout: 30_000 });
+  for (const id of ['clicks', 'impressions', 'ctr', 'position']) await expect(view.getByTestId(`google-card-${id}`)).toContainText('Source: Google Search Console');
+  await expect(view.getByTestId('google-card-clicks').locator('.value')).toHaveText(/^[\d,]+$/);
+  await expect(view.getByTestId('google-card-position').locator('.value')).toHaveText(/^\d+(\.\d)?$/);
+  // not visits, not views, not added to the counter
+  await expect(view.getByTestId('google-notes')).toContainText('It is not a visit and is never added to the counter');
+  await expect(view).not.toContainText(/Source: (our counter|reads count)/);
+
+  // two separate charts, each with its own source line and the Pacific-Time footer
+  const clicks = view.getByTestId('google-chart-clicks');
+  const imps = view.getByTestId('google-chart-impressions');
+  await expect(view.locator('figure.chart-frame')).toHaveCount(2);
+  await expect(clicks.locator('figure.chart-frame')).toHaveCount(1);
+  await expect(imps.locator('figure.chart-frame')).toHaveCount(1);
+  await expect(clicks.locator('.source')).toHaveText('Source: Google Search Console');
+  await expect(imps.locator('.source')).toHaveText('Source: Google Search Console');
+  await expect(clicks.getByTestId('chart-footer')).toHaveText("Days: Pacific Time (Google's days)");
+  await expect(imps.getByTestId('chart-footer')).toHaveText("Days: Pacific Time (Google's days)");
+  await expect(clicks.locator('svg[role="img"], svg').first()).toBeVisible();
+  await expect(view.getByTestId('google-notes')).toContainText('Pacific Time');
+  await expect(view.getByTestId('google-notes')).toContainText('about 3 days behind');
+  await expect(view.getByTestId('google-range')).toContainText(/Days shown: \d+ \w+ \d{4} to \d+ \w+ \d{4}/);
+
+  // the chart's text alternative: its table, a gap day says "No data" (never 0)
+  await clicks.getByRole('button', { name: 'Show table' }).click();
+  await expect(clicks.locator('td.gap, th.gap').first()).toHaveText('No data');
+  expect(await clicks.locator('td.gap').count()).toBeGreaterThanOrEqual(1); // the made-up gap day and failed day have no figures
+  await clicks.getByRole('button', { name: 'Show chart' }).click();
+
+  // "Good position, few clicks": the word at about position 4 with almost no clicks is listed; the one at position 30 is not
+  const rewrite = view.getByTestId('google-rewrite');
+  await expect(rewrite).toContainText('necta csee results');
+  await expect(rewrite).toContainText('Rewrite the title and description.');
+  await expect(rewrite).not.toContainText('tcu guidebook 2026');
+  await expect(rewrite.getByTestId('google-rewrite-row')).toHaveCount(1);
+  await expect(rewrite).toContainText('position 10 or better');
+
+  // the table: every column sorts, a CSV is one press away, the long word is whole in the table
+  const table = view.getByTestId('google-table');
+  await expect(table).toContainText('tcu guidebook 2026');
+  await expect(table).toContainText(TERM);
+  await expect(table.getByTestId('csv-download')).toBeVisible();
+  await table.getByRole('button', { name: /^Clicks/ }).click();
+  await expect(table.getByRole('columnheader', { name: /Clicks/ })).toHaveAttribute('aria-sort', 'ascending');
+  await table.getByRole('button', { name: /^Clicks/ }).click();
+  await expect(table.getByRole('columnheader', { name: /Clicks/ })).toHaveAttribute('aria-sort', 'descending');
+  await table.getByRole('button', { name: /^Average position/ }).click();
+  await expect(table.getByRole('columnheader', { name: /Average position/ })).toHaveAttribute('aria-sort', 'ascending');
+  // the 44 px targets of this panel
+  for (const el of [view.getByRole('tab', { name: 'Words' }), view.getByRole('tab', { name: 'Pages' }), table.getByTestId('csv-download')]) {
+    const box = await el.boundingBox();
+    expect(box && box.height >= 43.5 && box.width >= 43.5, 'a target of at least 44 px').toBeTruthy();
+  }
+  await shoot(win, 'stats-google');
+
+  // the tab strip of the panel takes Left and Right
+  await view.getByRole('tab', { name: 'Words' }).focus();
+  await win.keyboard.press('ArrowRight');
+  await expect(view.getByRole('tab', { name: 'Pages' })).toHaveAttribute('aria-selected', 'true');
+  await expect(view.getByRole('tab', { name: 'Pages' })).toBeFocused();
+  await expect(view.getByTestId('google-table')).toContainText('All pages');
+  await expect(view.getByTestId('google-table')).toContainText('/post/');
+  await win.keyboard.press('ArrowLeft');
+  await expect(view.getByRole('tab', { name: 'Words' })).toHaveAttribute('aria-selected', 'true');
+
+  // the Overview: the Google group is apart from the counter's cards, with its own source
+  await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+  const kpis = win.getByTestId('google-kpis');
+  await expect(kpis.getByTestId('kpi-clicks')).toContainText('Source: Google Search Console', { timeout: 30_000 });
+  await expect(kpis.getByTestId('kpi-impressions').locator('.value')).toHaveText(/^[\d,]+$/);
+  await expect(kpis.getByTestId('kpi-position').locator('.value')).toHaveText(/^\d+(\.\d)?$/);
+  await expect(kpis.getByTestId('kpi-indexed').locator('.value')).toHaveText(/^[\d,]+ of [\d,]+$/);
+  await expect(kpis.getByTestId('kpi-top').locator('li')).toHaveCount(10);
+  await expect(kpis).toContainText('never added to them');
+  await expect(win.getByTestId('stats-cards')).not.toContainText('Google');
+  await expect(win.getByTestId('card-views')).toContainText('Source: our counter');
+});
+
+test('owner: Search Console not connected: no figure anywhere, in words; the Indexed articles line is Pass, Fail or Not known by its rules', async () => {
+  test.setTimeout(240_000);
+  const win = await apps[0].firstWindow();
+  const tabs = win.getByTestId('stats-tabs');
+  try {
+    await gsc({ connected: false });
+    await tabs.getByRole('tab', { name: 'Google Search', exact: true }).click();
+    const nc = win.getByTestId('google-not-connected');
+    await expect(nc).toBeVisible({ timeout: 30_000 });
+    await expect(nc).toContainText('Google Search is not connected yet.');
+    await expect(nc).toContainText('The owner connects it on the server');
+    await expect(win.getByTestId('google-view').locator('figure.chart-frame')).toHaveCount(0);
+    await expect(win.getByTestId('google-cards')).toHaveCount(0);
+    expect(await win.getByTestId('google-view').innerText()).not.toMatch(/\d/);
+    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await expect(win.getByTestId('google-kpis-off')).toContainText('The owner sets it up on the server', { timeout: 30_000 });
+    await expect(win.getByTestId('kpi-clicks')).toHaveCount(0);
+
+    // readiness: not connected = Not known, with who sets it up
+    await nav(win, 'AdSense readiness').click();
+    const line = win.locator('li[data-id="search-console"]');
+    await expect(line).toContainText('Not known', { timeout: 20_000 });
+    await expect(line).toContainText('Search Console is not connected. The owner sets it up on the server.');
+    await expect(win.getByTestId('ready-summary')).toContainText('Not ready to apply.');
+
+    await gsc({ connected: true, indexing: 'good' });
+    await win.getByRole('button', { name: 'Check again' }).click();
+    await expect(line).toContainText('Pass', { timeout: 20_000 });
+    await expect(line).toContainText(/\d+ of \d+ checked articles are indexed \(9\d%\)\./);
+    await expect(line).toContainText('Indexed articles');
+
+    await gsc({ indexing: 'low' });
+    await win.getByRole('button', { name: 'Check again' }).click();
+    await expect(line).toContainText('Fail', { timeout: 20_000 });
+    await expect(line).toContainText(/\(80%\)/);
+    await expect(win.getByTestId('ready-summary')).toContainText('Not ready to apply.');
+
+    await gsc({ indexing: 'stale' });
+    await win.getByRole('button', { name: 'Check again' }).click();
+    await expect(line).toContainText('Not known', { timeout: 20_000 });
+    await expect(line).toContainText('more than 8 days');
+
+    await gsc({ indexing: 'none' });
+    await win.getByRole('button', { name: 'Check again' }).click();
+    await expect(line).toContainText('No article has been checked yet', { timeout: 20_000 });
+  } finally {
+    await gsc({ connected: true, indexing: 'good' });
+    // later tests expect to start on Stats
+    await nav(win, 'Stats').click();
+    await expect(win.getByRole('heading', { name: 'Stats', level: 1 })).toBeVisible();
+  }
+});
+
 test('owner: a 404 link opens through the allow-list; a refusal shows no figure; a 503 says so and Retry works', async () => {
   test.setTimeout(120_000);
   const app = apps[0];
@@ -429,7 +576,7 @@ test('owner: Data quality shows the sources, the strip calendar, a failed day an
   await expect(sources).toBeVisible({ timeout: 30_000 });
   await expect(sources).toContainText('Source: our counter');
   await expect(sources.locator('li', { hasText: 'our counter' })).toContainText('Connected');
-  await expect(sources.locator('li', { hasText: 'Google Search Console' })).toContainText('Not connected');
+  await expect(sources.locator('li', { hasText: 'Google Search Console' })).toContainText('Connected'); // the dev seed connects it (C2); not-connected is covered in the Google tests
   // the strip calendar: a sentence, the squares, and the failed day (seed: 5 days ago) said in words as well
   await expect(panel.getByTestId('strip-summary')).toContainText(/^30 days: \d+ with figures/);
   await expect(panel.getByTestId('strip-summary')).toContainText('without figures');
@@ -531,7 +678,11 @@ test('publisher: only the Posts tab (no Overview, no Real time, no Now)', async 
   await expect(win.getByRole('heading', { name: 'Stats', level: 1 })).toBeVisible();
   await expect(win.getByTestId('stats-tabs').getByRole('tab')).toHaveCount(1);
   await expect(win.getByTestId('stats-tabs').getByRole('tab', { name: 'Posts' })).toBeVisible();
+  await expect(win.getByTestId('stats-tabs').getByRole('tab', { name: 'Google Search' })).toHaveCount(0);
   await expect(win.getByTestId('stats-range').getByRole('button', { name: 'Now' })).toHaveCount(0);
+  // the server refuses a publisher the Google routes too (no figure, whatever the screen shows)
+  const refused = await win.evaluate(async () => [await (window as any).cms.call('stats.search', { range: 'week', by: 'query' }), await (window as any).cms.call('stats.indexing')]);
+  for (const r of refused) { expect(r.ok).toBe(false); expect(r.status).toBe(403); }
   await expect(win.getByTestId('stats-overview')).toHaveCount(0);
   await expect(win.getByTestId('stats-posts')).toBeVisible();
 });

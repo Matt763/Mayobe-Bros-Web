@@ -50,6 +50,7 @@ const TABS = [
   { tab: 'Traffic sources', id: 'stats-panel-sources' },
   { tab: 'Audience', id: 'stats-panel-audience' },
   { tab: 'Engagement', id: 'stats-panel-engagement' },
+  { tab: 'Google Search', id: 'google-view' },
   { tab: 'Site search', id: 'stats-panel-search' },
   { tab: '404 pages', id: 'stats-panel-notfound' },
   { tab: 'Data quality', id: 'stats-panel-quality' },
@@ -271,6 +272,10 @@ test('long labels: cut with an ellipsis, whole in the tooltip and in the table, 
   await check(win.getByTestId('dim-ref'), 'very-long-subdomain-of-a-school-forum.example-education-network-tanzania.co.tz', 'referrer');
   await openTab(win, 'Site search');
   await check(win.getByTestId('search-terms'), TERM, 'search term');
+  await openTab(win, 'Google Search');
+  await expect(win.getByTestId('google-table').getByText(TERM, { exact: true }).first(), 'the long search word is whole in the Google table').toBeVisible();
+  await win.getByTestId('google-table').getByRole('button', { name: /^Clicks/ }).click();
+  expect(await sticksOut(win), 'Google Search at 1000 x 700').toEqual([]);
   await openTab(win, '404 pages');
   await check(win.getByTestId('notfound-list'), PATH404, '404 path');
   await openTab(win, 'Posts');
@@ -288,6 +293,36 @@ test('long labels: cut with an ellipsis, whole in the tooltip and in the table, 
   await expect(h2).toContainText(LONG_TITLE);
   expect(await h2.evaluate((el) => el.getBoundingClientRect().height < 3.2 * parseFloat(getComputedStyle(el).lineHeight || '24'))).toBe(true);
   expect(await sticksOut(win)).toEqual([]);
+});
+
+test('Google Search not connected: the plain card and the Overview line pass contrast, light and dark, in the three roles\' themes', async () => {
+  test.setTimeout(600_000);
+  for (const a of apps.splice(0)) await a.close().catch(() => {});
+  const { app, win } = await start(OWNER_EMAIL, OWNER_PW, team.owner);
+  const gsc = async (connected: boolean) => {
+    const r = await fetch(`${server.url}/__dev/gsc`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ connected }) });
+    expect(r.status).toBe(200);
+  };
+  try {
+    await gsc(false);
+    await nav(win, 'Stats').click();
+    await win.getByTestId('stats-range').getByRole('button', { name: /^Month/ }).click();
+    for (const [w, h] of SIZES) {
+      await size(app, w, h);
+      await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Google Search', exact: true }).click();
+      await expect(win.getByTestId('google-not-connected')).toBeVisible({ timeout: 30_000 });
+      await win.waitForTimeout(500);
+      if (w !== 1280) await shots(win, `google-not-connected-${w}`, w);
+      await checkContrast(win, 'main.page', `Google Search not connected ${w}`, { roles: ['admin', 'publisher'] });
+      expect.soft(await sticksOut(win), `not connected at ${w}`).toEqual([]);
+      await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Overview', exact: true }).click();
+      await expect(win.getByTestId('google-kpis-off')).toBeVisible({ timeout: 30_000 });
+      await win.waitForTimeout(500);
+      await checkContrast(win, 'main.page', `Overview, Google not connected ${w}`, { roles: ['admin', 'publisher'] });
+    }
+  } finally {
+    await gsc(true);
+  }
 });
 
 test('reduced motion: nothing is animating 500 ms after any Stats panel has loaded', async () => {
