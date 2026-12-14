@@ -31,7 +31,7 @@ function setup(answer: (c: Call) => Response | Promise<Response>) {
 describe('the sign-in names the account as typed', () => {
   it('asks the salt and signs in with `identifier`, never `email`, and never falls back to another name', async () => {
     const { api, calls } = setup((c) => (path(c) === '/v1/auth/salt' ? json(SALT) : json({ error: 'sign_in_failed' }, 401)));
-    expect(await api.login('  mclean.mbaga ', '0700000000')).toMatchObject({ ok: false, status: 401, error: 'sign_in_failed' });
+    expect(await api.login('  mclean.mbaga ', '24681357')).toMatchObject({ ok: false, status: 401, error: 'sign_in_failed' });
     expect(calls.map(path)).toEqual(['/v1/auth/salt', '/v1/auth/login']);
     expect(body(calls[0])).toEqual({ identifier: 'mclean.mbaga' });
     expect(body(calls[1])).toMatchObject({ identifier: 'mclean.mbaga', key: KEY });
@@ -50,17 +50,17 @@ describe('first run: the temporary password step', () => {
 
   it('turns the tokenless answer into a temp step and keeps no session', async () => {
     const { api, calls } = setup(server);
-    const r = await api.login('mclean.mbaga', '0700000000');
+    const r = await api.login('mclean.mbaga', '24681357');
     expect(r).toEqual({ ok: true, data: { step: 'temp', maskedEmail: 'o•••@e•••.com', expiresIn: 900, resendIn: 300 } });
     expect(api.signedIn()).toBe(false);
     expect(api.hasFlow()).toBe(true);
     expect(JSON.stringify(r)).not.toContain(KEY);
-    for (const c of calls) expect(String(c.init.body ?? '')).not.toContain('0700000000');
+    for (const c of calls) expect(String(c.init.body ?? '')).not.toContain('24681357');
   });
 
   it('"send it again" repeats the same sign-in request; an OTP cannot be sent at this step', async () => {
     const { api, calls } = setup(server);
-    await api.login('mclean.mbaga', '0700000000');
+    await api.login('mclean.mbaga', '24681357');
     expect(await api.resendCode()).toMatchObject({ ok: true, data: { step: 'temp' } });
     expect(calls.map(path)).toEqual(['/v1/auth/salt', '/v1/auth/login', '/v1/auth/login']);
     expect(body(calls[2])).toEqual(body(calls[1]));
@@ -69,7 +69,7 @@ describe('first run: the temporary password step', () => {
 
   it('cancelling drops the initial password key', async () => {
     const { api } = setup(server);
-    await api.login('mclean.mbaga', '0700000000');
+    await api.login('mclean.mbaga', '24681357');
     api.cancelSignIn();
     expect(api.hasFlow()).toBe(false);
     expect(await api.resendCode()).toMatchObject({ ok: false, error: 'flow_gone' });
@@ -77,7 +77,7 @@ describe('first run: the temporary password step', () => {
 
   it('a malformed tokenless answer is refused, not trusted', async () => {
     const { api } = setup((c) => (path(c) === '/v1/auth/salt' ? json(SALT) : json({ stage: 'temp_password' })));
-    expect(await api.login('mclean.mbaga', '0700000000')).toMatchObject({ ok: false, error: 'bad_answer' });
+    expect(await api.login('mclean.mbaga', '24681357')).toMatchObject({ ok: false, error: 'bad_answer' });
   });
 
   it('an invitation never takes the temp step', async () => {
@@ -121,13 +121,13 @@ describe('create your new password (main)', () => {
 
   it('ends the first-run flow on success; a wrong temporary password keeps it', async () => {
     const a = setup((c) => (path(c) === '/v1/auth/login' ? json(TEMP_STEP) : ok(c)));
-    await a.api.login('mclean.mbaga', '0700000000');
+    await a.api.login('mclean.mbaga', '24681357');
     expect(a.api.hasFlow()).toBe(true);
     await a.api.createPassword('mclean.mbaga', 'Ab3!Ab3&Ab3k', 'TesT.Pass123');
     expect(a.api.hasFlow()).toBe(false);
 
     const b = setup((c) => (path(c) === '/v1/auth/login' ? json(TEMP_STEP) : path(c) === '/v1/auth/salt' ? json(SALT) : json({ error: 'temp_password_invalid' }, 401)));
-    await b.api.login('mclean.mbaga', '0700000000');
+    await b.api.login('mclean.mbaga', '24681357');
     expect(await b.api.createPassword('mclean.mbaga', 'wrong-one', 'TesT.Pass123')).toMatchObject({ ok: false, status: 401, error: 'temp_password_invalid' });
     expect(b.api.hasFlow()).toBe(true);
   });
@@ -166,10 +166,10 @@ describe('every NEW password goes through the policy in main', () => {
       vault, emit: vi.fn(), device: 'test', deviceId: async () => DEVICE_ID, derive,
     });
     await api.restore({ lock: false });
-    expect(await api.changePassword('0700000000', 'weakweak')).toEqual({ ok: false, status: 400, error: 'password_weak' });
+    expect(await api.changePassword('24681357', 'weakweak')).toEqual({ ok: false, status: 400, error: 'password_weak' });
     expect(derive).not.toHaveBeenCalled();
     expect(calls).toHaveLength(0);
-    expect(await api.changePassword('0700000000', 'TesT.Pass123')).toEqual({ ok: true, data: { ok: true } });
+    expect(await api.changePassword('24681357', 'TesT.Pass123')).toEqual({ ok: true, data: { ok: true } });
     expect(derive).toHaveBeenCalledTimes(2);
   });
 

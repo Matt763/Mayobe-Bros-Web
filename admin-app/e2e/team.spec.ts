@@ -5,7 +5,7 @@
 //
 // The owner invites a publisher; a second app instance (its own userData) accepts it and sets up; the owner removes
 // the publisher's computer (their next click: "This computer was removed. Sign in again."); the publisher signs in
-// again; the owner switches the account off (their next click: "Your account is switched off. Ask the owner.").
+// again; the owner switches the account off (their next click: "Your account is switched off. Ask the Administrator.").
 // Then the Activity log and new backup OTPs from Account. Light and dark pictures go to E2E_SHOTS when it is set.
 import { test, expect, type Page, type ElectronApplication } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
@@ -230,7 +230,7 @@ test('the publisher signs in again; the owner switches the account off; their ne
 
   await nav(pubWin, 'Account & Security').click();
   await expect(pubWin.getByRole('heading', { name: 'Sign in' })).toBeVisible({ timeout: 20_000 });
-  await expect(pubWin.getByText('Your account is switched off. Ask the owner.')).toBeVisible();
+  await expect(pubWin.getByText('Your account is switched off. Ask the Administrator.')).toBeVisible();
   await shoot(pubWin, 'signin-account-off');
 });
 

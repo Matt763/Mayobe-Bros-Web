@@ -23,7 +23,7 @@ import * as script from '../../cms-worker/scripts/owner-invite.mjs';
 const SCRIPT = fileURLToPath(new URL('../../cms-worker/scripts/owner-invite.mjs', import.meta.url));
 const MIGRATIONS = new URL('../../cms-worker/migrations/', import.meta.url);
 const KDF = { alg: 'argon2id', m: 65536, t: 3, p: 4, len: 32 };
-const FIRST_PASSWORD = '0700000000'; // made up
+const FIRST_PASSWORD = '24681357'; // made up
 const FIRST_KEY = Buffer.alloc(32, 5).toString('base64url'); // stands for the Argon2id key of the made-up initial password
 const NEW_KEY = Buffer.alloc(32, 6).toString('base64url'); // the key of the password the owner creates
 const WRONG_KEY = Buffer.alloc(32, 8).toString('base64url');
@@ -1316,7 +1316,7 @@ test('owner script: a weak initial password (all digits or under 12) prints a pl
   const strong = run(FIRST, { CMS_FIRST_PASSWORD: 'a long Pass phrase 99' });
   assert.equal(strong.stderr, '');
   assert.equal(script.weakPasswordWarning('Longer-than-12-with-letters'), null);
-  assert.ok(script.weakPasswordWarning('0700000000'));
+  assert.ok(script.weakPasswordWarning('13572468'));
 });
 
 // ---------- recovery from the owner's own mistakes (I3) ----------

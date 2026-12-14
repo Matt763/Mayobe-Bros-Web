@@ -2,7 +2,7 @@
 //   - untouched (also after focus alone): every row is a hollow neutral ring, the track is empty, the summary and the live
 //     region say nothing, an empty confirm field does not match an empty password;
 //   - typing: "A" earns nothing, "AB" earns only the uppercase row, deleting takes it back; an unmet row is NOT red while typing;
-//   - blur with rules unmet: only then the unmet rows' words are emphasised (no cross), and the next keystroke clears it;
+//   - blur with rules unmet: only then the FIRST unmet row's words are tinted (no cross) and a calm sentence says what to add; the next keystroke clears it;
 //   - a paste and a password manager's autofill (both are input events) earn every row and turn the button on;
 //   - reduced motion: the end state at once, no animation; the live region says one sentence, never on mount.
 import { test, expect, type Page, type ElectronApplication } from '@playwright/test';
@@ -25,7 +25,7 @@ test.beforeAll(async () => {
   app = await launch(userDir(), server.url);
   win = await app.firstWindow();
   await win.getByLabel('Username').fill('dev.owner');
-  await win.getByLabel('Password', { exact: true }).fill('0700000000');
+  await win.getByLabel('Password', { exact: true }).fill('24681357');
   await win.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(win.getByRole('heading', { name: 'Check your email' })).toBeVisible({ timeout: 20_000 });
   await win.getByLabel('Temporary password', { exact: true }).fill(tempMails(OWNER_EMAIL, outboxOf(server.dataDir))[0]);
@@ -103,6 +103,8 @@ test('blur with unmet rules: only then a subtle emphasis on the words (no cross)
   await win.getByRole('button', { name: 'Back', exact: true }).focus(); // leaves the field
   await expect(win.locator('li[data-rule="lower"]')).toHaveAttribute('data-emph', 'true');
   await expect(win.locator('li[data-rule="upper"]')).toHaveAttribute('data-emph', 'false'); // a met row is never emphasised
+  await expect(win.locator('li[data-rule="digit"]')).toHaveAttribute('data-emph', 'false'); // only the FIRST unmet row is tinted
+  await expect(win.getByTestId('pw-calm')).toHaveText('Add 2 lowercase letters, 3 numbers, 1 symbol, 10 characters.'); // and a calm sentence says what to add
   await win.waitForTimeout(400);
   expect(await colourOf('lower')).not.toBe(calm);
   await expect(win.locator('.pwc .ring svg path')).toHaveCount(6); // the check path only: no cross is ever drawn
@@ -118,7 +120,8 @@ test('the match row is earned by typing in the confirm field, shows no red while
   await expect(row('match')).toHaveAttribute('data-met', 'false');
   await expect(row('match')).toHaveAttribute('data-emph', 'false');
   await win.getByRole('button', { name: 'Back', exact: true }).focus();
-  await expect(row('match')).toHaveAttribute('data-emph', 'true');
+  await expect(row('match')).toHaveAttribute('data-emph', 'false'); // a mismatch is said once: by the field's own message
+  await expect(win.locator('.field-error', { hasText: 'Passwords do not match.' })).toHaveCount(1);
   await again().fill(STRONG);
   await expect(row('match')).toHaveAttribute('data-met', 'true');
   await expect(create()).toBeEnabled();

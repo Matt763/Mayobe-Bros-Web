@@ -34,6 +34,7 @@
 //        (good), 80% indexed (low), the same but 20 days old (stale) or none (e2e/stats.spec.ts). No Google call is ever made.
 //   POST /__dev/cwa {connected?: bool, data?: "empty"|"full", failing?: bool}  with --seed-stats: Cloudflare Web Analytics as connected or not (the site tag is
 //        taken out and put back), data "empty" (connected, no day saved) or "full" (45 made-up UTC days, one gap, one day without speed). No Cloudflare call is made.
+//   GET  /__dev/requests  how many times each /v1 route was asked (the e2e tests check that a refused form sent nothing)
 //   GET  /__dev/stats/calls  with --seed-stats: { realtime, ae }, the real-time questions (the ones by minute) and all
 //        Analytics Engine questions asked so far (e2e/stats.spec.ts proves Real time stops asking without focus)
 import fs from 'node:fs';
@@ -211,6 +212,9 @@ export function failingGitHub(fake) {
   };
 }
 
+// How many times each route was asked since the server started (development only; GET /__dev/requests).
+const requestLog = new Map();
+
 export const isLoopback = (addr) => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 
 // The dev-only controls of the fake GitHub (see the top of this file). Answers {status, json}.
@@ -278,6 +282,9 @@ export async function devControl(fake, method, url, body = {}, failing = null, s
   }
   if (method === 'GET' && path === '/__dev/stats/calls' && stats) {
     return { status: 200, json: { realtime: stats.counts.realtime, ae: stats.counts.ae } };
+  }
+  if (method === 'GET' && path === '/__dev/requests') {
+    return { status: 200, json: Object.fromEntries(requestLog) };
   }
   if (method === 'GET' && path === '/__dev/github/commits') {
     const commits = fake.commits.map((c) => ({
@@ -760,6 +767,10 @@ async function main() {
     try {
       const method = req.method || 'GET';
       const body = method === 'GET' || method === 'HEAD' ? undefined : await readBody(req);
+      if ((req.url || '').startsWith('/v1/')) {
+        const key = `${method} ${new URL(req.url, 'http://dev').pathname}`;
+        requestLog.set(key, (requestLog.get(key) ?? 0) + 1);
+      }
       if ((req.url || '').startsWith('/__dev/')) {
         // the dev-only controls: this machine only, never passed to the Worker
         let out = { status: 403, json: { error: 'forbidden' } };
@@ -809,11 +820,11 @@ async function main() {
     console.error(e.code === 'EADDRINUSE' ? `Port ${port} is in use. Choose another with --port.` : e.message);
     process.exit(1);
   });
-  // --first-run (development only): the owner starts with the made-up initial password 0700000000 and the username dev.owner,
+  // --first-run (development only): the owner starts with the made-up initial password 24681357 and the username dev.owner,
   // as `owner-invite.mjs --first-run` makes them, instead of an invitation key (e2e/first-run.spec.ts).
   let firstRun = false;
   if (opt['first-run'] && !db.prepare("SELECT id FROM users WHERE role = 'owner'").get()) {
-    const f = await ownerFirstRunSql({ email: DEV_EMAIL, name: ownerName, username: 'dev.owner', pepper: env.PEPPER, password: '0700000000' });
+    const f = await ownerFirstRunSql({ email: DEV_EMAIL, name: ownerName, username: 'dev.owner', pepper: env.PEPPER, password: '24681357' });
     for (const s of f.sql) db.exec(s);
     firstRun = true;
   }
@@ -822,7 +833,7 @@ async function main() {
     const posts = [...files.keys()].filter((k) => k.startsWith('content/posts/')).length;
     console.log('Mayobe Bros CMS dev server (development only, fake GitHub, nothing is published).');
     console.log(`Repository read from ${repo}: ${posts} posts. Data in ${dir}`);
-    if (opt['first-run']) console.log(firstRun ? `Dev owner first run (email ${DEV_EMAIL}, username dev.owner, name ${ownerName}): the initial password is 0700000000` : `The dev owner (${DEV_EMAIL}) already exists.`);
+    if (opt['first-run']) console.log(firstRun ? `Dev owner first run (email ${DEV_EMAIL}, username dev.owner, name ${ownerName}): the made-up initial password is set (see the e2e tests)` : `The dev owner (${DEV_EMAIL}) already exists.`);
     else if (code) console.log(`Dev owner invite code (email ${DEV_EMAIL}, name ${ownerName}): ${code}`);
     else console.log(`The dev owner (${DEV_EMAIL}) has already signed up. Run with --reset to start over.`);
     console.log(`Emails go to ${path.join(dir, 'outbox.jsonl')}; email OTPs are printed here as [mail] lines.`);

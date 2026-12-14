@@ -8,6 +8,7 @@
   // backup OTP or the current authenticator OTP; offered first after a sign-in with a backup OTP).
   import { onMount, tick } from 'svelte';
   import { cms, safe, type Fail } from '../lib/cms';
+  import { firstFieldToFix } from '../lib/passwordChecklist';
   import { MESSAGES, canCreate, passwordProblem, waitText, generalMessage } from '../lib/forms';
   import { backupProblem, normalise, otpMessage, totpProblem } from '../lib/otp';
   import { describedBy, focusFirstError } from '../lib/focus';
@@ -20,6 +21,14 @@
   import PasswordField from '../components/PasswordField.svelte';
   import NewPasswordForm from '../ui/NewPasswordForm.svelte';
   import GatedButton from '../ui/GatedButton.svelte';
+
+  /** Pressed too early: focus goes to the first field that needs attention (false: that field says it itself). */
+  function fixFocus(): boolean | void {
+    const id = !pwCur.length ? 'ap-cur' : firstFieldToFix(pwNew, pwAgain, { password: 'ap-new', again: 'ap-again' });
+    const el = document.getElementById(pwCur.length > 0 && pwOtp.trim().length === 0 && id === 'ap-again' ? 'ap-otp' : id);
+    el?.focus();
+    if (id === 'ap-again' && pwAgain.length > 0 && pwAgain !== pwNew) return false;
+  }
   import Icon from '../ui/Icon.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
 
@@ -345,7 +354,7 @@
               {pwBackup ? 'Use the authenticator OTP instead' : 'Use a backup OTP instead'}
             </button>
           </div>
-          <GatedButton block={false} enabled={(pwCur.length > 0 && pwOtp.trim().length > 0 && canCreate(pwNew, pwAgain)) || pwBusy} busy={pwBusy} describedBy="ap-rules-summary">
+          <GatedButton block={false} enabled={(pwCur.length > 0 && pwOtp.trim().length > 0 && canCreate(pwNew, pwAgain)) || pwBusy} busy={pwBusy} describedBy="ap-rules-summary" onblocked={fixFocus}>
             {#if pwBusy}<Loader label="Checking…" size="sm" inline status={false} />{:else}Change password{/if}
           </GatedButton>
           <p class="status" role="status">{pwStatus}</p>

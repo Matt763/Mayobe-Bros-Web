@@ -2,6 +2,7 @@
 // Never a password, key or token: those stay in the form that typed them (passwords) or in main (keys, token).
 import { writable, get } from 'svelte/store';
 import { cms } from './cms';
+import { locked } from './lockState';
 import { asMe, isSetUp, type Me } from './forms';
 import { PAGES, mayOpen, DEFAULT_PAGE, BUILT, type Page } from './pages';
 import type { PostRow } from './posts';
@@ -22,7 +23,7 @@ export { connection } from './cms';
 
 export const me = writable<Me | null>(null);
 /** The lock is an overlay above `screen`: what is under it stays mounted. */
-export const locked = writable(false);
+export { locked };
 export const screen = writable<Screen>('loading');
 /** A one-line notice for the sign-in screen (for example after being signed out). */
 export const notice = writable<string>('');

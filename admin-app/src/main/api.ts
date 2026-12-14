@@ -9,7 +9,7 @@
 // (cancelSignIn). The flow ends on success, a lockout, an expired step, cancel, lock or sign-out, or after FLOW_MS.
 // The server may also lock a session that was idle for over an hour (401 locked: the app locks, the password opens
 // it) and ends it 24 hours after the full sign-in (401 session_ended, reason daily).
-import { CAPS } from '../shared/caps';
+import { CAPS, PASSWORD_UNITS, cpLen } from '../shared/caps';
 import { z } from 'zod';
 import { ROUTES, isRouteName, buildPath, type RouteName, type RouteDef } from './routes';
 import { deriveKey, checkKdf } from './kdf';
@@ -22,10 +22,31 @@ export const MAX_RESPONSE = 2 * 1024 * 1024;
 export const TIMEOUT_MS = 20_000;
 /** How long main keeps a sign-in flow's key and challenge (the server keeps a challenge at most 20 minutes). */
 export const FLOW_MS = 20 * 60 * 1000;
-const MAX_PASSWORD = CAPS.password;
+const MAX_PASSWORD = CAPS.password; // code points of the NFC form (cpLen), see shared/caps
 /** The longest piece of server text that reaches the renderer. */
 export const ERROR_TEXT_MAX = 300;
-const cleanText = (s: string): string => plainText(s).slice(0, ERROR_TEXT_MAX);
+// cut by code points, so a surrogate pair is never split
+const cleanText = (s: string): string => [...plainText(s)].slice(0, ERROR_TEXT_MAX).join('');
+/** Every string inside an error answer, arrays and nested objects too, made safe to show. */
+export function cleanDeep(v: unknown, depth = 0): unknown {
+  if (typeof v === 'string') return cleanText(v);
+  if (depth > 6 || v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.slice(0, 200).map((x) => cleanDeep(x, depth + 1));
+  const o: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) o[cleanText(k).slice(0, 60)] = cleanDeep(x, depth + 1);
+  return o;
+}
+/** A success answer: only what can make text read backwards or look like something else (direction overrides and isolates, tag
+ * characters) is removed from its strings. Line breaks, tabs and joiners stay: a post body is real text. */
+const DECEPTIVE = new RegExp('[' + ['\u202a-\u202e', '\u2066-\u2069', '\u{e0000}-\u{e007f}'].join('') + ']', 'gu');
+export function cleanData(v: unknown, depth = 0): unknown {
+  if (typeof v === 'string') return v.replace(DECEPTIVE, '');
+  if (depth > 20 || v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map((x) => cleanData(x, depth + 1));
+  const o: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) o[k] = cleanData(x, depth + 1);
+  return o;
+}
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 /** 401 answers that mean "a wrong password or OTP", not "this session is gone". */
 const NOT_SIGNED_OUT = new Set([
@@ -142,10 +163,10 @@ function check<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
 }
 
 const password = (min: number) =>
-  z.string().refine((s) => [...s].length >= min && s.length <= MAX_PASSWORD, min > 1 ? 'password_too_short' : 'password_missing');
+  z.string().refine((s) => [...s].length >= min && s.length <= PASSWORD_UNITS && cpLen(s) <= MAX_PASSWORD, min > 1 ? 'password_too_short' : 'password_missing');
 /** A NEW password (first run, a reset, change password, an invitation): the policy is checked here, in main, before any
  * key is derived. The server only ever sees a key, so this is the one place the format is enforced. */
-const newPassword = z.string().max(MAX_PASSWORD);
+const newPassword = z.string().max(PASSWORD_UNITS).refine((s) => cpLen(s) <= MAX_PASSWORD, 'password_too_long');
 const weak = (pw: string): boolean => !checkPassword(pw).allMet;
 const WEAK = (): CallResult => fail(400, 'password_weak');
 const emailArg = z.string().trim().min(3).max(254);
@@ -285,7 +306,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
         const a = meAnswer.safeParse(data);
         if (a.success) account = idOf(a.data);
       }
-      return { ok: true, data };
+      return { ok: true, data: cleanData(data) };
     }
 
     let answer: Record<string, unknown> = {};
@@ -310,8 +331,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     }
     const { ok: _ok, status: _status, error: _error, fields, ...rest } = answer;
     // what the server says is shown as text: control and bidi characters out, at most ERROR_TEXT_MAX characters each (Electron review M6)
-    const cleanRest: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(rest)) cleanRest[k] = typeof v === 'string' ? cleanText(v) : v;
+    const cleanRest = cleanDeep(rest) as Record<string, unknown>;
     const out: CallResult = { ...cleanRest, ok: false, status: res.status, error: cleanText(error) };
     if (fields && typeof fields === 'object' && !Array.isArray(fields)) {
       const f: Record<string, string> = {};

@@ -42,9 +42,9 @@ describe('the summary the button points to', () => {
   });
   it('says so when everything is met, and names a mismatch only once the confirm field was used', () => {
     expect(sum('TesT.Pass123', undefined)).toBe('All rules are met.');
-    expect(sum('TesT.Pass123', 'x')).toBe('Passwords must match.');
+    expect(sum('TesT.Pass123', 'x')).toBe('Passwords do not match.');
     expect(sum('TesT.Pass123', 'TesT.Pass123')).toBe('All rules are met.');
-    expect(sum('ABcd', 'x')).toBe('Add 3 numbers, 1 symbol, 10 characters. Passwords must match.');
+    expect(sum('ABcd', 'x')).toBe('Add 3 numbers, 1 symbol, 10 characters. Passwords do not match.');
     expect(sum('TesT.Pass123', '', { used: true })).toBe('All rules are met.');
   });
 });
@@ -70,7 +70,7 @@ describe('a check is earned, never a default', () => {
   it('an unmet row stays neutral while typing; only after blur does it get the emphasis', () => {
     expect(checklistRows('AB', undefined, { used: true }).some((r) => r.emph)).toBe(false);
     const left = checklistRows('AB', undefined, { used: true, blurred: true });
-    expect(left.filter((r) => r.emph).map((r) => r.id)).toEqual(['lower', 'digit', 'symbol', 'length']);
+    expect(left.filter((r) => r.emph).map((r) => r.id)).toEqual(['lower']); // only the FIRST unmet row
     expect(checklistRows('', undefined, { blurred: true }).some((r) => r.emph)).toBe(false);
   });
   it('the match row: shown only while the confirm field is used, non-empty and equal; emphasis only after its blur', () => {
@@ -78,7 +78,7 @@ describe('a check is earned, never a default', () => {
     expect(m('TesT.Pass123', 'TesT.Pass123', {})).toMatchObject({ met: true, shown: false });
     expect(m('TesT.Pass123', 'TesT.Pass123', { confirmUsed: true })).toMatchObject({ shown: true, emph: false });
     expect(m('TesT.Pass123', 'TesT.Pass12', { confirmUsed: true })).toMatchObject({ shown: false, emph: false });
-    expect(m('TesT.Pass123', 'TesT.Pass12', { confirmUsed: true, confirmBlurred: true })).toMatchObject({ shown: false, emph: true });
+    expect(m('TesT.Pass123', 'TesT.Pass12', { confirmUsed: true, confirmBlurred: true })).toMatchObject({ shown: false, emph: false }); // a mismatch is said once, by the field's own message
   });
   it('a paste of a strong password earns all five at once; they cascade 30 ms apart, at most 5 steps', () => {
     const rows = checklistRows('ABcd123!xy', 'ABcd123!xy', U);

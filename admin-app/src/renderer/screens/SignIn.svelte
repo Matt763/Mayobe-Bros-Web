@@ -16,6 +16,7 @@
   // main keeps the derived key for the OTP steps.
   import { onDestroy, tick } from 'svelte';
   import { cms, safe, type Fail } from '../lib/cms';
+  import { firstFieldToFix } from '../lib/passwordChecklist';
   import { asMe, canCreate, createMessage, isSetUp, nameProblem, passwordProblem, signInMessage, MESSAGES, type Me } from '../lib/forms';
   import { OTP_TEXT, nextEmailText } from '../lib/otp';
   import { describedBy, focusFirstError } from '../lib/focus';
@@ -75,10 +76,12 @@
     await focusFirstError(next, ORDER, idOf);
   }
 
-  async function goto(next: Mode, focus: string) {
+  async function goto(next: Mode, focus: string, keep = false) {
     mode = next;
-    password = '';
-    again = '';
+    if (!keep) {
+      password = '';
+      again = '';
+    }
     errors = {};
     formError = '';
     notice.set('');
@@ -196,7 +199,7 @@
     if (!temp.trim()) f.temp = MESSAGES.tempRequired;
     if (Object.keys(f).length) return show(f);
     from = mode === 'check' ? 'check' : 'temp';
-    await goto('create', 'si-new');
+    await goto('create', 'si-new', true); // a new password typed before a refused temporary password is kept
   }
 
   async function create(e: SubmitEvent) {
@@ -225,8 +228,8 @@
     }
     await syncState();
     if (r.error === 'temp_password_invalid' || (r.status === 401 && r.error !== 'locked')) {
-      // the temporary password is wrong, expired or used up: back to its field with the one sentence
-      temp = '';
+      // the temporary password is wrong, expired or used up: back to its field with the one sentence. What was typed (the
+      // temporary password and the new password with its copy) stays, so one slip costs nothing.
       mode = from;
       formError = MESSAGES.tempWrong;
       await tick();
@@ -248,8 +251,12 @@
       startWait(t.resendIn);
       return;
     }
-    formError = r.ok ? MESSAGES.server : r.error === 'flow_gone' ? MESSAGES.wrong : signInMessage(r);
-    if (!r.ok && r.error === 'flow_gone') await toSignIn();
+    if (!r.ok && r.error === 'flow_gone') {
+      await toSignIn(); // goto() clears the notice, so the sentence is set after it
+      notice.set(MESSAGES.stepTimedOut);
+      return;
+    }
+    formError = r.ok ? MESSAGES.server : signInMessage(r);
   }
 
   function signedIn(m: Me, usedBackup: boolean) {
@@ -271,12 +278,23 @@
     document.getElementById(kind === 'accept' ? 'si-new' : 'si-password')?.focus();
   }
 
+  /** The gated button was pressed too early: focus goes to the first field that needs attention. Answers false when that field
+   * carries its own message (the confirm field's "Passwords do not match."), so the same sentence is not said twice. */
+  function fixFocus(): boolean | void {
+    let id = '';
+    if (mode === 'invite' && !username.trim()) id = 'si-email';
+    else if (mode === 'invite' && !invite.trim()) id = 'si-invite';
+    else id = firstFieldToFix(password, again, { password: 'si-new', again: 'si-again' });
+    document.getElementById(id)?.focus();
+    if (id === 'si-again' && again.length > 0 && again !== password) return false;
+  }
+
   const heading = $derived(
     mode === 'signin' ? 'Sign in' : mode === 'invite' ? 'Accept your invite' : mode === 'check' ? 'Check your email' : mode === 'temp' ? 'Use your temporary password' : 'Create your new password',
   );
 </script>
 
-<main class="screen">
+<main class="screen" class:compact={!otp && (mode === 'create' || mode === 'invite')}>
   <div class="auth-head">
     <span class="auth-badge"><Icon name={otp ? 'shield-check' : mode === 'create' || mode === 'check' ? 'key-round' : 'lock-keyhole'} size={28} /></span>
     <p class="brand">Mayobe Bros Admin</p>
@@ -338,7 +356,7 @@
         <p class="lead" id="si-lead">Choose a password you will use to sign in. It must meet every rule below.</p>
         <form novalidate onsubmit={create} aria-describedby={formError ? 'si-form-error' : undefined}>
           <NewPasswordForm idPrefix="si" bind:password bind:again errors={{ password: errors.password, again: errors.again }} />
-          <GatedButton enabled={createReady || busy} {busy} describedBy="si-rules-summary">
+          <GatedButton enabled={createReady || busy} {busy} describedBy="si-rules-summary" onblocked={fixFocus}>
             {#if busy}<Loader label="Creating…" size="sm" inline status={false} />{:else}Create password{/if}
           </GatedButton>
           {#if formError}<p class="form-error" id="si-form-error" role="alert">{formError}</p>{/if}
@@ -347,13 +365,13 @@
           <button type="button" class="link-btn" onclick={() => { mode = from; formError = ''; }}>Back</button>
         </div>
       {:else}
-        <p class="lead">Use the invitation key the owner sent you and choose a password. Step 1 of setup.</p>
+        <p class="lead">Use the invitation key the Administrator sent you and choose a password. Step 1 of setup.</p>
         <form novalidate onsubmit={accept} aria-describedby={formError ? 'si-form-error' : undefined}>
           <div class="field">
             <label for="si-email">Username</label>
             <input id="si-email" type="text" maxlength="254" autocomplete="username" autocapitalize="off" spellcheck="false" bind:value={username}
               aria-invalid={errors.name ? 'true' : undefined} aria-describedby={describedBy('si-name-hint', errors.name && 'si-name-error')} />
-            <p class="hint" id="si-name-hint">If the owner gave you no username, use your email.</p>
+            <p class="hint" id="si-name-hint">If the Administrator gave you no username, use your email.</p>
             {#if errors.name}<p class="field-error" id="si-name-error">{errors.name}</p>{/if}
           </div>
           <div class="field">
@@ -363,7 +381,7 @@
             {#if errors.invite}<p class="field-error" id="si-invite-error">{errors.invite}</p>{/if}
           </div>
           <NewPasswordForm idPrefix="si" bind:password bind:again errors={{ password: errors.password, again: errors.again }} />
-          <GatedButton enabled={inviteReady || busy} {busy} describedBy="si-rules-summary">
+          <GatedButton enabled={inviteReady || busy} {busy} describedBy="si-rules-summary" onblocked={fixFocus}>
             {#if busy}<Loader label="Checking…" size="sm" inline status={false} />{:else}Accept invite{/if}
           </GatedButton>
           {#if formError}<p class="form-error" id="si-form-error" role="alert">{formError}</p>{/if}

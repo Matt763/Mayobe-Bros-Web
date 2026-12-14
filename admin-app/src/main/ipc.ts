@@ -1,7 +1,7 @@
 // IPC between the renderer and main. Every handler first checks that the sender is the app's own top frame (the built
 // renderer file, or the checked dev server address), then checks its arguments with zod. Only type imports from
 // 'electron', so the tests run in plain Node.
-import { CAPS } from '../shared/caps';
+import { CAPS, PASSWORD_UNITS, cpLen } from '../shared/caps';
 import type { BrowserWindow, Dialog, IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
 import { open, rename, unlink, type FileHandle } from 'node:fs/promises';
@@ -72,17 +72,19 @@ export interface IpcDeps {
 }
 
 const s = (max: number) => z.string().max(max);
+// a password: at most CAPS.password code points (NFC), and never more UTF-16 units than that many code points can need
+const pwd = z.string().max(PASSWORD_UNITS).refine((v) => cpLen(v) <= CAPS.password, 'password_too_long');
 const opt = (max: number) => z.string().max(max).optional().nullable().transform((v) => v ?? undefined);
 const ARGS = {
   call: z.tuple([s(64), z.unknown().optional(), z.unknown().optional()]),
-  login: z.tuple([s(254), s(CAPS.password)]),
-  accept: z.tuple([s(254), s(CAPS.invitationKey), s(CAPS.password)]),
+  login: z.tuple([s(254), pwd]),
+  accept: z.tuple([s(254), s(CAPS.invitationKey), pwd]),
   codes: z.tuple([z.strictObject({ emailOtp: s(CAPS.otp).optional(), totp: s(CAPS.otp).optional(), backup: s(CAPS.backupOtp).optional() })]),
   resend: z.tuple([]),
   cancelSignIn: z.tuple([]),
-  unlock: z.union([z.tuple([s(CAPS.password)]), z.tuple([s(CAPS.password), opt(254)])]),
-  password: z.tuple([s(CAPS.password), s(CAPS.password), opt(CAPS.otp), opt(CAPS.backupOtp)]),
-  createPassword: z.tuple([s(254), s(CAPS.tempPassword), s(CAPS.password)]),
+  unlock: z.union([z.tuple([pwd]), z.tuple([pwd, opt(254)])]),
+  password: z.tuple([pwd, pwd, opt(CAPS.otp), opt(CAPS.backupOtp)]),
+  createPassword: z.tuple([s(254), s(CAPS.tempPassword), pwd]),
   pickPhoto: z.tuple([]),
   saveText: z.tuple([s(100), z.string().refine((t) => Buffer.byteLength(t, 'utf8') <= MAX_SAVE_TEXT, 'too long')]),
   copyText: z.tuple([s(MAX_COPY_TEXT), z.boolean().optional()]),

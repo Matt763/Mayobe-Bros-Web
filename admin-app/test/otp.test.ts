@@ -64,7 +64,7 @@ describe('OTP messages', () => {
     expect(otpMessage(fail('email_otp_wrong'))).toBe('The email OTP is wrong.');
     expect(otpMessage(fail('email_otp_expired'))).toBe('The email OTP expired. Send a new one.');
     expect(otpMessage(fail('challenge_expired'))).toBe('The sign-in took too long. Sign in again.');
-    expect(otpMessage({ ok: false, status: 403, error: 'account_locked' })).toBe('This account is locked after many wrong OTPs. Ask the owner to unlock it.');
+    expect(otpMessage({ ok: false, status: 403, error: 'account_locked' })).toBe('Locked after many wrong OTPs. Ask the Administrator to unlock it.');
     expect(otpMessage(fail('otp_wait'))).toBeNull();
   });
 

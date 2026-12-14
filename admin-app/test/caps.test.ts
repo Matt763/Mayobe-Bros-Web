@@ -51,7 +51,8 @@ describe('the caps', () => {
   it('the IPC boundary schemas use the caps (no 1024 left)', () => {
     const ipc = file('../src/main/ipc.ts');
     expect(ipc).not.toMatch(/s\(1024\)/);
-    expect(ipc).toContain('s(CAPS.password)');
+    expect(ipc).toContain('PASSWORD_UNITS');
+    expect(ipc).toContain('cpLen(v) <= CAPS.password');
     expect(ipc).toContain('s(CAPS.tempPassword)');
     expect(ipc).toContain('s(CAPS.invitationKey)');
     expect(ipc).toContain('s(CAPS.backupOtp)');
@@ -64,11 +65,11 @@ describe('the caps', () => {
     expect(body.safeParse({ ...base, username: 'u'.repeat(CAPS.username + 1) }).success).toBe(false);
   });
 
-  it('the password field carries an HTML maxlength (128 by default, a smaller one on request)', () => {
+  it('the password field carries an HTML maxlength (twice the cap in UTF-16 units, so 128 emoji fit)', () => {
     const one = ssr(PasswordField, { props: { id: 'p1', label: 'Password', autocomplete: 'current-password', value: '' } }).body;
-    expect(one).toMatch(/maxlength="128"/);
+    expect(one).toMatch(/maxlength="256"/);
     const two = ssr(PasswordField, { props: { id: 'p2', label: 'Temporary password', autocomplete: 'off', value: '', max: CAPS.tempPassword } }).body;
-    expect(two).toMatch(/maxlength="64"/);
+    expect(two).toMatch(/maxlength="128"/);
   });
 
   it('every other secret input in the screens has a maxlength', () => {

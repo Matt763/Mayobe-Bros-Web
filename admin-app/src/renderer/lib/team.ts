@@ -47,6 +47,7 @@ export const TEAM_TEXT = {
   switchedOff: 'Account switched off. Their sessions ended.',
   switchedOn: 'Account switched on.',
   resetDone: 'Account reset. Give them the temporary password.',
+  resetNoTemp: 'The password was reset but could not be shown. Reset it again.',
   tempOnce: 'Send this temporary password privately. It works once, for 24 hours.',
   notEmailed: 'The email did not go out. Give it to them yourself.',
   usernameRequired: 'Username is required.',
@@ -182,6 +183,9 @@ export function resetResult(v: unknown): { temp: string; emailed: boolean } | nu
   if (!o || typeof o.temp !== 'string' || !o.temp) return null;
   return { temp: o.temp, emailed: o.emailed === true };
 }
+
+/** A shown secret leaves the screen after this long (and at once when the app locks or the page changes). */
+export const SHOWN_MS = 60_000;
 
 export const emailedLine = (name: string): string => `Emailed to ${name}.`;
 

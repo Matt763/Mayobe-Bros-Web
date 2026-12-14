@@ -137,7 +137,7 @@ test('an account locked after many wrong OTPs says so; the owner unlocks it from
     await pw.getByLabel('Username').fill(PUB_EMAIL);
     await pw.getByLabel('Password', { exact: true }).fill(PUB_PW);
     await pw.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await expect(pw.getByText('This account is locked after many wrong OTPs. Ask the owner to unlock it.')).toBeVisible({ timeout: 20_000 });
+    await expect(pw.getByText('Locked after many wrong OTPs. Ask the Administrator to unlock it.')).toBeVisible({ timeout: 20_000 });
     await shootAt(pubApp, pw, '04d-account-locked');
 
     const win = ownerWin;

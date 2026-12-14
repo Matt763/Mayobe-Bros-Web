@@ -1,5 +1,5 @@
 // The first run and the password rules (spec 2026-12-14), end to end against the dev server's own Worker code:
-//   - the owner's first run: username + the made-up initial password 0700000000 -> "Check your email" -> the temporary password
+//   - the owner's first run: username + the made-up initial password 24681357 -> "Check your email" -> the temporary password
 //     (read from the fake outbox, never printed) -> "Create your new password" with the live checklist and the gated button ->
 //     the sign-in window with the username filled in -> a normal sign-in with the new password reaches the next step;
 //   - a wrong initial password gets the one generic sentence;
@@ -16,7 +16,7 @@ import { signInApp } from './support/signin';
 
 test.describe.configure({ mode: 'serial' });
 
-const INITIAL = '0700000000'; // made up
+const INITIAL = '24681357'; // made up
 const NEW_PW = 'Harbour-Lamp-Quiet-471';
 const BIO = 'Writes and checks guides on study, careers and small business for readers in Tanzania. Every fact is compared with an official source before it goes out.';
 let first: DevServer;
@@ -88,6 +88,11 @@ test('the owner\'s first run: check your email, create a password with the check
     const again = win.getByLabel('New password again');
     const create = win.getByRole('button', { name: 'Create password', exact: true });
     await expect(pw).toHaveAttribute('autocomplete', 'new-password');
+    // what was typed before the refused temporary password is still there (review round 1); start the checks from empty fields
+    await expect(pw).toHaveValue('Harbour-Lamp-Quiet-471');
+    await expect(again).toHaveValue('Harbour-Lamp-Quiet-471');
+    await pw.fill('');
+    await again.fill('');
     await expect(create).toBeDisabled();
     await expect(create).toHaveAttribute('aria-disabled', 'true');
     // a weak password keeps the button dimmed and says which rules are missing
@@ -104,7 +109,7 @@ test('the owner\'s first run: check your email, create a password with the check
     await pw.fill(NEW_PW);
     await again.fill(NEW_PW + 'x');
     await expect(create).toBeDisabled();
-    await expect(win.getByText('Passwords must match.').first()).toBeAttached();
+    await expect(win.getByText('Passwords do not match.').first()).toBeAttached();
     await again.fill(NEW_PW);
     await expect(create).toBeEnabled();
     await expect(create).not.toHaveAttribute('aria-disabled', 'true');

@@ -120,8 +120,8 @@ describe('I2: a copied secret is cleared after 60 seconds, only if it is still t
 });
 
 describe('I3: Windows reserved names', () => {
-  const reserved = ['con', 'CON', 'prn', 'aux', 'nul', 'com1', 'COM9', 'lpt1', 'lpt9', 'con.webp', 'nul.tar.gz', 'con.', 'con ', 'con. .', 'com¹'];
-  const fine = ['console', 'conversation', 'com10', 'com0', 'lpt0', 'a-con', 'con-2', 'communication', 'auxiliary', 'null', 'prnt'];
+  const reserved = ['con', 'CON', 'prn', 'aux', 'nul', 'com1', 'COM9', 'lpt1', 'lpt9', 'con.webp', 'nul.tar.gz', 'con.', 'con ', 'con. .', 'com¹', 'COM²', 'lpt³', 'com0', 'LPT0', 'com0.txt'];
+  const fine = ['console', 'conversation', 'com10', 'com00', 'a-con', 'con-2', 'communication', 'auxiliary', 'null', 'prnt'];
   it('knows every reserved name, with or without an extension or trailing dots and spaces', () => {
     for (const n of reserved) expect(isReservedName(n), n).toBe(true);
     for (const n of fine) expect(isReservedName(n), n).toBe(false);

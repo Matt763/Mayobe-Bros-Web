@@ -86,7 +86,11 @@ async function start(): Promise<void> {
     baseUrl: cmsBaseUrl(__CMS_URL__, app.isPackaged, process.env.CMS_URL),
     fetch: (url, init) => net.fetch(url, init),
     vault,
-    emit,
+    // every event the API raises ends or locks a session: a secret still waiting on the clipboard goes with it
+    emit: (event) => {
+      clipboardGuard.flush();
+      emit(event);
+    },
     device: deviceName(hostname()),
     deviceId: deviceIdStore(join(app.getPath('userData'), 'device.json')),
   });

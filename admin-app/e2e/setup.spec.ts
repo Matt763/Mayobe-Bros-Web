@@ -414,7 +414,7 @@ test('a lost phone: a backup OTP and the email OTP sign in; Account & Security s
   }
 });
 
-test('an invite whose email cannot be sent says to ask the owner', async () => {
+test('an invite whose email cannot be sent says to ask the Administrator', async () => {
   const server = await startDevServer(join(process.env.E2E_DIR!, 'cms-mail-fail'), { MAYOBE_CMS_DEV_MAIL_FAIL: '1' });
   const app = await launch(userDir(), server.url);
   try {
@@ -425,7 +425,7 @@ test('an invite whose email cannot be sent says to ask the owner', async () => {
     await win.getByLabel('New password', { exact: true }).fill(PASSWORD);
     await win.getByLabel('New password again').fill(PASSWORD);
     await win.getByRole('button', { name: 'Accept invite', exact: true }).click();
-    await expect(win.getByText('The email OTP could not be sent. Ask the owner to check the email setup.')).toBeVisible({ timeout: 20_000 });
+    await expect(win.getByText('The email OTP could not be sent. Ask the Administrator to check the email setup.')).toBeVisible({ timeout: 20_000 });
     await expect(win.getByRole('heading', { name: 'Accept your invite' })).toBeVisible();
     await expect(win.getByLabel('New password', { exact: true })).toHaveValue('');
     await expect(win.getByLabel('New password', { exact: true })).toBeFocused();

@@ -1,6 +1,6 @@
 // What the password checklist shows and says (pure: no DOM, so the unit tests run in Node). The component
 // (ui/PasswordChecklist.svelte) only draws these rows; the policy itself is lib/passwordPolicy.ts.
-import { checkPassword, type RuleId } from './passwordPolicy';
+import { checkPassword, HIDDEN_TEXT, type RuleId } from './passwordPolicy';
 
 export type RowId = RuleId | 'match';
 /** `met`: the value satisfies the rule. `shown`: the check is EARNED, i.e. met AND the field it belongs to has been typed in
@@ -18,15 +18,37 @@ export const STAGGER_MS = 40;
 /** The five rules, and, when the screen has a confirm field (`confirm` is a string), a "Passwords match" row. */
 export function checklistRows(pw: string, confirm: string | undefined, flags: Flags = {}): Row[] {
   const used = flags.used === true;
-  const rows: Row[] = checkPassword(pw).rules.map((r) => ({
-    id: r.id, label: r.label, met: r.met, shown: used && r.met, emph: flags.blurred === true && used && !r.met, have: Math.min(r.have, r.need), need: r.need,
-  }));
+  // Only the FIRST unmet row is emphasised (after the field was left): one calm pointer, not a wall of red.
+  let firstUnmet = true;
+  const rows: Row[] = checkPassword(pw).rules.map((r) => {
+    const emph = flags.blurred === true && used && !r.met && firstUnmet;
+    if (!r.met) firstUnmet = false;
+    return { id: r.id, label: r.label, met: r.met, shown: used && r.met, emph, have: Math.min(r.have, r.need), need: r.need };
+  });
   if (confirm !== undefined) {
     const met = confirm.length > 0 && confirm === pw;
     const cu = flags.confirmUsed === true;
-    rows.push({ id: 'match', label: 'Passwords match', met, shown: cu && met, emph: flags.confirmBlurred === true && cu && !met, have: met ? 1 : 0, need: 1 });
+    // a mismatch is said ONCE, by the confirm field's own message ("Passwords do not match."): the row never takes the emphasis
+    rows.push({ id: 'match', label: 'Passwords match', met, shown: cu && met, emph: false, have: met ? 1 : 0, need: 1 });
   }
   return rows;
+}
+
+/** The calm sentence under the list (visible): what to add once the field was left, or why a value is refused. Empty otherwise. */
+export function calmText(pw: string, flags: Flags = {}): string {
+  const r = checkPassword(pw);
+  if (flags.used !== true) return '';
+  if (r.hasControl) return HIDDEN_TEXT;
+  if (r.tooLong) return 'Use at most 128 characters.';
+  if (flags.blurred !== true) return '';
+  const miss = r.rules.filter((x) => !x.met).map((x) => x.label);
+  return miss.length ? `Add ${miss.join(', ')}.` : '';
+}
+
+/** The id of the field that needs attention first when the button is pressed too early: the password field while a rule is
+ * unmet, otherwise the confirm field. */
+export function firstFieldToFix(pw: string, confirm: string, ids: { password: string; again: string }): string {
+  return checkPassword(pw).allMet ? ids.again : ids.password;
 }
 
 /** The slim track: one segment per rule (the match row is not part of it), on as far as the rules are met. */
@@ -43,7 +65,7 @@ export function summaryText(rows: Row[], flags: Flags = {}): string {
   const mismatch = cu && rows.some((r) => r.id === 'match' && !r.met);
   const parts: string[] = [];
   if (rules.length) parts.push(`Add ${rules.join(', ')}.`);
-  if (mismatch) parts.push('Passwords must match.');
+  if (mismatch) parts.push('Passwords do not match.');
   return parts.length ? parts.join(' ') : 'All rules are met.';
 }
 

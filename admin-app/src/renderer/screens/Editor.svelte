@@ -347,7 +347,8 @@
           basicSetup,
           // the text may not grow past 1 MB (main checks it again): a longer paste is refused and the notice says so
           EditorState.changeFilter.of((tr) => {
-            if (!tr.docChanged || tr.newDoc.length <= BODY_MAX) return true;
+            // a change that shortens the text is always allowed, so a draft that is already over the cap can still be cut down
+            if (!tr.docChanged || tr.newDoc.length <= BODY_MAX || tr.newDoc.length < tr.startState.doc.length) return true;
             notice = MESSAGES.bodyTooLong;
             return false;
           }),

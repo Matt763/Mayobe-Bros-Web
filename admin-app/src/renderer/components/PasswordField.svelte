@@ -5,6 +5,7 @@
   import Icon from '../ui/Icon.svelte';
   import { capsLockOn, MESSAGES } from '../lib/forms';
   import { describedBy } from '../lib/focus';
+  import { locked } from '../lib/lockState';
 
   let {
     id,
@@ -17,6 +18,7 @@
     oninput,
     max = CAPS.password,
     onleave,
+    reserve = false,
   }: {
     id: string;
     label: string;
@@ -28,14 +30,29 @@
     describe?: string;
     /** A real input event (typing, paste, autofill). */
     oninput?: () => void;
-    /** Longest value the field takes (HTML maxlength; main checks it again before any key is derived). */
+    /** Longest value the field takes in code points (the HTML maxlength is twice that in UTF-16 units; the checklist says when it is
+     * over, and main checks it again before any key is derived). */
     max?: number;
     /** The field lost focus. */
     onleave?: () => void;
+    /** Keep one line of room for the error under the field, so a message appearing never moves what is below. */
+    reserve?: boolean;
   } = $props();
 
   let shown = $state(false);
   let caps = $state(false);
+
+  // The value never stays behind a lock: when the app locks the text is cleared and the field goes back to hidden. Show also
+  // goes back to hidden as soon as the focus leaves the field and its button (and a route change unmounts the field).
+  $effect(() => {
+    if ($locked) {
+      value = '';
+      shown = false;
+    }
+  });
+  function leaving(e: FocusEvent) {
+    if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) shown = false;
+  }
 
   function keys(e: KeyboardEvent) {
     caps = capsLockOn(e);
@@ -44,8 +61,8 @@
 
 <div class="field">
   <label for={id}>{label}</label>
-  <div class="pw">
-    <input {id} type={shown ? 'text' : 'password'} {autocomplete} maxlength={max} spellcheck="false" autocapitalize="off" bind:value
+  <div class="pw" onfocusout={leaving} role="presentation">
+    <input {id} type={shown ? 'text' : 'password'} {autocomplete} maxlength={max * 2} spellcheck="false" autocapitalize="off" bind:value
       onkeydown={keys} onkeyup={keys} onblur={() => { caps = false; onleave?.(); }} oninput={() => oninput?.()}
       aria-invalid={error ? 'true' : undefined}
       aria-describedby={describedBy(hint && `${id}-hint`, caps && `${id}-caps`, error && `${id}-error`, describe)} />
@@ -56,7 +73,7 @@
   </div>
   {#if hint}<p class="hint" id="{id}-hint">{hint}</p>{/if}
   {#if caps}<p class="caps" id="{id}-caps">{MESSAGES.capsLock}</p>{/if}
-  {#if error}<p class="field-error" id="{id}-error">{error}</p>{/if}
+  {#if error}<p class="field-error" id="{id}-error">{error}</p>{:else if reserve}<p class="field-error slot" aria-hidden="true">&nbsp;</p>{/if}
 </div>
 
 <style>
@@ -69,5 +86,6 @@
   }
   .eye:hover { color: var(--text); background: var(--bg-alt); }
   .eye[aria-pressed='true'] { color: var(--link); }
+  .slot { visibility: hidden; margin: 0; }
   .caps { margin: 0; font-size: 0.8125rem; font-weight: 600; color: var(--t-warn); }
 </style>

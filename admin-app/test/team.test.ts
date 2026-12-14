@@ -26,7 +26,7 @@ describe('team screens: wording', () => {
   it('the brief\'s sentences are verbatim', () => {
     expect(TEAM_TEXT.codeOnce).toBe('Send this invitation key privately. It works for 7 days.');
     expect(TEAM_TEXT.verifyAddress).toBe('The email OTP goes to this address when they sign in on a new device.');
-    expect(MESSAGES.accountOff).toBe('Your account is switched off. Ask the owner.');
+    expect(MESSAGES.accountOff).toBe('Your account is switched off. Ask the Administrator.');
     expect(MESSAGES.deviceRemoved).toBe('This computer was removed. Sign in again.');
   });
 });

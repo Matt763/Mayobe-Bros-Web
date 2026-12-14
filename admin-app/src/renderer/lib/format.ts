@@ -45,7 +45,15 @@ export function formatPercent(part: number, whole: number): string {
 const ch = (n: number) => String.fromCharCode(n);
 const range = (a: number, b: number) => `${ch(a)}-${ch(b)}`;
 // direction marks and invisible characters: they can make a word or an address read backwards or look like another one
-const INVISIBLE = new RegExp(`[${[range(0xad, 0xad), range(0x61c, 0x61c), range(0x200b, 0x200f), range(0x202a, 0x202e), range(0x2060, 0x2069), range(0xfeff, 0xfeff)].join('')}]`, 'g');
+// (soft hyphen, combining grapheme joiner, Arabic letter mark, Hangul and half-width fillers, Mongolian free variation
+// selectors, zero-width and direction marks, word joiner and isolates, the BOM, variation selectors and the tag characters)
+const INVISIBLE = new RegExp(
+  '[' + [
+    '\u00ad', '\u034f', '\u061c', '\u115f', '\u1160', '\u180b-\u180f', '\u200b-\u200f', '\u202a-\u202e', '\u2060-\u2069',
+    '\u3164', '\ufe00-\ufe0f', '\ufeff', '\uffa0', '\u{e0000}-\u{e007f}', '\u{e0100}-\u{e01ef}',
+  ].join('') + ']',
+  'gu',
+);
 const CONTROL = new RegExp(`[${[range(0, 0x1f), range(0x7f, 0x9f), range(0x2028, 0x2029)].join('')}]`, 'g');
 
 /** Text that came from outside (a Google search word, a page path) made safe to show: direction marks and zero-width

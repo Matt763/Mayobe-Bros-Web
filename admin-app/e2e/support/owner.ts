@@ -1,7 +1,7 @@
 // Sets up a dev server's owner over HTTP (no app window): accepts the printed invite with the emailed code, turns on
 // phone codes, confirms the recovery codes as saved and saves a profile, then signs that helper session out. Used by
 // specs that need a ready owner on their OWN dev server (so their code-email budget never meets setup.spec's).
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { deriveKey, checkKdf } from '../../src/main/kdf';
 import { totp } from './totp';
 import { codeMails, nextCode, outboxOf } from './mail';
@@ -48,7 +48,9 @@ async function acceptAndSetUp(server: DevServer, email: string, invite: string, 
   const c = await post(base, '/v1/me/totp/confirm', { code: await phoneCode(s.json.secret, clock) }, token);
   if (c.status !== 200) throw new Error(`totp confirm: ${c.status}`);
   if ((await post(base, '/v1/setup/recovery-ack', undefined, token)).status !== 200) throw new Error('recovery ack');
-  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+  let slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+  // the server refuses a slug that holds a team word (admin, team, staff...) for anyone but the owner: such a name gets a neutral one
+  if (/admin|mayobe|moderator|team|staff|support|official/.test(slug.replace(/-/g, ''))) slug = `member-${createHash('sha256').update(email).digest('hex').slice(0, 8)}`;
   const p = await post(base, '/v1/me/profile', { name, slug, roleLine: 'Editor, Mayobe Bros', bio }, token, 'PUT');
   if (p.status !== 200) throw new Error(`profile: ${p.status} ${JSON.stringify(p.json)}`);
   return { token, secret: s.json.secret as string, clock };

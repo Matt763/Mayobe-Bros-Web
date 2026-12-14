@@ -28,10 +28,10 @@ export const OTP_TEXT = {
   stepExpired: 'The sign-in took too long. Sign in again.',
   sent: 'A new email OTP was sent.',
   firstSent: 'An email OTP was sent.',
-  mailHatch: 'The email could not be sent. Use a backup OTP instead, or ask the owner to check the email setup.',
-  mailHatchTotp: 'The email could not be sent. Use your authenticator OTP instead, or ask the owner to check the email setup.',
-  mailSetup: 'The email OTP could not be sent. Ask the owner to check the email setup.',
-  accountLocked: 'This account is locked after many wrong OTPs. Ask the owner to unlock it.',
+  mailHatch: 'The email could not be sent. Use a backup OTP instead, or ask the Administrator to check the email setup.',
+  mailHatchTotp: 'The email could not be sent. Use your authenticator OTP instead, or ask the Administrator to check the email setup.',
+  mailSetup: 'The email OTP could not be sent. Ask the Administrator to check the email setup.',
+  accountLocked: 'Locked after many wrong OTPs. Ask the Administrator to unlock it.',
   canSend: 'A new email OTP can be sent now.',
 } as const;
 

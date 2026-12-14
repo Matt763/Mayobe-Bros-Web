@@ -200,7 +200,7 @@ Where things are: policy `admin-app/src/renderer/lib/passwordPolicy.ts` (pure; m
 Things learned: (1) the window cannot be narrower than 960 px (`minWidth` in `window.ts`), so the narrow screenshots are 960 x 700; (2) the sign-in button is gated
 only on "both fields have text" (a format gate would tell a stranger what a password looks like, and the CEO's first password is a phone number); (3) the temporary
 password box is a password-type field (hidden, with Show), not plain text; (4) `cms-worker/dev.mjs --first-run` (dev only) makes the owner with username `dev.owner` and
-the made-up initial password `0700000000`; (5) the invitation screen's field is also "Username" (an account with no username is accepted with its email); (6) a reset's
+the made-up initial password `24681357`; (5) the invitation screen's field is also "Username" (an account with no username is accepted with its email); (6) a reset's
 button and dialog are "Reset password" and the answer is read from `temp`, an answer with only `code` is refused. Tests: `test/passwordPolicy.test.ts`,
 `passwordChecklist.test.ts`, `passwordComponents.test.ts`, `firstRun.test.ts`, `e2e/first-run.spec.ts`, `e2e/password-look.spec.ts`.
 

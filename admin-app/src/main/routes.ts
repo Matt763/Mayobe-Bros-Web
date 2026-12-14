@@ -79,6 +79,8 @@ const webp = (max: number) => z.instanceof(Uint8Array).refine((b) => b.byteLengt
 const socialLink = (hosts: string[]) =>
   str(300).refine((v) => {
     if (v.trim() === '') return true;
+    // no control, space or separator character anywhere in the raw text (a parser would quietly drop some of them)
+    if (/[\u0000-\u0020\u007f-\u009f\u2028\u2029]/u.test(v)) return false;
     try {
       const u = new URL(v);
       const host = u.hostname.toLowerCase().replace(/^www\./, '');

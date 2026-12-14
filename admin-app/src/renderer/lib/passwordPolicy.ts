@@ -8,6 +8,8 @@
 
 export const POLICY = Object.freeze({ upper: 2, lower: 2, digit: 3, symbol: 1, min: 10, max: 128 });
 export const PASSWORD_MAX = POLICY.max;
+/** The plain sentence for a password with a hidden or line-break character. */
+export const HIDDEN_TEXT = 'No hidden or line-break characters.';
 
 export type RuleId = 'upper' | 'lower' | 'digit' | 'symbol' | 'length';
 export type Rule = { id: RuleId; label: string; need: number; have: number; met: boolean };
@@ -19,9 +21,18 @@ export type PolicyResult = {
   hasControl: boolean;
 };
 
-const CONTROL = /\p{Cc}/u;
+// Hidden characters are refused, not counted: control, format (zero-width, bidi, BOM), line and paragraph separators,
+// lone surrogates, private use and unassigned code points. A symbol is punctuation, a symbol or a space separator only, so
+// a combining mark or a letter of another alphabet counts as nothing. Counting is done on the NFC form, the same string
+// main's key derivation uses, and length is code points of that form (an emoji is one).
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Co}\p{Cn}]/u;
+const SYMBOL = /[\p{P}\p{S}\p{Zs}]/u;
 
-export function checkPassword(pw: string): PolicyResult {
+/** The length the password counts as: code points of its NFC form. */
+export const passwordLength = (pw: string): number => [...pw.normalize('NFC')].length;
+
+export function checkPassword(raw: string): PolicyResult {
+  const pw = raw.normalize('NFC');
   let upper = 0;
   let lower = 0;
   let digit = 0;
@@ -33,8 +44,8 @@ export function checkPassword(pw: string): PolicyResult {
     if (ch >= 'A' && ch <= 'Z') upper++;
     else if (ch >= 'a' && ch <= 'z') lower++;
     else if (ch >= '0' && ch <= '9') digit++;
-    else if (CONTROL.test(ch)) hasControl = true;
-    else symbol++;
+    else if (HIDDEN.test(ch)) hasControl = true;
+    else if (SYMBOL.test(ch)) symbol++;
   }
   const tooLong = length > POLICY.max;
   const rules: Rule[] = [
@@ -56,7 +67,7 @@ export function passwordStrength(pw: string): number {
 export function firstMissing(pw: string): string | null {
   const r = checkPassword(pw);
   if (r.tooLong) return 'Password can have at most 128 characters.';
-  if (r.hasControl) return 'Password cannot contain line breaks or other control characters.';
+  if (r.hasControl) return HIDDEN_TEXT;
   const miss = r.rules.find((x) => !x.met);
   return miss ? `Password needs ${miss.label}.` : null;
 }

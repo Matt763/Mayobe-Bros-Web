@@ -33,7 +33,7 @@ test.beforeAll(async () => {
   win.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   win.on('pageerror', (e) => errors.push(String(e)));
   await win.getByLabel('Username').fill('dev.owner');
-  await win.getByLabel('Password', { exact: true }).fill('0700000000');
+  await win.getByLabel('Password', { exact: true }).fill('24681357');
   await win.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(win.getByRole('heading', { name: 'Check your email' })).toBeVisible({ timeout: 20_000 });
 });
@@ -80,7 +80,7 @@ for (const [name, a, b] of STATES) {
     await size(1280, 800);
     await win.emulateMedia({ colorScheme: 'light' });
     await setStates(a, b);
-    if (name === 'blur-unmet') { await win.getByRole('button', { name: 'Back', exact: true }).focus(); await win.waitForTimeout(300); console.log('EMPH', await win.locator('li[data-emph="true"]').count()); }
+    if (name === 'blur-unmet') { await win.getByRole('button', { name: 'Back', exact: true }).focus(); await win.waitForTimeout(300); }
     await checkContrast(win, 'main.screen', `create password, ${name}`, { roles: ['owner', 'admin', 'publisher'] });
     await win.emulateMedia({ colorScheme: 'light' });
     for (const [w, h] of [[1280, 800], [960, 700]] as const) {
@@ -96,6 +96,9 @@ for (const [name, a, b] of STATES) {
           });
           await wear(win, role, mode);
           await win.waitForTimeout(150);
+          // the Create button is on screen without scrolling, in every state (review round 1, item 13)
+          const box = await win.getByRole('button', { name: 'Create password', exact: true }).boundingBox();
+          expect(box && box.y + box.height <= h, `Create button bottom ${box && box.y + box.height} within ${h} (${name} ${w}x${h})`).toBe(true);
           await win.screenshot({ path: join(DIR, `create-${name}-${role}-${mode}-${w}x${h}.png`) });
           await win.evaluate(() => document.getElementById('look-still')?.remove());
         }

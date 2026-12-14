@@ -4,13 +4,13 @@
   // shown once with Copy; a username is asked for), and per person: role, switch off or on, reset (a temporary password, shown
   // once with Copy and emailed to the person), unlock, sessions with "Sign out
   // everywhere", and computers with Remove. Device names are typed by people: shown as text only.
-  import { onMount, tick } from 'svelte';
+  import { onMount, onDestroy, tick } from 'svelte';
   import { cms, safe, type Fail } from '../lib/cms';
   import { emailProblem } from '../lib/forms';
   import { describedBy, focusFirstError } from '../lib/focus';
-  import { me, syncState, openPage } from '../lib/stores';
+  import { me, syncState, openPage, locked } from '../lib/stores';
   import {
-    TEAM_TEXT, asTeam, asList, inviteMessage, teamMessage, usernameProblem, resetResult, emailedLine, when, day, type Member, type Session, type Device,
+    TEAM_TEXT, asTeam, asList, inviteMessage, teamMessage, usernameProblem, resetResult, emailedLine, SHOWN_MS, when, day, type Member, type Session, type Device,
   } from '../lib/team';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
@@ -160,9 +160,25 @@
     await load();
   }
 
+  // A secret shown on screen goes away after 60 seconds, when the app locks and when this page is left: the text is removed from
+  // the page itself (shown = null removes the element), not hidden by CSS.
+  let hideTimer: ReturnType<typeof setTimeout> | null = null;
+  function hideShown() {
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = null;
+    shown = null;
+    copyStatus = '';
+  }
+  $effect(() => {
+    if ($locked) hideShown();
+  });
+  onDestroy(hideShown);
+
   async function showCode(c: NonNullable<typeof shown>) {
     shown = c;
     copyStatus = '';
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = setTimeout(hideShown, SHOWN_MS);
     await tick();
     document.getElementById('code-title')?.focus();
   }
@@ -248,6 +264,10 @@
       () => act(() => cms.call('team.reset', uid()), TEAM_TEXT.resetDone, async (data) => {
         const t = resetResult(data);
         if (t) await showCode({ code: t.temp, who, name, invite: false, emailed: t.emailed });
+        else {
+          status = '';
+          actError = TEAM_TEXT.resetNoTemp;
+        }
       }));
   }
 
@@ -312,7 +332,7 @@
       <p class="note">{shown.invite ? TEAM_TEXT.codeOnce : TEAM_TEXT.tempOnce}</p>
       {#if shown.invite}<p class="note">{TEAM_TEXT.verifyAddress}</p>{:else}<p class="note" data-testid="temp-emailed">{shown.emailed ? emailedLine(shown.name) : TEAM_TEXT.notEmailed}</p>{/if}
       <div class="actions tight">
-        <button type="button" class="link-btn" onclick={() => (shown = null)}>{shown.invite ? 'Done, hide the key' : 'Done, hide the password'}</button>
+        <button type="button" class="link-btn" onclick={hideShown}>{shown.invite ? 'Done, hide the key' : 'Done, hide the password'}</button>
       </div>
     </section>
   {/if}

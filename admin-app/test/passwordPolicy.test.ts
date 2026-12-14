@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { checkPassword, POLICY, passwordStrength, PASSWORD_MAX } from '../src/renderer/lib/passwordPolicy';
+import { HIDDEN_TEXT, passwordLength, firstMissing, checkPassword, POLICY, passwordStrength, PASSWORD_MAX } from '../src/renderer/lib/passwordPolicy';
 
 const rule = (pw: string, id: string) => checkPassword(pw).rules.find((r) => r.id === id)!;
 const rep = (c: string, n: number) => c.repeat(n);
@@ -53,15 +53,16 @@ describe('boundaries, one rule at a time', () => {
 });
 
 describe('what is a letter, a number, a symbol (spec decision 6)', () => {
-  it('other-alphabet letters and accents are symbols, not letters', () => {
+  it('other-alphabet letters and accents are neither letters of the rules nor symbols (a symbol is punctuation, a symbol sign or a space)', () => {
     const r = checkPassword('éÉñÑ');
     expect(r.rules.find((x) => x.id === 'upper')!.have).toBe(0);
     expect(r.rules.find((x) => x.id === 'lower')!.have).toBe(0);
-    expect(r.rules.find((x) => x.id === 'symbol')!.have).toBe(4);
+    expect(r.rules.find((x) => x.id === 'symbol')!.have).toBe(0);
+    expect(r.rules.find((x) => x.id === 'length')!.have).toBe(4); // but they count towards the length
   });
-  it('non-ASCII digits are symbols, not numbers', () => {
+  it('non-ASCII digits are neither numbers nor symbols', () => {
     expect(rule('٣٣٣', 'digit').have).toBe(0);
-    expect(rule('٣٣٣', 'symbol').have).toBe(3);
+    expect(rule('٣٣٣', 'symbol').have).toBe(0);
   });
   it('an emoji is one character and one symbol', () => {
     const r = checkPassword('😀');
@@ -105,5 +106,61 @@ describe('allMet and strength', () => {
   });
   it('the shape of the server made-up temporary password satisfies it', () => {
     expect(checkPassword('Ab3!Ab3&Ab3k').allMet).toBe(true);
+  });
+});
+
+
+// ---- review round 1 (2026-12-14): NFC, what a symbol is, hidden characters, code points ----
+const u = (...cp: number[]) => String.fromCodePoint(...cp);
+describe('hidden and line-break characters make the password invalid, never a symbol', () => {
+  const base = 'AaBb123';
+  it('three zero-width spaces are not symbols and are refused', () => {
+    const r = checkPassword(base + u(0x200b, 0x200b, 0x200b));
+    expect(r.rules.find((x) => x.id === 'symbol')!.have).toBe(0);
+    expect(r.hasControl).toBe(true);
+    expect(r.allMet).toBe(false);
+  });
+  it('line and paragraph separators, a bidi override, the BOM, a lone surrogate and a private-use character are refused', () => {
+    for (const bad of [u(0x2028, 0x2029) + '!', u(0x202e) + '!', u(0xfeff) + '!', u(0x2066) + '!', u(0xd800) + '!', u(0xe000) + '!', u(0x0378) + '!']) {
+      const r = checkPassword(base + 'xyz' + bad);
+      expect(r.hasControl, JSON.stringify(bad)).toBe(true);
+      expect(r.allMet, JSON.stringify(bad)).toBe(false);
+    }
+  });
+  it('a plain row sentence says what is wrong', () => {
+    expect(HIDDEN_TEXT).toBe('No hidden or line-break characters.');
+    expect(firstMissing(base + 'xyz' + u(0x200b))).toBe(HIDDEN_TEXT);
+  });
+});
+describe('what is a symbol', () => {
+  it('punctuation, symbol signs and a space are symbols', () => {
+    for (const ch of ['!', '-', '_', '+', '$', '\u20ac', ' ', '\u00a0', '\u3000']) expect(rule('AAaa111' + ch + 'bcd', 'symbol').have, JSON.stringify(ch)).toBe(1);
+    expect(rule('AAaa111' + u(0x1f600), 'symbol').have).toBe(1); // an emoji is a symbol sign
+  });
+  it('a combining mark counts as nothing, letter or symbol', () => {
+    const r = checkPassword('AAaa111' + u(0x0301, 0x0301, 0x0301));
+    expect(r.rules.find((x) => x.id === 'symbol')!.have).toBe(0);
+    expect(r.rules.find((x) => x.id === 'lower')!.have).toBe(2);
+  });
+});
+describe('counting is done on the NFC form (the string the key is made from)', () => {
+  it('a decomposed e + accent counts as the one composed letter', () => {
+    const composed = 'AAaa111!' + u(0xe9) + u(0xe9);
+    const decomposed = 'AAaa111!' + 'e' + u(0x301) + 'e' + u(0x301);
+    expect(checkPassword(decomposed)).toEqual(checkPassword(composed));
+    expect(passwordLength(decomposed)).toBe(10);
+    expect(checkPassword(composed).allMet).toBe(true);
+  });
+});
+describe('length is code points', () => {
+  it('128 emoji is exactly at the cap and allowed by the policy', () => {
+    const r = checkPassword(u(0x1f600).repeat(128));
+    expect(passwordLength(u(0x1f600).repeat(128))).toBe(128);
+    expect(r.tooLong).toBe(false);
+    expect(r.rules.find((x) => x.id === 'length')!.have).toBe(128);
+  });
+  it('129 is too long', () => {
+    expect(checkPassword(u(0x1f600).repeat(129)).tooLong).toBe(true);
+    expect(checkPassword(u(0x1f600).repeat(129)).allMet).toBe(false);
   });
 });

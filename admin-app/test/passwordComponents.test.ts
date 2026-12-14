@@ -59,6 +59,7 @@ describe('PasswordChecklist', () => {
   it('after blur, unmet rows are emphasised in words only: no cross icon exists', () => {
     const out = html(PasswordChecklist, { id: 'x', password: 'AB', used: true, blurred: true });
     expect(rowOf(out, 'lower')).toContain('data-emph="true"');
+    expect(rowOf(out, 'digit')).toContain('data-emph="false"'); // only the first unmet row
     expect(rowOf(out, 'upper')).toContain('data-emph="false"');
     expect(html(PasswordChecklist, { id: 'x', password: 'AB', used: true })).not.toContain('data-emph="true"');
     expect(out.match(/<path /g)).toHaveLength(5);
@@ -172,7 +173,7 @@ describe('motion rules of the new styles', () => {
     expect(css).toMatch(/\.tick \{[^}]*0\.14s/);
   });
   it('the emphasis is colour on the words only: no icon, no cross, no shake', () => {
-    expect(css).toMatch(/\.row\.emph \{ color: var\(--err\); \}/);
+    expect(css).toMatch(/\.row\.emph \{ color: color-mix\(in srgb, var\(--err\) 60%, var\(--text-2\)\); \}/);
     expect(css).not.toMatch(/emph[^}]*(animation|content:|transform)/);
   });
 });

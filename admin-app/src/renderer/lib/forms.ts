@@ -31,7 +31,8 @@ export const MESSAGES = {
   inviteRequired: 'Invitation key is required.',
   weak: 'Password does not meet the rules.',
   notNew: 'Choose a different password.',
-  tempWrong: 'Temporary password is incorrect or has expired.',
+  tempWrong: 'Temporary password is incorrect or has expired. If you are sure it is right, wait 5 minutes and try again.',
+  stepTimedOut: 'That step timed out. Sign in again.',
   tempRequired: 'Temporary password is required.',
   usernameRequired: 'Username is required.',
   usernameTaken: 'Username is taken.',
@@ -58,18 +59,18 @@ export const MESSAGES = {
   photoHeavy: 'Photo cannot be made small enough. Try a simpler picture.',
   altRequired: 'Alt text is required.',
   signedOut: 'You were signed out. Sign in again.',
-  accountOff: 'Your account is switched off. Ask the owner.',
+  accountOff: 'Your account is switched off. Ask the Administrator.',
   deviceRemoved: 'This computer was removed. Sign in again.',
   sessionDaily: 'Signed out after 24 hours. Sign in again.',
   sessionUnlock: 'Signed out after 5 wrong passwords. Sign in again.',
   needEmail: 'Enter the username of this account too.',
-  accountLocked: 'This account is locked after many wrong OTPs. Ask the owner to unlock it.',
+  accountLocked: 'Locked after many wrong OTPs. Ask the Administrator to unlock it.',
   capsLock: 'Caps Lock is on.',
   forgot: 'Forgot your password? Ask the Administrator to reset it.',
 } as const;
 
 /** Messages allowed past 80 characters (none today; the long OTP sentences are in lib/otp.ts). */
-export const LONG_MESSAGES: ReadonlySet<string> = new Set([]);
+export const LONG_MESSAGES: ReadonlySet<string> = new Set(['tempWrong']);
 
 /** Whether Caps Lock is on, from a key or pointer event (a note under a password field, L-6). */
 export function capsLockOn(e: { getModifierState?: (key: string) => boolean }): boolean {
@@ -96,6 +97,7 @@ export function signInMessage(r: Extract<CallResult, { ok: false }>): string {
   const c = common(r);
   if (c) return c;
   if (r.error === 'invite_invalid') return MESSAGES.invite;
+  if (r.error === 'flow_gone') return MESSAGES.stepTimedOut;
   if (r.status === 401 || r.status === 400) return MESSAGES.wrong;
   return MESSAGES.server;
 }

@@ -37,5 +37,5 @@
 <div onfocusout={() => (touched = true)} role="presentation">
   <PasswordField id="{idPrefix}-again" label={againLabel} autocomplete="new-password" bind:value={again}
     oninput={() => { usedAgain = true; blurredAgain = false; }} onleave={() => (blurredAgain = usedAgain)}
-    error={errors.again || (mismatch ? MESSAGES.mismatch : '')} />
+    error={errors.again || (mismatch ? MESSAGES.mismatch : '')} reserve />
 </div>

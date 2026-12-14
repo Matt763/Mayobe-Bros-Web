@@ -129,7 +129,7 @@ describe('messages', () => {
     expect(signInMessage({ ok: false, status: 429, error: 'locked', retryAfter: 30 })).toBe('Too many tries. Try again in 1 minute.');
     expect(signInMessage({ ok: false, status: 0, error: 'network' })).toBe('The server cannot be reached.');
     expect(signInMessage({ ok: false, status: 400, error: 'invite_invalid' })).toBe('Invitation key is wrong or expired.');
-    expect(signInMessage({ ok: false, status: 403, error: 'account_locked' })).toBe('This account is locked after many wrong OTPs. Ask the owner to unlock it.');
+    expect(signInMessage({ ok: false, status: 403, error: 'account_locked' })).toBe('Locked after many wrong OTPs. Ask the Administrator to unlock it.');
   });
   it('unlock: the tries left, the end after 5 wrong passwords, the email when the app does not know it', () => {
     expect(unlockMessage({ ok: false, status: 401, error: 'unlock_failed', left: 3 })).toBe('Password is wrong. 3 tries left.');
@@ -143,7 +143,7 @@ describe('messages', () => {
       expect(m).not.toMatch(/sorry|please|!/i);
       expect(m.length, k).toBeLessThanOrEqual(LONG_MESSAGES.has(k) ? 120 : 80);
     }
-    expect([...LONG_MESSAGES]).toEqual([]);
+    expect([...LONG_MESSAGES]).toEqual(['tempWrong']); // the one sentence with the wait
   });
   it('Caps Lock is read from the key event', () => {
     expect(capsLockOn({ getModifierState: (k: string) => k === 'CapsLock' })).toBe(true);
@@ -171,7 +171,7 @@ describe('first run and create-password wording', () => {
     for (const status of [400, 401]) expect(signInMessage({ ok: false, status, error: 'sign_in_failed' })).toBe('Username or password is incorrect.');
   });
   it('create password: the temporary password, a weak or reused password, the wait', () => {
-    expect(createMessage({ ok: false, status: 401, error: 'temp_password_invalid' })).toBe('Temporary password is incorrect or has expired.');
+    expect(createMessage({ ok: false, status: 401, error: 'temp_password_invalid' })).toBe('Temporary password is incorrect or has expired. If you are sure it is right, wait 5 minutes and try again.');
     expect(createMessage({ ok: false, status: 400, error: 'password_weak' })).toBe('Password does not meet the rules.');
     expect(createMessage({ ok: false, status: 400, error: 'password_not_new' })).toBe('Choose a different password.');
     expect(createMessage({ ok: false, status: 429, error: 'locked', retryAfter: 900 })).toBe('Too many tries. Try again in 15 minutes.');
