@@ -1175,9 +1175,9 @@ async function searchAnswer(env, by, key, clamp, latest) {
   const [jobs, since, list, series, rowsRead] = await env.DB.batch([
     env.DB.prepare("SELECT day, status FROM st_jobs WHERE job = 'gsc' AND day BETWEEN ? AND ?").bind(sqlFrom, latest),
     env.DB.prepare("SELECT MIN(day) AS since FROM st_jobs WHERE job = 'gsc' AND status = 'done'"),
-    prep(env, `SELECT ${col} AS k, SUM(clicks) AS c, SUM(impressions) AS i, SUM(position * impressions) AS pw FROM ${table} WHERE %G% AND day BETWEEN ? AND ?
+    prep(env, `SELECT ${col} AS k, SUM(clicks) AS c, SUM(impressions) AS i, SUM(CASE WHEN position IS NOT NULL THEN position * impressions END) AS pw, SUM(CASE WHEN position IS NOT NULL THEN impressions END) AS pi FROM ${table} WHERE %G% AND day BETWEEN ? AND ?
       GROUP BY ${col} ORDER BY SUM(clicks) DESC, SUM(impressions) DESC, ${col} LIMIT ${LIST_CAP + 1}`, [G, sqlFrom, latest], g),
-    prep(env, `SELECT day, SUM(clicks) AS c, SUM(impressions) AS i, SUM(position * impressions) AS pw FROM ${table} WHERE %G% AND day BETWEEN ? AND ?
+    prep(env, `SELECT day, SUM(clicks) AS c, SUM(impressions) AS i, SUM(CASE WHEN position IS NOT NULL THEN position * impressions END) AS pw, SUM(CASE WHEN position IS NOT NULL THEN impressions END) AS pi FROM ${table} WHERE %G% AND day BETWEEN ? AND ?
       GROUP BY day ORDER BY day`, [G, sqlFrom, latest], g),
     env.DB.prepare(SEARCH_ROWS_SQL).bind(g.lo, latest),
   ]);
@@ -1195,6 +1195,7 @@ async function searchAnswer(env, by, key, clamp, latest) {
   let tc = 0;
   let ti = 0;
   let tw = 0;
+  let tp = 0;
   for (let d = start; sinceDay && d <= latest && days.length <= MAX_DAYS; d = gscAddDays(d, 1)) {
     const x = have.get(d);
     if (status.get(d) === 'done') {
@@ -1202,8 +1203,9 @@ async function searchAnswer(env, by, key, clamp, latest) {
       tc += num(x?.c);
       ti += i;
       tw += num(x?.pw);
+      tp += num(x?.pi);
       // a done day with no rows: Google had none that day (0), unlike a gap
-      days.push({ day: d, clicks: num(x?.c), impressions: i, ctr: i > 0 ? round4(num(x.c) / i) : null, position: i > 0 ? round1(num(x.pw) / i) : null });
+      days.push({ day: d, clicks: num(x?.c), impressions: i, ctr: i > 0 ? round4(num(x.c) / i) : null, position: num(x?.pi) > 0 ? round1(num(x.pw) / num(x.pi)) : null });
     } else {
       days.push({ day: d, clicks: null, impressions: null, ctr: null, position: null });
       gaps.push(d);
@@ -1212,7 +1214,7 @@ async function searchAnswer(env, by, key, clamp, latest) {
   }
   const rows = list.results.map((x) => {
     const i = num(x.i);
-    return { key: String(x.k ?? ''), clicks: num(x.c), impressions: i, ctr: i > 0 ? round4(num(x.c) / i) : null, position: i > 0 ? round1(num(x.pw) / i) : null };
+    return { key: String(x.k ?? ''), clicks: num(x.c), impressions: i, ctr: i > 0 ? round4(num(x.c) / i) : null, position: num(x.pi) > 0 ? round1(num(x.pw) / num(x.pi)) : null };
   });
   const range = { from: sinceDay ? start : from, to: latest };
   return {
@@ -1220,7 +1222,7 @@ async function searchAnswer(env, by, key, clamp, latest) {
       source: 'search-console', connected: true, tz: GSC_TZ, delayDays: GSC_DELAY_DAYS, topPerDay: ROWS_PER_DAY, by,
       range, since: sinceDay, estimated: [], gaps, states, partial: false, clamped: clampedOf(clamp, range),
       days,
-      totals: { clicks: tc, impressions: ti, ctr: ti > 0 ? round4(tc / ti) : null, position: ti > 0 ? round1(tw / ti) : null },
+      totals: { clicks: tc, impressions: ti, ctr: ti > 0 ? round4(tc / ti) : null, position: tp > 0 ? round1(tw / tp) : null },
       ...capList(rows),
     }),
   };
@@ -1233,13 +1235,17 @@ export async function indexingRoute(request, _m, env) {
   if (!gscConnected(env)) return notConnected(empty);
   const c = await siteCatalog(env);
   const urls = new Set(articleUrls(env, c));
-  const { results } = await env.DB.prepare('SELECT url, verdict, checked_at FROM st_gsc_inspect LIMIT 5000').all();
+  // the site's list of articles could not be read (no titles): say "not known", never "0 articles"
+  if (!c.titles.size || !urls.size) return json({ source: 'search-console', connected: true, tz: GSC_TZ, ...empty, noindex: null });
+  const { results } = await env.DB.prepare('SELECT url, verdict, coverage, checked_at FROM st_gsc_inspect LIMIT 5000').all();
   let inspected = 0;
   let indexed = 0;
+  let noindex = 0;
   let lo = 0;
   let hi = 0;
   for (const x of results) {
     if (!urls.has(x.url)) continue; // an article that is no longer live is not counted
+    if (/noindex/i.test(x.coverage || '')) { noindex += 1; continue; } // kept out of the search on purpose: not an article to index
     inspected += 1;
     if (x.verdict === 'PASS') indexed += 1;
     const t = num(x.checked_at);
@@ -1247,5 +1253,10 @@ export async function indexingRoute(request, _m, env) {
     if (t > hi) hi = t;
   }
   const iso1 = (t) => (t ? new Date(t).toISOString() : null);
-  return json({ source: 'search-console', connected: true, tz: GSC_TZ, articles: urls.size, inspected, indexed, checkedFrom: iso1(lo), checkedTo: iso1(hi) });
+  // before the first check: null, not 0. "indexed" means Google's verdict PASS (on Google).
+  return json({
+    source: 'search-console', connected: true, tz: GSC_TZ,
+    articles: urls.size - noindex, noindex: inspected || noindex ? noindex : null, inspected: inspected || null, indexed: inspected ? indexed : null,
+    checkedFrom: iso1(lo), checkedTo: iso1(hi),
+  });
 }

@@ -5,8 +5,8 @@
 -- it (it is NOT a Dar es Salaam day, unlike the tables of 0014). The screens say so. Search Console keeps 16 months; the
 -- cron keeps the same 16 months here (older days are deleted by the day job) and does not keep more than Google shows.
 -- Only the top 1,000 rows of each dimension per day are saved (the API's own limit for one question is far higher; 1,000
--- keeps a day small). `position` is Google's average position for that row and day (1 = top); the screens weight it by
--- impressions. Times (`checked_at`) are INTEGER milliseconds since 1970. No table holds a person: Search Console queries
+-- keeps a day small). `position` is Google's average position for that row and day (1 = top), NULL when Google sent none (never 0);
+-- the screens weight it by impressions, rows with no position are left out of the average. Times (`checked_at`) are INTEGER milliseconds since 1970. No table holds a person: Search Console queries
 -- are already anonymised by Google, and only article addresses and the words searched are stored.
 
 -- One row per page address and day. `page` is the path (the site's own address cut off), or the full address for another host.
@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS st_gsc_page_day (
   page        TEXT    NOT NULL,
   clicks      INTEGER NOT NULL DEFAULT 0,
   impressions INTEGER NOT NULL DEFAULT 0,
-  position    REAL    NOT NULL DEFAULT 0,
+  position    REAL,
   PRIMARY KEY (day, page)
 ) WITHOUT ROWID;
 
@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS st_gsc_query_day (
   query       TEXT    NOT NULL,
   clicks      INTEGER NOT NULL DEFAULT 0,
   impressions INTEGER NOT NULL DEFAULT 0,
-  position    REAL    NOT NULL DEFAULT 0,
+  position    REAL,
   PRIMARY KEY (day, query)
 ) WITHOUT ROWID;
 
