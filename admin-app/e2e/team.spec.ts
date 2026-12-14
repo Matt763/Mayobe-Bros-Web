@@ -93,7 +93,7 @@ test('the owner invites a publisher: the invitation key is shown once with Copy 
   expect(code).toMatch(/^[23456789A-HJKMNP-Z]{16}$/);
   await expect(win.getByRole('heading', { name: 'Invitation key for pat@dev.local' })).toBeVisible();
   await expect(win.getByText('Send this invitation key privately. It works for 7 days.')).toBeVisible();
-  await expect(win.getByText('Verify this address in Cloudflare (Email Routing > Destination addresses) before they sign in.')).toBeVisible();
+  await expect(win.getByText('The email OTP goes to this address when they sign in on a new device.')).toBeVisible();
   await win.getByRole('button', { name: 'Copy', exact: true }).click();
   await expect(win.getByText('Copied.')).toBeVisible();
   expect(await ownerApp.evaluate(({ clipboard }) => clipboard.readText())).toBe(code);

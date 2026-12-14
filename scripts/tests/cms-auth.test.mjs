@@ -197,7 +197,7 @@ test('cms auth: two accepts of the same code at once: exactly one wins', async (
   const first = await call(env, 'POST', '/v1/setup/accept', { body: { email: 'ana@example.com', code, key: KEY, deviceId: DEVICE_ID } });
   assert.equal(first.json.error, 'otp_needed');
   assert.equal(first.json.stage, 'email');
-  const body = { email: 'ana@example.com', code, key: KEY, deviceId: DEVICE_ID, challenge: first.json.challenge, emailOtp: codeOf(env.EMAIL.sent[0]) };
+  const body = { email: 'ana@example.com', code, key: KEY, deviceId: DEVICE_ID, challenge: first.json.challenge, emailOtp: codeOf(env.MAILBOX.sent[0]) };
   const rs = await Promise.all([1, 2].map(() => call(env, 'POST', '/v1/setup/accept', { body })));
   assert.deepEqual(rs.map((r) => r.status).sort(), [200, 401]);
   assert.deepEqual(rs.find((r) => r.status === 401).json, { error: 'email_otp_expired' }); // the OTP was used by the other
@@ -667,7 +667,7 @@ test('cms lockout: 20 parallel right keys with wrong authenticator OTPs: at most
   const t = tally(rs);
   assert.equal(t['401:totp_wrong'], 10, JSON.stringify(t));
   assert.equal(t['429:locked'], 10, JSON.stringify(t));
-  assert.equal(env.EMAIL.sent.filter((m) => codeOf(m)).length, 1); // only the invite's email OTP: nothing was emailed
+  assert.equal(env.MAILBOX.sent.filter((m) => codeOf(m)).length, 1); // only the invite's email OTP: nothing was emailed
 });
 
 test('cms lockout: 20 parallel wrong keys from one network across 20 emails: at most 5 are checked', async () => {

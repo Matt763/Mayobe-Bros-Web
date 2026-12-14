@@ -44,7 +44,7 @@ const statsFiles = () => fs.readdirSync(path.join(ROOT, 'cms-worker/src/stats'))
 const SERVER_FILES = () => [...statsFiles(), 'cms-worker/src/index.js'];
 const COUNTER_FILES = ['worker/src/hit.js', 'worker/src/stats.js'];
 // names only tests and the dev server put on env (fakes), or bindings of the platform
-const HOOKS = new Set(['CLOUDFLARE', 'GOOGLE', 'GITHUB', 'STATS_SUBREQ', 'CF_TIMEOUT_MS', 'DB', 'MEDIA', 'EMAIL']);
+const HOOKS = new Set(['CLOUDFLARE', 'GOOGLE', 'GITHUB', 'STATS_SUBREQ', 'CF_TIMEOUT_MS', 'DB', 'MEDIA']);
 
 const stripTicks = (s) => s.replace(/`/g, '');
 const hasTicked = (text, name) => text.includes('`' + name + '`');
@@ -331,4 +331,13 @@ test('the checklist is consistent with itself and with the older checklist, and 
   assert.ok(/rows_read/.test(k) && /tested on made-up data only/.test(k) && !/the first reads almost nothing/.test(k));
   assert.ok(!/`data\/stats\.json`, the two policy pages/.test(k), 'data/stats.json is not a tracked file');
   assert.ok(/git pull --rebase/.test(k.split('## Rollback')[0]), 'step 19 needs the rejected-push advice');
+});
+
+test('the CMS Worker sends with Resend: no EMAIL binding anywhere, RESEND_API_KEY in the settings lists', () => {
+  assert.doesNotMatch(read('cms-worker/wrangler.jsonc'), /send_email|"EMAIL"|env\.EMAIL/);
+  assert.doesNotMatch(read('cms-worker/src/mail.js'), /env\.EMAIL/);
+  assert.ok(hasTicked(claude(), 'RESEND_API_KEY'), 'CLAUDE.md Stats settings list misses RESEND_API_KEY');
+  assert.ok(!hasTicked(claude(), 'EMAIL'), 'CLAUDE.md Stats settings list still names the EMAIL binding');
+  assert.ok(hasTicked(cmsReadme(), 'RESEND_API_KEY') || read('cms-worker/README.md').includes('RESEND_API_KEY'));
+  assert.match(read(OLD_CHECKLIST), /RESEND_API_KEY/);
 });

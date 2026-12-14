@@ -49,12 +49,14 @@ prints nothing secret, and never runs wrangler or sets a secret itself. Nothing 
 
 11. **Owner only.** Look at the `_dmarc` TXT record of mayobebros.com in the Cloudflare DNS page and write down what it says.
     If there is none, first check that Resend's DKIM and SPF records are verified in Resend.
-12. **Owner only.** Onboard mayobebros.com in Cloudflare Email Service and let it add the records it lists.
-    Check after: send one test newsletter email (`node scripts/mail-test.mjs ...`) and confirm it still arrives.
-13. **Owner only.** Set `MAIL_FROM` in `wrangler.jsonc` (`vars`) to the sender on that domain
-    (the value there now is a placeholder: `Mayobe Bros Admin <admin@mayobebros.com>`).
-14. **Owner only.** Verify your own address in Email > Email Routing > Destination addresses (click the link in the email).
-    Do the same for every team member BEFORE you invite them (on the Workers Free plan mail goes only to verified addresses).
+12. **Owner only.** CMS emails go through **Resend**. mayobebros.com is already verified there for the newsletter: open Resend > Domains
+    and check it still says Verified. Nothing is onboarded in Cloudflare any more.
+13. **Owner only.** Resend > API Keys > Create API key, permission **Sending access**, domain **mayobebros.com**. Put the key in your password
+    manager FIRST, then `npx wrangler secret put RESEND_API_KEY` (step 20). `MAIL_FROM` in `wrangler.jsonc` (`vars`) is already
+    `Mayobe Bros Admin <admin@mayobebros.com>`; change it only to another address on mayobebros.com.
+14. **Owner only.** Send yourself one sample: `RESEND_API_KEY=re_... node scripts/cms-mail-test.mjs you@example.com --yes`
+    (`--dry` reads it without sending; `--kind alert` or `--kind notice` for the other designs). Look at it on your phone, in light and dark.
+    Resend has no verified-recipients rule: team members need no extra step before you invite them.
 
 ## E. Secrets (names only; values never go in a file or in the repository)
 
@@ -63,10 +65,9 @@ prints nothing secret, and never runs wrangler or sets a secret itself. Nothing 
 17. **Owner only.** Make and set `TOTP_KEY` (`openssl rand -base64 32`, then `npx wrangler secret put TOTP_KEY`). Never change it later.
 18. **Owner only.** `npx wrangler secret put GH_APP_ID` (the number in `app-id.txt`, step 5).
 19. **Owner only.** `npx wrangler secret put GH_APP_KEY < ~/mayobe-cms-secrets/key-pkcs8.pem` (the folder stays until step 20).
-20. **Owner only.** `npx wrangler secret put GH_INSTALLATION_ID` (the number in `installation-id.txt`, step 6), then delete `~/mayobe-cms-secrets/` after saving it in the password manager.
-    Check after: `npx wrangler secret list` shows exactly these five names.
-    There are no session or JWT secrets (sessions are random tokens stored as SHA-256) and no mail provider key
-    (Cloudflare Email Service is the `EMAIL` binding in `wrangler.jsonc`).
+20. **Owner only.** `npx wrangler secret put GH_INSTALLATION_ID` (the number in `installation-id.txt`, step 6; after saving `~/mayobe-cms-secrets/` in the password manager, delete that folder), then `npx wrangler secret put RESEND_API_KEY` (from step 13).
+    Check after: `npx wrangler secret list` shows exactly these six names: `PEPPER`, `TOTP_KEY`, `GH_APP_ID`, `GH_APP_KEY`, `GH_INSTALLATION_ID`, `RESEND_API_KEY`.
+    There are no session or JWT secrets (sessions are random tokens stored as SHA-256). Email is Resend (`RESEND_API_KEY`); there is no `EMAIL` binding.
 
 ## F. Put the server live
 

@@ -1,15 +1,16 @@
 // CMS Worker (cms-worker/): the email one-time password (OTP) and the order of a sign-in (owner's decisions
 // 2026-12-09, updated after the login audit): password, then the authenticator OTP (or a backup OTP), then the email
-// OTP only on a new device; every invite acceptance needs the email OTP. The Email Service binding is a fake that
+// OTP only on a new device; every invite acceptance needs the email OTP. The Resend fetch (env.MAIL_FETCH) is a fake that
 // records messages (cms-worker/test/helpers.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeEnv, call, codeOf, lastCodeMail, DEVICE_ID, acceptInvite, ageMail } from '../../cms-worker/test/helpers.mjs';
+import { makeEnv, makeMail, call, codeOf, lastCodeMail, DEVICE_ID, acceptInvite, ageMail } from '../../cms-worker/test/helpers.mjs';
 import { createInvite, randomCode, meOf } from '../../cms-worker/src/auth.js';
 import { sha256Hex, hmacHex, seal, totpCode, newTotpSecret } from '../../cms-worker/src/crypto.js';
 import { codeEmail, alertEmail, sendMail, oneLine } from '../../cms-worker/src/mail.js';
 import { opensHatch } from '../../cms-worker/src/challenge.js';
 
+const LOGO = 'https://mayobebros.com/assets/email/logo.png';
 const KEY = Buffer.alloc(32, 7).toString('base64url');
 const KEY2 = Buffer.alloc(32, 9).toString('base64url');
 const NEW_DEVICE = Buffer.alloc(32, 6).toString('base64url'); // never seen: it needs the email OTP
@@ -22,7 +23,7 @@ const login = (env, body, ip = '203.0.113.7') => call(env, 'POST', '/v1/auth/log
 const accept = (env, body, ip = '203.0.113.7') => call(env, 'POST', '/v1/setup/accept', { body: { deviceId: DEVICE_ID, ...body }, ip });
 const fails = async (env, key) => (await env.DB.prepare('SELECT n FROM login_fails WHERE key = ?').bind(key).first())?.n ?? 0;
 const audits = (env, action) => env.DB.prepare('SELECT * FROM audit WHERE action = ? ORDER BY id').bind(action).all().then((r) => r.results);
-const codeMails = (env) => env.EMAIL.sent.filter((m) => codeOf(m));
+const codeMails = (env) => env.MAILBOX.sent.filter((m) => codeOf(m));
 const clearLocks = (env) => env.DB.prepare('DELETE FROM login_fails').run();
 const chRow = (env, id) => env.DB.prepare('SELECT * FROM login_challenges WHERE id = ?').bind(id).first();
 const bk = (env, id, c) => hmacHex(env.PEPPER, `rk:${id}:${c.replaceAll('-', '').toUpperCase()}`);
@@ -45,7 +46,7 @@ async function member(env, email = 'ana@example.com', role = 'admin', { totp = t
   await env.DB.prepare('UPDATE users SET profile_json = ? WHERE id = ?')
     .bind(JSON.stringify({ name, slug: name.toLowerCase(), roleLine: 'Writer', bio: 'Writer' }), id).run();
   await ageMail(env);
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   env.SECRETS = { ...(env.SECRETS || {}), [email]: { id, secret } };
   return { id, secret };
 }
@@ -80,14 +81,14 @@ test('cms mail code: the password and authenticator OTP on a new device send exa
   assert.equal(first.status, 401);
   assert.deepEqual([first.json.error, first.json.stage, first.json.need], ['otp_needed', 'totp', { totp: true, email: true }]);
   assert.match(first.json.challenge, /^[A-Za-z0-9_-]{22}$/);
-  assert.equal(env.EMAIL.sent.length, 0);
+  assert.equal(env.MAILBOX.sent.length, 0);
   const r = await login(env, { email: 'ana@example.com', key: KEY, deviceName: 'Office laptop', challenge: first.json.challenge, totp: await phone(env, id, secret) });
   assert.equal(r.status, 401);
   assert.deepEqual(r.json, { error: 'otp_needed', challenge: first.json.challenge, stage: 'email', maskedEmail: 'a•••@e•••.com', expiresIn: 600, resendIn: 60 });
-  assert.equal(env.EMAIL.sent.length, 1);
-  const m = env.EMAIL.sent[0];
+  assert.equal(env.MAILBOX.sent.length, 1);
+  const m = env.MAILBOX.sent[0];
   assert.equal(m.to, 'ana@example.com');
-  assert.deepEqual(m.from, { email: 'admin@example.com', name: 'Mayobe Bros Admin' });
+  assert.equal(m.from, 'Mayobe Bros Admin <admin@example.com>');
   assert.equal(m.subject, SUBJECT);
   assert.match(codeOf(m), ALPHABET);
   assert.ok(!m.subject.includes(codeOf(m)));
@@ -99,8 +100,8 @@ test('cms mail code: the password and authenticator OTP on a new device send exa
   assert.match(m.text, /If this was not you, change your password\./);
   assert.match(m.html, new RegExp(codeOf(m).slice(0, 3)));
   for (const part of [m.text, m.html, m.subject]) {
-    assert.doesNotMatch(part, /http/i);
-    assert.doesNotMatch(part, /<img|<a\s|src=/i);
+    assert.doesNotMatch(part.split(LOGO).join(''), /http/i); // the logo picture is the only address
+    assert.doesNotMatch(part, /<a\s|<script|<form/i);
     assert.doesNotMatch(part, /\bcode\b/i);
   }
   // only a keyed hash of the OTP is stored, never the OTP
@@ -177,7 +178,7 @@ test('cms mail code: the 6th email OTP in an hour is refused before sending; the
   await env2.DB.prepare('INSERT INTO mail_daily (day, n) VALUES (?, 200) ON CONFLICT(day) DO UPDATE SET n = 200').bind(day).run();
   const full = await start(env2);
   assert.deepEqual([full.r.status, full.r.json], [503, { error: 'mail_unavailable', backupAllowed: false }]);
-  assert.equal(env2.EMAIL.sent.length, 0);
+  assert.equal(env2.MAILBOX.sent.length, 0);
   assert.equal((await env2.DB.prepare("SELECT COUNT(*) AS n FROM login_challenges WHERE used_at IS NULL AND code_hash != ''").first()).n, 0);
 });
 
@@ -354,10 +355,10 @@ test('cms mail code: every role needs the authenticator; without one every devic
   // the device that accepted the invite (known, email OTP within 30 days) still needs the email OTP while the
   // authenticator is off (the 30-day device rule applies only once it is on)
   await ageMail(env);
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   const known = await login(env, { email: 'pub@example.com', key: KEY, deviceId: DEVICE_ID });
   assert.deepEqual([known.status, known.json.stage, known.json.token], [401, 'email', undefined]);
-  assert.equal(env.EMAIL.sent.length, 0);
+  assert.equal(env.MAILBOX.sent.length, 0);
   for (const role of ['owner', 'admin', 'publisher']) {
     assert.equal(meOf({ role, totp_on: 0 }).setup.totpRequired, true, role);
   }
@@ -369,8 +370,8 @@ async function failedSend(failure, backups = ['AAAA2222BBBBC']) {
   const env = makeEnv();
   const m = await member(env);
   await addBackups(env, m.id, backups);
-  if (typeof failure === 'function') env.EMAIL.send = failure;
-  else env.EMAIL.failWith = failure;
+  if (typeof failure === 'function') env.MAILBOX.fetchWith = failure;
+  else env.MAILBOX.failWith = failure;
   return { env, ...m, ...(await start(env)) };
 }
 
@@ -391,10 +392,11 @@ test('cms mail code: a transient send failure answers mail_unavailable {backupAl
 });
 
 test('cms mail code: E_UNKNOWN and setup failures answer mail_unavailable {backupAllowed: false} and open nothing', async () => {
-  const permanent = [['E_RECIPIENT_NOT_ALLOWED'], ['E_RECIPIENT_PLAN_RESTRICTED'], ['E_SENDER_NOT_VERIFIED'], ['E_SENDER_DOMAIN_NOT_AVAILABLE'],
-    ['E_VALIDATION_ERROR'], ['E_SOMETHING_NEW'], ['E_UNKNOWN'],
+  const permanent = [['E_SENDER_NOT_VERIFIED'], ['E_VALIDATION_ERROR'], ['E_NOT_CONFIGURED'], ['E_UNKNOWN'],
     [async () => { throw new Error('network down'); }, 'E_UNKNOWN'],
-    [async () => { throw new TypeError('bad'); }, 'E_BAD_REQUEST']];
+    [async () => { throw new TypeError('fetch failed'); }, 'E_UNKNOWN'],
+    [async () => new Response('<html>bad gateway</html>', { status: 502 }), 'E_UNKNOWN'],
+    ];
   for (const [failure, logged = failure] of permanent) {
     const { env, id, r, ch, base } = await failedSend(failure);
     assert.deepEqual([r.status, r.json], [503, { error: 'mail_unavailable', backupAllowed: false }], logged);
@@ -405,7 +407,7 @@ test('cms mail code: E_UNKNOWN and setup failures answer mail_unavailable {backu
     assert.equal(await usedBackups(env, id), 0, logged);
   }
   // no binding or no MAIL_FROM at all
-  for (const over of [{ EMAIL: undefined }, { MAIL_FROM: '' }]) {
+  for (const over of [{ RESEND_API_KEY: '' }, { MAIL_FROM: '' }]) {
     const env = makeEnv(over);
     const code = await createInvite(env, { email: 'new@example.com', name: 'New', role: 'publisher' });
     const r = await accept(env, { email: 'new@example.com', code, key: KEY });
@@ -496,7 +498,7 @@ test('cms mail code: deviceId is required on login and accept', async () => {
   }
   const c = await login(env, { email: 'ana@example.com', key: KEY, challenge: 'a'.repeat(22), emailOtp: 5 });
   assert.equal(c.status, 400);
-  assert.equal(env.EMAIL.sent.length, 0);
+  assert.equal(env.MAILBOX.sent.length, 0);
 });
 
 test('cms accept: invitation key and password first, then the email OTP; the password is set only after the OTP', async () => {
@@ -505,16 +507,16 @@ test('cms accept: invitation key and password first, then the email OTP; the pas
   // a wrong invitation key: unchanged answer, no email
   let r = await accept(env, { email: 'new@example.com', code: 'ABCDEFGHJKMNPQRS', key: KEY });
   assert.deepEqual([r.status, r.json], [400, { error: 'invite_invalid' }]);
-  assert.equal(env.EMAIL.sent.length, 0);
+  assert.equal(env.MAILBOX.sent.length, 0);
   // the right key: an email, no password, no session
   r = await accept(env, { email: 'new@example.com', code, key: KEY, deviceName: 'Home PC' });
   assert.equal(r.status, 401);
   assert.deepEqual([r.json.error, r.json.stage, r.json.maskedEmail], ['otp_needed', 'email', 'n•••@e•••.com']);
-  assert.equal(env.EMAIL.sent.length, 1);
-  assert.equal(env.EMAIL.sent[0].to, 'new@example.com');
-  assert.match(env.EMAIL.sent[0].text, /to accept your invitation to Mayobe Bros Admin/);
-  assert.match(env.EMAIL.sent[0].text, /Device: Home PC/);
-  const emailOtp = codeOf(env.EMAIL.sent[0]);
+  assert.equal(env.MAILBOX.sent.length, 1);
+  assert.equal(env.MAILBOX.sent[0].to, 'new@example.com');
+  assert.match(env.MAILBOX.sent[0].text, /to accept your invitation to Mayobe Bros Admin/);
+  assert.match(env.MAILBOX.sent[0].text, /Device: Home PC/);
+  const emailOtp = codeOf(env.MAILBOX.sent[0]);
   const user = () => env.DB.prepare('SELECT * FROM users WHERE email = ?').bind('new@example.com').first();
   assert.equal((await user()).pw_hash, null);
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM sessions').first()).n, 0);
@@ -529,7 +531,7 @@ test('cms accept: invitation key and password first, then the email OTP; the pas
   // no OTP: the resend, which waits a minute
   x = await accept(env, { email: 'new@example.com', code, key: KEY, challenge: r.json.challenge });
   assert.equal(x.json.error, 'otp_wait');
-  assert.equal(env.EMAIL.sent.length, 1);
+  assert.equal(env.MAILBOX.sent.length, 1);
   assert.equal((await user()).pw_hash, null);
   // a wrong invitation key with the right OTP: invite_invalid
   x = await accept(env, { email: 'new@example.com', code: 'ABCDEFGHJKMNPQRS', key: KEY, challenge: r.json.challenge, emailOtp });
@@ -547,7 +549,7 @@ test('cms accept: two final steps with one OTP at once: exactly one wins', async
   const env = makeEnv();
   const code = await createInvite(env, { email: 'ana@example.com', name: 'Ana', role: 'publisher' });
   const r = await accept(env, { email: 'ana@example.com', code, key: KEY });
-  const body = { email: 'ana@example.com', code, key: KEY, challenge: r.json.challenge, emailOtp: codeOf(env.EMAIL.sent[0]) };
+  const body = { email: 'ana@example.com', code, key: KEY, challenge: r.json.challenge, emailOtp: codeOf(env.MAILBOX.sent[0]) };
   const rs = await Promise.all([accept(env, body), accept(env, body)]);
   assert.equal(rs.filter((x) => x.status === 200).length, 1);
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM sessions').first()).n, 1);
@@ -557,7 +559,7 @@ test('cms accept: two final steps with one OTP at once: exactly one wins', async
 test('cms accept: cannot go on without mail', async () => {
   const env = makeEnv();
   const code = await createInvite(env, { email: 'new@example.com', name: 'New', role: 'publisher' });
-  env.EMAIL.failWith = 'E_RATE_LIMIT_EXCEEDED'; // even a transient failure opens nothing here
+  env.MAILBOX.failWith = 'E_RATE_LIMIT_EXCEEDED'; // even a transient failure opens nothing here
   const r = await accept(env, { email: 'new@example.com', code, key: KEY });
   assert.deepEqual([r.status, r.json], [503, { error: 'mail_unavailable', backupAllowed: false }]);
   assert.equal((await env.DB.prepare('SELECT pw_hash FROM users WHERE email = ?').bind('new@example.com').first()).pw_hash, null);
@@ -592,14 +594,14 @@ test('cms mail: texts escape HTML and keep device names on one line (no header i
   assert.match(alertEmail({ name: 'Ana', device: `<b> "q" & 's'`, at: 0 }).html, /&lt;b&gt; &quot;q&quot; &amp; &#39;s&#39;/);
   // the alert cuts a long device name to 40 characters too
   assert.ok(alertEmail({ name: 'Ana', device: 'x'.repeat(200), at: 0 }).text.includes(`Device: ${'x'.repeat(40)}\n`));
-  for (const t of [c.text, c.html, a.text, a.html]) assert.doesNotMatch(t, /http|<a\s|<img/i);
+  for (const t of [c.text, c.html, a.text, a.html]) assert.doesNotMatch(t.split(LOGO).join(""), /http|<a\s/i); // the logo picture is the only address
   // a long device name is cut to 40 characters in the OTP email
   assert.ok(codeEmail({ code: 'K7P3M', device: 'x'.repeat(200), at: 0 }).text.includes(`Device: ${'x'.repeat(40)}\n`));
   // a subject given to sendMail is cleaned too; sendMail never throws
-  const sent = [];
-  const env = { MAIL_FROM: 'Mayobe Bros Admin <admin@example.com>', EMAIL: { send: async (m) => { sent.push(m); return {}; } } };
+  const box = makeMail();
+  const env = { MAIL_FROM: 'Mayobe Bros Admin <admin@example.com>', RESEND_API_KEY: 'k', MAIL_FETCH: box.fetch };
   assert.deepEqual(await sendMail(env, { to: 'a@example.com', subject: 'Hi\r\nBcc: x@y.z', text: 't', html: 'h' }), { ok: true });
-  assert.equal(sent[0].subject, 'Hi Bcc: x@y.z');
+  assert.equal(box.sent[0].subject, 'Hi Bcc: x@y.z');
   assert.deepEqual(await sendMail({}, { to: 'a@example.com', subject: 's', text: 't', html: 'h' }), { ok: false, code: 'E_NOT_CONFIGURED' });
 });
 

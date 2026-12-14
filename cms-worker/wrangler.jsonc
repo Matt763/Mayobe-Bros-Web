@@ -11,8 +11,9 @@
     "GH_OWNER": "Matt763",
     "GH_REPO": "Mayobe-Bros-Web",
     "GH_BRANCH": "main",
-    // The sender of the sign-in one-time passwords (OTPs), new-device alerts and security notices. A placeholder: the owner sets it to an address on the
-    // domain onboarded in Cloudflare Email Service (README, "Email for the sign-in one-time passwords (OTPs)") before the first deploy.
+    // The sender of the sign-in one-time passwords (OTPs), new-device alerts and security notices, sent through Resend with the
+    // secret RESEND_API_KEY (a key restricted to sending from mayobebros.com; mayobebros.com is already verified in Resend for
+    // the newsletter). The address must be on that domain. README, "Email for the sign-in one-time passwords (OTPs)".
     "MAIL_FROM": "Mayobe Bros Admin <admin@mayobebros.com>",
     // Stats (Phase 4): the Cloudflare account that holds the engage Worker's Analytics Engine dataset. Not a secret (it
     // is in every dashboard address), but the owner fills it in: the 32-character id under Account Home > Account details.
@@ -32,9 +33,6 @@
   // Every 15 minutes: the stats cron (src/stats/cron.js: budget guard, rollup, engagement, outside sources). One of the
   // 5 cron triggers a Workers Free account may have (the engage Worker uses 1). Phase 2 scheduling shares this trigger.
   "triggers": { "crons": ["*/15 * * * *"] },
-  // Cloudflare Email Service: env.EMAIL.send({to, from, subject, text, html}). On the Workers Free plan it delivers only
-  // to addresses verified in this Cloudflare account (Email Routing > Destination addresses).
-  "send_email": [{ "name": "EMAIL" }],
   "d1_databases": [
     {
       "binding": "DB",

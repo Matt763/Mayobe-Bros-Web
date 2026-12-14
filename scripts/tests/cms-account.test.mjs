@@ -139,7 +139,7 @@ test('cms account: POST /v1/me/recovery needs the password key and a current pho
   assert.ok(stored.includes(await hmacHex(env.PEPPER, `rk:${pub.id}:${r.json.recoveryCodes[0].replaceAll('-', '')}`)));
   assert.ok(!stored.includes(await sha256Hex(r.json.recoveryCodes[0].replaceAll('-', ''))));
   // the person is told (the owner too)
-  assert.deepEqual(env.EMAIL.sent.filter((m) => /New backup one-time passwords/.test(m.subject)).map((m) => m.to).sort(), ['owner@example.com', 'pub@example.com']);
+  assert.deepEqual(env.MAILBOX.sent.filter((m) => /New backup one-time passwords/.test(m.subject)).map((m) => m.to).sort(), ['owner@example.com', 'pub@example.com']);
   // the gate waits for "I saved them"; then everything opens again
   assert.equal((await row(env, pub.id)).recovery_acked, 0);
   let g = await call(env, 'GET', '/v1/audit', { token: pub.token });

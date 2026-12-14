@@ -1,19 +1,24 @@
-// Emails from the CMS, sent with Cloudflare Email Service (the `send_email` binding EMAIL) from MAIL_FROM.
+// Emails from the CMS, sent through Resend (https://api.resend.com/emails, secret RESEND_API_KEY) from MAIL_FROM.
 // Three kinds: the email one-time password (OTP), the new-device alert and the security notices (password changed,
-// authenticator changed, backup OTPs renewed, a backup OTP used, an account lock started, the account locked after 100 wrong OTPs). Plain text plus simple HTML:
-// no links, no pictures, no tracking. Every value put into a message is cleaned (control characters and line breaks
-// become spaces, so a device name can never start a new header or line) and, in the HTML, escaped. The word "code"
-// is never shown to a person (owner's decision 2026-12-09): "one-time password (OTP)" on first mention, then "OTP".
+// authenticator changed, backup OTPs renewed, a backup OTP used, an account lock started, the account locked after
+// 100 wrong OTPs). Each is a plain-text part plus one HTML layout (mail-layout.js, the site's email look): no link, no
+// tracking, one picture (the logo). Every value put into a message is cleaned (control characters and line breaks
+// become spaces, so a device name can never start a new header or line) and, in the HTML, escaped. The word "code" is
+// never shown to a person (owner's decision 2026-12-09): "one-time password (OTP)" on first mention, then "OTP".
+import { shell, kicker, heading, para, otpBlock, details, callout } from './mail-layout.js';
 
 const NAME_MAX = 80;
 const DEVICE_SHOWN = 40; // a device name in the OTP email: at most this many characters
 const EAT_MS = 3 * 3600 * 1000; // East Africa Time (Africa/Dar_es_Salaam) is UTC+3 all year, no daylight saving
 const OTP_SUBJECT = 'Your Mayobe Bros Admin one-time password (OTP)';
 const ALERT_SUBJECT = 'New sign-in to Mayobe Bros Admin';
+const RESEND_URL = 'https://api.resend.com/emails';
+const TIMEOUT_MS = 10000; // env.MAIL_TIMEOUT_MS (tests) may only shorten it
+const WHY = 'You are getting this email because of a sign-in or a security change on a Mayobe Bros Admin account. Nobody at Mayobe Bros will ever ask you for an OTP.';
 
-// The Cloudflare send errors that are temporary (its rate limit and daily limit). Only these let a backup OTP stand in
-// for the email OTP for 10 minutes (challenge.js opensHatch). An error without a code (E_UNKNOWN) or any other code
-// is treated as a setup problem and opens nothing.
+// The send errors that are temporary: Resend's rate limit and its daily quota (HTTP 429). Only these let a backup OTP
+// stand in for the email OTP for 10 minutes (challenge.js opensHatch). Every other failure (a timeout, a 5xx, a refused
+// key or sender, a malformed message, E_UNKNOWN) is treated as a setup problem and opens nothing.
 export const TRANSIENT_MAIL = Object.freeze(['E_RATE_LIMIT_EXCEEDED', 'E_DAILY_LIMIT_EXCEEDED']);
 
 // One line of plain text: unpaired surrogates and zero-width, bidirectional and format controls (U+200B-U+200F,
@@ -29,7 +34,6 @@ export function oneLine(value, max = NAME_MAX) {
   return [...s].slice(0, max).join('');
 }
 
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const pad = (n) => String(n).padStart(2, '0');
 const hhmm = (d) => `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 const ymd = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
@@ -42,14 +46,20 @@ export function when(ms) {
   return `${ymd(u)} ${hhmm(u)} UTC (${eatDay}${hhmm(e)} East Africa Time)`;
 }
 
-function html(lines) {
-  const body = lines.map(([kind, text]) => (kind === 'code'
-    ? `<p style="font-size:28px;font-weight:700;letter-spacing:4px;font-family:monospace;margin:16px 0">${esc(text)}</p>`
-    : `<p style="margin:0 0 12px">${esc(text)}</p>`)).join('');
-  return `<!DOCTYPE html><html><body style="font-family:Arial,sans-serif;font-size:15px;color:#111;line-height:1.5">${body}</body></html>`;
+// One email from structured parts: the HTML (layout) and a plain-text twin written from the same parts, in the same
+// order: intro, OTP, OTP note, rows, tail, the "not you" panel. Every value is plain text here; mail-layout escapes it.
+function compose({ subject, kick, title, preheader, intro = [], otp = null, otpNote = null, rows = [], tail = [], notYou = null }) {
+  const bodyHtml = kicker(kick) + heading(title) + intro.map((t) => para(t)).join('')
+    + (otp ? otpBlock(otp) + para(otpNote, { muted: true, size: 14, mb: 20 }) : '')
+    + (rows.length ? details(rows) : '') + tail.map((t) => para(t)).join('')
+    + (notYou ? callout(notYou[0], notYou.slice(1)) : '');
+  const out = [...intro, ...(otp ? [otp, otpNote] : []), ...(rows.length ? [rows.map(([k, v]) => `${k}: ${v}`).join('\n')] : []), ...tail, ...(notYou ? notYou.slice(1) : [])];
+  return {
+    subject,
+    text: `${out.join('\n\n')}\n\n--\nMayobe Bros Admin\n${WHY}\n`,
+    html: shell({ title: subject, preheader: oneLine(preheader, 120), bodyHtml, why: WHY }),
+  };
 }
-
-const textOf = (lines) => `${lines.map(([, t]) => t).join('\n\n')}\n`;
 
 // The device name as the OTP email shows it: on one line, at most 40 characters, and only letters, digits, spaces and
 // . - _ ' ( ); anything else (the name is chosen by whoever typed the password) is shown as "Not named".
@@ -61,23 +71,31 @@ export function deviceLabel(name) {
 // The email OTP. code: the 5 characters; device: the name the app gave (may be empty); at: ms; purpose: 'login' or
 // 'accept' (invite acceptance). The OTP is never in the subject.
 export function codeEmail({ code, device, at, purpose = 'login' }) {
-  const shown = `${code.slice(0, 3)} ${code.slice(3)}`;
-  const lines = [
-    ['p', purpose === 'accept'
+  const accept = purpose === 'accept';
+  return compose({
+    subject: OTP_SUBJECT,
+    kick: accept ? 'Invitation' : 'Sign-in',
+    title: accept ? 'Your one-time password to accept your invitation' : 'Your one-time password to sign in',
+    preheader: 'Your email OTP is inside. It expires in 10 minutes.',
+    intro: [accept
       ? 'Your one-time password (OTP) to accept your invitation to Mayobe Bros Admin:'
       : 'Your one-time password (OTP) to sign in to Mayobe Bros Admin:'],
-    ['code', shown],
-    ['p', 'It expires in 10 minutes.'],
-    ['p', `Device: ${deviceLabel(device)}`],
-    ['p', `Time: ${when(at)}`],
-    ['p', 'Never share this OTP. Mayobe Bros never asks for it.'],
-    ['p', 'If this was not you, change your password.'],
-  ];
-  return { subject: OTP_SUBJECT, text: textOf(lines), html: html(lines) };
+    otp: `${code.slice(0, 3)} ${code.slice(3)}`,
+    otpNote: 'It expires in 10 minutes.',
+    rows: [['Device', deviceLabel(device)], ['Time', when(at)]],
+    tail: ['Never share this OTP. Mayobe Bros never asks for it.'],
+    notYou: ['Was this not you?', 'If this was not you, change your password.', 'Then tell the owner.'],
+  });
 }
 
 const OTP_LOCK_AT = 100; // lockout.js OTP_FAIL_MAX
 const leftLine = (n) => (n === 1 ? '1 backup one-time password (OTP) is left.' : `${n} backup one-time passwords (OTPs) are left.`);
+const KICK = { password: 'Security notice', authenticator: 'Security notice', backup_renewed: 'Security notice', backup_used: 'Security notice', lock: 'Sign-in paused', lock_otp: 'Sign-in paused', otp_locked: 'Account locked' };
+const TITLE = {
+  password: 'Your password was changed', authenticator: 'Your authenticator was changed', backup_renewed: 'New backup OTPs were made',
+  backup_used: 'A backup OTP was used', lock: 'Sign-in is paused after wrong passwords', lock_otp: 'Sign-in is paused after wrong OTPs',
+  otp_locked: 'Your account is locked',
+};
 
 // The security notices (to the person, and to the owner when the person is not the owner). kind: password |
 // authenticator | backup_renewed | backup_used | lock (wrong passwords) | lock_otp (right password, wrong OTPs) |
@@ -111,47 +129,77 @@ export function noticeEmail({ kind, name, owner = false, left = 0, minutes = 15,
         : 'Ask the owner to clear the lock, then change your password.'],
   };
   const [subject, head, extra, next] = all[kind];
-  const lines = [
-    ['p', head],
-    ...(extra ? [['p', extra]] : []),
-    ['p', `Person: ${oneLine(name) || 'Not named'}`],
-    ['p', `Time: ${when(at)}`],
-    ['p', next],
-  ];
-  return { subject, text: textOf(lines), html: html(lines) };
+  return compose({
+    subject,
+    kick: KICK[kind],
+    title: TITLE[kind],
+    preheader: head,
+    intro: [head, ...(extra ? [extra] : [])],
+    rows: [['Person', oneLine(name) || 'Not named'], ['Time', when(at)]],
+    notYou: ['What to do', next],
+  });
 }
 
 // The new-device alert. name: the person who signed in; device: the device name; at: ms.
 export function alertEmail({ name, device, at }) {
-  const lines = [
-    ['p', 'Someone signed in to Mayobe Bros Admin from a new device.'],
-    ['p', `Person: ${oneLine(name) || 'Not named'}`],
-    ['p', `Device: ${oneLine(device, DEVICE_SHOWN) || 'Not named'}`],
-    ['p', `Time: ${when(at)}`],
-    ['p', 'If this was not you, change your password and tell the owner.'],
-  ];
-  return { subject: ALERT_SUBJECT, text: `${lines.map(([, t]) => t).join('\n\n')}\n`, html: html(lines) };
+  return compose({
+    subject: ALERT_SUBJECT,
+    kick: 'New device',
+    title: 'Someone signed in from a new device',
+    preheader: 'A sign-in to Mayobe Bros Admin came from a device not seen before.',
+    intro: ['Someone signed in to Mayobe Bros Admin from a new device.'],
+    rows: [['Person', oneLine(name) || 'Not named'], ['Device', oneLine(device, DEVICE_SHOWN) || 'Not named'], ['Time', when(at)]],
+    notYou: ['Was this not you?', 'If this was not you, change your password and tell the owner.'],
+  });
 }
 
-// MAIL_FROM "Name <address>" or "address" -> the binding's from value.
+// MAIL_FROM "Name <address>" or "address" -> the header value Resend takes ("Name <address>" or "address"), or null.
 function fromOf(v) {
   const m = /^\s*(.*?)\s*<([^<>\s]+@[^<>\s]+)>\s*$/.exec(String(v || ''));
-  if (m) return m[1] ? { email: m[2], name: oneLine(m[1]) } : m[2];
+  if (m) {
+    const name = oneLine(m[1]).replace(/["<>\\,;]/g, '');
+    return name ? `${name} <${m[2]}>` : m[2];
+  }
   const a = String(v || '').trim();
   return /^[^\s@<>]+@[^\s@<>]+$/.test(a) ? a : null;
 }
 
-// Sends one message. Never throws: { ok: true } or { ok: false, code } with the binding's error code
-// (E_RECIPIENT_NOT_ALLOWED, E_SENDER_NOT_VERIFIED, E_RATE_LIMIT_EXCEEDED, ...), E_BAD_REQUEST for a TypeError
-// (malformed message), E_NOT_CONFIGURED without a binding or MAIL_FROM, E_UNKNOWN otherwise.
+// Resend's answer -> the error code the callers know (challenge.js, devices.js store only this code).
+// 429 is split by Resend's own error name; every other failure is E_UNKNOWN or a setup code, never a transient one.
+function codeOfFailure(status, name) {
+  if (status === 429) return name === 'daily_quota_exceeded' || name === 'monthly_quota_exceeded' ? 'E_DAILY_LIMIT_EXCEEDED' : 'E_RATE_LIMIT_EXCEEDED';
+  if (status === 401) return 'E_NOT_CONFIGURED'; // a missing, invalid or revoked key
+  if (status === 403) return 'E_SENDER_NOT_VERIFIED'; // a restricted key, or a sender domain that is not verified
+  if (status === 400 || status === 422) return 'E_VALIDATION_ERROR';
+  return 'E_UNKNOWN';
+}
+
+// Sends one message. Never throws: { ok: true } or { ok: false, code } with E_RATE_LIMIT_EXCEEDED, E_DAILY_LIMIT_EXCEEDED,
+// E_NOT_CONFIGURED (no key or no MAIL_FROM, or Resend refused the key), E_SENDER_NOT_VERIFIED, E_VALIDATION_ERROR or
+// E_UNKNOWN (a network error, a timeout, a 5xx, anything else). The key and the message are never written to a log or
+// returned. env.MAIL_FETCH (tests and the dev server) stands in for fetch.
 export async function sendMail(env, { to, subject, text, html: body }) {
   const from = fromOf(env.MAIL_FROM);
-  if (!env.EMAIL || typeof env.EMAIL.send !== 'function' || !from) return { ok: false, code: 'E_NOT_CONFIGURED' };
+  const key = typeof env.RESEND_API_KEY === 'string' ? env.RESEND_API_KEY.trim() : '';
+  if (!key || !from) return { ok: false, code: 'E_NOT_CONFIGURED' };
+  const doFetch = typeof env.MAIL_FETCH === 'function' ? env.MAIL_FETCH : fetch;
+  const limit = Number.isFinite(env.MAIL_TIMEOUT_MS) && env.MAIL_TIMEOUT_MS > 0 ? Math.min(env.MAIL_TIMEOUT_MS, TIMEOUT_MS) : TIMEOUT_MS;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), limit);
   try {
-    await env.EMAIL.send({ to: oneLine(to, 254), from, subject: oneLine(subject, 200), text, html: body });
-    return { ok: true };
-  } catch (e) {
-    if (typeof e?.code === 'string' && /^[A-Z0-9_]{1,60}$/.test(e.code)) return { ok: false, code: e.code };
-    return { ok: false, code: e instanceof TypeError ? 'E_BAD_REQUEST' : 'E_UNKNOWN' };
+    const res = await doFetch(RESEND_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'User-Agent': 'mayobe-cms/1.0' },
+      body: JSON.stringify({ from, to: [oneLine(to, 254)], subject: oneLine(subject, 200), text, html: body }),
+      signal: ctl.signal,
+    });
+    if (res.ok) return { ok: true };
+    let name = '';
+    try { name = String((await res.json())?.name ?? ''); } catch { /* not JSON */ }
+    return { ok: false, code: codeOfFailure(res.status, name) };
+  } catch {
+    return { ok: false, code: 'E_UNKNOWN' }; // network error or timeout; nothing from the error is kept
+  } finally {
+    clearTimeout(timer);
   }
 }

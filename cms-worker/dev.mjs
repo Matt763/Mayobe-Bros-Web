@@ -4,9 +4,9 @@
 //   - R2: in memory (draft pictures are gone when the server stops);
 //   - GitHub: FakeGitHub, loaded from the local repository's files. Commits made in dev change only that fake,
 //     never the real repository; nothing is sent to GitHub or to the live site.
-//   - Email: a fake Email Service binding. Every message is appended to ~/.cache/mayobe-cms-dev/outbox.jsonl (mode 600,
+//   - Email: a fake Resend (env.MAIL_FETCH). Every message is appended to ~/.cache/mayobe-cms-dev/outbox.jsonl (mode 600,
 //     one JSON line {to, subject, text, at}) and an email OTP is printed: "[mail] to=<address> code=<code>".
-//     MAYOBE_CMS_DEV_MAIL_FAIL=1 makes every send throw E_RECIPIENT_NOT_ALLOWED (to try mail_unavailable).
+//     MAYOBE_CMS_DEV_MAIL_FAIL=1 makes every send fail with E_SENDER_NOT_VERIFIED (to try mail_unavailable).
 // Secrets (PEPPER, TOTP_KEY) are made once and kept in ~/.cache/mayobe-cms-dev/secrets.json (mode 600), never printed.
 //   node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset] [--seed-stats]
 // --seed-stats (development only): fills the stats tables of migration 0014 with 400 made-up days ending yesterday
@@ -165,26 +165,25 @@ function ownerInvite(db, name, pepper) {
   return code;
 }
 
-// The dev stand-in for Cloudflare Email Service (`send_email` binding): nothing leaves this computer. Each message is
-// appended to <dir>/outbox.jsonl (mode 600) as {to, subject, text, at} (at: ms since 1970); a sign-in code is printed
-// on the console. With MAYOBE_CMS_DEV_MAIL_FAIL=1 every send throws like the real binding does for an address that is
-// not verified (code E_RECIPIENT_NOT_ALLOWED).
+// The dev stand-in for Resend (env.MAIL_FETCH): nothing leaves this computer. Each message is appended to
+// <dir>/outbox.jsonl (mode 600) as {to, subject, text, at} (at: ms since 1970); a sign-in OTP is printed on the console.
+// With MAYOBE_CMS_DEV_MAIL_FAIL=1 every send answers 403 like Resend does for a sender it does not accept
+// (code E_SENDER_NOT_VERIFIED).
 export function devMail(dir, { log = console.log, env = process.env } = {}) {
   const file = path.join(dir, 'outbox.jsonl');
-  return {
-    async send(msg) {
-      if (env.MAYOBE_CMS_DEV_MAIL_FAIL === '1') {
-        const e = new Error('destination address is not verified (dev)');
-        e.code = 'E_RECIPIENT_NOT_ALLOWED';
-        throw e;
-      }
-      if (!msg || typeof msg.to !== 'string' || typeof msg.subject !== 'string' || typeof msg.text !== 'string') throw new TypeError('bad message');
-      fs.appendFileSync(file, `${JSON.stringify({ to: msg.to, subject: msg.subject, text: msg.text, at: Date.now() })}\n`, { mode: 0o600 });
-      fs.chmodSync(file, 0o600);
-      const code = CODE_LINE.exec(msg.text);
-      log(code ? `[mail] to=${msg.to} code=${code[1]}${code[2]}` : `[mail] to=${msg.to} subject=${msg.subject}`);
-      return { messageId: `dev-${Date.now()}` };
-    },
+  const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  return async (url, init = {}) => {
+    if (env.MAYOBE_CMS_DEV_MAIL_FAIL === '1') return reply(403, { statusCode: 403, name: 'validation_error', message: 'dev: sender not accepted' });
+    let msg;
+    try { msg = JSON.parse(init.body); } catch { msg = null; }
+    if (!msg || !Array.isArray(msg.to) || typeof msg.to[0] !== 'string' || typeof msg.subject !== 'string' || typeof msg.text !== 'string') {
+      return reply(422, { statusCode: 422, name: 'validation_error', message: 'dev: bad message' });
+    }
+    fs.appendFileSync(file, `${JSON.stringify({ to: msg.to[0], subject: msg.subject, text: msg.text, at: Date.now() })}\n`, { mode: 0o600 });
+    fs.chmodSync(file, 0o600);
+    const code = CODE_LINE.exec(msg.text);
+    log(code ? `[mail] to=${msg.to[0]} code=${code[1]}${code[2]}` : `[mail] to=${msg.to[0]} subject=${msg.subject}`);
+    return reply(200, { id: `dev-${Date.now()}` });
   };
 }
 
@@ -730,7 +729,8 @@ async function main() {
     GH_INSTALLATION_ID: '1',
     GH_APP_KEY: await devAppKey(),
     GITHUB: failing,
-    EMAIL: devMail(dir),
+    MAIL_FETCH: devMail(dir),
+    RESEND_API_KEY: 'dev-not-a-real-key', // never sent anywhere: MAIL_FETCH answers
     MAIL_FROM: 'Mayobe Bros Admin <admin@dev.local>',
     ...secrets(dir),
   };

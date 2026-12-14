@@ -30,7 +30,7 @@ export type Device = { id: number; name: string; firstAt: number; lastAt: number
 /** The sentences of these screens. Some are longer than the sign-in screens' 80 characters (the brief's own lines). */
 export const TEAM_TEXT = {
   codeOnce: 'Send this invitation key privately. It works for 7 days.',
-  verifyAddress: 'Verify this address in Cloudflare (Email Routing > Destination addresses) before they sign in.',
+  verifyAddress: 'The email OTP goes to this address when they sign in on a new device.',
   copied: 'Copied.',
   notCopied: 'The key could not be copied. Select it and copy it by hand.',
   userExists: 'That email already has an account.',

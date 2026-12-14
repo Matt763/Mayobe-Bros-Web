@@ -113,8 +113,10 @@ describe('wording: no user-visible "code"', () => {
   });
 
   it('no email of the server uses it', () => {
-    const f = join(ROOT, '../cms-worker/src/mail.js');
-    expect(hits(f, jsStrings(readFileSync(f, 'utf8')).filter(sentence))).toEqual([]);
+    for (const name of ['mail.js', 'mail-layout.js']) {
+      const f = join(ROOT, '../cms-worker/src', name);
+      expect(hits(f, jsStrings(readFileSync(f, 'utf8')).filter(sentence))).toEqual([]);
+    }
   });
 });
 

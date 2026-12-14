@@ -17,7 +17,8 @@ const MIGRATIONS = new URL('../../cms-worker/migrations/', import.meta.url);
 const ALERT = 'New sign-in to Mayobe Bros Admin';
 
 const audits = (env, action) => env.DB.prepare('SELECT * FROM audit WHERE action = ? ORDER BY id').bind(action).all().then((r) => r.results);
-const alerts = (env) => env.EMAIL.sent.filter((m) => m.subject === ALERT);
+const LOGO = 'https://mayobebros.com/assets/email/logo.png';
+const alerts = (env) => env.MAILBOX.sent.filter((m) => m.subject === ALERT);
 
 // A user with setup finished (password from the invite, TOTP and profile in the database).
 async function ready(env, email, name, role) {
@@ -44,7 +45,7 @@ async function team(env) {
   const owner = await ready(env, 'owner@example.com', 'Mclean Mbaga', 'owner');
   const pub = await ready(env, 'pub@example.com', 'Peter Pub', 'publisher');
   const admin = await ready(env, 'admin@example.com', 'Ana Admin', 'admin');
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   return { owner, pub, admin };
 }
 
@@ -77,12 +78,12 @@ test('cms devices: a first sign-in on a new device alerts the person and the own
     assert.match(m.text, /Peter <b>laptop<\/b>/);
     assert.match(m.text, /UTC/);
     assert.doesNotMatch(m.html, /<b>laptop/);
-    assert.doesNotMatch(m.text + m.html, /http/i);
+    assert.doesNotMatch((m.text + m.html).split(LOGO).join(''), /http/i); // the logo picture is the only address
   }
   const d = await audits(env, 'device.new');
   assert.equal(d.at(-1).actor_id, pub.id);
   assert.equal(JSON.parse(d.at(-1).detail_json).name, 'Peter <b>laptop</b>');
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   await signInOn(env, pub, LAPTOP);
   assert.equal(alerts(env).length, 0);
   // the owner's own new device: one alert, to the owner
@@ -107,8 +108,8 @@ test('cms devices: an alert that cannot be sent never blocks the sign-in and is 
   assert.deepEqual([first.json.error, first.json.stage], ['otp_needed', 'totp']);
   const second = await call(env, 'POST', '/v1/auth/login', { body: { ...body, challenge: first.json.challenge, totp: await totpCode(pub.secret, Date.now() / 1000) } });
   assert.deepEqual([second.json.error, second.json.stage], ['otp_needed', 'email']);
-  const code = codeOf(env.EMAIL.sent.at(-1));
-  env.EMAIL.failWith = 'E_RATE_LIMIT_EXCEEDED';
+  const code = codeOf(env.MAILBOX.sent.at(-1));
+  env.MAILBOX.failWith = 'E_RATE_LIMIT_EXCEEDED';
   const r = await call(env, 'POST', '/v1/auth/login', { body: { ...body, challenge: first.json.challenge, emailOtp: code } });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   const f = await audits(env, 'mail.fail');
@@ -147,7 +148,7 @@ test('cms devices: removing a device ends its sessions; its next sign-in alerts 
   assert.equal(rm.length, 1);
   assert.equal(rm[0].actor_id, pub.id);
   assert.equal((await call(env, 'DELETE', `/v1/me/devices/${dev.id}`, { token: phone })).status, 404); // already removed
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   const before = (await audits(env, 'device.new')).length;
   await signInOn(env, pub, LAPTOP, 'Laptop');
   assert.equal(alerts(env).length, 2);
@@ -207,7 +208,7 @@ test('cms devices: last use is written at most every 5 minutes', async () => {
 test('cms devices: the invite acceptance remembers its device too', async () => {
   const env = makeEnv();
   await ready(env, 'owner@example.com', 'Mclean Mbaga', 'owner');
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   const code = await createInvite(env, { email: 'new@example.com', name: 'New One', role: 'publisher' });
   const r = await acceptInvite(env, { email: 'new@example.com', code, key: KEY, deviceId: DEVICE_ID, deviceName: 'New PC' });
   assert.equal(r.status, 200);
@@ -245,7 +246,7 @@ test('cms devices: owner reset and deactivation mark the person\'s devices remov
   assert.equal((await call(env, 'PATCH', `/v1/team/${pub.id}`, { token: owner.token, body: { active: false } })).status, 200);
   assert.equal(await active(pub.id), 0);
   assert.equal((await call(env, 'PATCH', `/v1/team/${pub.id}`, { token: owner.token, body: { active: true } })).status, 200);
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   await signInOn(env, pub, LAPTOP, 'Laptop');
   assert.deepEqual(alerts(env).map((m) => m.to).sort(), ['owner@example.com', 'pub@example.com']);
   // reset: the devices are gone too
@@ -259,7 +260,7 @@ test('cms dev mail: the dev server writes emails to outbox.jsonl (mode 600), pri
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cms-mail-'));
   try {
     const lines = [];
-    const env = makeEnv({ EMAIL: devMail(dir, { log: (l) => lines.push(l), env: {} }) });
+    const env = makeEnv({ MAIL_FETCH: devMail(dir, { log: (l) => lines.push(l), env: {} }) });
     const code = await createInvite(env, { email: 'new@example.com', name: 'New', role: 'publisher' });
     const r = await call(env, 'POST', '/v1/setup/accept', { body: { email: 'new@example.com', code, key: KEY, deviceId: DEVICE_ID } });
     assert.equal(r.json.error, 'otp_needed');
@@ -270,11 +271,11 @@ test('cms dev mail: the dev server writes emails to outbox.jsonl (mode 600), pri
     assert.equal(msg.to, 'new@example.com');
     assert.match(lines[0], /^\[mail\] to=new@example\.com code=[23456789A-HJKMNP-Z]{5}$/);
     assert.equal(lines[0].slice(-5), codeOf(msg));
-    const failing = makeEnv({ EMAIL: devMail(dir, { log: () => {}, env: { MAYOBE_CMS_DEV_MAIL_FAIL: '1' } }) });
+    const failing = makeEnv({ MAIL_FETCH: devMail(dir, { log: () => {}, env: { MAYOBE_CMS_DEV_MAIL_FAIL: '1' } }) });
     const code2 = await createInvite(failing, { email: 'b@example.com', name: 'B', role: 'publisher' });
     const f = await call(failing, 'POST', '/v1/setup/accept', { body: { email: 'b@example.com', code: code2, key: KEY, deviceId: DEVICE_ID } });
     assert.deepEqual([f.status, f.json], [503, { error: 'mail_unavailable', backupAllowed: false }]);
-    assert.deepEqual(JSON.parse((await audits(failing, 'mail.fail'))[0].detail_json), { code: 'E_RECIPIENT_NOT_ALLOWED' });
+    assert.deepEqual(JSON.parse((await audits(failing, 'mail.fail'))[0].detail_json), { code: 'E_SENDER_NOT_VERIFIED' });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

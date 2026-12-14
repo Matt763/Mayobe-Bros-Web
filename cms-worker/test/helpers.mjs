@@ -42,22 +42,37 @@ export function makeR2() {
   };
 }
 
-// Stand-in for the Cloudflare Email Service binding (send_email): records every message in .sent. Set .failWith to an
-// error code (e.g. 'E_RECIPIENT_NOT_ALLOWED') to make every send throw like the real binding does.
+// Stand-in for Resend: env.MAIL_FETCH(url, init) answers like api.resend.com/emails. Every accepted message is recorded in
+// .sent in the shape the tests read ({ to, from, subject, text, html }); .calls keeps the raw url and init (headers, body).
+// Set .failWith to an error code the mapper knows (a key of FAIL below) to make every send fail like Resend does, or
+// .fetchWith to a function to replace the whole answer (it may throw, like a network error).
+const FAIL = {
+  E_RATE_LIMIT_EXCEEDED: [429, 'rate_limit_exceeded'],
+  E_DAILY_LIMIT_EXCEEDED: [429, 'daily_quota_exceeded'],
+  E_NOT_CONFIGURED: [401, 'invalid_api_key'],
+  E_SENDER_NOT_VERIFIED: [403, 'validation_error'],
+  E_VALIDATION_ERROR: [422, 'validation_error'],
+  E_UNKNOWN: [500, 'internal_server_error'],
+};
 export function makeMail() {
-  return {
+  const mail = {
     sent: [],
+    calls: [],
     failWith: null,
-    async send(msg) {
-      if (this.failWith) {
-        const e = new Error('send failed');
-        e.code = this.failWith;
-        throw e;
+    fetchWith: null,
+    async fetch(url, init = {}) {
+      mail.calls.push({ url, init });
+      if (mail.fetchWith) return mail.fetchWith(url, init);
+      if (mail.failWith) {
+        const [status, name] = FAIL[mail.failWith] || [418, 'unmapped'];
+        return new Response(JSON.stringify({ statusCode: status, name, message: 'failed' }), { status, headers: { 'content-type': 'application/json' } });
       }
-      this.sent.push(msg);
-      return { messageId: `m${this.sent.length}` };
+      const b = JSON.parse(init.body);
+      mail.sent.push({ to: b.to[0], from: b.from, subject: b.subject, text: b.text, html: b.html });
+      return new Response(JSON.stringify({ id: `m${mail.sent.length}` }), { status: 200, headers: { 'content-type': 'application/json' } });
     },
   };
+  return mail;
 }
 
 // The sign-in code in an email (5 characters on a line of their own, written "K7P 3M"), normalised; null when there is none.
@@ -68,7 +83,7 @@ export function codeOf(msg) {
 
 // The newest code email sent to `to` (any address when omitted).
 export function lastCodeMail(env, to) {
-  return [...env.EMAIL.sent].reverse().find((m) => codeOf(m) && (to === undefined || m.to === to)) || null;
+  return [...env.MAILBOX.sent].reverse().find((m) => codeOf(m) && (to === undefined || m.to === to)) || null;
 }
 
 export const DEVICE_ID = Buffer.alloc(32, 3).toString('base64url'); // what the app keeps in userData/device.json
@@ -114,7 +129,7 @@ export const acceptInvite = (env, body, opts) => twoStep(env, '/v1/setup/accept'
 
 // overrides: anything to add or replace, e.g. { GITHUB: new FakeGitHub() }. GITHUB stays undefined unless given.
 export function makeEnv(overrides = {}) {
-  return {
+  const env = {
     DB: makeD1(new URL('../migrations/', import.meta.url)),
     MEDIA: makeR2(),
     SITE_ORIGIN: 'https://mayobebros.com',
@@ -124,10 +139,16 @@ export function makeEnv(overrides = {}) {
     PEPPER: 'test-pepper-0123456789abcdef0123456789abcdef',
     TOTP_KEY: 'dGVzdC10b3RwLWtleS0zMi1ieXRlcy0wMTIzNDU2Nzg=', // 32 bytes, base64 (test value only)
     GITHUB: undefined,
-    EMAIL: makeMail(),
+    MAILBOX: undefined,
+    MAIL_FETCH: undefined,
+    RESEND_API_KEY: 'test-resend-key-not-real',
     MAIL_FROM: 'Mayobe Bros Admin <admin@example.com>',
     ...overrides,
   };
+  // MAILBOX is the recorder; MAIL_FETCH (what mail.js calls) is its fetch unless a test gives another.
+  env.MAILBOX ??= makeMail();
+  if (!overrides.MAIL_FETCH) env.MAIL_FETCH = (url, init) => env.MAILBOX.fetch(url, init);
+  return env;
 }
 
 // One request to the Worker. Returns { status, json, headers }; json is null for an empty body.

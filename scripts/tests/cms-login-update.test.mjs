@@ -9,6 +9,7 @@ import { sha256Hex, hmacHex, seal, totpCode, newTotpSecret } from '../../cms-wor
 import { codeEmail } from '../../cms-worker/src/mail.js';
 import { opensHatch } from '../../cms-worker/src/challenge.js';
 
+const LOGO = 'https://mayobebros.com/assets/email/logo.png';
 const KEY = Buffer.alloc(32, 7).toString('base64url');
 const KEY2 = Buffer.alloc(32, 9).toString('base64url');
 const WRONG = Buffer.alloc(32, 8).toString('base64url');
@@ -22,8 +23,8 @@ const login = (env, body, ip = '203.0.113.7') => call(env, 'POST', '/v1/auth/log
 const failRow = (env, key) => env.DB.prepare('SELECT * FROM login_fails WHERE key = ?').bind(key).first();
 const fails = async (env, key) => (await failRow(env, key))?.n ?? 0;
 const audits = (env, action) => env.DB.prepare('SELECT * FROM audit WHERE action = ? ORDER BY id').bind(action).all().then((r) => r.results);
-const codeMails = (env) => env.EMAIL.sent.filter((m) => codeOf(m));
-const mailsTo = (env, to, subject) => env.EMAIL.sent.filter((m) => m.to === to && (subject === undefined || subject.test(m.subject)));
+const codeMails = (env) => env.MAILBOX.sent.filter((m) => codeOf(m));
+const mailsTo = (env, to, subject) => env.MAILBOX.sent.filter((m) => m.to === to && (subject === undefined || subject.test(m.subject)));
 const ip = (i) => `198.51.100.${i}`;
 
 // A set-up person: invite accepted on DEVICE_ID (with the email OTP), authenticator on, profile saved. The mail log
@@ -37,7 +38,7 @@ async function member(env, email = 'ana@example.com', role = 'admin', name = 'An
   await env.DB.prepare('UPDATE users SET totp_enc = ?, totp_on = 1, profile_json = ?, name_key = ? WHERE id = ?')
     .bind(await seal(secret, env.TOTP_KEY), JSON.stringify({ name, slug: name.toLowerCase(), roleLine: 'Writer', bio: 'Writer' }), name.toLowerCase(), id).run();
   await ageMail(env);
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   return { id, email, secret, token: r.json.token };
 }
 
@@ -68,7 +69,7 @@ test('login update: step 1 sends no email', async () => {
     assert.match(r.json.challenge, /^[A-Za-z0-9_-]{22}$/);
     assert.deepEqual(r.json.need, { totp: true, email: deviceId === NEW_DEVICE });
   }
-  assert.equal(env.EMAIL.sent.length, 0);
+  assert.equal(env.MAILBOX.sent.length, 0);
   assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM mail_log WHERE kind = 'code' AND at > ?").bind(Date.now() - 3600000).first()).n, 0);
   assert.equal(await daily(), before);
   // nothing is counted, and the person can still sign in
@@ -84,7 +85,7 @@ test('login update: email OTP only after authenticator OTP on a new device', asy
   // a wrong authenticator OTP sends nothing and is counted
   const bad = await login(env, { email: 'ana@example.com', key: KEY, deviceId: NEW_DEVICE, challenge: r1.json.challenge, totp: '000000' });
   assert.deepEqual([bad.status, bad.json.error], [401, 'totp_wrong']);
-  assert.equal(env.EMAIL.sent.length, 0);
+  assert.equal(env.MAILBOX.sent.length, 0);
   assert.equal(await fails(env, 'acct:ana@example.com'), 1);
   // the right one: the email goes out now
   const r2 = await login(env, { email: 'ana@example.com', key: KEY, deviceId: NEW_DEVICE, challenge: r1.json.challenge, totp: await phone(env, ana) });
@@ -109,7 +110,7 @@ test('login update: email OTP only after authenticator OTP on a new device', asy
   // the account count is cleared by the full sign-in
   assert.equal(await fails(env, 'acct:ana@example.com'), 0);
   // the same device next time: password and authenticator OTP only
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   const again = await signIn(env, { email: 'ana@example.com', key: KEY, deviceId: NEW_DEVICE, totp: await phone(env, ana) });
   assert.equal(again.status, 200);
   assert.equal(codeMails(env).length, 0);
@@ -121,7 +122,7 @@ test('login update: known device within 30 days needs no email OTP', async () =>
   await env.DB.prepare('UPDATE devices SET email_ok_at = ? WHERE user_id = ?').bind(Date.now() - 29 * DAY, ana.id).run();
   const r = await signIn(env, { email: 'ana@example.com', key: KEY, totp: await phone(env, ana) });
   assert.equal(r.status, 200, JSON.stringify(r.json));
-  assert.equal(env.EMAIL.sent.length, 0);
+  assert.equal(env.MAILBOX.sent.length, 0);
   assert.deepEqual((await audits(env, 'auth.login')).map((a) => JSON.parse(a.detail_json).method), ['totp']);
 });
 
@@ -196,9 +197,9 @@ test('login update: account lock emails the person once', async () => {
   await lockAccount(env, 'ana@example.com', 20);
   assert.equal(mailsTo(env, 'ana@example.com', lockMail).length, 1);
   // an unknown address gets nothing (and nothing is sent anywhere)
-  const n = env.EMAIL.sent.length;
+  const n = env.MAILBOX.sent.length;
   await lockAccount(env, 'nobody@example.com', 40);
-  assert.equal(env.EMAIL.sent.length, n);
+  assert.equal(env.MAILBOX.sent.length, n);
 });
 
 test('login update: unlock ignores the account lock and ends the session after 5 wrong passwords', async () => {
@@ -337,8 +338,7 @@ test('login update: E_UNKNOWN does not open the backup door for the email OTP', 
   const ana = await member(env);
   const backup = 'ABCDEFGHJKMNP';
   await env.DB.prepare('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)').bind(ana.id, await hmacHex(env.PEPPER, `rk:${ana.id}:${backup}`)).run();
-  const realSend = env.EMAIL.send;
-  env.EMAIL.send = async () => { throw new Error('something odd'); }; // no code: sendMail records E_UNKNOWN
+  env.MAILBOX.fetchWith = async () => { throw new Error('something odd'); }; // no code: sendMail records E_UNKNOWN
   const body = { email: 'ana@example.com', key: KEY, deviceId: NEW_DEVICE };
   const r1 = await login(env, body);
   const r2 = await login(env, { ...body, challenge: r1.json.challenge, totp: await phone(env, ana) });
@@ -348,8 +348,8 @@ test('login update: E_UNKNOWN does not open the backup door for the email OTP', 
   assert.equal(hatch.json.error, 'otp_needed');
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM recovery_codes WHERE used_at IS NOT NULL').first()).n, 0);
   // a real transient failure opens it
-  env.EMAIL.send = realSend;
-  env.EMAIL.failWith = 'E_RATE_LIMIT_EXCEEDED';
+  env.MAILBOX.fetchWith = null;
+  env.MAILBOX.failWith = 'E_RATE_LIMIT_EXCEEDED';
   await ageMail(env);
   const s1 = await login(env, body);
   const s2 = await login(env, { ...body, challenge: s1.json.challenge, totp: await phone(env, ana) });
@@ -373,7 +373,7 @@ test('login update: OTP email subject and body lines', async () => {
     assert.match(m.text, /Never share this OTP\. Mayobe Bros never asks for it\./);
     assert.match(m.text, /If this was not you, change your password\./);
     for (const part of [m.text, m.html, m.subject]) {
-      assert.doesNotMatch(part, /http/i);
+      assert.doesNotMatch(part.split(LOGO).join(''), /http/i);
       assert.doesNotMatch(part, /\bcodes?\b/i);
     }
     if (purpose === 'accept') assert.match(m.text, /to accept your invitation/);
@@ -402,7 +402,7 @@ test('login update: security notices', async () => {
   const check = (subject) => {
     const m = mailsTo(env, 'ana@example.com', subject).at(-1);
     assert.match(m.text, /If this was not you/);
-    for (const part of [m.text, m.html, m.subject]) assert.doesNotMatch(part, /http|\bcodes?\b/i);
+    for (const part of [m.text, m.html, m.subject]) assert.doesNotMatch(part.split(LOGO).join(''), /http|\bcodes?\b/i);
   };
 
   // a backup OTP used (with how many are left)
@@ -416,14 +416,14 @@ test('login update: security notices', async () => {
   const token = s.json.token;
 
   // password changed
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   const pw = await call(env, 'POST', '/v1/me/password', { token, body: { key: KEY, newKey: KEY2, totp: await phone(env, ana) } });
   assert.equal(pw.status, 204, JSON.stringify(pw.json));
   assert.deepEqual(both(/password was changed/i), [1, 1]);
   check(/password was changed/i);
 
   // backup OTPs renewed
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   const rn = await call(env, 'POST', '/v1/me/recovery', { token, body: { key: KEY2, totp: await phone(env, ana) } });
   assert.equal(rn.status, 200, JSON.stringify(rn.json));
   assert.deepEqual(both(/new backup/i), [1, 1]);
@@ -431,7 +431,7 @@ test('login update: security notices', async () => {
   await call(env, 'POST', '/v1/setup/recovery-ack', { token });
 
   // authenticator changed (the lost-phone path: password + backup OTP)
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   const st = await call(env, 'POST', '/v1/me/totp/start', { token, body: { key: KEY2, backup: rn.json.recoveryCodes[0] } });
   assert.equal(st.status, 200, JSON.stringify(st.json));
   const cf = await call(env, 'POST', '/v1/me/totp/confirm', { token, body: { code: await totpCode(st.json.secret, Date.now() / 1000) } });
@@ -440,12 +440,12 @@ test('login update: security notices', async () => {
   check(/authenticator/i);
 
   // lock started
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   await lockAccount(env, 'ana@example.com');
   assert.deepEqual(both(/Several sign-in attempts failed/), [1, 1]);
   check(/Several sign-in attempts failed/);
   // the owner's own notices go to the owner once
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   await lockAccount(env, 'owner@example.com', 50);
   assert.equal(mailsTo(env, 'owner@example.com').length, 1);
 });
@@ -479,7 +479,7 @@ test('login update: 100 failed second-step tries after the right password lock t
 
   // the 100th consecutive failure locks the account
   await env.DB.prepare('UPDATE users SET otp_fails = 99 WHERE id = ?').bind(ana.id).run();
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   r = await signIn(env, { email: 'ana@example.com', key: KEY, totp: await wrongTotp(env, ana) }, { ip: ip(7) });
   assert.equal(r.json.error, 'totp_wrong');
   const u = await userRow(env, ana.id);
@@ -491,13 +491,13 @@ test('login update: 100 failed second-step tries after the right password lock t
   assert.deepEqual([mailsTo(env, 'ana@example.com', /locked/i).length, mailsTo(env, 'owner@example.com', /locked/i).length], [1, 1]);
   assert.match(mailsTo(env, 'ana@example.com', /locked/i)[0].text, /Your password was used with a wrong one-time password \(OTP\)/);
   // the right password AND the right authenticator OTP are refused now, not counted, and nothing is emailed
-  const sent = env.EMAIL.sent.length;
+  const sent = env.MAILBOX.sent.length;
   const acctBefore = await fails(env, 'acct:ana@example.com');
   r = await signIn(env, { email: 'ana@example.com', key: KEY, totp: await phone(env, ana) }, { ip: ip(8) });
   assert.deepEqual([r.status, r.json], [403, { error: 'account_locked' }]);
   r = await signIn(env, { email: 'ana@example.com', key: KEY, deviceId: NEW_DEVICE }, { ip: ip(9) });
   assert.deepEqual([r.status, r.json], [403, { error: 'account_locked' }]);
-  assert.equal(env.EMAIL.sent.length, sent);
+  assert.equal(env.MAILBOX.sent.length, sent);
   assert.equal(await fails(env, 'acct:ana@example.com'), acctBefore);
   // a wrong password still answers sign_in_failed (a stranger learns nothing)
   r = await login(env, { email: 'ana@example.com', key: WRONG }, ip(10));
@@ -523,7 +523,7 @@ test('login update: the lock email says whether the password was right', async (
   assert.doesNotMatch(m[0].text, /password was used/i);
   // the right password with wrong authenticator OTPs: its own notice, not held back by the earlier one
   await env.DB.prepare('DELETE FROM login_fails').run();
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   for (let i = 0; i < 10; i++) {
     const r = await signIn(env, { email: 'ana@example.com', key: KEY, totp: await wrongTotp(env, ana) }, { ip: ip(30 + i) });
     assert.equal(r.json.error, 'totp_wrong');
@@ -532,7 +532,7 @@ test('login update: the lock email says whether the password was right', async (
   assert.equal(m.length, 1);
   assert.match(m[0].text, /Your password was used with a wrong one-time password \(OTP\)/);
   assert.match(m[0].text, /change your password/i);
-  for (const t of env.EMAIL.sent.map((x) => x.text)) assert.doesNotMatch(t, /nothing was accepted/i);
+  for (const t of env.MAILBOX.sent.map((x) => x.text)) assert.doesNotMatch(t, /nothing was accepted/i);
 });
 
 test('login update: the lock email is sent after the answer (ctx.waitUntil)', async () => {
@@ -542,7 +542,7 @@ test('login update: the lock email is sent after the answer (ctx.waitUntil)', as
   await lockAccount(env, 'ana@example.com');
   await env.DB.prepare("UPDATE login_fails SET n = 9, until = NULL WHERE key = 'acct:ana@example.com'").run();
   await env.DB.prepare("DELETE FROM audit WHERE action LIKE 'notice.%'").run();
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   const pending = [];
   const ctx = { waitUntil: (p) => pending.push(p), passThroughOnException() {} };
   const req = new Request('https://cms.test/v1/auth/login', {
@@ -561,7 +561,7 @@ test('login update: without the authenticator, step 1 sends no email and every d
   const code = await createInvite(env, { email: 'pub@example.com', name: 'Pub', role: 'publisher' });
   assert.equal((await acceptInvite(env, { email: 'pub@example.com', code, key: KEY })).status, 200);
   await ageMail(env);
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   const sessions = async () => (await env.DB.prepare('SELECT COUNT(*) AS n FROM sessions').first()).n;
   const before = await sessions();
   // the device that accepted the invite (known, email OTP today): still the email stage, no session, nothing sent yet
@@ -569,7 +569,7 @@ test('login update: without the authenticator, step 1 sends no email and every d
   assert.deepEqual([r.status, r.json.error, r.json.stage, r.json.need], [401, 'otp_needed', 'email', { totp: false, email: true }]);
   assert.equal(r.json.token, undefined);
   assert.equal(await sessions(), before);
-  assert.equal(env.EMAIL.sent.length, 0);
+  assert.equal(env.MAILBOX.sent.length, 0);
   const k = await login(env, { email: 'pub@example.com', key: KEY, challenge: r.json.challenge });
   assert.equal(k.json.stage, 'email');
   const kok = await login(env, { email: 'pub@example.com', key: KEY, challenge: r.json.challenge, emailOtp: codeOf(lastCodeMail(env)) });
@@ -577,12 +577,12 @@ test('login update: without the authenticator, step 1 sends no email and every d
   assert.equal(kok.json.me.setup.totp, false);
   assert.deepEqual((await call(env, 'GET', '/v1/audit', { token: kok.json.token })).json, { error: 'setup_required' });
   await ageMail(env);
-  env.EMAIL.sent.length = 0;
+  env.MAILBOX.sent.length = 0;
   // a new device: step 1 answers the email stage WITHOUT sending; the next call (the challenge alone) sends it
   r = await login(env, { email: 'pub@example.com', key: KEY, deviceId: NEW_DEVICE });
   assert.deepEqual([r.status, r.json.error, r.json.stage, r.json.need], [401, 'otp_needed', 'email', { totp: false, email: true }]);
   assert.equal(r.json.maskedEmail, undefined);
-  assert.equal(env.EMAIL.sent.length, 0);
+  assert.equal(env.MAILBOX.sent.length, 0);
   const s = await login(env, { email: 'pub@example.com', key: KEY, deviceId: NEW_DEVICE, challenge: r.json.challenge });
   assert.deepEqual([s.status, s.json.error, s.json.stage], [401, 'otp_needed', 'email']);
   assert.equal(codeMails(env).length, 1);

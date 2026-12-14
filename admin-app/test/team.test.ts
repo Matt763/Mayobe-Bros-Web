@@ -25,7 +25,7 @@ describe('team screens: wording', () => {
   });
   it('the brief\'s sentences are verbatim', () => {
     expect(TEAM_TEXT.codeOnce).toBe('Send this invitation key privately. It works for 7 days.');
-    expect(TEAM_TEXT.verifyAddress).toBe('Verify this address in Cloudflare (Email Routing > Destination addresses) before they sign in.');
+    expect(TEAM_TEXT.verifyAddress).toBe('The email OTP goes to this address when they sign in on a new device.');
     expect(MESSAGES.accountOff).toBe('Your account is switched off. Ask the owner.');
     expect(MESSAGES.deviceRemoved).toBe('This computer was removed. Sign in again.');
   });

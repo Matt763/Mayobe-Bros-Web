@@ -25,11 +25,11 @@ person and 200 a day for the whole CMS (`429 otp_wait {retryAfter, hourly}`). Ba
 (`XXXX-XXXX-XXXXX`) and invitation keys 16; both are stored only as HMAC with `PEPPER`.
 
 If the email cannot be sent the answer is `503 mail_unavailable {backupAllowed}`. Only a **passing** failure
-(Cloudflare's rate or daily limit, `E_RATE_LIMIT_EXCEEDED`, `E_DAILY_LIMIT_EXCEEDED`) lets the other second factor (a
+(Resend's rate limit or daily quota, HTTP 429: `E_RATE_LIMIT_EXCEEDED`, `E_DAILY_LIMIT_EXCEEDED`) lets the other second factor (a
 backup OTP after the authenticator OTP) stand in for the email OTP, for the next 10 minutes or until an email goes
-through again. Every other failure never does (an allow-list), also an error with no code (`E_UNKNOWN`), an unverified
-address (`E_RECIPIENT_NOT_ALLOWED`), the plan (`E_RECIPIENT_PLAN_RESTRICTED`), the sender or domain (`E_SENDER_*`), a
-missing `EMAIL` binding or `MAIL_FROM` (`E_NOT_CONFIGURED`), a malformed message, or the CMS's own 200-a-day cap. Those
+through again. Every other failure never does (an allow-list): a timeout, a network error or a Resend 5xx (`E_UNKNOWN`), a
+refused sender or restricted key (403, `E_SENDER_NOT_VERIFIED`), a missing or revoked `RESEND_API_KEY` or a missing
+`MAIL_FROM` (`E_NOT_CONFIGURED`), a malformed message (`E_VALIDATION_ERROR`), or the CMS's own 200-a-day cap. Those
 stay `mail_unavailable` until the owner fixes the setup; the activity log shows the error code (`mail.fail`). An invite
 cannot be accepted without mail.
 
@@ -141,27 +141,27 @@ export NODE_OPTIONS=--dns-result-order=ipv4first
 3. `npx wrangler d1 create mayobe-cms`, then put the printed `database_id` into `wrangler.jsonc`.
 4. `npx wrangler r2 bucket create cms-media`
 5. `npx wrangler d1 migrations apply mayobe-cms --remote`
-5a. **Email for the sign-in one-time passwords (OTPs)** (Cloudflare Email Service, the `send_email` binding `EMAIL` in `wrangler.jsonc`):
+5a. **Email for the sign-in one-time passwords (OTPs)** (Resend, the same account and verified domain the newsletter uses; secret `RESEND_API_KEY`, variable `MAIL_FROM`):
    1. **First look at the domain's DMARC record** (Cloudflare dashboard > mayobebros.com > DNS > Records, a `TXT` record
-      named `_dmarc`). Write down what it says. Onboarding a sending domain adds a DMARC record with `p=reject` **only
-      when none exists**. The newsletter is sent by Resend from the same domain and must keep passing DMARC: if there
-      is no record yet, check Resend's DKIM and SPF records for mayobebros.com are in place and verified in Resend
-      before onboarding, and after onboarding send a test newsletter email (`node scripts/mail-test.mjs ...`) to confirm
-      it still arrives.
-   2. Onboard the sending domain: Compute & AI > Email Service (or Email > Email Sending) > Onboard domain >
-      mayobebros.com, and let it add the records it lists.
-   3. Set `MAIL_FROM` in `wrangler.jsonc` (`vars`) to the sender on that domain, for example
-      `Mayobe Bros Admin <admin@mayobebros.com>` (the value there now is a placeholder).
-   4. **Verify each team address before inviting the person:** Email > Email Routing > Destination addresses > Add
-      address; the person clicks the link Cloudflare sends. On the Workers Free plan the Worker can send only to
-      verified addresses; an unverified one makes the invite answer `mail_unavailable`. Verify your own address first.
-   No real address belongs in this repository: they live only in Cloudflare and in the CMS database.
+      named `_dmarc`) and write down what it says. The newsletter is sent by Resend from the same domain, so nothing new
+      is onboarded; this only confirms that mail from `admin@mayobebros.com` will pass DMARC.
+   2. mayobebros.com is **already verified in Resend** (the newsletter needs it). Check it still shows Verified: Resend > Domains.
+   3. Resend > API Keys > Create API key: permission **Sending access**, domain **mayobebros.com**. Put the key in your
+      password manager first, then `npx wrangler secret put RESEND_API_KEY` (step 6). It is a different key from the
+      one the comments and newsletter Worker uses, so either can be revoked alone.
+   4. `MAIL_FROM` in `wrangler.jsonc` (`vars`) is `Mayobe Bros Admin <admin@mayobebros.com>`; change it only to another
+      address on mayobebros.com.
+   5. Send yourself one sample: `RESEND_API_KEY=re_... node scripts/cms-mail-test.mjs you@example.com --yes` (add `--dry`
+      to read it first; `--kind alert` or `--kind notice` for the other two designs). Resend has no "verified recipients
+      only" rule, so team addresses need no extra step before an invite.
+   No real address belongs in this repository: they live only in Resend and in the CMS database.
 6. Set the secrets (each command asks for the value; never put one in a file in the repository). **Save `PEPPER` in
    your password manager before you paste it**: Cloudflare never shows a secret again, and the owner-invite script
    needs the same value (see "If PEPPER is lost" below).
    ```
    npx wrangler secret put PEPPER
    npx wrangler secret put TOTP_KEY
+   npx wrangler secret put RESEND_API_KEY
    npx wrangler secret put GH_APP_ID
    npx wrangler secret put GH_APP_KEY < ~/mayobe-cms-secrets/key-pkcs8.pem
    npx wrangler secret put GH_INSTALLATION_ID
