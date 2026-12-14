@@ -1,11 +1,10 @@
-/* Mayobe Bros visitor counter: one beacon per visible page view and per new address announced by mb:view, plus a few
-   events (MBStats.event). No cookie; the only storage is the opt-out key. Body format: worker/src/hit.js. The rate in
-   /data/stats.json is read again before a send once it is 10 minutes old, after a back/forward-cache restore and after the
-   tab was hidden, so a page left open follows the budget guard (0 = send nothing). */
+/* Mayobe Bros visitor counter: one beacon per visible page view and per new address announced by mb:view, plus a few events
+   (MBStats.event). No cookie; the only storage is the opt-out key. Body format: worker/src/hit.js. The rate in /data/stats.json is
+   read again when 10 minutes old, after a back/forward restore and after the tab was hidden (0 = send nothing). */
 (function () {
   'use strict';
   var d = document, w = window, nav = w.navigator || {}, loc = w.location, KEY = 'mayobebros-stats-off';
-  if ((w.MBStats && w.MBStats.event) || w.top !== w) return; // loaded twice, or framed by another page
+  if ((w.MBStats && w.MBStats.event) || w.top !== w) return; // loaded twice or framed
   try {
     var EVS = ',pdf_open,results_centre,results_cand,search,search_none,', AGE = 600000;
     var me = d.currentScript || d.querySelector('script[src*="js/stats.js"]');
@@ -25,13 +24,17 @@
       try { if (v) w.localStorage.setItem(KEY, '1'); else w.localStorage.removeItem(KEY); } catch (e) {}
       show();
     };
-    var hash = function () {
-      var h = loc.hash;
+    // replaceState cancels the browser's jump: jump after load
+    var hash = function (init) {
+      var h = loc.hash, el;
       if (h !== '#stats-off' && h !== '#stats-on') return;
       setOff(h === '#stats-off');
+      el = init && d.getElementById && d.getElementById(h.slice(1));
       try { w.history.replaceState(w.history.state, '', loc.pathname + loc.search); } catch (e) {}
+      var jp = function () { try { el.scrollIntoView({ behavior: 'instant' }); } catch (e) {} };
+      if (el) d.readyState === 'complete' ? jp() : w.addEventListener('load', jp);
     };
-    // only the rates the Worker weighs (1, 2, 4); 0 and anything else = off (fail safe)
+    // only the rates the Worker weighs: 1, 2, 4; else off
     var norm = function (r) { return r === 1 || r === 2 || r === 4 ? r : 0; };
     var fresh = function (cb) {
       if (rate >= 0 && Date.now() - at < AGE) return cb();
@@ -39,7 +42,7 @@
       busy = [cb];
       var done = function (c) {
         if (c && typeof c === 'object') { rate = norm(c.rate); acc = c.consent === 'accept'; at = Date.now(); }
-        else at = Date.now() - AGE + 60000; // a failed read keeps the last rate and tries again after a minute
+        else at = Date.now() - AGE + 60000; // a failed read: retry in a minute
         var l = busy; busy = null;
         for (var i = 0; i < l.length; i++) try { l[i](); } catch (e) {}
       };
@@ -48,7 +51,7 @@
       } catch (e) { done(); }
     };
     var allowed = function () { return !off() && !nav.webdriver && (!acc || (given || get('mayobebros-cookie-consent')) === 'accepted'); };
-    var ok = function () { return rate > 0 && ticket < 1 / rate && allowed(); }; // one draw per page show decides its views and events
+    var ok = function () { return rate > 0 && ticket < 1 / rate && allowed(); }; // one draw per page show
     var post = function (b) {
       b.n = rate; b.w = w.innerWidth | 0;
       if (nav.doNotTrack === '1' || nav.globalPrivacyControl === true) b.d = 1;
@@ -62,7 +65,7 @@
     var host = function (s) { return (s || '').toLowerCase().replace(/^www\./, ''); };
     var go = function () {
       if (!pending || d.visibilityState !== 'visible' || d.prerendering) return;
-      if (rate <= 0 || !allowed()) { qd = []; return; } // off, opted out or no consent yet: keep pending, drop early events
+      if (rate <= 0 || !allowed()) { qd = []; return; } // off, opted out or no consent: keep pending
       pending = 0;
       var p = first === 1 ? land : loc.pathname, own = loc.origin + '/', m, u = {}, any, q, i;
       if (p !== last) {
@@ -82,9 +85,9 @@
           }
           post(b);
         }
-        if (!dec) { dec = 1; var e = qd; qd = []; for (i = 0; i < e.length; i++) w.MBStats.event(e[i][0], e[i][1]); } // events raised before the first view
+        if (!dec) { dec = 1; var e = qd; qd = []; for (i = 0; i < e.length; i++) w.MBStats.event(e[i][0], e[i][1]); } // early events
       }
-      if (first === 1 && loc.pathname !== land) pending = 1; // the page already moved on in place before the landing was counted
+      if (first === 1 && loc.pathname !== land) pending = 1; // moved on in place before the landing was counted
       first = 0;
       if (pending) go();
     };
@@ -94,16 +97,16 @@
         key = String(key == null ? '' : key);
         var id = kind + '|' + key, p = last;
         if (EVS.indexOf(',' + kind + ',') < 0 || key.length > 300) return;
-        if (!dec) { if (qd.length < 3 && (rate < 0 || ok())) qd.push([kind, key]); return; } // wait only while counting may still happen
+        if (!dec) { if (qd.length < 3 && (rate < 0 || ok())) qd.push([kind, key]); return; } // wait only while counting may happen
         if (!counted || n > 2 || seen[id]) return;
         seen[id] = 1; n++;
         fresh(function () { if (ok()) post({ k: 'e', p: p, ev: kind, ek: key }); });
       } catch (e) {}
     } };
     each('[data-stats-toggle]', function (b) { b.addEventListener('click', function () { setOff(!off()); }); });
-    hash();
+    hash(1);
     show();
-    w.addEventListener('hashchange', hash);
+    w.addEventListener('hashchange', function () { hash(); });
     if (!api || nav.webdriver || off()) return;
     d.addEventListener('visibilitychange', function () {
       if (d.visibilityState === 'visible') at = 0; // shown again: read the rate again before the next send

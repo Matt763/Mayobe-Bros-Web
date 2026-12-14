@@ -9,6 +9,9 @@ import { papersAppHtml, EXAMS as PAPER_EXAMS, GROUPS as PAPER_GROUPS, SEARCH_ORD
 import { subjectYearHtml, subjectHubHtml, subjectYearMeta, subjectHubMeta, nameForms, SECTION_OF, yearPostSlug } from './papers-pages.mjs';
 import { papersSearchHtml } from './papers-search.mjs';
 import { aiRobotsGroups, AI_TERMS_DATE } from './ai-policy.mjs';
+// the day the Privacy and Cookie Policies began to describe the visit counter (shown as their date while stats.enabled is true)
+const STATS_POLICY_DATE = '2026-12-14';
+const STATS_POLICY_PAGES = ['privacy-policy', 'cookie-policy'];
 
 /* ------------------------------------------------------------------ icons */
 const ICONS = {
@@ -1278,12 +1281,23 @@ ${inner}
   }
 
   function staticPage(pg) {
+    // the two policy pages that describe the visit counter carry its date as their "Last updated" while it is on (nothing changes while it is off)
+    const statsDate = new Date(`${STATS_POLICY_DATE}T00:00:00Z`);
+    const updated = statsOn && STATS_POLICY_PAGES.includes(pg.slug) && (!pg.updated || pg.updated < statsDate) ? statsDate : (pg.updated || new Date());
     // {{#comments}}...{{/comments}} is kept only when the comments server is switched on; {{^comments}}...{{/comments}} only when it is not
     const fill = (h) =>
       h
         .replace(/\{\{#comments\}\}([\s\S]*?)\{\{\/comments\}\}/g, (_m, t) => (api ? t : ''))
         .replace(/\{\{\^comments\}\}([\s\S]*?)\{\{\/comments\}\}/g, (_m, t) => (api ? '' : t))
         // {{#newsletter}}...{{/newsletter}} only when the newsletter is on (newsletterAction "api" with a comments API); {{^newsletter}} when it is not
+        // {{#stats-accept}} only when the visit counter is on AND waits for Accept; {{^stats-accept}} when it is off or counts at once. {{#stats}} / {{^stats}}:
+        // the counter is on (the same test as the js/stats.js tag). Order matters: the longer name first.
+        .replace(/\{\{#stats-accept\}\}([\s\S]*?)\{\{\/stats-accept\}\}/g, (_m, t) => (statsOn && config.stats.consent === 'accept' ? t : ''))
+        .replace(/\{\{\^stats-accept\}\}([\s\S]*?)\{\{\/stats-accept\}\}/g, (_m, t) => (statsOn && config.stats.consent === 'accept' ? '' : t))
+        .replace(/\{\{#stats\}\}([\s\S]*?)\{\{\/stats\}\}/g, (_m, t) => (statsOn ? t : ''))
+        .replace(/\{\{\^stats\}\}([\s\S]*?)\{\{\/stats\}\}/g, (_m, t) => (statsOn ? '' : t))
+        // the opt-out of the visit counter: js/stats.js wires the button and writes the state text (it also answers #stats-off / #stats-on)
+        .replace(/\{\{stats-optout\}\}/g, () => '<p><button type="button" class="btn btn-outline" data-stats-toggle>Stop or start counting</button></p><p data-stats-state role="status"></p>')
         .replace(/\{\{#newsletter\}\}([\s\S]*?)\{\{\/newsletter\}\}/g, (_m, t) => (newsletter ? t : ''))
         .replace(/\{\{\^newsletter\}\}([\s\S]*?)\{\{\/newsletter\}\}/g, (_m, t) => (newsletter ? '' : t))
         .replace(/\{\{#turnstile\}\}([\s\S]*?)\{\{\/turnstile\}\}/g, (_m, t) => (config.turnstileSiteKey ? t : ''))
@@ -1298,7 +1312,7 @@ ${inner}
         .replace(/\{\{mail:(general|support|executive)\}\}/g, (_m, k) => config.contact[k])
         .replace(/\{\{site-name\}\}/g, e(config.name))
         .replace(/\{\{site-url\}\}/g, e(siteUrl))
-        .replace(/\{\{updated\}\}/g, fmtDate(pg.updated || new Date(), true));
+        .replace(/\{\{updated\}\}/g, fmtDate(updated, true));
     const withIds = addHeadingIds(fill(pg.html));
     // {{latest-posts:N}} (N 1 to 6): the newest articles as horizontal cards, hidden until a page script shows them (/manage/, /newsletter/).
     // Filled after the heading ids, so the card titles do not join the page's contents list.
@@ -1317,7 +1331,7 @@ ${inner}
       ? `<div class="doc wrap">
   <aside class="doc-toc" aria-label="On this page">${toc.filter((t) => t.level === 2).length > 2 ? `<p class="aside-title">On this page</p>${tocList(toc)}` : ''}</aside>
   <div class="prose-page">
-    ${pg.updatedLabel ? '' : `<p class="doc-updated">Last updated: ${fmtDate(pg.updated || new Date(), true)}</p>`}
+    ${pg.updatedLabel ? '' : `<p class="doc-updated">Last updated: ${fmtDate(updated, true)}</p>`}
 ${withIds.html}
   </div>
   <aside class="doc-rail" aria-label="Related pages"><p class="aside-title">Other policies</p><ul>${rail.map((p) => `<li><a href="${u(`/${p.slug}/`)}">${e(p.title)}</a></li>`).join('')}</ul><div class="aside-box"><strong>Questions?</strong><p>Email <a href="mailto:${e(config.contact.general)}">${e(config.contact.general)}</a></p></div></aside>
