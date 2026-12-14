@@ -270,3 +270,74 @@ nothing is not stored as 0 visits: an empty day is checked once against the 7 da
 event, the job records "The Web Analytics site tag was not found or has no data yet" and writes nothing. Visits count real
 visitors only (`bot: 0`); compare one day with the Cloudflare dashboard after the first run to confirm they match. The sample
 interval of each day is saved (`sample_interval`; `sampled` is 1 when it is above 1).
+
+## Stats (the visit counter's rollup, the budget guard and the Stats screens)
+
+The 15-minute cron in this Worker (`wrangler.jsonc` `triggers.crons`, `src/stats/cron.js`) reads the visit counter's raw points from Workers
+Analytics Engine (AE, the dataset the engage Worker writes), rolls finished Dar es Salaam days up into D1 tables, keeps the counter inside the
+free plan, and the app's Stats screens read those tables through `GET /v1/stats/...`. The owner's step-by-step list, with the check after each
+step, is `docs/superpowers/plans/2026-12-14-stats-go-live-checklist.md`. **Nothing here has been deployed or run against Cloudflare or Google;
+everything was tested against fakes and a local SQLite.** Details for Claude: `CLAUDE.md`, section "Stats: the visit counter and the app's Stats screens".
+
+### Order (do not skip)
+
+1. `cd worker && npx wrangler d1 migrations apply mayobe-engage --remote`, then `cd worker && npx wrangler deploy` (the counter's route and AE binding).
+2. `cd cms-worker && npx wrangler d1 migrations apply mayobe-cms --remote` (the four stats migrations below, in order).
+3. Fill in the vars in `wrangler.jsonc` and set the secrets with `npx wrangler secret put <NAME>` (table below).
+4. `cd cms-worker && npx wrangler deploy` (the cron starts). Then the site: `stats.enabled: true` in `site.config.json`, build, push.
+
+Run every `wrangler` command with `NODE_OPTIONS=--dns-result-order=ipv4first`. Only the owner runs them.
+
+### Migrations (all safe to run twice)
+
+| File | What it adds |
+| --- | --- |
+| `0014_stats.sql` | The daily rollup tables (`st_page_day`, `st_dim_day`, `st_page_src_day`, `st_event_day`, `st_engage_day`, `st_hour`, `st_quality_day`) and the cron's own tables (`st_jobs`, `st_rate_log`, `st_budget`, `st_lock`). |
+| `0015_published_author.sql` | `drafts.published_author_id` and `published_author`: who published a post, so a publisher sees only their own posts. No backfill: older posts are in nobody's publisher scope. |
+| `0016_stats_external.sql` | Search Console: `st_gsc_page_day`, `st_gsc_query_day`, `st_gsc_inspect`. |
+| `0017_stats_cwa.sql` | Cloudflare Web Analytics: `st_cwa_day`. |
+
+### Vars and secrets the stats code reads
+
+| Name | Kind | Purpose | Who sets it |
+| --- | --- | --- | --- |
+| `CF_ACCOUNT_ID` | var | The Cloudflare account id (32 characters; not a secret). Placeholder until filled in. | Owner, in `wrangler.jsonc` |
+| `ENGAGE_ORIGIN` | var | The engage Worker's address; the cron calls its day route. | Already set |
+| `STATS_DATASET` | var | The AE dataset name, `mayobe_hits`. | Already set |
+| `GSC_PROPERTY` | var | The Search Console property (`sc-domain:...` or `https://.../`). Placeholder until filled in. | Owner |
+| `CWA_SITE_TAG` | var | The Web Analytics site tag (32 hex characters; not a secret). Placeholder until filled in. | Owner |
+| `SITE_ORIGIN`, `GH_OWNER`, `GH_REPO`, `GH_BRANCH` | vars | The site and the repository (the guard reads the rate file and `site.config.json`; Search Console reads the article list). | Already set |
+| `CF_API_TOKEN` | secret | A Cloudflare API token with only **Account > Account Analytics > Read** (the AE SQL API and the GraphQL Analytics API). | Owner: `npx wrangler secret put CF_API_TOKEN` |
+| `ENGAGE_ADMIN_TOKEN` | secret | The engage Worker's `ADMIN_TOKEN`, the same value. | Owner: `npx wrangler secret put ENGAGE_ADMIN_TOKEN` |
+| `GOOGLE_SA_KEY` | secret | Search Console, service account: the whole JSON key file. Wins when both ways are set. | Owner |
+| `GOOGLE_GSC_CLIENT`, `GOOGLE_GSC_SECRET`, `GOOGLE_GSC_REFRESH` | secrets | Search Console, sign-in route (`node scripts/google-gsc-auth.mjs`). | Owner |
+
+Claude never sets a secret and no secret is written in any file. The base secrets (`PEPPER`, `TOTP_KEY`, `GH_APP_ID`, `GH_APP_KEY`,
+`GH_INSTALLATION_ID`) are above. The guard commits `content/stats-rate.json` through the same GitHub App (Contents write), so no new key exists.
+Tests and the dev server put fakes on `env` (`CLOUDFLARE`, `GOOGLE`, `GITHUB`, `STATS_SUBREQ`, `CF_TIMEOUT_MS`); they are not settings.
+
+### What runs every 15 minutes
+
+In this order: `guard` (lowers the counter's send rate before the free plan runs out; Cloudflare's allowance is a UTC day), `rollup`
+(up to 3 finished days, newest first), `engage` (yesterday's comments, reactions, reads and sign-ups, from 01:00 Dar es Salaam),
+`engage_catchup`, `gsc`, `cwa`, `inspect`. A lease stops two runs overlapping. The whole run may make 40 calls (fetches and D1 calls) and a job
+that does not fit waits for the next run; the Free plan allows a Cron Trigger only 10 ms of CPU, so each day is written in one batch.
+
+### Reading Data quality in the app
+
+Stats > Data quality lists each source (the counter, engage, Search Console, Cloudflare), the last time each job ran, the days with a gap and why
+(`pending`, `failed`, `gave_up`, `lost`, no points), and what was set aside (bots, floods, bad requests, capped views).
+
+- **Not connected:** the server has no credentials for that source (a placeholder var or a missing secret). Nothing is saved and nothing is asked.
+- **Connected, nothing saved yet:** the credentials are set, the job has not saved a day yet (it needs a few runs; Search Console fills the newest day first, then one older day a run).
+- **Failing:** the last attempt was refused or timed out. The row shows a short fixed reason (never a secret); older numbers stay on screen. The job retries by itself every hour (Search Console, Cloudflare) or every run (rollup, up to 3 failed attempts a day).
+- A day with no counted visit is a gap, never a zero.
+
+You can read the same facts with `npx wrangler d1 execute mayobe-cms --remote --command "SELECT job, day, status, tries, rows, error FROM st_jobs ORDER BY at DESC LIMIT 20"`.
+
+### Development only
+
+`node cms-worker/dev.mjs --seed-stats` fills the stats tables with 400 made-up days. Loopback-only controls (they exist only in `dev.mjs`, never in
+`src`): `POST /__dev/gsc` (Search Console connected or not, empty or full), `POST /__dev/cwa` (Cloudflare Web Analytics connected, empty, full or
+failing), `POST /__dev/fail` (the next N requests to a path fail), `POST /__dev/delay` (slow answers) and `GET /__dev/stats/calls`. The dev server
+calls neither Cloudflare nor Google, so the real services' answers are not tested by it.

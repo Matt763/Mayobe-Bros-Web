@@ -102,6 +102,11 @@ Full details for every step: `cms-worker/README.md` ("Deploy checklist" and "Los
   and accept the new invitation in the app (password, email OTP, authenticator, backup OTPs again).
 - **PEPPER lost or replaced:** follow "If PEPPER is lost" in `cms-worker/README.md`.
 
+## Then: the visit counter and the Stats screens
+
+Do not start this before step 32 works. The second checklist (decide on consent, Cloudflare token, the engage Worker, tables 0014 to 0017,
+secrets, the site switch, rollback) is `docs/superpowers/plans/2026-12-14-stats-go-live-checklist.md`.
+
 ## Later (not needed for the first run)
 
 - Turnstile or a Cloudflare rate rule in front of the Worker (blunts someone keeping an account paused).

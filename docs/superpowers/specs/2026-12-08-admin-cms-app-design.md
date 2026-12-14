@@ -390,6 +390,25 @@ cross-check. If traffic outgrows this, the Workers Paid plan (about $5 a month) 
 **Before it goes live:** privacy and cookie policies updated (new purpose, fields, retention, opt-out);
 Cookie Policy lists the "don't count me" key; owner gets the legal answer in section 4.
 
+**Note, 2026-12-14 (rulings made while building; the plan `docs/superpowers/plans/2026-12-09-stats-phase.md` has the full list, each can be reversed):**
+- **Guard reset time (ruling 2).** The guard resets at 00:00 UTC, not at Dar es Salaam midnight as written above: Cloudflare's daily allowance of Worker
+  requests is a UTC day, so a reset at 21:00 UTC would spend the same allowance twice. Within a UTC day the guard only lowers the rate; at the
+  first run of a new UTC day it follows usage again. Consequence: a rate set by hand is undone at the next 00:00 UTC while the cron runs.
+- **No per-network cap that drops real readers (ruling 3).** Tanzanian mobile networks share addresses, so a plain cap per network would erase
+  readers on results day. Instead: a flood brake in the Worker (one network and browser kind over 60 hits a minute in one isolate) and, at
+  rollup, views of one path from one network and browser kind beyond 200 a day are set aside; both numbers are shown in Data quality and visitors
+  are labelled a lower estimate. The cap is soft: a script can still inflate counts, and only a Cloudflare rate-limit rule is a hard cap.
+- **Who sees which post (ruling 5, changed in the build).** A publisher sees the Posts panel and the per-post view for posts they published
+  (views, average daily visitors, engaged reads, comments, reactions, top 5 sources, Search Console figures); every other stats route answers 403.
+  Earnings: owner only; admin: everything else. The plan matched the author name; the build matches the user id recorded at publish time
+  (`drafts.published_author_id`, migration 0015), because a name can be freed by a rename and taken by someone else. Posts published before that
+  migration, or outside the app, are in nobody's publisher scope.
+- **Part C sources.** Search Console is read by a service account with Restricted access, or by an OAuth refresh token when Google refuses the add
+  (a project left in "Testing" ends the token after 7 days); days are Pacific time, kept 16 months, plus URL Inspection of each article at most
+  once in 7 days. Cloudflare Web Analytics is read through the GraphQL API with the site tag, one UTC day at a time, sampled, with the three Core
+  Web Vitals as each day's 75th percentile. Neither is added to the counter's numbers. AdSense earnings are not built (held until approval).
+- **Days:** rollups are Dar es Salaam days; engaged reads, the guard and Cloudflare Web Analytics are UTC days; Search Console is Pacific.
+
 ## 10. Security checklist
 
 - Electron: `contextIsolation`, `sandbox`, `nodeIntegration: false`, a strict CSP in the app, no remote
