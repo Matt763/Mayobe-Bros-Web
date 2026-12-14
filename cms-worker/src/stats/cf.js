@@ -88,7 +88,12 @@ export function errorDetail(text) {
 // with reason 'timeout' / 'network'.
 export async function cfFetchText(env, url, init, id) {
   spend(env);
-  const f = env.CLOUDFLARE?.fetch?.bind(env.CLOUDFLARE) ?? fetch;
+  return timedFetchText(env, env.CLOUDFLARE?.fetch?.bind(env.CLOUDFLARE) ?? fetch, url, init, id);
+}
+
+// The timed request itself, for any outside service (Cloudflare above, Google in google.js): `f` is the fetch to use
+// (a test double or the real one). Not counted on the budget: the caller counts it first.
+export async function timedFetchText(env, f, url, init, id) {
   const ac = new AbortController();
   let timer;
   const timeout = new Promise((_, reject) => {

@@ -20,7 +20,10 @@
     // The engage Worker (comments, reactions, reads, sign-ups); the cron reads one day's figures from its admin route.
     "ENGAGE_ORIGIN": "https://mayobe-engage.mattmclean763.workers.dev",
     // The Analytics Engine dataset the engage Worker writes page views and events to (worker/wrangler.jsonc).
-    "STATS_DATASET": "mayobe_hits"
+    "STATS_DATASET": "mayobe_hits",
+    // Stats (Task C1): the Search Console property, exactly as Search Console names it ("sc-domain:mayobebros.com" or
+    // "https://mayobebros.com/"). A placeholder: the owner fills it in. Not a secret. README: "Google Search Console".
+    "GSC_PROPERTY": "FILL-IN-search-console-property"
   },
   // Every 15 minutes: the stats cron (src/stats/cron.js: budget guard, rollup, engagement, outside sources). One of the
   // 5 cron triggers a Workers Free account may have (the engage Worker uses 1). Phase 2 scheduling shares this trigger.
@@ -54,4 +57,7 @@
   //   CF_API_TOKEN        Stats: a Cloudflare API token with ONLY "Account > Account Analytics > Read" on this account
   //                       (reads the Analytics Engine SQL API and the GraphQL Analytics API)
   //   ENGAGE_ADMIN_TOKEN  Stats: the engage Worker's ADMIN_TOKEN (GET /v1/admin/stats-day); the same value as there
+  //   GOOGLE_SA_KEY       Stats (Search Console): a Google service account's JSON key file (whole file). OR, instead:
+  //   GOOGLE_GSC_CLIENT, GOOGLE_GSC_SECRET, GOOGLE_GSC_REFRESH  an OAuth client and its refresh token
+  //                       (node scripts/google-gsc-auth.mjs). The owner sets them; see README "Google Search Console".
 }

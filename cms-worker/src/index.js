@@ -18,9 +18,10 @@ import { readinessRoute } from './readiness.js';
 import { myDevicesRoute, removeMyDeviceRoute, teamDevicesRoute, removeTeamDeviceRoute } from './devices.js';
 import { runCron, JOBS } from './stats/cron.js';
 import { withRollupJobs } from './stats/rollup.js';
+import { withGscJobs } from './stats/gsc.js';
 import {
   overviewRoute, realtimeRoute, postsRoute as statsPostsRoute, postRoute as statsPostRoute, dimRoute, eventsRoute,
-  searchTermsRoute, notFoundRoute, qualityRoute,
+  searchTermsRoute, notFoundRoute, qualityRoute, searchRoute, indexingRoute,
 } from './stats/routes.js';
 
 export const JSON_LIMIT = 64 * 1024; // the most a JSON request body may hold
@@ -84,6 +85,8 @@ const ROUTES = [
   ['GET', /^\/v1\/stats\/search-terms$/, searchTermsRoute],
   ['GET', /^\/v1\/stats\/notfound$/, notFoundRoute],
   ['GET', /^\/v1\/stats\/quality$/, qualityRoute],
+  ['GET', /^\/v1\/stats\/search$/, searchRoute],
+  ['GET', /^\/v1\/stats\/indexing$/, indexingRoute],
 ];
 
 export default {
@@ -97,7 +100,7 @@ export default {
   // The 15-minute cron (wrangler.jsonc triggers): stats jobs (src/stats/cron.js). The scheduled time, not the clock,
   // decides which days and jobs are due, so a late start does not shift them.
   scheduled(event, env, ctx) {
-    const p = runCron(env, ctx, event?.scheduledTime ?? Date.now(), withRollupJobs(JOBS));
+    const p = runCron(env, ctx, event?.scheduledTime ?? Date.now(), withGscJobs(withRollupJobs(JOBS)));
     ctx.waitUntil(p);
     return p;
   },

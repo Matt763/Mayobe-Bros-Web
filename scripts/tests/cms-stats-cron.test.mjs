@@ -35,7 +35,7 @@ test('cms stats: migration 0014 applies after 0001-0013 and again without harm',
   db.exec(SQL_0014); // a second time
   const tables = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name LIKE 'st\\_%' ESCAPE '\\' ORDER BY name").all();
   assert.deepEqual(tables.map((t) => t.name), [
-    'st_budget', 'st_dim_day', 'st_engage_day', 'st_event_day', 'st_hour', 'st_jobs', 'st_lock', 'st_page_day',
+    'st_budget', 'st_dim_day', 'st_engage_day', 'st_event_day', 'st_gsc_inspect', 'st_gsc_page_day', 'st_gsc_query_day', 'st_hour', 'st_jobs', 'st_lock', 'st_page_day',
     'st_page_src_day', 'st_quality_day', 'st_rate_log',
   ]);
   const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);

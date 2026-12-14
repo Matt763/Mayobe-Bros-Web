@@ -221,3 +221,23 @@ Authenticators (`TOTP_KEY`), drafts, profiles and the activity log are not affec
 | `GH_INSTALLATION_ID` | The id of the app's installation on the site repository. | From the installation's settings address |
 
 The plain settings (`SITE_ORIGIN`, `GH_OWNER`, `GH_REPO`, `GH_BRANCH`) are the `vars` in `wrangler.jsonc`.
+
+### Google Search Console (Stats, Task C1; the owner sets these by hand)
+
+The stats cron can save Search Console clicks, impressions and positions every day (kept 16 months) and check
+whether each article is on Google (URL Inspection). It does nothing until a Google credential AND `GSC_PROPERTY` are
+set; until then the app shows "not connected". The owner puts the secrets in with `npx wrangler secret put <NAME>` (in
+`cms-worker/`); nobody else, and no tool in this repo, ever sees them. Use ONE of the two ways:
+
+| Name | Kind | What it is |
+| --- | --- | --- |
+| `GOOGLE_SA_KEY` | secret | Service account: the whole JSON key file (it holds `client_email` and `private_key`). In Google Cloud, enable the Search Console API, make a service account, download its JSON key, then add the service account's email address as a **Restricted** user of the property in Search Console (Settings > Users and permissions). |
+| `GOOGLE_GSC_CLIENT`, `GOOGLE_GSC_SECRET`, `GOOGLE_GSC_REFRESH` | secrets | OAuth, used only when `GOOGLE_SA_KEY` is not set: a desktop OAuth client id and secret, and the refresh token that `node scripts/google-gsc-auth.mjs` prints once to your terminal (it never writes it to a file; you paste it into `wrangler secret put GOOGLE_GSC_REFRESH`). The Google account must be a user of the property. |
+| `GSC_PROPERTY` | var (`wrangler.jsonc`) | The property exactly as Search Console names it: `sc-domain:mayobebros.com` (a Domain property) or `https://mayobebros.com/` (a URL-prefix property). The file holds a placeholder; it is not a secret. |
+
+What it does: one Search Console day a run (the day 3 days back, **Pacific Time** as Google reports it), then one older
+day per run until 16 months are stored; the top 1,000 pages and top 1,000 search wordings per day, written one day at a
+time in one batch. URL Inspection checks each live article at most once in 7 days, at most 40 a run and fewer when the
+run's 40-subrequest budget is short (the next run goes on). A 403 is recorded in `st_jobs` as "Search Console refused the
+service account" (or "...the sign-in") and nothing is written. Local development never calls Google: the dev server sets
+none of these, so the routes answer `connected: false`. Apply migration `0016_stats_external.sql` before the Worker.

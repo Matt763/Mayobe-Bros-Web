@@ -39,6 +39,7 @@ import { eatDay, failureText } from './cron.js';
 import { FLAG_SETS, NO_POINTS, DIMS, OTHER_KEY, PAGE_LIMIT, DIM_KEEP, EVENT_LIMIT, TERM_LIMIT, NOTFOUND_KEEP } from './rollup.js';
 import { DEFAULT_SHARE, shareOf } from './guard.js';
 import { statsScope, assertStats } from './scope.js';
+import { gscConnected, latestDay, articleUrls, GSC_TZ, GSC_DELAY_DAYS, ROWS_PER_DAY, addDays as gscAddDays } from './gsc.js';
 
 export const TZ = 'Africa/Dar_es_Salaam';
 export const LIST_CAP = 200;
@@ -1032,7 +1033,7 @@ export const notFoundRoute = (request, _m, env) => eventList(request, env, 'notf
 
 // ---------------- GET /v1/stats/quality ----------------
 
-const SOURCE_JOBS = { counter: ['rollup', 'guard'], engage: ['engage', 'engage_catchup'] };
+const SOURCE_JOBS = { counter: ['rollup', 'guard'], engage: ['engage', 'engage_catchup'], 'search-console': ['gsc', 'inspect'] };
 const RATE_VIEW = new Set(['committed', 'noop', 'pending', 'drift']); // guard.js: rows that say what the file held
 const rateKind = (row) => (row.commit_oid ? 'committed' : /^([a-z]+):/.exec(row.reason || '')?.[1] || '');
 const iso = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null);
@@ -1081,8 +1082,8 @@ export async function qualityRoute(request, _m, env) {
   const sources = [
     sourceRow('counter', counterOk),
     sourceRow('engage', engageOk),
+    sourceRow('search-console', gscConnected(env)),
     // Part C: not built yet, never connected
-    { id: 'search-console', connected: false, lastSync: null, lastError: null },
     { id: 'cloudflare', connected: false, lastSync: null, lastError: null },
     { id: 'adsense', connected: false, lastSync: null, lastError: null },
   ];
@@ -1121,4 +1122,130 @@ export async function qualityRoute(request, _m, env) {
       : { utcDay: null, counter: null, account: null, share, shareDefault, at: null },
     capHitAt: hit ? iso(num(hit.at)) : null,
   }));
+}
+
+// ---------------- GET /v1/stats/search and /v1/stats/indexing (Part C, Task C1) ----------------
+// Google Search Console, saved by the cron (gsc.js). Source 'search-console': its numbers are never added to the
+// counter's or to anything else's. Search Console days are PACIFIC TIME days (tz says so) and the newest one is 3 days
+// old (delayDays). Only the top 1,000 pages and the top 1,000 wordings of each day are saved (topPerDay): the sums are
+// of what was saved, and Google hides rare wordings, so they are lower than Google's own total. CTR is computed here
+// per row from clicks and impressions of this source; position is the impressions-weighted average of Google's daily
+// averages. A day with no saved figures is a gap, listed in `gaps` and `null` in `days`, never 0. Not connected
+// (no secret, or a property that cannot be used): { connected: false } and nothing else is claimed.
+
+const SEARCH_BY = Object.freeze(['page', 'query']);
+const round4 = (x) => Math.round(x * 10000) / 10000;
+const SEARCH_ROWS_SQL = "SELECT job, day, rows FROM st_jobs WHERE job = 'gsc' AND status = 'done' AND day BETWEEN ? AND ?";
+
+function notConnected(extra = {}) {
+  return json({ source: 'search-console', connected: false, tz: GSC_TZ, ...extra });
+}
+
+// The rows-read plan of a search request: the list and the daily series each read up to ROWS_PER_DAY rows of one day.
+function searchPlan(key, latest) {
+  const r = key === 'all' ? { from: null, to: latest } : { from: gscAddDays(latest, 1 - RANGE_DAYS[key]), to: latest };
+  const sqlFrom = r.from ?? '0000-01-01';
+  return { r, sqlFrom, plan: [planEntry('gsc', sqlFrom, ROWS_PER_DAY), planEntry('gsc', sqlFrom, ROWS_PER_DAY)] };
+}
+
+// The guard for rows of one gsc table: the same constant WHERE term as guardOf, over the 'gsc' job's rows.
+function gscGuard(plan, latest) {
+  const lo = plan.reduce((m, x) => (x.from < m ? x.from : m), latest);
+  return {
+    sql: `(SELECT COALESCE(SUM(${plan.map(() => 'CASE WHEN day >= ? THEN MIN(rows, ?) ELSE 0 END').join(' + ')}), 0) FROM st_jobs
+      WHERE job = 'gsc' AND status = 'done' AND day BETWEEN ? AND ?) <= ?`,
+    binds: [...plan.flatMap((x) => [x.from, x.cap]), lo, latest, MAX_ROWS_READ],
+    lo,
+  };
+}
+
+export async function searchRoute(request, _m, env) {
+  await begin(request, env, 'search');
+  const p = params(request, { range: RANGES, by: SEARCH_BY });
+  if (!gscConnected(env)) return notConnected({ by: p.by || 'page' });
+  const latest = latestDay(Date.now());
+  return withRowsBudget(p.range || 'week', RANGES, (key, clamp) => searchAnswer(env, p.by || 'page', key, clamp, latest));
+}
+
+async function searchAnswer(env, by, key, clamp, latest) {
+  const { r, sqlFrom, plan } = searchPlan(key, latest);
+  const g = gscGuard(plan, latest);
+  const table = by === 'page' ? 'st_gsc_page_day' : 'st_gsc_query_day';
+  const col = by === 'page' ? 'page' : 'query';
+  const [jobs, since, list, series, rowsRead] = await env.DB.batch([
+    env.DB.prepare("SELECT day, status FROM st_jobs WHERE job = 'gsc' AND day BETWEEN ? AND ?").bind(sqlFrom, latest),
+    env.DB.prepare("SELECT MIN(day) AS since FROM st_jobs WHERE job = 'gsc' AND status = 'done'"),
+    prep(env, `SELECT ${col} AS k, SUM(clicks) AS c, SUM(impressions) AS i, SUM(position * impressions) AS pw FROM ${table} WHERE %G% AND day BETWEEN ? AND ?
+      GROUP BY ${col} ORDER BY SUM(clicks) DESC, SUM(impressions) DESC, ${col} LIMIT ${LIST_CAP + 1}`, [G, sqlFrom, latest], g),
+    prep(env, `SELECT day, SUM(clicks) AS c, SUM(impressions) AS i, SUM(position * impressions) AS pw FROM ${table} WHERE %G% AND day BETWEEN ? AND ?
+      GROUP BY day ORDER BY day`, [G, sqlFrom, latest], g),
+    env.DB.prepare(SEARCH_ROWS_SQL).bind(g.lo, latest),
+  ]);
+  if (estimateRows(plan, rowsRead.results) > MAX_ROWS_READ) {
+    return { over: true, rows: rowsRead.results, planOf: (k) => searchPlan(k, latest).plan };
+  }
+  const sinceDay = since.results[0]?.since ?? null;
+  const status = new Map(jobs.results.map((j) => [j.day, j.status]));
+  const have = new Map(series.results.map((x) => [x.day, x]));
+  const from = r.from ?? sinceDay ?? latest;
+  const start = sinceDay && sinceDay > from ? sinceDay : from;
+  const days = [];
+  const gaps = [];
+  const states = [];
+  let tc = 0;
+  let ti = 0;
+  let tw = 0;
+  for (let d = start; sinceDay && d <= latest && days.length <= MAX_DAYS; d = gscAddDays(d, 1)) {
+    const x = have.get(d);
+    if (status.get(d) === 'done') {
+      const i = num(x?.i);
+      tc += num(x?.c);
+      ti += i;
+      tw += num(x?.pw);
+      // a done day with no rows: Google had none that day (0), unlike a gap
+      days.push({ day: d, clicks: num(x?.c), impressions: i, ctr: i > 0 ? round4(num(x.c) / i) : null, position: i > 0 ? round1(num(x.pw) / i) : null });
+    } else {
+      days.push({ day: d, clicks: null, impressions: null, ctr: null, position: null });
+      gaps.push(d);
+      states.push({ day: d, state: status.has(d) ? status.get(d) : 'pending' });
+    }
+  }
+  const rows = list.results.map((x) => {
+    const i = num(x.i);
+    return { key: String(x.k ?? ''), clicks: num(x.c), impressions: i, ctr: i > 0 ? round4(num(x.c) / i) : null, position: i > 0 ? round1(num(x.pw) / i) : null };
+  });
+  const range = { from: sinceDay ? start : from, to: latest };
+  return {
+    res: json({
+      source: 'search-console', connected: true, tz: GSC_TZ, delayDays: GSC_DELAY_DAYS, topPerDay: ROWS_PER_DAY, by,
+      range, since: sinceDay, estimated: [], gaps, states, partial: false, clamped: clampedOf(clamp, range),
+      days,
+      totals: { clicks: tc, impressions: ti, ctr: ti > 0 ? round4(tc / ti) : null, position: ti > 0 ? round1(tw / ti) : null },
+      ...capList(rows),
+    }),
+  };
+}
+
+export async function indexingRoute(request, _m, env) {
+  await begin(request, env, 'indexing');
+  params(request, {});
+  const empty = { articles: null, inspected: null, indexed: null, checkedFrom: null, checkedTo: null };
+  if (!gscConnected(env)) return notConnected(empty);
+  const c = await siteCatalog(env);
+  const urls = new Set(articleUrls(env, c));
+  const { results } = await env.DB.prepare('SELECT url, verdict, checked_at FROM st_gsc_inspect LIMIT 5000').all();
+  let inspected = 0;
+  let indexed = 0;
+  let lo = 0;
+  let hi = 0;
+  for (const x of results) {
+    if (!urls.has(x.url)) continue; // an article that is no longer live is not counted
+    inspected += 1;
+    if (x.verdict === 'PASS') indexed += 1;
+    const t = num(x.checked_at);
+    if (t && (!lo || t < lo)) lo = t;
+    if (t > hi) hi = t;
+  }
+  const iso1 = (t) => (t ? new Date(t).toISOString() : null);
+  return json({ source: 'search-console', connected: true, tz: GSC_TZ, articles: urls.size, inspected, indexed, checkedFrom: iso1(lo), checkedTo: iso1(hi) });
 }

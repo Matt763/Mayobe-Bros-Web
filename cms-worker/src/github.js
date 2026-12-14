@@ -52,30 +52,38 @@ function b64url(bytes) {
 }
 const b64urlJson = (o) => b64url(enc.encode(JSON.stringify(o)));
 
-async function importKey(pem) {
-  if (typeof pem !== 'string' || !pem.trim()) throw new Error('GH_APP_KEY is not set.');
+// `label` names the secret in the error messages (they say what to fix, never what the key holds).
+async function importKey(pem, label = 'GH_APP_KEY') {
+  if (typeof pem !== 'string' || !pem.trim()) throw new Error(`${label} is not set.`);
   if (pem.includes('BEGIN RSA PRIVATE KEY')) {
-    throw new Error('GH_APP_KEY is a PKCS#1 key. Convert it with: openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem');
+    throw new Error(`${label} is a PKCS#1 key. Convert it with: openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem`);
   }
   const m = pem.match(/-----BEGIN PRIVATE KEY-----([\s\S]+?)-----END PRIVATE KEY-----/);
-  if (!m) throw new Error('GH_APP_KEY must be a PKCS#8 PEM key (BEGIN PRIVATE KEY).');
+  if (!m) throw new Error(`${label} must be a PKCS#8 PEM key (BEGIN PRIVATE KEY).`);
   let der;
   try {
     der = Uint8Array.from(atob(m[1].replace(/\s+/g, '')), (c) => c.charCodeAt(0));
   } catch {
-    throw new Error('GH_APP_KEY is not valid base64.');
+    throw new Error(`${label} is not valid base64.`);
   }
   return crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+}
+
+// A compact RS256 JWT of `payload` signed with a PKCS#8 PEM key. Used by the GitHub App (appJwt below) and by the
+// Google service account (stats/google.js). `label` only names the secret in an error message.
+export async function signRs256(pem, payload, label = 'GH_APP_KEY') {
+  const key = await importKey(pem, label);
+  const unsigned = `${b64urlJson({ alg: 'RS256', typ: 'JWT' })}.${b64urlJson(payload)}`;
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, enc.encode(unsigned));
+  return `${unsigned}.${b64url(new Uint8Array(sig))}`;
 }
 
 // The GitHub App's JWT (RS256), valid from a minute ago (clock drift) for 9 more minutes (GitHub allows 10).
 export async function appJwt(env, nowSeconds) {
   if (!env.GH_APP_ID) throw new Error('GH_APP_ID is not set.');
-  const key = await importKey(env.GH_APP_KEY);
+  if (typeof env.GH_APP_KEY !== 'string' || !env.GH_APP_KEY.trim()) throw new Error('GH_APP_KEY is not set.');
   const now = Math.floor(nowSeconds);
-  const unsigned = `${b64urlJson({ alg: 'RS256', typ: 'JWT' })}.${b64urlJson({ iat: now - 60, exp: now + 540, iss: String(env.GH_APP_ID) })}`;
-  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, enc.encode(unsigned));
-  return `${unsigned}.${b64url(new Uint8Array(sig))}`;
+  return signRs256(env.GH_APP_KEY, { iat: now - 60, exp: now + 540, iss: String(env.GH_APP_ID) });
 }
 
 // The installation access token, cached in module memory per installation until 5 minutes before it expires.

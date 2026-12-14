@@ -15,6 +15,7 @@ import { guardChange, guardSystemChange, STATS_RATE_PATH } from '../../cms-worke
 import { systemCommit, SYSTEM_TRAILER } from '../../cms-worker/src/publish.js';
 import { runCron, JOBS } from '../../cms-worker/src/stats/cron.js';
 import { withRollupJobs } from '../../cms-worker/src/stats/rollup.js';
+import { withGscJobs } from '../../cms-worker/src/stats/gsc.js';
 import { resetTokenCache, setClock } from '../../cms-worker/src/github.js';
 import { resetCatalogCache } from '../../cms-worker/src/catalog.js';
 import { statsSetting } from '../../scripts/lib/render.mjs';
@@ -603,8 +604,8 @@ test('cron wiring: scheduled() runs guard, rollup, engage, engage_catchup in tha
       },
     }),
   });
-  const wired = withRollupJobs(JOBS);
-  assert.deepEqual(wired.map((j) => j.name), ['guard', 'rollup', 'engage', 'engage_catchup']);
+  const wired = withGscJobs(withRollupJobs(JOBS));
+  assert.deepEqual(wired.map((j) => j.name), ['guard', 'rollup', 'engage', 'engage_catchup', 'gsc', 'inspect']);
   for (const j of wired) assert.equal(typeof j.run, 'function', j.name);
   const r = await worker.scheduled({ scheduledTime: NOW }, env, ctx);
   assert.deepEqual(r.failed.map((f) => f.name), ['guard']);
@@ -646,9 +647,9 @@ test('cron wiring: the guard runs first and leaves room for one rollup day even 
   assert.ok(!r.failed.some((f) => /budget/.test(f.error)));
 });
 
-test('cron wiring: index.js wires withRollupJobs(JOBS) and cron.js wires the guard', () => {
+test('cron wiring: index.js wires withGscJobs(withRollupJobs(JOBS)) and cron.js wires the guard', () => {
   const idx = fs.readFileSync(new URL('../../cms-worker/src/index.js', import.meta.url), 'utf8');
-  assert.match(idx, /runCron\(env, ctx, .*, withRollupJobs\(JOBS\)\)/);
+  assert.match(idx, /runCron\(env, ctx, .*, withGscJobs\(withRollupJobs\(JOBS\)\)\)/);
   assert.equal(typeof JOBS.find((j) => j.name === 'guard').run, 'function');
   assert.equal(JOBS[0].name, 'guard');
 });
