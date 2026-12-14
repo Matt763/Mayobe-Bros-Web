@@ -29,8 +29,8 @@
 //   POST /__dev/fail {path: "/v1/...", count: 0..20}  the next `count` requests whose path starts with `path` are
 //        answered 500 server_error (or `status`: 403 stats_forbidden, 503 rows_budget) without reaching the Worker: for the Stats failure cards and Retry
 //        (e2e/stats.spec.ts); count 0 ends it
-//   POST /__dev/gsc {connected?: bool, indexing?: "good"|"low"|"stale"|"none"}  with --seed-stats: Search Console as
-//        connected or not (the property is taken out and put back), and the saved inspections as 93% indexed and fresh
+//   POST /__dev/gsc {connected?: bool, data?: "empty"|"full", indexing?: "good"|"low"|"stale"|"none"}  with --seed-stats: Search Console as
+//        connected or not (the property is taken out and put back), data "empty" (connected, not one day saved) or "full" (the seeded days), and the saved inspections as 93% indexed and fresh
 //        (good), 80% indexed (low), the same but 20 days old (stale) or none (e2e/stats.spec.ts). No Google call is ever made.
 //   GET  /__dev/stats/calls  with --seed-stats: { realtime, ae }, the real-time questions (the ones by minute) and all
 //        Analytics Engine questions asked so far (e2e/stats.spec.ts proves Real time stops asking without focus)
@@ -257,9 +257,11 @@ export async function devControl(fake, method, url, body = {}, failing = null, s
   }
   if (method === 'POST' && path === '/__dev/gsc' && gsc) {
     if (input.connected !== undefined && typeof input.connected !== 'boolean') return bad('connected');
+    if (input.data !== undefined && !['empty', 'full'].includes(input.data)) return bad('data');
     if (input.indexing !== undefined && !['good', 'low', 'stale', 'none'].includes(input.indexing)) return bad('indexing');
     if (input.connected !== undefined) gsc.setConnected(input.connected);
     if (input.indexing !== undefined) gsc.setIndexing(input.indexing);
+    if (input.data !== undefined) gsc.setData(input.data);
     return { status: 200, json: { connected: gsc.connected(), indexing: input.indexing ?? null } };
   }
   if (method === 'GET' && path === '/__dev/stats/calls' && stats) {
@@ -463,6 +465,8 @@ export const GSC_QUERIES = [
   ['tamisemi selection form one', 28, 6.4, 0.09],
   [LONG.term, 6, 14.5, 0.03],
   ['mayobe bros', 12, 1.2, 0.5],
+  // a search word that carries a right-to-left override and a zero-width space: the app must show it plain (round 1)
+  [`spoof ${String.fromCharCode(0x202e)}elbat${String.fromCharCode(0x200b)} word`, 5, 25, 0.02],
 ];
 export function seedGsc(db, files, now = Date.now(), total = 120) {
   const newest = latestDay(now);
@@ -537,6 +541,22 @@ export function gscControls(db, env, files, now = () => Date.now()) {
       else delete env.GSC_PROPERTY;
     },
     setIndexing,
+    /** 'empty': connected, but not one day saved (the answer says since: null); 'full': the seeded days again. */
+    setData(mode) {
+      if (mode === 'full') {
+        seedGsc(db, files, now());
+        return;
+      }
+      db.exec('BEGIN');
+      try {
+        for (const t of ['st_gsc_page_day', 'st_gsc_query_day']) db.exec(`DELETE FROM ${t}`);
+        db.exec("DELETE FROM st_jobs WHERE job = 'gsc'");
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+    },
   };
 }
 

@@ -14,7 +14,7 @@
 // - regions and cities appear only when Tanzania has the most views, with the network-location note;
 // - a 404 path opens on the site only through siteLink (https://mayobebros.com + a clean path).
 import { longDay, type BarRow } from '../charts/scale';
-import { formatNumber, countText, countCell, plural, wholePercent } from './format';
+import { formatNumber, countText, countCell, plural, wholePercent, plainText } from './format';
 import {
   countryName, sourceLabel, loadedOf, estimatedNote, gapNote, clampedNote, effectiveRangeLabel, engagedReads, NOT_COLLECTED,
   LOAD_FAILED, STATS_REFUSED, type Loaded,
@@ -330,7 +330,7 @@ export function siteLink(path: unknown): string | null {
   }
 }
 /** A path as shown: direction-changing characters removed (they can make an address read backwards). */
-export const displayPath = (p: string): string => p.replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
+export const displayPath = (p: string): string => plainText(p);
 export interface NotFoundRow { key: string; path: string; count: string; n: number; est: number; first: string; last: string; href: string | null }
 export function notFoundRows(answer: unknown): NotFoundRow[] {
   return list(obj(answer).rows).map(obj).filter((r) => typeof r.path === 'string').map((r, i) => ({

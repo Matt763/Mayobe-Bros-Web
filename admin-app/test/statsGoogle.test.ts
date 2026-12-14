@@ -237,3 +237,112 @@ describe('the controller: late answers are dropped', () => {
     expect(last.words?.state).toBe('refused');
   });
 });
+
+
+// ---------- fix round 1 (review of C2) ----------
+import { googleOverviewIntro, GOOGLE_EMPTY } from '../src/renderer/lib/statsGoogle';
+import { plainText } from '../src/renderer/lib/format';
+
+const RLO = String.fromCharCode(0x202e);
+const ZW = String.fromCharCode(0x200b);
+const POP = String.fromCharCode(0x202c);
+const emptyAnswer = (over: Record<string, unknown> = {}) =>
+  A({ since: null, days: [], gaps: [], states: [], totals: { clicks: 0, impressions: 0, ctr: null, position: null }, rows: [], ...over });
+
+describe('I1: connected, but no day has been saved yet', () => {
+  it('is its own state, not "ok" and not "not connected"', () => {
+    expect(googleState(ok(emptyAnswer()))).toBe('empty');
+    expect(googleState(ok(A()))).toBe('ok');
+    expect(googleState(ok({ source: 'search-console', connected: false }))).toBe('not-connected');
+  });
+  it('says one plain sentence, with no digit', () => {
+    expect(GOOGLE_EMPTY).toBe('Connected. No day has been saved yet; the first one arrives within a day or two.');
+    expect(GOOGLE_EMPTY).not.toMatch(/\d/);
+  });
+  it('draws no card, no range line, no list and no chart from it (the zero totals are not figures)', () => {
+    const e = emptyAnswer();
+    expect(googleCards(e)).toEqual([]);
+    expect(googleNotes(e).range).toBeNull();
+    expect(googleRows(e)).toEqual([]);
+    expect(googleTop(e)).toEqual([]);
+    expect(googleChart(e).days).toEqual([]);
+  });
+  it('a saved answer whose totals really are 0 is still figures (only since:null is "nothing saved")', () => {
+    expect(googleState(ok(A({ totals: { clicks: 0, impressions: 0, ctr: null, position: null } })))).toBe('ok');
+  });
+  it('the Overview line for an empty answer has no range', () => {
+    expect(googleOverviewIntro(emptyAnswer())).not.toMatch(/Days shown/);
+  });
+});
+
+describe('I2: the Overview takes its totals from the Pages answer and says they are lower than Search Console', () => {
+  it('words say rare words are hidden too; pages do not', () => {
+    expect(googleNotes(A({ by: 'query' })).top).toMatch(/hidden|rare/i);
+    expect(googleNotes(A({ by: 'page' })).top).not.toMatch(/hidden|rare/i);
+    expect(googleNotes(A({ by: 'page' })).top).toMatch(/lower than Search Console shows/);
+  });
+  it('the Overview intro carries the caveat sentence and the source', () => {
+    const t = googleOverviewIntro(A({ by: 'page' }));
+    expect(t).toMatch(/lower than Search Console shows/);
+    expect(t).toContain(GOOGLE_SOURCE);
+  });
+});
+
+describe('Minor 4: the Overview intro keeps its space after "(Pacific Time)."', () => {
+  it('has ". These" and never ".These"', () => {
+    const t = googleOverviewIntro(A());
+    expect(t).toContain('(Pacific Time). ');
+    expect(t).not.toMatch(/\.[A-Z]/);
+  });
+});
+
+describe('I3: search words and page paths never carry direction or invisible characters', () => {
+  const bad = `spoof ${RLO}elbat${POP} word${ZW}`;
+  it('plainText removes bidi, zero-width and control characters, keeps ordinary text', () => {
+    expect(plainText(`a${RLO}b`)).toBe('ab');
+    expect(plainText(`a${ZW}b`)).toBe('ab');
+    expect(plainText(`a${String.fromCharCode(0x2066)}b${String.fromCharCode(0x2069)}`)).toBe('ab');
+    expect(plainText(`a${String.fromCharCode(0xfeff)}b${String.fromCharCode(0x2060)}`)).toBe('ab');
+    expect(plainText(`a${String.fromCharCode(9)}${String.fromCharCode(10)}b`)).toBe('a b');
+    expect(plainText('matokeo ya kidato cha nne')).toBe('matokeo ya kidato cha nne');
+    expect(plainText('  /post/x/  ')).toBe('/post/x/');
+  });
+  it('the rows, the table and the Top 10 are cleaned', () => {
+    const a = A({ rows: [{ key: bad, clicks: 5, impressions: 50, ctr: 0.1, position: 3 }] });
+    const clean = 'spoof elbat word';
+    expect(googleRows(a)[0].key).toBe(clean);
+    expect(googleTable(a, 'query').rows[0].name).toBe(clean);
+    expect(googleTop(a)[0].key).toBe(clean);
+    for (const k of [googleRows(a)[0].key, googleTable(a, 'query').rows[0].name as string]) expect(k).not.toMatch(new RegExp(`[${RLO}${POP}${ZW}]`));
+  });
+  it('a page path with a bidi mark is cleaned the same way', () => {
+    const a = A({ by: 'page', rows: [{ key: `/post/${RLO}x/`, clicks: 1, impressions: 2, ctr: 0.5, position: 3 }] });
+    expect(googleRows(a)[0].key).toBe('/post/x/');
+  });
+  it('a key that is nothing but invisible characters is shown as "(blank)", not dropped (its numbers stay)', () => {
+    const a = A({ rows: [{ key: `${ZW}${RLO}`, clicks: 2, impressions: 9, ctr: 0.2, position: 3 }] });
+    expect(googleRows(a)).toHaveLength(1);
+    expect(googleRows(a)[0].key).toBe('(blank)');
+  });
+});
+
+describe('Minor 7: indexed articles words', () => {
+  const ix = (over: Record<string, unknown> = {}) => ({ source: 'search-console', connected: true, tz: 'America/Los_Angeles', articles: 150, inspected: 140, indexed: 130, noindex: 4, checkedFrom: '2026-12-08T10:00:00Z', checkedTo: '2026-12-13T10:00:00Z', ...over });
+  it('says the count leaves out articles marked noindex', () => {
+    const g = googleIndexed(ix());
+    expect(g.note).toMatch(/indexable articles/);
+    expect(g.note).toMatch(/noindex/);
+    expect(g.note).not.toMatch(/articles on the site/);
+  });
+  it('an unreadable answer is flagged failed so the screen can offer Retry', () => {
+    expect(googleIndexed({ nonsense: 1 }).failed).toBe(true);
+    expect(googleIndexed(ix()).failed).toBe(false);
+    expect(googleIndexed(ix({ connected: false })).failed).toBe(false);
+  });
+});
+
+describe('Minor 5: the cut-off list is described by what it loses', () => {
+  it('the capped sentence says the rows cut are the ones with the fewest clicks', () => {
+    expect(googleNotes(A({ truncated: true })).capped).toMatch(/fewest clicks/);
+  });
+});

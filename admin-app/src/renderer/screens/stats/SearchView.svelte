@@ -11,9 +11,9 @@
   import DataTable from '../../charts/DataTable.svelte';
   import Trunc from '../../ui/Trunc.svelte';
   import Button from '../../ui/Button.svelte';
-  import { rewriteCandidates, REWRITE_HINT, REWRITE_RULE, LOAD_FAILED, STATS_REFUSED, NOT_COLLECTED } from '../../lib/stats';
+  import { rewriteCandidates, rewriteUnchecked, REWRITE_HINT, REWRITE_RULE, LOAD_FAILED, STATS_REFUSED, NOT_COLLECTED } from '../../lib/stats';
   import {
-    googleState, googleNotes, googleCards, googleChart, googleRows, googleTable, ctrText, GOOGLE_NOT_CONNECTED, GOOGLE_DAYS_FOOTER, GOOGLE_SOURCE,
+    googleState, GOOGLE_EMPTY, googleNotes, googleCards, googleChart, googleRows, googleTable, ctrText, GOOGLE_NOT_CONNECTED, GOOGLE_DAYS_FOOTER, GOOGLE_SOURCE,
     type GoogleBy, type GoogleLoad,
   } from '../../lib/statsGoogle';
   import { formatNumber } from '../../lib/format';
@@ -31,6 +31,7 @@
   const rows = $derived(data ? googleRows(data) : []);
   const table = $derived(data ? googleTable(data, by) : null);
   const picks = $derived(rewriteCandidates(rows));
+  const unchecked = $derived(rewriteUnchecked(rows));
   const what = $derived(by === 'page' ? 'page' : 'word');
   const hasDays = $derived(!!chart && chart.days.length > 0);
 
@@ -63,6 +64,12 @@
       <section class="card glass" aria-labelledby="g-nc" data-testid="google-not-connected">
         <h3 id="g-nc">{GOOGLE_NOT_CONNECTED.title}</h3>
         <p class="body">{GOOGLE_NOT_CONNECTED.body}</p>
+        <p class="source" data-source="search-console">Source: {GOOGLE_SOURCE}</p>
+      </section>
+    {:else if st === 'empty'}
+      <section class="card glass" aria-labelledby="g-empty" data-testid="google-empty">
+        <h3 id="g-empty">Google Search</h3>
+        <p class="body">{GOOGLE_EMPTY}</p>
         <p class="source" data-source="search-console">Source: {GOOGLE_SOURCE}</p>
       </section>
     {:else if data && notes && chart && table}
@@ -110,8 +117,13 @@
               </li>
             {/each}
           </ul>
-        {:else}
+        {:else if unchecked === 0}
           <p class="none" data-testid="google-rewrite-none">No {what} in this range qualifies.</p>
+        {/if}
+        {#if unchecked > 0}
+          <p class="note" data-testid="google-rewrite-unchecked">
+            {unchecked === 1 ? `One ${what} ranks well and was shown often` : `${formatNumber(unchecked)} ${what}s rank well and were shown often`}, but there are fewer than 3 others near {unchecked === 1 ? 'its' : 'their'} position to compare with, so {unchecked === 1 ? 'it' : 'they'} could not be checked.
+          </p>
         {/if}
         {#if notes.capped}<p class="note">Only the listed rows were checked. {notes.capped}</p>{/if}
       </section>

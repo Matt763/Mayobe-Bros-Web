@@ -51,7 +51,7 @@ const TABS = [
   { tab: 'Audience', id: 'stats-panel-audience' },
   { tab: 'Engagement', id: 'stats-panel-engagement' },
   { tab: 'Google Search', id: 'google-view' },
-  { tab: 'Site search', id: 'stats-panel-search' },
+  { tab: 'On-site search', id: 'stats-panel-search' },
   { tab: '404 pages', id: 'stats-panel-notfound' },
   { tab: 'Data quality', id: 'stats-panel-quality' },
 ] as const;
@@ -270,7 +270,7 @@ test('long labels: cut with an ellipsis, whole in the tooltip and in the table, 
   await openTab(win, 'Traffic sources');
   await check(win.getByTestId('dim-utm_campaign'), CAMPAIGN, 'campaign');
   await check(win.getByTestId('dim-ref'), 'very-long-subdomain-of-a-school-forum.example-education-network-tanzania.co.tz', 'referrer');
-  await openTab(win, 'Site search');
+  await openTab(win, 'On-site search');
   await check(win.getByTestId('search-terms'), TERM, 'search term');
   await openTab(win, 'Google Search');
   await expect(win.getByTestId('google-table').getByText(TERM, { exact: true }).first(), 'the long search word is whole in the Google table').toBeVisible();
@@ -299,12 +299,30 @@ test('Google Search not connected: the plain card and the Overview line pass con
   test.setTimeout(600_000);
   for (const a of apps.splice(0)) await a.close().catch(() => {});
   const { app, win } = await start(OWNER_EMAIL, OWNER_PW, team.owner);
-  const gsc = async (connected: boolean) => {
-    const r = await fetch(`${server.url}/__dev/gsc`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ connected }) });
+  const gsc = async (body: { connected?: boolean; data?: 'empty' | 'full' }) => {
+    const r = await fetch(`${server.url}/__dev/gsc`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     expect(r.status).toBe(200);
   };
   try {
-    await gsc(false);
+    await gsc({ connected: true, data: 'empty' });
+    await nav(win, 'Stats').click();
+    await win.getByTestId('stats-range').getByRole('button', { name: /^Month/ }).click();
+    for (const [w, h] of SIZES) {
+      await size(app, w, h);
+      await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Google Search', exact: true }).click();
+      await expect(win.getByTestId('google-empty')).toBeVisible({ timeout: 30_000 });
+      await win.waitForTimeout(500);
+      if (w !== 1280) await shots(win, `google-empty-${w}`, w);
+      await checkContrast(win, 'main.page', `Google Search connected, empty ${w}`, { roles: ['admin', 'publisher'] });
+      expect.soft(await sticksOut(win), `empty at ${w}`).toEqual([]);
+      await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Overview', exact: true }).click();
+      await expect(win.getByTestId('google-kpis-empty')).toBeVisible({ timeout: 30_000 });
+      await win.waitForTimeout(500);
+      if (w !== 1280) await shots(win, `overview-google-empty-${w}`, w);
+      await checkContrast(win, 'main.page', `Overview, Google connected, empty ${w}`, { roles: ['admin', 'publisher'] });
+    }
+    await gsc({ connected: true, data: 'full' });
+    await gsc({ connected: false });
     await nav(win, 'Stats').click();
     await win.getByTestId('stats-range').getByRole('button', { name: /^Month/ }).click();
     for (const [w, h] of SIZES) {
@@ -321,7 +339,7 @@ test('Google Search not connected: the plain card and the Overview line pass con
       await checkContrast(win, 'main.page', `Overview, Google not connected ${w}`, { roles: ['admin', 'publisher'] });
     }
   } finally {
-    await gsc(true);
+    await gsc({ connected: true, data: 'full' });
   }
 });
 

@@ -7,7 +7,7 @@ import {
   isRealtimeUnavailable, minuteLabel, minuteRows, listRows, createCallBudget, mayAutoRefresh, newestPublished,
   CALLS_KEY, DAILY_CALLS, REFRESH_MS, IDLE_STOP_MS, LOWER_ESTIMATE, type Estimated,
   loadedOf, failedCard, readsCard, gapNote, msToNextDay, createDayClock, LOAD_FAILED, STATS_REFUSED,
-  rewriteCandidates, REWRITE_HINT, REWRITE_RULE, type SearchRow,
+  rewriteCandidates, rewriteUnchecked, REWRITE_HINT, REWRITE_RULE, type SearchRow,
 } from '../src/renderer/lib/stats';
 
 const EST: Estimated = [{ day: '2026-12-10', hours: [14, 15, 16, 17], rate: 4 }];
@@ -400,5 +400,24 @@ describe('rewriteCandidates: a good position and few clicks', () => {
     expect(REWRITE_RULE).toContain('position 10 or better');
     expect(REWRITE_RULE).toContain('100');
     expect(REWRITE_RULE).toContain('half');
+  });
+});
+
+
+describe('Minor 5: rewriteUnchecked counts the rows that could not be judged', () => {
+  const row = (key: string, impressions: number, position: number, clicks: number): SearchRow => ({ key, impressions, clicks, ctr: clicks / impressions, position });
+  it('a good-position, 100+ impressions row with fewer than 3 neighbours is "unchecked", not "fine"', () => {
+    const rows = [row('a', 200, 3, 2), row('b', 50, 4, 5), row('c', 300, 12, 9)];
+    expect(rewriteCandidates(rows)).toEqual([]);
+    expect(rewriteUnchecked(rows)).toBe(1); // only "a" has a good position and enough impressions
+  });
+  it('a row that was judged is not counted as unchecked', () => {
+    const rows = [row('a', 200, 3, 1), row('b', 200, 3.2, 20), row('c', 200, 3.4, 20), row('d', 200, 3.6, 20)];
+    expect(rewriteCandidates(rows).map((r) => r.key)).toEqual(['a']);
+    expect(rewriteUnchecked(rows)).toBe(0);
+  });
+  it('rows outside the position or impressions bars are never counted', () => {
+    expect(rewriteUnchecked([row('a', 99, 3, 1), row('b', 200, 11, 1)])).toBe(0);
+    expect(rewriteUnchecked([])).toBe(0);
   });
 });

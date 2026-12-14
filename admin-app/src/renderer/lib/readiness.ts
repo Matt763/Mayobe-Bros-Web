@@ -96,10 +96,10 @@ function indexedLine(ix: IndexingFacts | null | undefined, now: number): ReadyLi
   }
   // most of the articles must have been asked about, or a few lucky ones would decide the line (integer maths: no rounding at the edge)
   if (inspected * 10 < articles * 9) {
-    return { id, text, state: 'unknown', detail: `Only ${formatNumber(inspected)} of ${formatNumber(articles)} articles have been checked so far. ${facts} ${dates}` };
+    return { id, text, state: 'unknown', detail: `Only ${formatNumber(inspected)} of ${formatNumber(articles)} articles have been checked so far. This line judges once at least 90% of the articles have been checked. ${facts} ${dates}` };
   }
-  if (indexed * 10 >= inspected * 9) return { id, text, state: 'pass', detail: `${facts} ${dates}` };
-  return { id, text, state: 'fail', detail: `${facts} ${dates} Google says it has not indexed the rest. Fix the pages Search Console lists, then wait for the next check.` };
+  if (indexed * 10 >= inspected * 9) return { id, text, state: 'pass', detail: `${facts} The bar is 90% indexed. ${dates}` };
+  return { id, text, state: 'fail', detail: `${facts} The bar is 90% indexed. ${dates} Google says it has not indexed the rest. Fix the pages Search Console lists, then wait for the next check.` };
 }
 
 const n = (k: number, one: string, many: string) => `${k.toLocaleString('en')} ${k === 1 ? one : many}`;

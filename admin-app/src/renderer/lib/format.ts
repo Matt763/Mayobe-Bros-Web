@@ -40,6 +40,18 @@ export function formatPercent(part: number, whole: number): string {
   return `${wholePercent(part, whole)}%`;
 }
 
+const ch = (n: number) => String.fromCharCode(n);
+const range = (a: number, b: number) => `${ch(a)}-${ch(b)}`;
+// direction marks and invisible characters: they can make a word or an address read backwards or look like another one
+const INVISIBLE = new RegExp(`[${[range(0xad, 0xad), range(0x61c, 0x61c), range(0x200b, 0x200f), range(0x202a, 0x202e), range(0x2060, 0x2069), range(0xfeff, 0xfeff)].join('')}]`, 'g');
+const CONTROL = new RegExp(`[${[range(0, 0x1f), range(0x7f, 0x9f), range(0x2028, 0x2029)].join('')}]`, 'g');
+
+/** Text that came from outside (a Google search word, a page path) made safe to show: direction marks and zero-width
+ * characters removed, other control characters (a tab, a line break) turned into a space, spaces collapsed and trimmed. */
+export function plainText(s: string): string {
+  return String(s ?? '').replace(INVISIBLE, '').replace(CONTROL, ' ').replace(/ {2,}/g, ' ').trim();
+}
+
 /** A rate (0.004) as a percent with one decimal ('0.4%'): click rates are small, so a whole percent would hide them. */
 export function formatRate(rate: number): string {
   return Number.isFinite(rate) ? `${(rate * 100).toFixed(1)}%` : '';

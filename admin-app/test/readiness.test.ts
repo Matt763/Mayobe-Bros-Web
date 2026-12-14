@@ -182,3 +182,12 @@ describe('asFacts', () => {
     expect(extra?.config.adsApproved).toBeNull();
   });
 });
+
+
+describe('Minor 8: the line names its 90% bar', () => {
+  it('pass, fail and "not enough checked" all say 90%', () => {
+    expect(sc(idx({ articles: 150, inspected: 150, indexed: 145 })).detail).toMatch(/90%/);
+    expect(sc(idx({ articles: 150, inspected: 150, indexed: 100 })).detail).toMatch(/90%/);
+    expect(sc(idx({ articles: 150, inspected: 40, indexed: 40 })).detail).toMatch(/90%/);
+  });
+});

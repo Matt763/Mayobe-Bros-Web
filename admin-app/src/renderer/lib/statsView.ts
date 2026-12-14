@@ -37,7 +37,7 @@ export const STATS_TABS: readonly TabDef[] = [
   { id: 'audience', label: 'Audience', roles: STAFF },
   { id: 'engagement', label: 'Engagement', roles: STAFF },
   { id: 'google', label: 'Google Search', roles: STAFF },
-  { id: 'search', label: 'Site search', roles: STAFF },
+  { id: 'search', label: 'On-site search', roles: STAFF },
   { id: 'notfound', label: '404 pages', roles: STAFF },
   { id: 'quality', label: 'Data quality', roles: STAFF },
 ];

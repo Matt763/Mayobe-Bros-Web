@@ -139,12 +139,12 @@
   .seg[aria-pressed='true'] { color: var(--t-text); background: var(--t-surface-strong); }
   .since { font-weight: 500; font-size: 0.8125rem; }
   .seg:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
-  .tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--t-hairline); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 0.15rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--t-hairline); }
   .tabs:focus { outline: none; }
   .stats-panel { min-width: 0; }
   .stats-panel:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 4px; border-radius: 4px; }
   [role='tab'] {
-    padding: 0.55rem 0.9rem; font: inherit; font-size: 0.9375rem; font-weight: 600; color: var(--t-text-muted); background: none; border: 0;
+    padding: 0.55rem 0.7rem; font: inherit; font-size: 0.9rem; font-weight: 600; color: var(--t-text-muted); background: none; border: 0;
     border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer;
   }
   [role='tab'][aria-selected='true'] { color: var(--t-text); border-bottom-color: var(--t-accent); }

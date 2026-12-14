@@ -470,14 +470,29 @@ const median = (xs: number[]): number => {
  * and the row is not listed). The biggest chance (most impressions) comes first. Pure: the rows are not changed.
  */
 export function rewriteCandidates(rows: SearchRow[]): SearchRow[] {
+  return judge(rows).picks;
+}
+
+/** How many rows had a good position and enough impressions but fewer than 3 others near them to compare with: they
+ * could not be judged, which is not the same as "fine". */
+export function rewriteUnchecked(rows: SearchRow[]): number {
+  return judge(rows).unchecked;
+}
+
+function judge(rows: SearchRow[]): { picks: SearchRow[]; unchecked: number } {
   const usable = (rows ?? []).filter((r) => r && fin(r.position) && rateOf(r) !== null);
-  return usable
+  let unchecked = 0;
+  const picks = usable
     .filter((r) => {
       const p = r.position as number;
       if (p > REWRITE.maxPosition || r.impressions < REWRITE.minImpressions) return false;
       const others = usable.filter((o) => o !== r && Math.abs((o.position as number) - p) <= REWRITE.near).map((o) => rateOf(o) as number);
-      if (others.length < REWRITE.minOthers) return false;
+      if (others.length < REWRITE.minOthers) {
+        unchecked += 1;
+        return false;
+      }
       return (rateOf(r) as number) < median(others) * REWRITE.ctrFactor;
     })
     .sort((a, b) => b.impressions - a.impressions || String(a.key).localeCompare(String(b.key)));
+  return { picks, unchecked };
 }
