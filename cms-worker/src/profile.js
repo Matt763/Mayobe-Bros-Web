@@ -262,7 +262,23 @@ const TEAM_WORDS = ['admin', 'mayobe', 'moderator', 'team', 'staff', 'support', 
 const RESERVED_SLUGS = new Set(['admin', 'administrator', 'team', 'author', 'authors', 'root', 'mayobe', 'mayobebros', 'moderator', 'staff', 'support', 'official', 'owner', 'system', 'editor', 'ceo', 'help', 'contact', 'about']);
 const squash = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
-function checkProfile(b, hasPhoto, role = 'publisher', ownName = '') {
+// Look-alike letters of other alphabets (and digits and signs used as letters), for the team-word comparison only.
+// The text is NFKC-normalised first (fullwidth forms, ligatures), lower-cased, then each look-alike becomes its Latin letter.
+const LOOKALIKE = {
+  'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'х': 'x', 'у': 'y', 'і': 'i', 'ј': 'j', 'ѕ': 's', 'һ': 'h', 'ԁ': 'd', 'к': 'k', 'м': 'm', 'т': 't', 'н': 'h', 'в': 'b',
+  'ɑ': 'a', 'ο': 'o', 'ν': 'v', 'ρ': 'p', 'τ': 't', 'ι': 'i', 'κ': 'k', 'α': 'a', 'ε': 'e', 'η': 'n', 'μ': 'u', 'χ': 'x', 'υ': 'u', 'β': 'b', 'γ': 'y', 'ω': 'w',
+  '0': 'o', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', '$': 's', '!': 'i',
+};
+// 1 may stand for i or l, so two skeletons are made.
+function skeletons(text) {
+  const base = [...text.normalize('NFKC').toLowerCase()].map((c) => LOOKALIKE[c] ?? c).join('');
+  return ['i', 'l'].map((x) => base.replace(/1/g, x).replace(/[^\p{L}\p{N}]/gu, ''));
+}
+const holdsTeamWord = (text) => skeletons(text).some((k) => TEAM_WORDS.some((w) => k.includes(w)));
+// Latin letters together with Cyrillic or Greek letters in one text: how look-alike names are made.
+const mixedScript = (text) => /\p{Script=Latin}/u.test(text) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(text);
+
+function checkProfile(b, hasPhoto, role = 'publisher', ownName = '', ownSlug = '') {
   const raw = (k) => (typeof b[k] === 'string' ? b[k] : '');
   const p = { name: tidy(raw('name')), slug: raw('slug').trim(), roleLine: tidy(raw('roleLine')), bio: tidyBio(raw('bio')) };
   const fields = {};
@@ -272,12 +288,12 @@ function checkProfile(b, hasPhoto, role = 'publisher', ownName = '') {
     else if (chars(p[k]) < min || chars(p[k]) > max) fields[k] = `${label} needs ${min} to ${max} characters.`;
   };
   range('name', 'Name', 2, 60);
-  if (!fields.name && role !== 'owner' && squash(p.name) !== squash(ownName) && TEAM_WORDS.some((w) => squash(p.name).includes(w))) fields.name = 'That name is not available.';
+  if (!fields.name && role !== 'owner' && squash(p.name) !== squash(ownName) && (mixedScript(p.name) || holdsTeamWord(p.name))) fields.name = 'That name is not available.';
   if (!p.slug) fields.slug = 'Slug is required.';
   else if (!SLUG_RE.test(p.slug)) fields.slug = 'Slug can use only a to z, 0 to 9 and hyphens.';
   else if (p.slug.length < 2 || p.slug.length > 60) fields.slug = 'Slug needs 2 to 60 characters.';
   else if (isWindowsReserved(p.slug)) fields.slug = 'That slug is not available.';
-  else if (role !== 'owner' && (RESERVED_SLUGS.has(p.slug) || TEAM_WORDS.some((w) => p.slug.replace(/-/g, '') === w))) fields.slug = 'That slug is not available.';
+  else if (role !== 'owner' && p.slug !== ownSlug && (RESERVED_SLUGS.has(p.slug) || holdsTeamWord(p.slug))) fields.slug = 'That slug is not available.';
   range('roleLine', 'Role line', ROLE_LINE[0], ROLE_LINE[1]);
   if (HIDDEN_BIO.test(p.bio)) fields.bio = 'Bio has hidden characters.';
   else if (!p.bio) fields.bio = 'Bio is required.';
@@ -331,7 +347,7 @@ export async function profileRoute(request, _m, env) {
   const { user } = await requireSession(env, request, { allowSetup: true });
   const body = await readJson(request, JSON_LIMIT);
   if (!shapeOk(body)) return error(400, 'bad_request');
-  const { profile, fields } = checkProfile(body, user.photo_key != null, user.role, user.name);
+  const { profile, fields } = checkProfile(body, user.photo_key != null, user.role, user.name, user.slug ?? '');
   if (Object.keys(fields).length) return json({ error: 'invalid', fields }, 422);
 
   let authors;

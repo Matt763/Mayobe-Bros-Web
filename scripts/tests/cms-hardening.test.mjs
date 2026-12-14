@@ -583,6 +583,37 @@ test('hardening 10: a member may use the name the owner gave them, even when it 
   assert.equal((await put(t.admin, { name: 'Ana  ADMIN.' })).status, 200); // the same name, only spacing and case differ
 });
 
+test('hardening 10: look-alike letters, numerals as letters, and mixed alphabets cannot pose as the team', async () => {
+  const { env } = setup();
+  const t = await team(env);
+  const put = (who, over) => call(env, 'PUT', '/v1/me/profile', { token: who.token, body: { name: 'Peter Writer', slug: 'peter-writer', roleLine: 'Writer', bio: BIO, ...over } });
+  const bad = ['Аdmin', 'Αdmin', 'ａｄｍｉｎ', 'Adm1n', 'M@yobe', 'teаm', 'Mod3rator', 'St4ff', '5upport', '0fficial', 'Officia1', 'Off1cial', 'Mаyobe Bros', 'Joseph Мbwambo', 'Anna Kuzмina'];
+  for (const name of bad) {
+    const r = await put(t.pub, { name });
+    assert.equal(r.status, 422, name);
+    assert.ok(r.json.fields.name, name);
+  }
+  let n = 0;
+  for (const name of ['Amani Juma', 'Neema Mushi', 'Joseph Mbwambo', 'Fatma Said', 'Анна Кузнецова', 'Αννα Παπαδοπουλος']) {
+    const r = await put(t.pub, { name, slug: `ok-name-${++n}` });
+    assert.notEqual(r.status, 500, name);
+    assert.ok(!r.json.fields?.name, `${name} ${JSON.stringify(r.json)}`);
+  }
+  for (const slug of ['admin-mayobe', 'the-administrator', 'mayobe-team-2', 'adm1n-x', 'm4yobe', 'support-desk', 'my-staff']) {
+    const r = await put(t.pub, { slug });
+    assert.equal(r.status, 422, slug);
+    assert.ok(r.json.fields.slug, slug);
+  }
+  assert.equal((await put(t.pub, { slug: 'peter-writer-2' })).status, 200);
+  const own = await put(t.owner, { name: 'Аdmin Owner', slug: 'admin-owner' });
+  assert.equal(own.status, 200, JSON.stringify(own.json));
+  // a member's own existing slug stays savable (it was theirs before the rule)
+  await env.DB.prepare("UPDATE users SET slug = 'team-ana' WHERE email = 'admin@example.com'").run();
+  const keep = await put(t.admin, { name: 'Ana Admin', slug: 'team-ana' });
+  assert.equal(keep.status, 200, JSON.stringify(keep.json));
+  assert.equal((await put(t.admin, { name: 'Ana Admin', slug: 'team-ana-2' })).status, 422);
+});
+
 // ---------- 11. content type ----------
 
 test('hardening 11: JSON routes need application/json', async () => {

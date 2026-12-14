@@ -197,9 +197,14 @@ Other changes (all plain error ids, nothing else in an answer's shape changed):
   own name. A typed name that is not a member can never reach `site.config.json`: its "authors" entry is written only from a team member's own profile.
 - **Invite email** is plain ASCII `local@domain.tld` (checked before any case folding, so the Kelvin sign and Cyrillic look-alikes fail); **usernames and
   the sign-in name** fold only ASCII letters to lower case.
-- **Profile**: `photoAlt` takes no hidden characters; for admin and publisher a name that contains admin, mayobe, moderator, team, staff, support or
-  official (letters and digits only, any case) and slugs such as admin, team, author, root are refused (the owner is exempt). This is a
-  substring test on letters and digits, so a name like "Steamer" is refused too; look-alike letters from other alphabets are not matched.
+- **Profile**: `photoAlt` takes no hidden characters. For admin and publisher (the owner is exempt) a name or a slug that CONTAINS admin, mayobe,
+  moderator, team, staff, support or official is refused, and so are the reserved slugs (admin, team, author, root...). The comparison is made on a
+  skeleton of the text: NFKC (fullwidth forms, ligatures), lower case, Cyrillic and Greek look-alikes of Latin letters mapped to those letters,
+  numerals and signs used as letters mapped too (0 o, 1 i or l, 3 e, 4 a, 5 s, 7 t, @ a, $ s, ! i), then letters and numerals only (spaces, dots,
+  hyphens dropped). A name that mixes Latin letters with Cyrillic or Greek letters is refused outright.
+  A member's own account name (given by the owner at invite) and their own existing slug are exempt. Known limits: it is a substring test, so a name
+  like "Steamer" is refused (accepted); look-alikes outside the table (other alphabets, rare symbols) are not matched; a name in one other
+  alphabet alone (Cyrillic only, Greek only, Arabic...) is allowed.
 - **Content type.** Every JSON route (all of this Worker's) needs `Content-Type: application/json` (a charset is fine): `415 unsupported_media_type`.
 - **Budgets per person** (`src/limits.js`, one counter in `login_fails`, `429 rate_limited` with `Retry-After`): publish, unpublish and delete together
   30 in 10 minutes; new drafts 120 an hour; pictures 60 in 10 minutes; invitations 20 an hour; site, post list and one post 2,000 in 10 minutes (the Quality report reads every published post one by one).
