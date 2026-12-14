@@ -531,7 +531,9 @@ test('cms drafts: empty list items and non-boolean featured/draft/sample are fie
   }
   r = await call(env, 'POST', '/v1/drafts', { token: pub.token, body: { slug: 'x-y', data: { tags: ['a', ''] } } });
   assert.equal(r.status, 422);
-  r = await put({ featured: true, draft: false, tags: ['a'] });
+  r = await put({ featured: true, draft: false, tags: ['a'] }); // a publisher cannot feature a post (see cms-hardening.test.mjs)
+  assert.deepEqual([r.status, r.json.fields], [422, { featured: 'Only an admin can feature a post.' }]);
+  r = await put({ featured: false, draft: false, tags: ['a'] });
   assert.deepEqual([r.status, r.json], [200, { rev: 2 }]);
 });
 

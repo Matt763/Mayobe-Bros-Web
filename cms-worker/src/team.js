@@ -14,12 +14,25 @@ import { newTempPassword, TEMP_RESET_MS } from './temp-password.js';
 import { TEMP_UPSERT } from './first-run.js';
 import { sendMail, tempPasswordEmail } from './mail.js';
 import { countDaily } from './challenge.js';
+import { limit } from './limits.js';
 
 const JSON_LIMIT = 64 * 1024; // same as JSON_LIMIT in index.js (not imported: index.js imports this file)
 const TEAM_ROLES = ['admin', 'publisher']; // the roles the owner can give; never a second owner
 const AUDIT_DEFAULT = 50;
 const AUDIT_MAX = 100;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// An invited address is plain ASCII local@domain.tld: letters, digits and . _ % + - in the local part (no leading, trailing or
+// doubled dot), ASCII domain labels joined by dots, the last one letters only (so never an IP address), no trailing dot.
+// Checked on what was typed, BEFORE any case folding, so a look-alike (Kelvin sign, Cyrillic a) never becomes a real letter.
+const LABEL_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+export function emailOk(raw) {
+  if (typeof raw !== 'string' || raw.length > 254) return false;
+  const at = raw.indexOf('@');
+  if (at < 1 || at !== raw.lastIndexOf('@')) return false;
+  const local = raw.slice(0, at);
+  const labels = raw.slice(at + 1).split('.');
+  if (local.length > 64 || !/^[A-Za-z0-9._%+-]+$/.test(local) || local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+  return labels.length >= 2 && labels.every((l) => LABEL_RE.test(l)) && /^[A-Za-z]{2,}$/.test(labels[labels.length - 1]);
+}
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const owner = (env, request) => requireSession(env, request, { roles: ['owner'] });
 const invalid = (fields) => json({ error: 'invalid', fields }, 422);
@@ -62,15 +75,17 @@ export async function teamListRoute(request, _m, env) {
 // (a person without one signs in by email); the app asks for it.
 export async function inviteRoute(request, _m, env) {
   const { user } = await owner(env, request);
+  await limit(env, user, 'invite');
   const body = await readJson(request, JSON_LIMIT);
   if (!Object.keys(body).every((k) => ['email', 'name', 'role', 'username'].includes(k))) return error(400, 'bad_request');
   if (typeof body.email !== 'string' || typeof body.name !== 'string' || typeof body.role !== 'string') return error(400, 'bad_request');
   if (own(body, 'username') && typeof body.username !== 'string') return error(400, 'bad_request');
 
   const email = normEmail(body.email);
+  const emailOkNow = emailOk(body.email.trim());
   const name = tidy(body.name);
   const fields = {};
-  if (email.length > 254 || !EMAIL_RE.test(email)) fields.email = 'Email looks incorrect.';
+  if (!emailOkNow) fields.email = 'Email looks incorrect.';
   if (HIDDEN.test(body.name.trim())) fields.name = 'Name has hidden characters.';
   else if ([...name].length < 2 || [...name].length > 60) fields.name = 'Name needs 2 to 60 characters.';
   if (!TEAM_ROLES.includes(body.role)) fields.role = 'Role must be admin or publisher.';

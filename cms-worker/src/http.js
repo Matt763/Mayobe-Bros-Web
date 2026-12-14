@@ -22,11 +22,25 @@ export function error(status, code, message) {
   return json(message ? { error: code, message } : { error: code }, status);
 }
 
+// Text that came from a person or from the site's own files, made safe to put in an answer: control, format (zero-width,
+// bidi, BOM) and line-separator characters become a space, runs of white space one space, and it is cut to `max` characters.
+export function safeText(s, max = 300) {
+  const t = String(s ?? '').replace(/[\p{Cc}\p{Cf}\u2028\u2029\s]+/gu, ' ').trim();
+  return [...t].length > max ? `${[...t].slice(0, max - 1).join('')}\u2026` : t;
+}
+
+// A JSON route takes application/json only (a charset or capitals are fine): any other type, or none, is 415. THROWS a Response.
+export function requireJsonType(request) {
+  const type = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (type !== 'application/json') throw error(415, 'unsupported_media_type');
+}
+
 // Reads a JSON object body of at most maxBytes bytes. On a problem it THROWS a ready Response
 // (413 too_large, 400 bad_json); the router returns a thrown Response as the answer.
 // The size is checked twice: the announced Content-Length (refused before reading) and the bytes really read
 // (a missing or lying Content-Length cannot get a bigger body through).
 export async function readJson(request, maxBytes) {
+  requireJsonType(request);
   const bytes = await readBytes(request, maxBytes);
   let value;
   try {

@@ -48,3 +48,33 @@ export function webpInfo(b) {
   const s = webpSize(b);
   return s ? { width: s.width, height: s.height } : null;
 }
+
+// The chunks that make a picture more than one still frame, or carry hidden data (a colour profile, camera metadata, XMP).
+// A small colour profile (ICCP) is allowed: Chromium's own WebP encoder writes its 456-byte sRGB profile into every picture
+// the app makes; a larger one could hide data, so it is capped.
+const FORBIDDEN_CHUNKS = new Set(['ANIM', 'ANMF', 'EXIF', 'XMP ']);
+const FORBIDDEN_FLAGS = 0x02 | 0x04 | 0x08; // VP8X flags: animation, XMP, EXIF
+const ICC_MAX = 2048;
+
+// { width, height } for ONE clean still WebP, else { error }. error 'bad': not a well-formed file (the RIFF size is not
+// the file's length minus 8, a chunk runs past the end, or bytes follow the last chunk); error 'not_allowed': animated,
+// or it holds an ICC profile, EXIF or XMP chunk.
+export function webpStrict(b) {
+  const s = webpSize(b);
+  if (!s) return { error: 'bad' };
+  if (u32(b, 4) !== b.length - 8) return { error: 'bad' };
+  let flagged = s.animated;
+  let pos = 12;
+  while (pos < b.length) {
+    if (pos + 8 > b.length) return { error: 'bad' };
+    const cc = tag(b, pos);
+    const size = u32(b, pos + 4);
+    const end = pos + 8 + size + (size & 1);
+    if (end > b.length) return { error: 'bad' };
+    if (FORBIDDEN_CHUNKS.has(cc) || (cc === 'ICCP' && size > ICC_MAX)) flagged = true;
+    if (cc === 'VP8X' && (b[pos + 8] & FORBIDDEN_FLAGS)) flagged = true;
+    pos = end;
+  }
+  if (flagged) return { error: 'not_allowed' };
+  return { width: s.width, height: s.height };
+}

@@ -6,14 +6,16 @@
 // other open draft), checkPost passes (422 invalid) and the build's warnings have a reason (422 reason_needed).
 // When GitHub says the head moved, the whole check runs again on the new head, once; a second move is 409 try_again.
 // A draft is claimed ('publishing') before any GitHub call, so two publishes of the same draft make one commit.
-import { json, error, readBytes } from './http.js';
+import { json, error, readBytes, requireJsonType, safeText } from './http.js';
+import { isWindowsReserved, pathReserved } from './reserved.js';
+import { limit } from './limits.js';
 import { requireSession } from './session.js';
 import { audit } from './audit.js';
 import { catalog, postIndex } from './catalog.js';
 import { gh, HeadMoved } from './github.js';
 import { authorEntry, nameKey } from './profile.js';
 import { parseProfile } from './auth.js';
-import { checkData, APP_SLUG_RE, blobOid } from './drafts.js';
+import { checkData, APP_SLUG_RE, blobOid, PICTURE_PATH_RE, RESERVED_ALIASES } from './drafts.js';
 import { guardChange, guardSystemChange, resolveAuthor, STATS_RATE_PATH } from './guards.js';
 import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
 import { writeFrontMatter } from '../../scripts/lib/frontmatter-write.mjs';
@@ -30,8 +32,13 @@ const BODY_PICTURE_RE = /assets\/posts\/([a-z0-9]+(?:-[a-z0-9]+)*\.webp)/g;
 const PICTURE_FIELDS = ['image', 'heroImage', 'emailImage'];
 
 const enc = new TextEncoder();
-const invalid = (errors, fields) => json(fields ? { error: 'invalid', errors, fields } : { error: 'invalid', errors }, 422);
+// errors may echo what was typed (the build's messages do): no hidden characters, at most 300 characters each
+const invalid = (errors, fields) => {
+  const clean = errors.map((e) => safeText(e));
+  return json(fields ? { error: 'invalid', errors: clean, fields } : { error: 'invalid', errors: clean }, 422);
+};
 const slugUsed = () => invalid(['That slug is already used.'], { slug: 'That slug is already used.' });
+const aliasInvalid = () => invalid(['Alias is not valid.'], { aliases: 'Alias is not valid.' });
 const aliasUsed = () => invalid(['That address is already used.'], { aliases: 'That address is already used.' });
 const pictureTaken = (field) => invalid(['That picture belongs to another post.'], { [field]: 'That picture belongs to another post.' });
 const local = (p) => String(p).replace(/^\//, '');
@@ -71,6 +78,7 @@ async function withRetry(attempt) {
 async function optionalJson(request) {
   const bytes = await readBytes(request, JSON_LIMIT);
   if (!bytes.byteLength) return {};
+  requireJsonType(request);
   let v;
   try {
     v = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
@@ -95,10 +103,18 @@ const displayName = (user) => {
   return typeof p?.name === 'string' && p.name ? p.name : user.name;
 };
 
+// The commit's first line: one line, no control, format or line-separator characters, at most 100 characters in all.
+const HEADLINE_MAX = 100;
+function headlineOf(verb, title) {
+  const prefix = `${verb}: `;
+  const clean = String(title).replace(/[\p{Cc}\p{Cf}\u2028\u2029\s]+/gu, ' ').trim();
+  return prefix + [...clean].slice(0, HEADLINE_MAX - [...prefix].length).join('').trimEnd();
+}
+
 function message(verb, title, user, reason) {
   const body = [`Published-by: ${displayName(user)} (${user.role})`];
   if (reason) body.push(`Reason: ${reason}`);
-  return { headline: `${verb}: ${title}`, body: body.join('\n') };
+  return { headline: headlineOf(verb, title), body: body.join('\n') };
 }
 
 // Every guarded commit goes through here: guardChange, then one createCommitOnBranch on the head the checks used.
@@ -227,11 +243,15 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
     }
   }
 
-  checkData(draftData); // as every save checked it (known keys, strings, lists, booleans; never app:)
+  const draftOwner = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(row.author_id).first();
+  // as every save checked it (known keys, strings, lists, booleans, hidden characters, links; never app:); the draft's AUTHOR
+  // decides who may feature it, whoever presses Publish
+  checkData(draftData, { role: draftOwner?.role ?? null });
 
   // 2. the slug
   const slug = row.slug;
   if (!slug || !SLUG_RE.test(slug)) throw invalid(['Slug is required.'], { slug: 'Slug is required.' });
+  if (isWindowsReserved(slug)) throw invalid(['That slug is not available.'], { slug: 'That slug is not available.' });
   if (APP_SLUG_RE.test(slug)) {
     throw invalid(['Results and past papers pages are made by the site.'], { slug: 'Results and past papers pages are made by the site.' });
   }
@@ -255,7 +275,17 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
   // 3. the file as it will be written
   const data = { ...draftData };
   const renamed = Boolean(row.live_slug) && slug !== row.live_slug;
-  const aliases = [...new Set([...listOf(data.aliases), ...(renamed ? [row.live_slug] : [])])].filter((a) => a !== slug);
+  const typed = listOf(data.aliases);
+  const reserved = new Set(RESERVED_ALIASES);
+  for (const cat of Array.isArray(c.categories) ? c.categories : []) {
+    if (typeof cat?.slug === 'string') reserved.add(cat.slug);
+    for (const l of Array.isArray(cat?.labels) ? cat.labels : []) {
+      if (typeof l?.slug === 'string') reserved.add(l.slug);
+      for (const sec of Array.isArray(l?.sections) ? l.sections : []) if (typeof sec?.slug === 'string') reserved.add(sec.slug);
+    }
+  }
+  if (typed.length > 10 || typed.some((a) => a === slug || !SLUG_RE.test(a) || reserved.has(a) || isWindowsReserved(a))) throw aliasInvalid();
+  const aliases = [...new Set([...typed, ...(renamed ? [row.live_slug] : [])])].filter((a) => a !== slug);
   if (aliases.length) data.aliases = aliases;
   else delete data.aliases;
   // every alias (also the old slug of a rename) is an address only this post may hold
@@ -263,10 +293,17 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
     .bind(row.id).all()).results.map((r) => r.slug));
   for (const a of aliases) {
     const holder = aliasOwner.get(a);
-    if (!SLUG_RE.test(a) || APP_SLUG_RE.test(a) || draftSlugs.has(a)
+    if (APP_SLUG_RE.test(a) || draftSlugs.has(a)
       || (c.postFiles.has(a) && a !== row.live_slug) || (holder !== undefined && holder !== row.live_slug)) throw aliasUsed();
   }
   const author = await publishedAuthor(env, row, data);
+  // a named author is an active team member, and a publisher's draft goes out only under the publisher's own name
+  if (typeof draftData.author === 'string' && draftData.author.trim()) {
+    if (!author.user) throw invalid(['Author must be a team member.'], { author: 'Author must be a team member.' });
+    if (draftOwner?.role === 'publisher' && author.user.id !== draftOwner.id) {
+      throw invalid(['A publisher can only publish under their own name.'], { author: 'A publisher can only publish under their own name.' });
+    }
+  }
   if (author.name) data.author = author.name;
   const authorUser = author.user;
 
@@ -298,6 +335,21 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
   // one picture never goes on two posts: the picture fields, and every draft picture (by name or by identical bytes)
   for (const k of PICTURE_FIELDS) {
     if (data[k] && pictureOwner.has(local(data[k]))) throw pictureTaken(k);
+  }
+  // a picture field names one of this draft's uploads, a site picture no other post uses (pictureTaken above), or the value the live post already had
+  let liveData = null;
+  for (const k of PICTURE_FIELDS) {
+    const v = data[k];
+    if (v === undefined || v === '') continue;
+    const bad = (why) => invalid([`${k} ${why}`], { [k]: `Picture ${why}` });
+    if (typeof v !== 'string' || !PICTURE_PATH_RE.test(v) || pathReserved(v)) throw bad('must be a WebP file in assets/.');
+    const m = /^assets\/posts\/([^/]+)$/.exec(v);
+    if (m && (media.has(m[1]) || c.assetNames.has(m[1]))) continue; // an upload of this draft, or a site picture no other post uses (checked above)
+    if (row.live_slug) {
+      liveData ??= (await liveAt(env, c, row.live_slug))?.data ?? {};
+      if (liveData[k] === v) continue;
+    }
+    throw bad('must be one uploaded to this post.');
   }
   const uploads = new Map(); // name -> bytes of the draft pictures the post refers to
   for (const name of [...refs].sort()) {
@@ -333,7 +385,7 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
   const aw = checkAuthor(data.author, config);
   if (aw) warnings.push(aw);
   warnings.push(...lintPost(lintable(data, body, { isHtml: false, localize })));
-  if (warnings.length && [...reason].length < REASON_MIN) throw json({ error: 'reason_needed', warnings }, 422);
+  if (warnings.length && [...reason].length < REASON_MIN) throw json({ error: 'reason_needed', warnings: warnings.map((w) => safeText(w)) }, 422);
 
   // 7. pictures: the draft's, never over a different file of the same name
   for (const [name, { bytes, oid }] of uploads) {
@@ -396,7 +448,10 @@ async function alreadyCommitted(env, row) {
 // 422 reason_needed {warnings}; 409 live_changed {live, draft}; 409 picture_exists {name}; 409 try_again.
 export async function publishRoute(request, m, env) {
   const { user } = await requireSession(env, request, { roles: PRIVILEGED });
+  await limit(env, user, 'publish');
   const input = await optionalJson(request);
+  // the rev the reviewer saw (GET /v1/drafts/:id): required, so a draft changed after the review is never published
+  if (!Number.isSafeInteger(input.rev) || input.rev < 1) throw error(400, 'bad_data');
   const reason = reasonOf(input);
   const ack = baseOf(input);
   const asNew = asNewOf(input);
@@ -404,12 +459,14 @@ export async function publishRoute(request, m, env) {
   const now = Date.now();
   const before = await env.DB.prepare('SELECT status, updated_at FROM drafts WHERE id = ?').bind(id).first();
   if (!before) return error(404, 'not_found');
+  // the claim checks the rev itself: a save between the reviewer's read and this statement cannot slip through
   const claim = await env.DB.prepare(`UPDATE drafts SET status = 'publishing', updated_at = ?
-    WHERE id = ? AND (status = 'draft' OR (status = 'publishing' AND updated_at < ?))`).bind(now, id, now - STALE_CLAIM_MS).run();
+    WHERE id = ? AND rev = ? AND (status = 'draft' OR (status = 'publishing' AND updated_at < ?))`).bind(now, id, input.rev, now - STALE_CLAIM_MS).run();
   if (!claim.meta?.changes) {
-    const s = (await env.DB.prepare('SELECT status FROM drafts WHERE id = ?').bind(id).first())?.status;
-    if (s === 'published') return error(409, 'already_published');
-    if (s === 'publishing') return error(409, 'busy');
+    const now2 = await env.DB.prepare('SELECT status, rev FROM drafts WHERE id = ?').bind(id).first();
+    if (now2?.status === 'published') return error(409, 'already_published');
+    if (now2?.status === 'publishing') return error(409, 'busy');
+    if (now2?.status === 'draft' && now2.rev !== input.rev) return json({ error: 'draft_changed', rev: now2.rev }, 409);
     return error(409, 'not_open');
   }
   const row = await env.DB.prepare('SELECT * FROM drafts WHERE id = ?').bind(id).first();
@@ -461,6 +518,7 @@ function withDraftTrue(text) {
 // 404 not_found; 403 read_only; 409 not_live when it is already a draft; 409 try_again.
 export async function unpublishRoute(request, m, env) {
   const { user } = await requireSession(env, request, { roles: PRIVILEGED });
+  await limit(env, user, 'publish');
   const reason = reasonOf(await optionalJson(request));
   const slug = m[1];
   const commit = await withRetry(async () => {
@@ -483,6 +541,7 @@ export async function unpublishRoute(request, m, env) {
 // be used (unreadable, or too far behind the head) every picture is kept. 404 not_found; 403 read_only; 409 try_again.
 export async function deleteRoute(request, m, env) {
   const { user } = await requireSession(env, request, { roles: PRIVILEGED });
+  await limit(env, user, 'publish');
   const reason = reasonOf(await optionalJson(request));
   const slug = m[1];
   let pictures = [];

@@ -9,7 +9,8 @@ import { checkCurrent, countedTry, codesOk } from './login.js';
 import { securityNotice } from './devices.js';
 import { catalog } from './catalog.js';
 import { audit } from './audit.js';
-import { webpSize } from './webp.js';
+import { webpStrict } from './webp.js';
+import { isWindowsReserved } from './reserved.js';
 import { SLUG_RE } from '../../scripts/lib/validate.mjs';
 
 const JSON_LIMIT = 64 * 1024; // same as JSON_LIMIT in index.js (not imported: index.js imports this file)
@@ -255,7 +256,13 @@ function linkError(value, hosts) {
 // Checks and tidies a profile body. Returns { profile, fields } (fields empty when all is well).
 // Name and role line are NFKC-normalised with whitespace runs collapsed; name, role line and bio may not hold control
 // or format characters (zero-width, bidi), which would let two names look alike.
-function checkProfile(b, hasPhoto) {
+// Words that make a name or a slug look like the team's own voice. A name is compared with letters and digits only
+// (spaces, dots and hyphens dropped, case ignored), so "Ad.min" and "A d m i n" count. The owner is never held to this.
+const TEAM_WORDS = ['admin', 'mayobe', 'moderator', 'team', 'staff', 'support', 'official'];
+const RESERVED_SLUGS = new Set(['admin', 'administrator', 'team', 'author', 'authors', 'root', 'mayobe', 'mayobebros', 'moderator', 'staff', 'support', 'official', 'owner', 'system', 'editor', 'ceo', 'help', 'contact', 'about']);
+const squash = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+function checkProfile(b, hasPhoto, role = 'publisher', ownName = '') {
   const raw = (k) => (typeof b[k] === 'string' ? b[k] : '');
   const p = { name: tidy(raw('name')), slug: raw('slug').trim(), roleLine: tidy(raw('roleLine')), bio: tidyBio(raw('bio')) };
   const fields = {};
@@ -265,16 +272,20 @@ function checkProfile(b, hasPhoto) {
     else if (chars(p[k]) < min || chars(p[k]) > max) fields[k] = `${label} needs ${min} to ${max} characters.`;
   };
   range('name', 'Name', 2, 60);
+  if (!fields.name && role !== 'owner' && squash(p.name) !== squash(ownName) && TEAM_WORDS.some((w) => squash(p.name).includes(w))) fields.name = 'That name is not available.';
   if (!p.slug) fields.slug = 'Slug is required.';
   else if (!SLUG_RE.test(p.slug)) fields.slug = 'Slug can use only a to z, 0 to 9 and hyphens.';
   else if (p.slug.length < 2 || p.slug.length > 60) fields.slug = 'Slug needs 2 to 60 characters.';
+  else if (isWindowsReserved(p.slug)) fields.slug = 'That slug is not available.';
+  else if (role !== 'owner' && (RESERVED_SLUGS.has(p.slug) || TEAM_WORDS.some((w) => p.slug.replace(/-/g, '') === w))) fields.slug = 'That slug is not available.';
   range('roleLine', 'Role line', ROLE_LINE[0], ROLE_LINE[1]);
   if (HIDDEN_BIO.test(p.bio)) fields.bio = 'Bio has hidden characters.';
   else if (!p.bio) fields.bio = 'Bio is required.';
   else if (chars(p.bio) < BIO_CHARS[0]) fields.bio = `Bio needs at least ${BIO_CHARS[0]} characters.`;
   else if (chars(p.bio) > BIO_CHARS[1]) fields.bio = `Bio can have at most ${BIO_CHARS[1]} characters.`;
   const alt = raw('photoAlt').trim();
-  if (chars(alt) > 140) fields.photoAlt = 'Alt text can have at most 140 characters.';
+  if (HIDDEN.test(alt)) fields.photoAlt = 'Alt text has hidden characters.';
+  else if (chars(alt) > 140) fields.photoAlt = 'Alt text can have at most 140 characters.';
   else if (hasPhoto && !alt) fields.photoAlt = 'Alt text is required.';
   if (alt) p.photoAlt = alt;
   const social = {};
@@ -320,7 +331,7 @@ export async function profileRoute(request, _m, env) {
   const { user } = await requireSession(env, request, { allowSetup: true });
   const body = await readJson(request, JSON_LIMIT);
   if (!shapeOk(body)) return error(400, 'bad_request');
-  const { profile, fields } = checkProfile(body, user.photo_key != null);
+  const { profile, fields } = checkProfile(body, user.photo_key != null, user.role, user.name);
   if (Object.keys(fields).length) return json({ error: 'invalid', fields }, 422);
 
   let authors;
@@ -370,9 +381,9 @@ export async function photoPutRoute(request, _m, env) {
   const type = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   if (type !== 'image/webp') return error(415, 'unsupported_type');
   const bytes = await readBytes(request, PHOTO_MAX);
-  const info = webpSize(bytes);
-  if (!info) return invalidPhoto('Photo must be a WebP picture.');
-  if (info.animated) return invalidPhoto('Photo must be a still picture.');
+  const info = webpStrict(bytes);
+  if (info.error === 'bad') return invalidPhoto('Photo must be a WebP picture.');
+  if (info.error) return invalidPhoto('Photo must be a still picture.');
   if (info.width !== info.height) return invalidPhoto('Photo must be square.');
   if (info.width < PHOTO_MIN_PX || info.width > PHOTO_MAX_PX) return invalidPhoto('Photo must be 256 to 1024 pixels wide.');
   const key = `photos/${user.id}.webp`;

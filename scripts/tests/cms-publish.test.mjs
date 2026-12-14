@@ -177,7 +177,12 @@ async function newDraft(env, who, { slug = 'habari-za-leo', data = DATA, body = 
   return r.json;
 }
 
-const publish = (env, who, id, body = {}) => call(env, 'POST', `/v1/drafts/${id}/publish`, { token: who.token, body });
+// The reviewer's rev is read now unless the body names one (the publish route requires it: see cms-hardening.test.mjs)
+async function publish(env, who, id, body = {}) {
+  if ('rev' in body) return call(env, 'POST', `/v1/drafts/${id}/publish`, { token: who.token, body });
+  const seen = await call(env, 'GET', `/v1/drafts/${id}`, { token: who.token });
+  return call(env, 'POST', `/v1/drafts/${id}/publish`, { token: who.token, body: seen.json?.rev ? { ...body, rev: seen.json.rev } : body });
+}
 const commitPaths = (c) => [...c.fileChanges.additions.map((a) => `+${a.path}`), ...c.fileChanges.deletions.map((d) => `-${d.path}`)].sort();
 const added = (c, path) => Buffer.from(c.fileChanges.additions.find((a) => a.path === path).contents, 'base64');
 const audits = (env, action) => env.DB.prepare('SELECT * FROM audit WHERE action = ? ORDER BY id').bind(action).all().then((r) => r.results);
@@ -443,7 +448,7 @@ test('cms publish: Swahili, emoji and a 200-character title publish cleanly', as
   const d = await newDraft(env, owner, { data: { ...DATA, title, excerpt: 'Je, unajiandaa? Mpango wa wiki: siku tano, saa mbili kila siku, bila haraka na bila wasiwasi kabisa.' } });
   const r = await publish(env, owner, d.id, { reason: 'Long title on purpose.' });
   assert.equal(r.status, 200, JSON.stringify(r.json));
-  assert.equal(fake.commits[0].message.headline, `Publish: ${title}`);
+  assert.equal(fake.commits[0].message.headline, [...`Publish: ${title}`].slice(0, 100).join('').trimEnd()); // one line, at most 100 characters
   assert.equal(parseFrontMatter(added(fake.commits[0], 'content/posts/habari-za-leo.md').toString()).data.title, title);
 });
 
@@ -659,7 +664,7 @@ test('cms publish: an alias may not take another post\'s address, another post\'
   const { owner } = await team(env);
   await newDraft(env, owner, { slug: 'other-draft', picture: null, data: { ...DATA, image: 'assets/posts/existing.webp' } });
   let n = 0;
-  for (const alias of ['second-post', 'old-first-name', 'necta-csee-results-2030', 'necta-ftna-past-papers-1999', 'other-draft', 'Bad Alias']) {
+  for (const alias of ['second-post', 'old-first-name', 'necta-csee-results-2030', 'necta-ftna-past-papers-1999', 'other-draft']) {
     n += 1;
     const d = await newDraft(env, owner, { slug: `try-alias-${n}`, data: { ...DATA, image: 'assets/posts/existing.webp', aliases: [alias] }, picture: null });
     const r = await publish(env, owner, d.id, { reason: 'Testing the alias.' });
@@ -667,6 +672,9 @@ test('cms publish: an alias may not take another post\'s address, another post\'
     assert.equal(r.json.fields.aliases, 'That address is already used.', alias);
   }
   assert.equal(fake.commits.length, 0);
+  // a malformed alias is refused when the draft is saved (cms-hardening.test.mjs covers the rest)
+  const badAlias = await call(env, 'POST', '/v1/drafts', { token: owner.token, body: { slug: 'try-alias-bad', data: { ...DATA, aliases: ['Bad Alias'] }, body: 'x' } });
+  assert.deepEqual([badAlias.status, badAlias.json.fields.aliases], [422, 'Alias is not valid.']);
   // a free alias is fine
   const ok = await newDraft(env, owner, { slug: 'try-alias-ok', data: { ...DATA, image: 'assets/posts/existing.webp', aliases: ['a-free-old-name'] }, picture: null });
   assert.equal((await publish(env, owner, ok.id, { reason: 'Testing the alias.' })).status, 200);
@@ -809,7 +817,7 @@ test('cms publish: a draft whose slug another open or publishing draft holds is 
   // a second draft that got the same slug while the first was being published (the open-slug index covers 'draft' only)
   await env.DB.prepare(`INSERT INTO drafts (id, slug, author_id, data_json, body, base_blob, live_slug, status, rev, updated_at)
     VALUES ('second-same-slug', 'same-slug', ?, ?, ?, NULL, NULL, 'draft', 1, ?)`).bind(owner.id, JSON.stringify({ ...DATA, image: 'assets/posts/existing.webp' }), cleanBody(), Date.now()).run();
-  const r = await call(env, 'POST', '/v1/drafts/second-same-slug/publish', { token: owner.token, body: {} });
+  const r = await call(env, 'POST', '/v1/drafts/second-same-slug/publish', { token: owner.token, body: { rev: 1 } });
   assert.equal(r.status, 422, JSON.stringify(r.json));
   assert.equal(r.json.fields.slug, 'That slug is already used.');
   assert.equal(fake.commits.length, 0);

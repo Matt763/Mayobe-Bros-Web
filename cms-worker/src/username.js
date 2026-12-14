@@ -16,8 +16,10 @@ export const RESERVED = new Set([
   'official', 'service', 'bot',
 ]);
 
-// A typed username as compared and stored: trimmed, lower case.
-export const normUsername = (s) => String(s ?? '').trim().toLowerCase();
+// A typed username as compared and stored: trimmed, ASCII letters lower-cased. Only ASCII is folded: a full toLowerCase()
+// turns the Kelvin sign (U+212A) into "k" and a dotted capital I into "i" plus a mark, so a look-alike would equal a real
+// name. Any other character stays as typed, fails the shape check and matches no stored name.
+export const normUsername = (s) => String(s ?? '').trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 // { ok: true, username } for a good one, else { ok: false, reason: 'shape' | 'reserved' }. Anything that is not a string is a bad shape.
 export function checkUsername(raw) {

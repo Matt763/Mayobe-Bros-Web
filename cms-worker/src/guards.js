@@ -2,6 +2,7 @@
 // site.config.json changes outside its "authors" array. Also the text-level authors merge used by publish, which keeps
 // every other byte of site.config.json as it is (the file is hand-formatted, with blank lines between sections).
 import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
+import { pathReserved } from './reserved.js';
 
 const SLUG = '[a-z0-9]+(?:-[a-z0-9]+)*';
 const ADD_OK = [
@@ -154,7 +155,7 @@ export function guardChange(additions, deletions, before = {}) {
   const pre = (p) => (before.files instanceof Map ? before.files.get(p) : before.files?.[p]);
   for (const a of additions) {
     const path = a?.path;
-    if (typeof path !== 'string' || !ADD_OK.some((re) => re.test(path))) throw blocked(path);
+    if (typeof path !== 'string' || !ADD_OK.some((re) => re.test(path)) || pathReserved(path)) throw blocked(path);
     if (path === CONFIG) {
       if (!configOk(before.siteConfig, decode(a.contents))) throw blocked(path);
     } else if (path.endsWith('.md')) {
@@ -163,7 +164,7 @@ export function guardChange(additions, deletions, before = {}) {
     }
   }
   for (const path of deletions) {
-    if (typeof path !== 'string' || !DELETE_OK.some((re) => re.test(path))) throw blocked(path);
+    if (typeof path !== 'string' || !DELETE_OK.some((re) => re.test(path)) || pathReserved(path)) throw blocked(path);
     if (path.endsWith('.md') && (typeof pre(path) !== 'string' || hasApp(pre(path)))) throw blocked(path);
   }
 }

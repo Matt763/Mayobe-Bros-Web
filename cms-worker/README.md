@@ -167,6 +167,49 @@ elsewhere. The 24-hour first-run window is a risk window: whoever has the initia
 password, but it goes only to the owner's email, and they still need the temporary password itself and 5 tries at it;
 use a long initial password and run the steps promptly. Nothing here was run against the live Cloudflare account, the live Resend, or the live D1.
 
+### Input hardening (2026-12-14, after an attack review)
+
+**Contract change: `POST /v1/drafts/:id/publish` needs `rev`.** Body `{rev, reason?, baseBlob?, asNew?}`; `rev` is the
+draft's `rev` the reviewer was looking at (`GET /v1/drafts/:id` -> `rev`). Missing, not an integer, or below 1 is
+`400 bad_data` for every role. The claiming `UPDATE` itself carries `AND rev = ?`, so a save that lands between the
+reviewer's read and the claim cannot be published by accident: the answer is `409 {error: "draft_changed", rev}` (the
+draft's current rev; the draft stays open and nothing is committed). The app must send the rev of the draft it shows,
+and on `draft_changed` reload it and ask for the review again.
+
+Other changes (all plain error ids, nothing else in an answer's shape changed):
+- **Picture and link fields.** `image`, `heroImage`, `emailImage` must be `assets/posts/<name>.webp` or `assets/img/<folders>/<name>.webp`
+  (no leading slash, no dots in folders), else 422 `fields.<key>`. At publish each must be (a) one of the draft's own uploads, (b) an
+  `assets/posts` picture on the site that no other post uses (the existing "belongs to another post" check runs first), or (c) the value
+  the live post already had. A new post therefore cannot point at an `assets/img` file. `imageSource` must be `https://`, with a host, no
+  user name or password, without any space, at most 300 characters.
+- **Caps.** At most 200 open drafts a person (`429 too_many_drafts`, counted in the same statement that inserts); at most 10 pictures and 2 MB a draft
+  (`422 too_many_pictures`, `422 pictures_too_large`) and 10 MB over all of a person's open drafts (the same statement that stores the row checks
+  all three, then R2 is written; a failed R2 write removes the row).
+- **Pictures** (`webpStrict()` in `src/webp.js`, also the profile photo): the RIFF size must equal the file length minus 8, every chunk must
+  end inside the file and the last must end at the end (else `415 unsupported_type`); animation, `EXIF`, `XMP ` chunks or an `ICCP` colour profile over 2,048 bytes (Chromium's 456-byte sRGB one is fine) or the matching VP8X
+  flags are `422 picture_not_allowed`.
+- **Front matter.** A publisher cannot save or publish `featured: true` (`fields.featured`; the draft's author decides, not who presses Publish;
+  `draft: true` is fine); `date` and `updated` at most 366 days ahead; `aliases` at most 10, each a slug, not the draft's own slug, not a route,
+  page, category, label or section word, not an app slug, not an existing post or alias (a bad one is `Alias is not valid.`; one that exists
+  is `That address is already used.`); no control, format (zero-width, bidi, BOM) or line-separator character in any value (`Has hidden characters.`).
+  The commit's first line is one clean line of at most 100 characters.
+- **Author.** A named `author` must be an active team member (`fields.author`), and a draft made by a publisher goes out only under that publisher's
+  own name. A typed name that is not a member can never reach `site.config.json`: its "authors" entry is written only from a team member's own profile.
+- **Invite email** is plain ASCII `local@domain.tld` (checked before any case folding, so the Kelvin sign and Cyrillic look-alikes fail); **usernames and
+  the sign-in name** fold only ASCII letters to lower case.
+- **Profile**: `photoAlt` takes no hidden characters; for admin and publisher a name that contains admin, mayobe, moderator, team, staff, support or
+  official (letters and digits only, any case) and slugs such as admin, team, author, root are refused (the owner is exempt). This is a
+  substring test on letters and digits, so a name like "Steamer" is refused too; look-alike letters from other alphabets are not matched.
+- **Content type.** Every JSON route (all of this Worker's) needs `Content-Type: application/json` (a charset is fine): `415 unsupported_media_type`.
+- **Budgets per person** (`src/limits.js`, one counter in `login_fails`, `429 rate_limited` with `Retry-After`): publish, unpublish and delete together
+  30 in 10 minutes; new drafts 120 an hour; pictures 60 in 10 minutes; invitations 20 an hour; site, post list and one post 2,000 in 10 minutes (the Quality report reads every published post one by one).
+
+**GitHub requests in one publish.** A normal publish makes 2 to 3 (one GraphQL catalog read when the head changed, the post-index read when it is
+stale, and the one commit); the build's picture checks add one read for each of `image`, `heroImage`, `emailImage` that is a site file outside
+`assets/posts`, one for the live post when a picture field is kept from it, one for a rename and one for the author's photo; a head that moves
+once repeats the whole check (never more than twice). The worst case is about 20 requests, under the Free plan's 50 a request, and one person can
+start at most 30 such calls in 10 minutes (owner and admin only), so a publish cannot be used to amplify into thousands of GitHub calls.
+
 ### Publish status
 
 `GET /v1/status/<40-hex commit>[?slug=<post slug>]` (any signed-in user) answers

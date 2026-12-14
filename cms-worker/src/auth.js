@@ -9,6 +9,7 @@ import { reserve, fail, succeeded, refundAll, accountKey, requestNet, lockedAnsw
 import { openChallenge, openRow, issueEmail, takeTry, codeMatches, claim, isDeviceId, isChallengeId } from './challenge.js';
 import { rememberDevice, forgetNewDevice, newDeviceAlerts } from './devices.js';
 import { deviceOf } from './login.js';
+import { normUsername } from './username.js';
 
 const JSON_LIMIT = 64 * 1024; // same as JSON_LIMIT in index.js (not imported: index.js imports this file)
 export const KDF = { alg: 'argon2id', m: 65536, t: 3, p: 4, len: 32 };
@@ -31,7 +32,7 @@ export function identOf(body) {
   if (identifier !== undefined && email !== undefined && identifier !== email) return null;
   const v = identifier !== undefined ? identifier : email;
   if (typeof v !== 'string') return null;
-  const ident = v.trim().toLowerCase();
+  const ident = normUsername(v); // ASCII letters only: the Kelvin sign must not fold into a "k"
   return ident && ident.length <= IDENT_MAX ? ident : null;
 }
 

@@ -6,13 +6,15 @@
 // Saves are optimistic: PUT carries the rev it started from; a newer save in between answers 409 newer_version.
 // Every save writes a version (n = the new rev); the last 50 are kept.
 // Draft pictures live in R2 at drafts/<draftId>/<name> until publish copies them to assets/posts/<name> (Task 10).
-import { json, error, readJson, readBytes, noContent } from './http.js';
+import { json, error, readJson, readBytes, noContent, safeText } from './http.js';
+import { isWindowsReserved, pathReserved } from './reserved.js';
 import { requireSession } from './session.js';
 import { randomToken } from './crypto.js';
 import { audit } from './audit.js';
 import { catalog, postIndex, liveAliases } from './catalog.js';
 import { gh, ghFetch } from './github.js';
-import { webpInfo } from './webp.js';
+import { webpStrict } from './webp.js';
+import { limit } from './limits.js';
 import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
 import { POST_KEY_ORDER } from '../../scripts/lib/frontmatter-write.mjs';
 import { SLUG_RE } from '../../scripts/lib/validate.mjs';
@@ -24,6 +26,25 @@ const SLUG_MAX = 100;
 export const KEEP_VERSIONS = 50;
 const PICTURE_MAX = 250 * 1024;
 const PICTURE_MAX_PX = 1400; // longest side
+export const DRAFTS_MAX = 200; // open drafts a person may hold
+export const PICTURES_PER_DRAFT = 10;
+export const BYTES_PER_DRAFT = 2 * 1024 * 1024; // 8 pictures at the 250 KB cap
+export const BYTES_PER_PERSON = 10 * 1024 * 1024; // over all the person's open drafts
+const HIDDEN_RE = /[\p{Cc}\p{Cf}\u2028\u2029]/u; // control, format (zero-width, bidi, BOM) and line-separator characters
+const ALIASES_MAX = 10;
+const FUTURE_DAYS = 366;
+const LINK_MAX = 300;
+const LINK_KEYS = new Set(['imageSource']);
+const PICTURE_KEYS = new Set(['image', 'heroImage', 'emailImage']);
+export const PICTURE_PATH_RE = /^assets\/(?:posts\/|img\/(?:[a-z0-9-]+\/)*)[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/;
+// Addresses an alias must never take: the site's own folders and routes, and its fixed pages (more are added from
+// content/categories.json at publish).
+export const RESERVED_ALIASES = new Set([
+  'post', 'posts', 'category', 'label', 'tag', 'tags', 'popular', 'search', 'author', 'authors', 'results', 'rss', 'feed', 'sitemap',
+  'newsletter', 'manage', 'assets', 'js', 'css', 'data', 'vendor', 'pdf', 'view', 'past-papers', 'api', 'admin', 'cms', '404',
+  'about', 'advertise', 'ai-use-terms', 'cache-policy', 'comment-policy', 'contact', 'cookie-policy', 'editorial-policy',
+  'fact-checking-policy', 'privacy-policy', 'terms-of-service',
+]);
 const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/;
 const NAME_MAX = 80;
 const KEYS = new Set(POST_KEY_ORDER);
@@ -91,7 +112,7 @@ async function liveFile(env, slug) {
 // Front matter from the app: a plain object whose keys are known post keys (never app:) and whose values are strings
 // (one line), lists of non-empty strings for tags/aliases/section, and true/false for featured/draft/sample.
 // THROWS a ready Response: 400 bad_data for a wrong shape or key, 413 too_large, 422 invalid with field messages.
-export function checkData(data) {
+export function checkData(data, { role = null } = {}) {
   if (!isPlainObject(data)) throw error(400, 'bad_data');
   const fields = {};
   for (const key of Object.keys(data)) {
@@ -99,6 +120,7 @@ export function checkData(data) {
     const v = data[key];
     if (BOOL_KEYS.has(key)) {
       if (typeof v !== 'boolean') fields[key] = 'Must be true or false.';
+      else if (key === 'featured' && v && role === 'publisher') fields[key] = 'Only an admin can feature a post.';
       continue;
     }
     const strings = LIST_KEYS.has(key) ? v : [v];
@@ -106,11 +128,34 @@ export function checkData(data) {
     for (const s of strings) {
       if (typeof s !== 'string' || !wellFormed(s)) throw error(400, 'bad_data');
       if (/[\r\n]/.test(s)) fields[key] = 'One line only.';
+      else if (HIDDEN_RE.test(s)) fields[key] = 'Has hidden characters.';
       else if (LIST_KEYS.has(key) && s.trim() === '') fields[key] = `${key[0].toUpperCase()}${key.slice(1)} cannot be empty.`;
+    }
+    if (fields[key]) continue;
+    if (key === 'aliases') {
+      if (v.length > ALIASES_MAX) fields[key] = `Use at most ${ALIASES_MAX} aliases.`;
+      else if (v.some((a) => a.length > SLUG_MAX || !SLUG_RE.test(a) || RESERVED_ALIASES.has(a) || isWindowsReserved(a))) fields[key] = 'Alias is not valid.';
+    } else if (key === 'date' || key === 'updated') {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(v) && Date.parse(`${v}T00:00:00Z`) > Date.now() + FUTURE_DAYS * 86400000) fields[key] = 'Date is too far in the future.';
+    } else if (LINK_KEYS.has(key) && v !== '') {
+      if (!linkOk(v)) fields[key] = 'Link must be a web address starting with https://.';
+    } else if (PICTURE_KEYS.has(key) && v !== '') {
+      if (!PICTURE_PATH_RE.test(v) || pathReserved(v)) fields[key] = 'Picture must be a WebP file in assets/.';
     }
   }
   if (utf8Bytes(JSON.stringify(data)) > DATA_MAX) throw error(413, 'too_large');
   if (Object.keys(fields).length) throw invalid(fields);
+}
+
+// An https address with a host, no user name or password, no spaces, at most 300 characters.
+function linkOk(v) {
+  if (v.length > LINK_MAX || /\s/.test(v) || !v.startsWith('https://')) return false;
+  try {
+    const u = new URL(v);
+    return u.protocol === 'https:' && u.hostname !== '' && !u.username && !u.password;
+  } catch {
+    return false;
+  }
 }
 
 // The body with every line ending as \n. THROWS 400 bad_data or 413 too_large.
@@ -140,6 +185,7 @@ function checkSlug(slug) {
   if (slug !== '' && (slug.length > SLUG_MAX || !SLUG_RE.test(slug))) {
     throw invalid({ slug: 'Slug must be lowercase letters, numbers and hyphens.' });
   }
+  if (isWindowsReserved(slug)) throw invalid({ slug: 'That slug is not available.' }); // con, nul, com1...: breaks a Windows checkout
 }
 
 const OPEN_FOR_LIVE = 'SELECT * FROM drafts WHERE live_slug = ? AND status = ?';
@@ -182,7 +228,8 @@ async function saveRefused(env, id) {
 // GET /v1/site -> {headOid, categories, authors, tags, assetNames}. tags: every tag name used on the live site
 // (data/tags.json). assetNames: the file names in assets/posts at the head, sorted (the editor's picture checks).
 export async function siteRoute(request, _m, env) {
-  await requireSession(env, request);
+  const { user } = await requireSession(env, request);
+  await limit(env, user, 'read');
   const c = await fromSite(() => catalog(env));
   let tags = [];
   try {
@@ -220,6 +267,7 @@ const nameOf = (row) => {
 // null (search.json does not carry it). readOnly is guessed from the slug (results and past-papers posts).
 export async function postsRoute(request, _m, env) {
   const { user } = await requireSession(env, request);
+  await limit(env, user, 'read');
   const c = await fromSite(() => catalog(env));
   const own = isPrivileged(user) ? '' : ' AND d.author_id = ?';
   let stmt = env.DB.prepare(`SELECT d.id, d.slug, d.live_slug, d.data_json, d.author_id, d.updated_at, d.rev, u.name AS user_name, u.profile_json
@@ -237,7 +285,7 @@ export async function postsRoute(request, _m, env) {
       continue;
     }
     const data = JSON.parse(d.data_json);
-    const str = (k) => (typeof data[k] === 'string' && data[k] ? data[k] : null);
+    const str = (k) => (typeof data[k] === 'string' && data[k] ? safeText(data[k]) : null);
     out.push({
       slug: d.slug,
       title: str('title') ?? '',
@@ -246,7 +294,7 @@ export async function postsRoute(request, _m, env) {
       category: str('category'),
       label: str('label'),
       date: str('date'),
-      author: str('author') ?? nameOf(d),
+      author: str('author') ?? (nameOf(d) === null ? null : safeText(nameOf(d))),
       draftId: d.id,
       updatedAt: d.updated_at,
       rev: d.rev,
@@ -259,11 +307,11 @@ export async function postsRoute(request, _m, env) {
     const draftId = own?.id;
     const entry = {
       slug,
-      title: typeof t?.t === 'string' ? t.t : slug,
-      url: typeof t?.u === 'string' ? `${env.SITE_ORIGIN}${t.u}` : null,
+      title: typeof t?.t === 'string' ? safeText(t.t) : slug,
+      url: typeof t?.u === 'string' ? safeText(`${env.SITE_ORIGIN}${t.u}`) : null,
       status: draftId ? 'live+draft' : 'live',
       ...slugsOf(c.categories, t?.c, t?.l),
-      date: t?.d ?? null,
+      date: typeof t?.d === 'string' ? safeText(t.d) : null,
       author: null,
       readOnly: APP_SLUG_RE.test(slug),
       // the post file's blob id, from the tree already read: the app's quality report keys its cache on it
@@ -284,6 +332,7 @@ export async function postsRoute(request, _m, env) {
 // (for the caller: a draft they may not see does not count).
 export async function postRoute(request, m, env) {
   const { user } = await requireSession(env, request);
+  await limit(env, user, 'read');
   const slug = m[1];
   if (!SLUG_RE.test(slug)) return error(404, 'not_found');
   const live = await liveFile(env, slug);
@@ -311,6 +360,7 @@ export async function postRoute(request, m, env) {
 // already has an open draft (with its id only when the caller may see that draft).
 export async function createDraftRoute(request, _m, env) {
   const { user } = await requireSession(env, request);
+  await limit(env, user, 'draft');
   const input = await readJson(request, DRAFT_JSON_LIMIT);
   const id = randomToken(16);
   const now = Date.now();
@@ -345,7 +395,7 @@ export async function createDraftRoute(request, _m, env) {
     const data = input.data ?? {};
     body = input.body ?? '';
     checkSlug(slug);
-    checkData(data);
+    checkData(data, { role: user.role });
     body = checkBody(body);
     await checkSlugFree(env, slug);
     dataJson = JSON.stringify(data);
@@ -354,8 +404,10 @@ export async function createDraftRoute(request, _m, env) {
   try {
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO drafts (id, slug, author_id, data_json, body, base_blob, live_slug, status, rev, updated_at, client_key)
-        SELECT ?, ?, ?, ?, ?, ?, ?, 'draft', 1, ?, ? WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM drafts WHERE live_slug = ? AND status = 'draft')`)
-        .bind(id, slug, user.id, dataJson, body, baseBlob, liveSlug, now, clientKey, liveSlug, liveSlug),
+        SELECT ?, ?, ?, ?, ?, ?, ?, 'draft', 1, ?, ?
+        WHERE (? IS NULL OR NOT EXISTS (SELECT 1 FROM drafts WHERE live_slug = ? AND status = 'draft'))
+        AND (SELECT COUNT(*) FROM drafts WHERE author_id = ? AND status = 'draft') < ?`)
+        .bind(id, slug, user.id, dataJson, body, baseBlob, liveSlug, now, clientKey, liveSlug, liveSlug, user.id, DRAFTS_MAX),
       env.DB.prepare('INSERT INTO draft_versions (draft_id, n, data_json, body, saved_at, saved_by) SELECT id, 1, data_json, body, updated_at, ? FROM drafts WHERE id = ?')
         .bind(user.id, id),
     ]);
@@ -371,6 +423,8 @@ export async function createDraftRoute(request, _m, env) {
   }
   const row = await env.DB.prepare('SELECT * FROM drafts WHERE id = ?').bind(id).first();
   if (!row) {
+    const held = await env.DB.prepare("SELECT COUNT(*) AS n FROM drafts WHERE author_id = ? AND status = 'draft'").bind(user.id).first();
+    if (held.n >= DRAFTS_MAX) return error(429, 'too_many_drafts');
     const existing = await env.DB.prepare(OPEN_FOR_LIVE).bind(liveSlug, 'draft').first();
     return existing ? draftExists(user, existing) : error(409, 'draft_exists');
   }
@@ -392,7 +446,7 @@ export async function saveDraftRoute(request, m, env) {
   const input = await readJson(request, DRAFT_JSON_LIMIT);
   if (!Number.isSafeInteger(input.rev) || input.rev < 1) return error(400, 'bad_data');
   if (input.slug !== undefined) checkSlug(input.slug);
-  checkData(input.data);
+  checkData(input.data, { role: user.role });
   const body = checkBody(input.body);
   // Checked when the slug changes (a GitHub read); publish checks it again against the head it commits on.
   if (input.slug !== undefined && input.slug !== row.slug) {
@@ -437,7 +491,7 @@ function pictureName(raw) {
   } catch {
     return null;
   }
-  return name.length <= NAME_MAX && NAME_RE.test(name) ? name : null;
+  return name.length <= NAME_MAX && NAME_RE.test(name) && !isWindowsReserved(name) ? name : null;
 }
 
 // The git blob id GitHub gives these bytes: SHA-1 of "blob <length>\0" + bytes.
@@ -485,6 +539,7 @@ async function pictureInUse(env, user, c, draftId, name, oid, sha) {
 // another name: see pictureInUse).
 export async function mediaPutRoute(request, m, env) {
   const { user } = await requireSession(env, request);
+  await limit(env, user, 'upload');
   const row = await visibleDraft(env, user, m[1]);
   const name = pictureName(m[2]);
   if (!name) return error(422, 'bad_name');
@@ -492,8 +547,9 @@ export async function mediaPutRoute(request, m, env) {
   const type = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   if (type !== 'image/webp') return error(415, 'unsupported_type');
   const bytes = await readBytes(request, PICTURE_MAX);
-  const info = webpInfo(bytes);
-  if (!info) return error(415, 'unsupported_type');
+  const info = webpStrict(bytes);
+  if (info.error === 'bad') return error(415, 'unsupported_type');
+  if (info.error) return error(422, 'picture_not_allowed'); // animated, or EXIF, XMP or a large ICC profile inside
   if (Math.max(info.width, info.height) > PICTURE_MAX_PX) return error(422, 'too_wide');
   const taken = await env.DB.prepare(`SELECT 1 FROM draft_media m JOIN drafts d ON d.id = m.draft_id
     WHERE m.name = ? AND m.draft_id != ? AND d.status = 'draft' LIMIT 1`).bind(name, row.id).first();
@@ -506,9 +562,25 @@ export async function mediaPutRoute(request, m, env) {
   const inUse = await pictureInUse(env, user, c, row.id, name, oid, sha);
   if (inUse) return json({ error: 'picture_in_use', ...inUse }, 409);
 
-  await env.MEDIA.put(`drafts/${row.id}/${name}`, bytes, { httpMetadata: { contentType: 'image/webp' } });
-  await env.DB.prepare('INSERT OR REPLACE INTO draft_media (draft_id, name, bytes, sha256) VALUES (?, ?, ?, ?)')
-    .bind(row.id, name, bytes.byteLength, sha).run();
+  // One statement checks the caps and stores the row, so two uploads at once cannot both pass: at most 10 pictures and 2 MB
+  // in the draft, and 10 MB in all the open drafts of the draft's author (a picture replaced under its own name is not counted twice).
+  const added = await env.DB.prepare(`INSERT OR REPLACE INTO draft_media (draft_id, name, bytes, sha256)
+    SELECT ?1, ?2, ?3, ?4
+    WHERE (SELECT COUNT(*) FROM draft_media WHERE draft_id = ?1 AND name != ?2) < ?5
+      AND (SELECT COALESCE(SUM(bytes), 0) FROM draft_media WHERE draft_id = ?1 AND name != ?2) + ?3 <= ?6
+      AND (SELECT COALESCE(SUM(m.bytes), 0) FROM draft_media m JOIN drafts d ON d.id = m.draft_id
+           WHERE d.author_id = ?7 AND d.status = 'draft' AND NOT (m.draft_id = ?1 AND m.name = ?2)) + ?3 <= ?8`)
+    .bind(row.id, name, bytes.byteLength, sha, PICTURES_PER_DRAFT, BYTES_PER_DRAFT, row.author_id, BYTES_PER_PERSON).run();
+  if (!added.meta?.changes) {
+    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM draft_media WHERE draft_id = ? AND name != ?').bind(row.id, name).first();
+    return error(422, n.n >= PICTURES_PER_DRAFT ? 'too_many_pictures' : 'pictures_too_large');
+  }
+  try {
+    await env.MEDIA.put(`drafts/${row.id}/${name}`, bytes, { httpMetadata: { contentType: 'image/webp' } });
+  } catch (e) {
+    await env.DB.prepare('DELETE FROM draft_media WHERE draft_id = ? AND name = ?').bind(row.id, name).run();
+    throw e;
+  }
   await audit(env, user.id, 'media.add', `draft:${row.id}`, { name, bytes: bytes.byteLength, width: info.width, height: info.height });
   return json({ path: `assets/posts/${name}` });
 }

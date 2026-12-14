@@ -28,7 +28,7 @@ test('cms: body over the limit is 413', async () => {
   // not announced (streamed body, no Content-Length): refused by the bytes actually read
   const bytes = new TextEncoder().encode(big);
   const stream = new ReadableStream({ start(c) { for (let i = 0; i < bytes.length; i += 4096) c.enqueue(bytes.slice(i, i + 4096)); c.close(); } });
-  const req = new Request('https://cms.test/x', { method: 'POST', body: stream, duplex: 'half' });
+  const req = new Request('https://cms.test/x', { method: 'POST', body: stream, duplex: 'half', headers: { 'content-type': 'application/json' } });
   assert.equal(req.headers.get('content-length'), null);
   res = await readJson(req, LIMIT).catch((e) => e);
   assert.ok(res instanceof Response);
