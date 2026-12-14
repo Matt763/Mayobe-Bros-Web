@@ -22,8 +22,15 @@ This builds on `2026-12-08-admin-cms-app-design.md` (login and roles) and `2026-
 ## Decisions
 
 1. **Username.** New column `users.username` (lowercase letters, digits, dot, underscore, hyphen; 3 to 30 characters; unique; migration `0018`).
-   The sign-in window takes "Username or email" and accepts either (email keeps working, so nothing existing breaks). The owner's is `mclean.mbaga`.
-   Team invitations ask the CEO for the member's username.
+   The sign-in window has one field, "Username or email". **An account that has a username is reached ONLY by that username** (changed 2026-12-14 after a
+   security review; the first draft said "accepts either"): its email, typed in the same field, is an unknown name (the same made-up salt, the same
+   `401 sign_in_failed`, the same counted try, the same statements and HMAC work). An account WITHOUT a username (rows made before 0018) is reached by its email as
+   before, so nothing existing breaks. The owner's username is `mclean.mbaga`. Team invitations ask the CEO for the member's username.
+   **Why:** if both forms reached the account, the real salt would answer both, and anyone who knew an email could ask the salt route for guessed usernames and learn
+   which username belongs to that email (a linkage oracle), and the other way round. With one way in per account the two kinds of name never pair up.
+   A username can never look like an email (no "@": `checkUsername()` and the migration's CHECK), so the two kinds of name cannot collide. Lockout keys follow
+   the same rule (a name that reaches nobody is keyed as typed, `anon:<name>`; an account is keyed `acct:<its email>`), so alternating forms gives an attacker no
+   extra tries at the account and reveals nothing. The salt route is also limited to 30 asks per 10 minutes per network (`429 locked`), so probing cannot be scripted cheaply.
 2. **Temporary password.** Random, 12 characters, always satisfies the password policy and avoids look-alike characters (no `0 O 1 l I`); valid 15 minutes
    for the first run and 24 hours for a CEO reset; one use; 5 wrong tries end it; stored only as `HMAC(PEPPER, "tmp:" + text)`; emailed ONLY to the
    address on the account (never to an address a visitor typed); never in a subject, a log or the audit trail. It is not a login password: it only
@@ -89,15 +96,19 @@ All bodies are JSON. Errors are `{ "error": "<id>" }` (plus the fields named). S
 (`cms-worker/src/login.js`, `first-run.js`, `auth.js`, `team.js`; pinned by `scripts/tests/cms-first-run.test.mjs`). The server route is
 `POST /v1/auth/login` (this design's first draft said `/v1/login`; the code is the truth). Nothing here is deployed.
 
-**Naming.** `identifier` = a username or an email, any case, spaces around it ignored, at most 254 characters. The older field `email` is still
-accepted wherever `identifier` is (when both are sent they must be equal, else `400 bad_request`). The app may keep sending `email` until it
-moves to `identifier`.
+**Naming.** `identifier` = a username, or the email of a person who has no username, any case, spaces around it ignored, at most 254 characters. **A person who has a
+username is reached only by it: their email is an unknown name on every route below** (sections 1 to 3, `POST /v1/setup/accept`). The older field `email` is still
+accepted wherever `identifier` is, and means the same thing (when both are sent they must be equal, else `400 bad_request`); it is only useful for a person with no username.
 
 ### 1. `POST /v1/auth/salt` (no session)
 
 Request `{ "identifier": "mclean.mbaga" }`. Answer `200 { "salt": "<22-char base64url>", "kdf": { "alg": "argon2id", "m": 65536, "t": 3, "p": 4, "len": 32 } }`.
-The same salt answers a person's username and their email. An unknown name gets a stable made-up salt of the same shape (so existence does not
-leak). `400 bad_request` for a missing, non-string, empty, too long or two-different-names request. **This is the lookup the app uses before
+The real salt answers only the name that reaches the account (a username; the email of a person with no username). **Every other name, including the email of a person who has a
+username, gets a stable made-up salt of the same shape (22 base64url characters, the same status and keys, the same statements and HMAC work), so neither the existence of a
+name nor which email belongs to which username can be learned.** `400 bad_request` for a missing, non-string, empty, too long or two-different-names request.
+`429 { "error": "locked", "retryAfter": <seconds> }` after 30 asks in 10 minutes from one network (an IPv6 visitor counts per /64; the same limit for every name; independent of the
+sign-in lockout). The app asks once per step, so a normal person never meets it; show "Try again in a few minutes."
+**The app must therefore ask for the salt with the name the person typed, as typed**, and must not try the email "just in case" for a person who has a username. **This is the lookup the app uses before
 deriving ANY key**: the initial password's key for the first run, the new password's key in section 3, and every sign-in. The salt of an account
 does not change when the password is created (only a reset or `--renew-first-run` makes a new one).
 
@@ -117,7 +128,7 @@ Request (the first call of a sign-in, no `challenge`, no OTP in it):
   say "Check your email" and offer "Send it again" only after `resendIn`; it cannot know whether one was sent. A normal sign-in answer has a `token`; this one has `stage`.
 - Everything else is as before: `400 bad_request` (also for `identifier`/`email` missing or different, a challenge or OTP without a challenge), `400 bad_key`,
   `401 sign_in_failed`, `429 locked { "retryAfter": 900 }`, and the second-step answers (`401 otp_needed ...`).
-- **Wrong username, wrong initial password, an expired first run, an already-used one, a request that carries a `challenge` or an OTP, and any account that
+- **Wrong username, the owner's email instead of the username, wrong initial password, an expired first run, an already-used one, a request that carries a `challenge` or an OTP, and any account that
   is not a pending owner are ALL `401 { "error": "sign_in_failed" }`**: one counted try (the same account budget as a wrong password, the same statements,
   the same HMAC work, no difference in the body). The app cannot and must not distinguish them.
 
@@ -145,7 +156,7 @@ The policy (2 capitals, 2 lower-case, 3 digits, 1 symbol, 10 to 128 characters) 
 
 No body. `200 { "temp": "Ab3!Ab3&Ab3k", "expiresIn": 86400, "emailed": true }`. `temp` is shown to the CEO **once** (there is no way to read it again; a second reset makes a
 new one and kills the first). `emailed: false` means the send failed or was held back: the CEO gives it to the member. The member uses it with section 3 (`identifier` = their
-username or email). It replaces any earlier invitation key or temporary password. Errors: `403 forbidden` (the caller is not the owner, or the target is the owner), `404 not_found`,
+username, or their email when they have none). It replaces any earlier invitation key or temporary password. Errors: `403 forbidden` (the caller is not the owner, or the target is the owner), `404 not_found`,
 `409 inactive` (reactivate the person first), `401` without a session. The answer no longer has `code`. Audited `team.reset` (no secret).
 
 ### 5. Team and `me`
@@ -160,15 +171,20 @@ username or email). It replaces any earlier invitation key or temporary password
 
 ### 6. Unchanged
 
-`POST /v1/setup/accept` (invitation keys) works as before and takes only invitation-kind credentials (a temporary password is refused there with `400 invite_invalid`). The
+`POST /v1/setup/accept` (invitation keys) works as before and takes only invitation-kind credentials (a temporary password is refused there with `400 invite_invalid`). It now names
+the person with `identifier` (the older `email` field still works): **the username when the person has one** (the CEO tells the invitee their username with the invitation key), else
+the email; the app asks `POST /v1/auth/salt` with that same name before deriving the key, so the stored password key always uses the account's real salt. Typing the email of a
+person who has a username gives the ordinary `400 invite_invalid`. The
 second factors, device rules, lockouts and session lengths are unchanged. `POST /v1/auth/unlock` and the password change use the same lockout as before.
 
 ### 7. What the app must handle
 
-1. Sign-in screen: send `identifier` (username or email). On `200` with `stage: "temp_password"` open the "temporary password" step; on `200` with a `token`
+1. Sign-in screen: send `identifier` (the username, or the email of a person who has none); send it as typed, one name per attempt. The email of a person with a username is
+   an ordinary failed sign-in. On `200` with `stage: "temp_password"` open the "temporary password" step; on `200` with a `token`
    continue as before.
 2. "Create your new password": `POST /v1/auth/salt` with the same `identifier`, derive the new key, `POST /v1/temp-password/accept`; on `200` go back to the sign-in
    window with the username filled in.
+   The invitation-accept screen also sends `identifier` (the username the CEO gave, or the email) and asks the salt with it.
 3. Team: add the username field to the invite; show the reset's `temp` once with a copy button and the line "Give it to them yourself if the email does not arrive" when
    `emailed` is `false`.
 4. Tests: `admin-app/test/routes.test.ts` fails until the app's `ROUTES` table has an entry for `POST /v1/temp-password/accept` (it checks that every server route has

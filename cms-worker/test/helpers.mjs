@@ -99,8 +99,9 @@ export const ageMail = (env) => env.DB.prepare("UPDATE mail_log SET at = at - 36
 // is returned as it is (also otp_needed at stage totp when the body has neither totp nor backup).
 export async function twoStep(env, path, body, { ip } = {}) {
   const b = { deviceId: DEVICE_ID, ...body };
-  const { totp, backup, emailOtp, challenge, ...first } = b;
-  const to = typeof b.email === 'string' ? b.email.trim().toLowerCase() : undefined;
+  const { totp, backup, emailOtp, challenge, mailTo, ...first } = b;
+  // the address the email OTP went to: `mailTo` when given (a request that names a username has no email field), else the email field
+  const to = typeof mailTo === 'string' ? mailTo.trim().toLowerCase() : typeof b.email === 'string' ? b.email.trim().toLowerCase() : undefined;
   let r = await call(env, 'POST', path, { body: first, ip });
   let ch = null;
   for (let i = 0; i < 4; i++) {

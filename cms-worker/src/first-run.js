@@ -17,7 +17,7 @@
 // Nothing here writes a password, a key or a temporary password to a log, a subject, the audit trail or an answer.
 import { json, error, readJson } from './http.js';
 import { hmacHex, safeEqual, tempHash, bootHash } from './crypto.js';
-import { identOf, findUser, isKey } from './auth.js';
+import { identOf, resolveUser, isKey } from './auth.js';
 import { reserve, fail, succeeded, refundAll, requestNet, lockedAnswer } from './lockout.js';
 import { sendMail, tempPasswordEmail } from './mail.js';
 import { countDaily, maskEmail } from './challenge.js';
@@ -107,7 +107,7 @@ export async function tempAcceptRoute(request, _m, env, ctx) {
   // Every try costs a try of the NETWORK's lockout first (never the account's: guesses must not lock the person out).
   const net = await reserve(env, [requestNet(request)], now);
   if (net.wait) return lockedAnswer(net.wait);
-  const u = await findUser(env, ident);
+  const u = await resolveUser(env, ident);
   const given = await tempHash(env.PEPPER, tempPassword.trim());
   // The try is counted before the comparison; an unknown person takes the same statement (user id 0 has no row).
   const row = await env.DB.prepare(

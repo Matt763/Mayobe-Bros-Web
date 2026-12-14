@@ -27,7 +27,11 @@ const RULES = {
   acct: { max: 10, cap: 3600 * 1000 },
   net: { max: 5, cap: 24 * 3600 * 1000 },
 };
-export const isAccountKey = (key) => key.startsWith('acct:');
+// `acct:<email>` is a REAL account (found by the name it signs in with); `anon:<name as typed>` is a name that found nobody,
+// which includes the email of an account that has a username (that account is reached only by its username). Both follow
+// the account rule, and neither can collide with the other, so the two forms never share a budget and nothing here says
+// which names are real (design 2026-12-14, "reachable only by its username").
+export const isAccountKey = (key) => key.startsWith('acct:') || key.startsWith('anon:');
 const ruleOf = (key) => (isAccountKey(key) ? RULES.acct : RULES.net);
 
 // The network a request comes from: the IPv4 address, or the /64 prefix of an IPv6 address.
@@ -56,6 +60,10 @@ export function netKey(ip) {
 export const accountKey = (email) => `acct:${email.trim().toLowerCase()}`;
 export const requestNet = (request) => netKey(request.headers.get('cf-connecting-ip'));
 export const lockKeys = (request, email) => [accountKey(email), requestNet(request)];
+export const anonKey = (ident) => `anon:${String(ident).trim().toLowerCase()}`;
+// The account key of a sign-in or accept request: the real account's when the name found one (`u`), else the name as typed.
+export const whoKey = (u, ident) => (u ? accountKey(u.email) : anonKey(ident));
+export const lockKeysFor = (request, u, ident) => [whoKey(u, ident), requestNet(request)];
 export const lockedAnswer = (seconds) => json({ error: 'locked', retryAfter: seconds }, 429);
 
 const lockMs = (key, locks) => Math.min(LOCK_BASE_MS * 2 ** Math.min(locks, 7), ruleOf(key).cap);
@@ -178,3 +186,18 @@ export async function succeeded(env, slots, { full = false } = {}) {
     }
   }
 }
+
+// A plain per-network counter for a public lookup that is not a sign-in try (the salt route): `max` calls per `windowMs` per key,
+// then refused until the window has passed (no doubling, no email, nothing refunded). One atomic statement, in the same
+// table as the lockout (its keys start with "salt:"), so nothing else touches them. Returns { ok, wait } (wait in seconds).
+export async function throttle(env, key, max, windowMs, now) {
+  const row = await env.DB.prepare(
+    `INSERT INTO login_fails (key, n, first_at, until, locks) VALUES (?1, 1, ?2, NULL, 0)
+     ON CONFLICT(key) DO UPDATE SET
+       n = CASE WHEN first_at <= ?2 - ?3 THEN 1 ELSE n + 1 END,
+       first_at = CASE WHEN first_at <= ?2 - ?3 THEN ?2 ELSE first_at END
+     RETURNING n, first_at`,
+  ).bind(key, now, windowMs).first();
+  return row.n <= max ? { ok: true, wait: 0 } : { ok: false, wait: Math.max(1, Math.ceil((row.first_at + windowMs - now) / 1000)) };
+}
+export const saltKey = (request) => `salt:${requestNet(request)}`;

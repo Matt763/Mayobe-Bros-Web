@@ -285,7 +285,7 @@ async function main() {
   for (const s of out.sql) console.log(`  ${s}`);
   console.log(`\nRun ${out.commands.length === 1 ? 'this command' : 'these commands'} in cms-worker/, in this order:`);
   for (const c of out.commands) console.log(c);
-  if (out.code) console.log('\nThen accept the invitation in the admin app with your email and this invitation key.');
+  if (out.code) console.log('\nThen accept the invitation in the admin app with this invitation key and your username (your email only if you have no username).');
   else if (values['first-run'] || values['renew-first-run']) {
     console.log('\nThen: unset CMS_PEPPER CMS_FIRST_PASSWORD');
     console.log('Open the admin app, sign in with your username and your initial password within 24 hours, and create your password with the temporary password emailed to you.');

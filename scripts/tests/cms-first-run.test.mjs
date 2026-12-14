@@ -69,6 +69,14 @@ async function firstRunOwner(env, { email = 'owner@example.com', username = 'mcl
 }
 const trigger = (env, body = {}, at) => login(env, { identifier: 'mclean.mbaga', key: FIRST_KEY, ...body }, at);
 
+// A publisher WITH a username (ana.writer) who has accepted the invitation and has the password KEY. Her email reaches nobody.
+async function usernameAccount(env, { email = 'ana@example.com', username = 'ana.writer' } = {}) {
+  const code = await createInvite(env, { email, name: 'Ana', role: 'publisher' }, { username });
+  const r = await acceptInvite(env, { identifier: username, mailTo: email, code, key: KEY });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  return { code, id: r.json.me.id };
+}
+
 // Frees the first-run mail slots (so a test can ask again at once) without touching anything else.
 const ageTempMail = (env, ms = 6 * MIN) => env.DB.prepare('UPDATE temp_mail_log SET at = at - ?').bind(ms).run();
 
@@ -134,9 +142,11 @@ test('migration 0018: the database itself refuses a bad or repeated username and
   add('a@example.com', 'ok.name_1-x');
   add('b@example.com', null);
   add('c@example.com', null); // many people may have no username
-  for (const bad of ['ab', 'a'.repeat(31), 'Upper.case', 'with space', 'at@sign', 'tab\tname', 'caféx']) {
+  // a username can never look like an email (an "@" is refused): that is what keeps the two kinds of name apart
+  for (const bad of ['ab', 'a'.repeat(31), 'Upper.case', 'with space', 'at@sign', 'a@b.co', '@@@', 'tab\tname', 'caféx']) {
     assert.throws(() => add(`${Math.random()}@example.com`, bad), /CHECK constraint/, JSON.stringify(bad));
   }
+  assert.match(fs.readFileSync(new URL('0018_username_first_run.sql', MIGRATIONS), 'utf8'), /instr\(username, '@'\) = 0/);
   add('d@example.com', 'abc');
   add('e@example.com', 'a'.repeat(30));
   assert.throws(() => add('f@example.com', 'ok.name_1-x'), /UNIQUE constraint/);
@@ -198,14 +208,26 @@ test('the password policy function: 2 upper, 2 lower, 3 digits, 1 symbol, at lea
 
 // ---------- the salt lookup by username ----------
 
-test('salt: a username and an email give the same real salt; unknown ones look alike and are stable', async () => {
+test('salt: the real salt answers only the name that reaches the account; every other name gets a made-up one', async () => {
   const env = makeEnv();
   await createInvite(env, { email: 'ana@example.com', name: 'Ana', role: 'publisher' }, { username: 'ana.writer' });
+  await createInvite(env, { email: 'bo@example.com', name: 'Bo', role: 'publisher' }); // no username: reached by email
   const real = (await userRow(env, 'ana@example.com')).salt;
-  for (const body of [{ identifier: 'ana.writer' }, { identifier: ' ANA.Writer ' }, { identifier: 'ana@example.com' }, { email: 'Ana@Example.com' }]) {
+  const boReal = (await userRow(env, 'bo@example.com')).salt;
+  for (const body of [{ identifier: 'ana.writer' }, { identifier: ' ANA.Writer ' }]) {
     const r = await call(env, 'POST', '/v1/auth/salt', { body });
     assert.equal(r.status, 200, JSON.stringify(body));
     assert.deepEqual(r.json, { salt: real, kdf: KDF });
+  }
+  for (const body of [{ identifier: 'bo@example.com' }, { email: 'Bo@Example.com' }, { identifier: ' BO@example.com ', email: ' BO@example.com ' }]) {
+    assert.deepEqual((await call(env, 'POST', '/v1/auth/salt', { body })).json, { salt: boReal, kdf: KDF }, JSON.stringify(body));
+  }
+  // the email of an account that HAS a username is an unknown name: a made-up, stable salt, never the real one
+  for (const body of [{ identifier: 'ana@example.com' }, { email: 'Ana@Example.com' }]) {
+    const r = await call(env, 'POST', '/v1/auth/salt', { body });
+    assert.equal(r.status, 200);
+    assert.notEqual(r.json.salt, real, 'the real salt must not answer the email of a username account');
+    assert.match(r.json.salt, B64URL22);
   }
   const a = await call(env, 'POST', '/v1/auth/salt', { body: { identifier: 'nobody.here' } });
   const b = await call(env, 'POST', '/v1/auth/salt', { body: { identifier: 'Nobody.Here' } });
@@ -213,6 +235,11 @@ test('salt: a username and an email give the same real salt; unknown ones look a
   assert.match(a.json.salt, B64URL22);
   assert.equal(a.json.salt, b.json.salt);
   assert.notEqual(a.json.salt, real);
+  assert.notEqual(a.json.salt, boReal);
+  // the made-up salt of the email is the one an environment where nobody has that email would answer
+  const empty = makeEnv();
+  const viaEmail = await call(env, 'POST', '/v1/auth/salt', { body: { identifier: 'ana@example.com' } });
+  assert.equal(viaEmail.json.salt, (await call(empty, 'POST', '/v1/auth/salt', { body: { identifier: 'ana@example.com' } })).json.salt);
   for (const body of [{}, { identifier: 5 }, { identifier: null }, { identifier: 'a', email: 'b@example.com' }]) {
     assert.equal((await call(env, 'POST', '/v1/auth/salt', { body })).status, 400, JSON.stringify(body));
   }
@@ -220,25 +247,30 @@ test('salt: a username and an email give the same real salt; unknown ones look a
 
 // ---------- signing in by username or email ----------
 
-test('sign-in: username, email in any case and the old email field reach the same account; me carries the username', async () => {
+test('sign-in: an account with a username signs in by it (any case, spaces); its email reaches nobody; one without signs in by email', async () => {
   const env = makeEnv();
   const code = await createInvite(env, { email: 'ana@example.com', name: 'Ana', role: 'publisher' }, { username: 'ana.writer' });
-  const acc = await acceptInvite(env, { email: 'ana@example.com', code, key: KEY });
+  // the person accepts as her username (the email of a username account is an unknown name there too)
+  const viaEmail = await acceptInvite(env, { email: 'ana@example.com', code, key: KEY });
+  assert.deepEqual([viaEmail.status, viaEmail.json], [400, { error: 'invite_invalid' }]);
+  const acc = await acceptInvite(env, { identifier: 'ana.writer', mailTo: 'ana@example.com', code, key: KEY });
   assert.equal(acc.status, 200, JSON.stringify(acc.json));
   assert.equal(acc.json.me.username, 'ana.writer');
-  for (const body of [{ identifier: 'ana.writer' }, { identifier: ' Ana.Writer ' }, { identifier: 'ana@example.com' }, { identifier: 'ANA@Example.com' }, { email: 'ana@example.com' }, { identifier: 'ana@example.com', email: 'ana@example.com' }]) {
+  for (const body of [{ identifier: 'ana.writer' }, { identifier: ' Ana.Writer ' }, { identifier: 'ANA.WRITER' }]) {
     await ageMail(env);
-    const r = await signIn(env, { ...body, key: KEY });
+    const r = await signIn(env, { ...body, key: KEY, mailTo: 'ana@example.com' });
     assert.equal(r.status, 200, `${JSON.stringify(body)} ${JSON.stringify(r.json)}`);
     assert.equal(r.json.me.id, acc.json.me.id);
     assert.equal(r.json.me.username, 'ana.writer');
   }
   assert.equal((await call(env, 'GET', '/v1/me', { token: acc.json.token })).json.username, 'ana.writer');
-  // a wrong key, an unknown name and a person without a username
-  for (const id of ['ana.writer', 'ana@example.com']) {
-    const w = await login(env, { identifier: id, key: WRONG_KEY });
-    assert.deepEqual([w.status, w.json], [401, { error: 'sign_in_failed' }]);
+  // her email, in any form, with the RIGHT key: refused like an unknown name
+  for (const [i, body] of [{ identifier: 'ana@example.com' }, { identifier: 'ANA@Example.com' }, { email: 'ana@example.com' }, { identifier: 'ana@example.com', email: 'ana@example.com' }].entries()) {
+    const r = await login(env, { ...body, key: KEY }, ip(10 + i));
+    assert.deepEqual([r.status, r.json], [401, { error: 'sign_in_failed' }], JSON.stringify(body));
   }
+  const w = await login(env, { identifier: 'ana.writer', key: WRONG_KEY }, ip(20));
+  assert.deepEqual([w.status, w.json], [401, { error: 'sign_in_failed' }]);
   // a person invited without a username signs in by email only
   const boCode = await createInvite(env, { email: 'bo@example.com', name: 'Bo', role: 'publisher' });
   const bo = await acceptInvite(env, { email: 'bo@example.com', code: boCode, key: KEY });
@@ -259,38 +291,203 @@ test('sign-in: the request must name one account in a string; both fields must a
   assert.equal((await login(env, { identifier: 'ana.writer', key: 'short' })).json.error, 'bad_key');
 });
 
-test('lockout: the username and the email of one account share ONE budget, and nothing is keyed by the username', async () => {
+test('lockout: the username counts on the account; its email counts as an unknown name, apart, and they never touch each other', async () => {
   const env = makeEnv();
-  const code = await createInvite(env, { email: 'ana@example.com', name: 'Ana', role: 'publisher' }, { username: 'ana.writer' });
-  assert.equal((await acceptInvite(env, { email: 'ana@example.com', code, key: KEY })).status, 200);
-  const forms = ['ana.writer', 'ana@example.com'];
-  for (let i = 0; i < 10; i++) {
-    const r = await login(env, { identifier: forms[i % 2], key: WRONG_KEY }, ip(i)); // each try from its own network
+  await usernameAccount(env);
+  for (let i = 0; i < 10; i++) { // each try from its own network
+    const r = await login(env, { identifier: 'ana.writer', key: WRONG_KEY }, ip(i));
     assert.deepEqual([r.status, r.json], [401, { error: 'sign_in_failed' }], `try ${i + 1}`);
   }
   assert.equal(await fails(env, 'acct:ana@example.com'), 10);
   assert.equal(await failRow(env, 'acct:ana.writer'), null);
-  // the 11th is refused, by either name, even with the right key
-  for (const id of forms) {
-    const r = await login(env, { identifier: id, key: KEY }, ip(50));
-    assert.equal(r.status, 429, id);
-    assert.equal(r.json.error, 'locked');
-  }
-  // the owner's Unlock (keyed by the email) clears it for both names
+  assert.equal(await failRow(env, 'anon:ana.writer'), null);
+  assert.equal(await failRow(env, 'anon:ana@example.com'), null);
+  // the username is locked: refused even with the right key
+  const locked = await login(env, { identifier: 'ana.writer', key: KEY }, ip(50));
+  assert.equal(locked.status, 429);
+  assert.equal(locked.json.error, 'locked');
+  // her email is NOT locked by that (nothing links the two): an ordinary refusal, on its own budget
+  const viaEmail = await login(env, { identifier: 'ana@example.com', key: KEY }, ip(51));
+  assert.deepEqual([viaEmail.status, viaEmail.json], [401, { error: 'sign_in_failed' }]);
+  assert.equal(await fails(env, 'anon:ana@example.com'), 1);
+  assert.equal(await fails(env, 'acct:ana@example.com'), 10, 'the email form never counts on the account');
+  // the owner's Unlock (keyed by the account's email) frees the username
   await env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind('acct:ana@example.com').run();
-  assert.equal((await signIn(env, { identifier: 'ana.writer', key: KEY })).status, 200);
+  assert.equal((await signIn(env, { identifier: 'ana.writer', key: KEY, mailTo: 'ana@example.com' })).status, 200);
+});
+
+test('lockout: the email of a username account and an unknown email get the same answers, the same counts and the same locks', async () => {
+  const env = makeEnv();
+  await usernameAccount(env);
+  const seq = async (id) => {
+    const out = [];
+    for (let i = 0; i < 12; i++) {
+      const r = await login(env, { identifier: id, key: i === 3 ? KEY : WRONG_KEY }, ip(100 + i)); // one try uses the account's REAL key
+      out.push([r.status, r.json.error, r.json.retryAfter !== undefined]);
+    }
+    return out;
+  };
+  const real = await seq('ana@example.com'); // the email of a username account
+  const unknown = await seq('zed@example.com'); // an email nobody has
+  assert.deepEqual(real, unknown);
+  assert.deepEqual(real.slice(0, 10).map((x) => x[0]), Array(10).fill(401));
+  assert.deepEqual(real.slice(10).map((x) => x[1]), ['locked', 'locked']);
+  const row = (k) => failRow(env, k).then((r) => r && { n: r.n, locks: r.locks, locked: r.until != null });
+  assert.deepEqual(await row('anon:ana@example.com'), await row('anon:zed@example.com'));
+  assert.equal(await fails(env, 'acct:ana@example.com'), 0, 'not a try on the account');
+  // and the account itself, reached by its username, is untouched by all of it
+  assert.equal((await signIn(env, { identifier: 'ana.writer', key: KEY, mailTo: 'ana@example.com' }, { ip: '192.0.2.200' })).status, 200);
 });
 
 test('lockout: an unknown username gets the same budget behaviour as a known one (nothing says which exists)', async () => {
   const env = makeEnv();
-  const code = await createInvite(env, { email: 'ana@example.com', name: 'Ana', role: 'publisher' }, { username: 'ana.writer' });
-  assert.equal((await acceptInvite(env, { email: 'ana@example.com', code, key: KEY })).status, 200);
+  await usernameAccount(env);
   const seq = async (id) => {
     const out = [];
     for (let i = 0; i < 11; i++) { const r = await login(env, { identifier: id, key: WRONG_KEY }, ip(100 + i)); out.push([r.status, r.json.error, r.json.retryAfter]); }
     return out;
   };
   assert.deepEqual(await seq('ana.writer'), await seq('nobody.here'));
+});
+
+// ---------- an account with a username is reached only by it ----------
+
+test('reach: unknown username, unknown email, the email of a username account and a wrong password get byte-for-byte the same answer on every route', async () => {
+  const env = makeEnv();
+  await usernameAccount(env);
+  // sign-in
+  const logins = {
+    unknownUsername: { identifier: 'nobody.here', key: WRONG_KEY },
+    unknownEmail: { identifier: 'nobody@example.com', key: WRONG_KEY },
+    emailOfUsernameAccount: { identifier: 'ana@example.com', key: KEY }, // even the RIGHT key does not reach her by email
+    emailOfUsernameAccountWrongKey: { identifier: 'ana@example.com', key: WRONG_KEY },
+    wrongPasswordOnUsername: { identifier: 'ana.writer', key: WRONG_KEY },
+  };
+  const seen = new Set();
+  let i = 0;
+  for (const [name, body] of Object.entries(logins)) {
+    const r = await login(env, body, ip(60 + i++));
+    assert.equal(r.status, 401, name);
+    seen.add(JSON.stringify([r.status, r.json]));
+  }
+  assert.equal(seen.size, 1, [...seen].join(' | '));
+  // the temporary-password route
+  const temps = new Set();
+  for (const identifier of ['nobody.here', 'nobody@example.com', 'ana@example.com', 'ana.writer']) {
+    const r = await accept(env, { identifier, tempPassword: 'AAbb234!xyzK' }, ip(80 + i++));
+    temps.add(JSON.stringify([r.status, r.json]));
+  }
+  assert.deepEqual([...temps], [JSON.stringify([401, { error: 'temp_password_invalid' }])]);
+  // the invitation-accept route (a made-up key)
+  const accepts = new Set();
+  for (const identifier of ['nobody.here', 'nobody@example.com', 'ana@example.com', 'ana.writer']) {
+    const r = await call(env, 'POST', '/v1/setup/accept', { body: { identifier, code: 'ABCDEFGHJKMNPQRS', key: KEY, deviceId: DEVICE_ID }, ip: ip(120 + i++) });
+    accepts.add(JSON.stringify([r.status, r.json]));
+  }
+  assert.deepEqual([...accepts], [JSON.stringify([400, { error: 'invite_invalid' }])]);
+  // the salt route: the same shape and status for every name, and never the real salt for the email of a username account
+  const real = (await userRow(env, 'ana@example.com')).salt;
+  const shapes = new Set();
+  for (const identifier of ['nobody.here', 'nobody@example.com', 'ana@example.com', 'ana.writer']) {
+    const r = await call(env, 'POST', '/v1/auth/salt', { body: { identifier } });
+    assert.match(r.json.salt, B64URL22, identifier);
+    shapes.add(JSON.stringify([r.status, Object.keys(r.json), r.json.salt.length, r.json.kdf]));
+    assert.equal(r.json.salt === real, identifier === 'ana.writer', identifier);
+  }
+  assert.equal(shapes.size, 1);
+});
+
+test('reach: the email of a username account runs the same statements and the same PEPPER work as an unknown name', async () => {
+  const env = makeEnv();
+  await usernameAccount(env);
+  const reads = { n: 0 };
+  const pepper = env.PEPPER;
+  Object.defineProperty(env, 'PEPPER', { get() { reads.n++; return pepper; } });
+  const log = spyDb(env);
+  const probe = async (path, body, at) => {
+    log.reset();
+    reads.n = 0;
+    const r = await call(env, 'POST', path, { body, ip: at });
+    return { status: r.status, sql: log.prepared.join('\n'), reads: reads.n };
+  };
+  for (const [path, mk] of [
+    ['/v1/auth/login', (identifier) => ({ identifier, key: WRONG_KEY, deviceId: DEVICE_ID })],
+    ['/v1/auth/salt', (identifier) => ({ identifier })],
+    ['/v1/temp-password/accept', (identifier) => ({ identifier, tempPassword: 'AAbb234!xyzK', key: NEW_KEY })],
+    ['/v1/setup/accept', (identifier) => ({ identifier, code: 'ABCDEFGHJKMNPQRS', key: KEY, deviceId: DEVICE_ID })],
+  ]) {
+    const runs = {};
+    let k = 0;
+    for (const identifier of ['nobody.here', 'nobody@example.com', 'ana@example.com']) runs[identifier] = await probe(path, mk(identifier), ip(150 + k++));
+    const first = runs['nobody.here'];
+    for (const [name, r] of Object.entries(runs)) {
+      assert.equal(r.status, first.status, `${path} ${name}`);
+      assert.equal(r.sql, first.sql, `${path} ${name}: another statement sequence`);
+      assert.equal(r.reads, first.reads, `${path} ${name}: another amount of PEPPER work`);
+    }
+    assert.ok(first.sql.length > 0);
+  }
+});
+
+test('reach: a username can never look like an email, and a person without one is still reached by email', async () => {
+  assert.deepEqual(checkUsername('ana@writer'), { ok: false, reason: 'shape' });
+  assert.deepEqual(checkUsername('a@b.co'), { ok: false, reason: 'shape' });
+  const env = catalogEnv();
+  const { owner } = await ownerAndMember(env);
+  const r = await call(env, 'POST', '/v1/team/invite', { token: owner.token, body: { name: 'New Person', role: 'publisher', email: 'n@example.com', username: 'ana@example.com' } });
+  assert.deepEqual([r.status, r.json.error, Object.keys(r.json.fields)], [422, 'invalid', ['username']]);
+  assert.equal(await userRow(env, 'n@example.com'), null);
+  // an invitation without a username: the person is reached by email, for the salt and for sign-in
+  const code = await createInvite(env, { email: 'plain@example.com', name: 'Plain', role: 'publisher' });
+  const salt = (await call(env, 'POST', '/v1/auth/salt', { body: { identifier: 'plain@example.com' } })).json.salt;
+  assert.equal(salt, (await userRow(env, 'plain@example.com')).salt);
+  assert.equal((await acceptInvite(env, { email: 'plain@example.com', code, key: KEY })).status, 200);
+});
+
+test('salt: made-up and real salts look alike (same length and alphabet), and the made-up one is stable per name', async () => {
+  const env = makeEnv();
+  const reals = [];
+  for (let i = 0; i < 20; i++) {
+    await createInvite(env, { email: `p${i}@example.com`, name: 'P', role: 'publisher' }, { username: `person.${i}x` });
+    reals.push((await userRow(env, `p${i}@example.com`)).salt);
+  }
+  const fakes = [];
+  for (let i = 0; i < 20; i++) {
+    const asked = `ghost.${i}x`;
+    fakes.push((await call(env, 'POST', '/v1/auth/salt', { body: { identifier: asked }, ip: ip(i) })).json.salt);
+    assert.equal(fakes[i], (await call(env, 'POST', '/v1/auth/salt', { body: { identifier: asked }, ip: ip(i) })).json.salt);
+  }
+  for (const x of [...reals, ...fakes]) assert.match(x, B64URL22);
+  assert.equal(new Set(fakes).size, 20, 'a different made-up salt for every name');
+  assert.equal(new Set(reals).size, 20);
+  assert.equal(new Set([...reals, ...fakes]).size, 40);
+});
+
+test('salt: 30 asks in 10 minutes per network, then 429 locked with retryAfter; another network and the window are free', async () => {
+  const env = makeEnv();
+  await usernameAccount(env);
+  const ask = (identifier, at) => call(env, 'POST', '/v1/auth/salt', { body: { identifier }, ip: at });
+  for (let i = 0; i < 30; i++) {
+    const r = await ask(i % 2 ? 'ana.writer' : `ghost.${i}x`, '203.0.113.50');
+    assert.equal(r.status, 200, `ask ${i + 1}`);
+  }
+  for (const identifier of ['ana.writer', 'ghost.1x', 'ana@example.com']) { // known, unknown and email: all refused alike
+    const r = await ask(identifier, '203.0.113.50');
+    assert.equal(r.status, 429, identifier);
+    assert.equal(r.json.error, 'locked');
+    assert.ok(r.json.retryAfter >= 1 && r.json.retryAfter <= 600, JSON.stringify(r.json));
+  }
+  assert.equal((await ask('ana.writer', '203.0.113.51')).status, 200, 'another network is not affected');
+  // the sign-in lockout and the salt budget are separate: asking for salts costs no sign-in try
+  assert.equal(await failRow(env, 'net:203.0.113.50'), null);
+  assert.equal((await login(env, { identifier: 'ana.writer', key: WRONG_KEY }, '203.0.113.50')).status, 401);
+  // ten minutes later the network may ask again
+  await env.DB.prepare("UPDATE login_fails SET first_at = first_at - ? WHERE key LIKE 'salt:%'").bind(10 * MIN + 1000).run();
+  assert.equal((await ask('ana.writer', '203.0.113.50')).status, 200);
+  // the budget is per network, as the sign-in's is (an IPv6 visitor counts per /64)
+  for (let i = 0; i < 30; i++) await ask('x.y.z', '2001:db8:1:2:aaaa::1');
+  assert.equal((await ask('x.y.z', '2001:db8:1:2:bbbb::9')).status, 429);
+  assert.equal((await ask('x.y.z', '2001:db8:1:3::1')).status, 200);
 });
 
 // ---------- the first run ----------
@@ -333,13 +530,19 @@ test('first run: the initial password makes the Worker email a temporary passwor
 test('first run: the email address is always the account\'s own, whatever the request names', async () => {
   const env = makeEnv();
   await firstRunOwner(env);
-  for (const [i, identifier] of ['mclean.mbaga', ' MCLEAN.Mbaga ', ' OWNER@Example.com '].entries()) {
-    const r = await trigger(env, { identifier }, ip(i));
+  for (const [i, identifier] of ['mclean.mbaga', ' MCLEAN.Mbaga ', 'Mclean.MBAGA'].entries()) {
+    // fields a request might use to name another address are ignored: the email goes to the account's own address
+    const r = await trigger(env, { identifier, to: 'attacker@example.com', notify: 'attacker@example.com', cc: 'attacker@example.com', replyTo: 'attacker@example.com' }, ip(i));
     assert.equal(r.status, 200, identifier);
     await ageTempMail(env);
   }
   assert.equal(tempMails(env).length, 3);
   for (const m of env.MAILBOX.sent) assert.equal(m.to, 'owner@example.com');
+  // the owner's email is not a way in: it is an unknown name (the owner has a username), and nothing is sent
+  await ageTempMail(env);
+  const viaEmail = await trigger(env, { identifier: ' OWNER@Example.com ' }, ip(9));
+  assert.deepEqual([viaEmail.status, viaEmail.json], [401, { error: 'sign_in_failed' }]);
+  assert.equal(tempMails(env).length, 3);
 });
 
 test('first run: unknown name, wrong password, expired, used and "no first run" all answer the same 401 and send nothing', async () => {
@@ -383,6 +586,7 @@ test('first run: every refusal runs the same statements and the same PEPPER work
     wrongKey: await run({ key: WRONG_KEY }, ip(2)),
     noFirstRun: await run({ identifier: 'wait.member' }, ip(3)),
     unknownEmail: await run({ identifier: 'nobody@example.com' }, ip(4)),
+    emailOfUsernameAccount: await run({ identifier: 'owner@example.com' }, ip(7)), // the right first-run key, the wrong name
   };
   await env.DB.prepare('UPDATE users SET bootstrap_expires_at = ? WHERE username = ?').bind(Date.now() - 1, 'mclean.mbaga').run();
   cases.expired = await run({}, ip(5));
@@ -542,6 +746,8 @@ test('temporary password: wrong, expired, used and unknown all answer the same 4
   const [f] = await audits(env, 'auth.login_failed');
   assert.ok(f);
   assert.equal((await userRow(env, 'owner@example.com')).pw_hash, null);
+  // only the wrong text on a live row was counted: an expired row, an unknown name and the owner's email touch nothing
+  assert.equal((await inviteRow(env, o.id)).tries, 1);
 });
 
 test('temporary password: five wrong tries end it, even for the right text afterwards; the first four do not', async () => {
@@ -602,7 +808,8 @@ test('temporary password: never opens an account that already has a password, an
   // an invitation key is not a temporary password
   const viaInvite = await accept(env, { identifier: 'ana.writer', tempPassword: code }, ip(1));
   assert.deepEqual([viaInvite.status, viaInvite.json], [401, { error: 'temp_password_invalid' }]);
-  assert.equal((await acceptInvite(env, { email: 'ana@example.com', code, key: KEY })).status, 200);
+  const acc = await acceptInvite(env, { identifier: 'ana.writer', mailTo: 'ana@example.com', code, key: KEY });
+  assert.equal(acc.status, 200);
   // a temporary password row on an account WITH a password does nothing
   const ana = await userRow(env, 'ana@example.com');
   const text = 'AAbb234!xyzK';
@@ -610,6 +817,8 @@ test('temporary password: never opens an account that already has a password, an
   const r = await accept(env, { identifier: 'ana.writer', tempPassword: text }, ip(2));
   assert.deepEqual([r.status, r.json], [401, { error: 'temp_password_invalid' }]);
   assert.equal((await userRow(env, 'ana@example.com')).pw_hash, ana.pw_hash);
+  // and it does not end her sessions either: a failed try changes nothing
+  assert.equal((await call(env, 'GET', '/v1/me', { token: acc.json.token })).status, 200);
 });
 
 test('temporary password: a temporary password is not an invitation key for the old accept route', async () => {
@@ -617,7 +826,7 @@ test('temporary password: a temporary password is not an invitation key for the 
   await firstRunOwner(env);
   await trigger(env);
   const temp = tempOf(tempMails(env)[0]);
-  const r = await acceptInvite(env, { email: 'owner@example.com', code: temp, key: NEW_KEY });
+  const r = await acceptInvite(env, { identifier: 'mclean.mbaga', mailTo: 'owner@example.com', code: temp, key: NEW_KEY });
   assert.equal(r.status, 400);
   assert.equal(r.json.error, 'invite_invalid');
   assert.equal((await userRow(env, 'owner@example.com')).pw_hash, null);
@@ -672,13 +881,13 @@ const KEEP = (env) => env.DB.prepare("SELECT COUNT(*) AS n FROM invites").first(
 
 async function ownerAndMember(env, { memberUsername = 'ana.writer' } = {}) {
   const ownerCode = await createInvite(env, { email: 'owner@example.com', name: 'Test Owner', role: 'owner' }, { username: 'mclean.mbaga' });
-  const o = await acceptInvite(env, { email: 'owner@example.com', code: ownerCode, key: KEY });
+  const o = await acceptInvite(env, { identifier: 'mclean.mbaga', mailTo: 'owner@example.com', code: ownerCode, key: KEY });
   assert.equal(o.status, 200, JSON.stringify(o.json));
   const seed = async (id) => env.DB.prepare('UPDATE users SET profile_json = ?, totp_enc = ?, totp_on = 1 WHERE id = ?')
     .bind(JSON.stringify({ name: 'X', slug: `x${id}`, roleLine: 'W', bio: 'W' }), 'v1.a.b', id).run();
   await seed(o.json.me.id);
   const code = await createInvite(env, { email: 'ana@example.com', name: 'Ana', role: 'publisher' }, { username: memberUsername });
-  const a = await acceptInvite(env, { email: 'ana@example.com', code, key: KEY });
+  const a = await acceptInvite(env, { identifier: memberUsername, mailTo: 'ana@example.com', code, key: KEY });
   assert.equal(a.status, 200);
   await seed(a.json.me.id);
   env.MAILBOX.sent.length = 0;
@@ -689,6 +898,7 @@ test('CEO reset: a temporary password for 24 hours, returned once, emailed to th
   const env = makeEnv();
   const { owner, member } = await ownerAndMember(env);
   await env.DB.prepare('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)').bind(member.id, 'a'.repeat(64)).run();
+  await env.DB.prepare('UPDATE users SET bootstrap_hash = ?, bootstrap_expires_at = ? WHERE id = ?').bind('b'.repeat(64), Date.now() + HOUR, member.id).run(); // never set by the app: a reset clears it all the same
   const before = await userRow(env, 'ana@example.com');
   const t0 = Date.now();
   const r = await call(env, 'POST', `/v1/team/${member.id}/reset`, { token: owner.token });
@@ -721,14 +931,14 @@ test('CEO reset: a temporary password for 24 hours, returned once, emailed to th
   assert.ok(!dumpDb(env).includes(r.json.temp));
 });
 
-test('CEO reset: the member creates a new password with the username or the email, then signs in', async () => {
+test('CEO reset: the member creates a new password with the username (her email reaches nobody), then signs in', async () => {
   const env = makeEnv();
   const { owner, member } = await ownerAndMember(env);
   const r = await call(env, 'POST', `/v1/team/${member.id}/reset`, { token: owner.token });
   const acc = await accept(env, { identifier: 'ana.writer', tempPassword: r.json.temp }, ip(1));
   assert.deepEqual([acc.status, acc.json], [200, { ok: true, username: 'ana.writer' }]);
   assert.deepEqual((await audits(env, 'auth.password_created')).map((a) => JSON.parse(a.detail_json)), [{ source: 'reset' }]);
-  const s = await signIn(env, { identifier: 'ana@example.com', key: NEW_KEY });
+  const s = await signIn(env, { identifier: 'ana.writer', key: NEW_KEY, mailTo: 'ana@example.com' });
   assert.equal(s.status, 200, JSON.stringify(s.json));
   assert.equal(s.json.me.setup.password, true);
   assert.equal(s.json.me.setup.totp, false); // the authenticator is set up again
@@ -736,7 +946,8 @@ test('CEO reset: the member creates a new password with the username or the emai
   const r2 = await call(env, 'POST', `/v1/team/${member.id}/reset`, { token: owner.token });
   assert.notEqual(r2.json.temp, r.json.temp);
   assert.equal((await accept(env, { identifier: 'ana.writer', tempPassword: r.json.temp }, ip(2))).status, 401);
-  assert.equal((await accept(env, { identifier: 'ana@example.com', tempPassword: r2.json.temp }, ip(3))).status, 200);
+  assert.deepEqual((await accept(env, { identifier: 'ana@example.com', tempPassword: r2.json.temp }, ip(3))).json, { error: 'temp_password_invalid' });
+  assert.equal((await accept(env, { identifier: 'ana.writer', tempPassword: r2.json.temp }, ip(4))).status, 200);
 });
 
 test('CEO reset: when the email cannot be sent the CEO still has the password and is told it was not emailed', async () => {
@@ -762,7 +973,7 @@ test('CEO reset: owner only; admin and publisher are refused, the owner cannot b
     assert.deepEqual([r.status, r.json], [403, { error: 'forbidden' }], `target ${id}`);
   }
   const adminCode = await createInvite(env, { email: 'adm@example.com', name: 'Adm', role: 'admin' }, { username: 'adm.in' });
-  const adm = await acceptInvite(env, { email: 'adm@example.com', code: adminCode, key: KEY });
+  const adm = await acceptInvite(env, { identifier: 'adm.in', mailTo: 'adm@example.com', code: adminCode, key: KEY });
   await env.DB.prepare('UPDATE users SET profile_json = ?, totp_enc = ?, totp_on = 1 WHERE id = ?').bind(JSON.stringify({ name: 'A', slug: 'a', roleLine: 'W', bio: 'W' }), 'v1.a.b', adm.json.me.id).run();
   const ra = await call(env, 'POST', `/v1/team/${member.id}/reset`, { token: adm.json.token });
   assert.deepEqual([ra.status, ra.json], [403, { error: 'forbidden' }]);
@@ -951,7 +1162,7 @@ test('owner script: the old owner invitation, --reset and --unlock are unchanged
   assert.deepEqual([u.bootstrap_hash, u.bootstrap_expires_at], [null, null]);
   const inv = await inviteRow(env, u.id);
   assert.deepEqual([inv.kind, inv.tries], ['invite', 0]);
-  const acc = await acceptInvite(env, { email: 'owner@example.com', code: reset.code, key: KEY });
+  const acc = await acceptInvite(env, { identifier: 'mclean.mbaga', mailTo: 'owner@example.com', code: reset.code, key: KEY });
   assert.equal(acc.status, 200, JSON.stringify(acc.json));
 });
 

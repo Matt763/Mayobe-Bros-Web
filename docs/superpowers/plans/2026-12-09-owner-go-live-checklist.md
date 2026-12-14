@@ -98,10 +98,10 @@ without echo, used once by the script, and never written in a file, an argument,
 26. Build it pointed at the server: in `admin-app/`, `CMS_URL=https://mayobe-cms.mattmclean763.workers.dev npm run build`.
 27. Start it: `npx electron-vite preview` (installers come in Phase 6).
     Check after: the sign-in window opens and shows the Mayobe Bros Admin screen.
-28. **Owner only.** Sign in for the first time: your username and the initial password. The server emails a **temporary password** (12 characters,
+28. **Owner only.** Sign in for the first time: your **username** (not your email: a person who has a username is reached only by it) and the initial password. The server emails a **temporary password** (12 characters,
     valid 15 minutes, only to your own address). Type it with the new password you want (10 characters or more, 2 capitals, 2 lower-case letters, 3 digits,
     1 symbol, no spaces: the app checks this), then sign in with the new password and the email OTP sent to you.
-    (The older way still works: `--email <your email> --name "<name>"` makes a 7-day invitation key, accepted with your email and the key.)
+    (The older way still works: `--email <your email> --name "<name>"` makes a 7-day invitation key; the account has no username then, so it is accepted with your email and the key.)
 29. **Owner only.** Finish setup: profile, the authenticator OTP (scan the QR code with your phone's app), and save the
     backup OTPs somewhere safe (the app offers a text file), then confirm they are saved.
     Check after: the Dashboard opens with the gold owner theme.

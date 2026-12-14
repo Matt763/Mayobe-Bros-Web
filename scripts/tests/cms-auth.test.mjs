@@ -443,7 +443,7 @@ test('cms login: unknown email and wrong key get the same answer', async () => {
   const b = await login(env, { email: 'ana@example.com', key: KEY2 }, '192.0.2.2');
   assert.deepEqual([a.status, a.json], [b.status, b.json]);
   assert.deepEqual(a.json, { error: 'sign_in_failed' });
-  assert.equal((await fails(env, 'acct:nobody@example.com')).n, 1); // unknown emails lock too
+  assert.equal((await fails(env, 'anon:nobody@example.com')).n, 1); // unknown names lock too (keyed as typed)
   // inactive user and a user with no password yet fail the same way
   await env.DB.prepare(`UPDATE users SET active = 0 WHERE email = 'ana@example.com'`).run();
   assert.deepEqual((await login(env, { email: 'ana@example.com', key: KEY }, '192.0.2.3')).json, { error: 'sign_in_failed' });
@@ -678,7 +678,7 @@ test('cms lockout: 20 parallel wrong keys from one network across 20 emails: at 
   assert.equal(t['401:sign_in_failed'], 5, JSON.stringify(t));
   assert.equal(t['429:locked'], 15, JSON.stringify(t));
   // refused tries are given back to the accounts: none of the 15 refused emails is counted
-  const counted = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM login_fails WHERE key LIKE 'acct:%' AND n > 0`).first()).n;
+  const counted = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM login_fails WHERE (key LIKE 'acct:%' OR key LIKE 'anon:%') AND n > 0`).first()).n;
   assert.equal(counted, 5);
   assert.equal((await login(env, { email: 'ana@example.com', key: KEY }, '198.51.100.77')).status, 429);
   assert.equal((await login(env, { email: 'ana@example.com', key: KEY }, '198.51.100.78')).status, 200);

@@ -5,12 +5,12 @@
 // Error ids keep the internal word "code" nowhere a person reads it; the app turns each id into its own sentence.
 import { json, error, readJson, noContent } from './http.js';
 import { hmacHex, safeEqual, sha256Hex, totpCode, unseal, normOtp, backupHash, bootHash } from './crypto.js';
-import { identOf, findUser, isKey, meOf } from './auth.js';
+import { identOf, resolveUser, isKey, meOf } from './auth.js';
 import { startFirstRun } from './first-run.js';
 import { startSession, requireSession, SESSION_MS } from './session.js';
 import { audit } from './audit.js';
 import { oneLine } from './mail.js';
-import { reserve, fail, succeeded, refundAll, lockKeys, lockedAnswer, netKey } from './lockout.js';
+import { reserve, fail, succeeded, refundAll, lockKeys, lockKeysFor, lockedAnswer, netKey } from './lockout.js';
 import {
   openChallenge, openRow, bumpTry, toEmailStage, claimAt, issueEmail, takeTry, codeMatches, claim, isDeviceId, isChallengeId,
   mailFailedRecently,
@@ -124,10 +124,12 @@ export async function loginRoute(request, _m, env, ctx) {
   if (!isKey(key)) return error(400, 'bad_key');
 
   const now = Date.now();
-  const u = await findUser(env, ident);
-  // The try is taken BEFORE any password or OTP work; a locked or used-up key answers 429. The account key is the email of
-  // the account the name belongs to (so a username and an email share one budget); an unknown name is keyed as typed.
-  const { wait, slots } = await reserve(env, lockKeys(request, u ? u.email : ident), now);
+  const u = await resolveUser(env, ident);
+  // The try is taken BEFORE any password or OTP work; a locked or used-up key answers 429. The account key is `acct:<email>` of
+  // the account the name reaches (an account with a username is reached only by it, see REACH in auth.js); a name that
+  // reaches nobody, including the email of a username account, is keyed `anon:<name as typed>`, so the two forms of one
+  // account never share a budget and nothing here shows which names are real.
+  const { wait, slots } = await reserve(env, lockKeysFor(request, u, ident), now);
   if (wait) return lockedAnswer(wait);
 
   // Unknown account, no password yet, wrong key, inactive user: one path, the same two HMACs and compares (the password's

@@ -5,7 +5,7 @@ import { json, error, readJson } from './http.js';
 import { sha256Hex, hmacHex, safeEqual, normOtp, inviteHash } from './crypto.js';
 import { startSession, SESSION_MS } from './session.js';
 import { audit } from './audit.js';
-import { reserve, fail, succeeded, refundAll, accountKey, requestNet, lockedAnswer } from './lockout.js';
+import { reserve, fail, succeeded, refundAll, accountKey, requestNet, lockedAnswer, throttle, saltKey } from './lockout.js';
 import { openChallenge, openRow, issueEmail, takeTry, codeMatches, claim, isDeviceId, isChallengeId } from './challenge.js';
 import { rememberDevice, forgetNewDevice, newDeviceAlerts } from './devices.js';
 import { deviceOf } from './login.js';
@@ -35,9 +35,13 @@ export function identOf(body) {
   return ident && ident.length <= IDENT_MAX ? ident : null;
 }
 
-// The user a username or an email names (already trimmed and lower case, see identOf), or null. A username never holds
-// an "@" and an email always does, so at most one row can match.
-export const findUser = (env, ident) => env.DB.prepare('SELECT * FROM users WHERE email = ?1 OR lower(username) = ?1').bind(ident).first();
+// Who a name reaches (owner's decision 2026-12-14, a security review): an account WITH a username is reached ONLY by that
+// username; an account without one (older rows) is reached by its email. The email of an account that has a username finds
+// nobody, exactly like an unknown name, so nobody can pair a username with an email by asking (the salt, the sign-in and the
+// temporary-password routes all answer a found and a not found name alike). A username never holds an "@" (users.username
+// CHECK, username.js), so the two kinds of name cannot collide. `ident` is trimmed and lower case (identOf).
+export const REACH = 'lower(username) = ?1 OR (username IS NULL AND email = ?1)';
+export const resolveUser = (env, ident) => env.DB.prepare(`SELECT * FROM users WHERE ${REACH}`).bind(ident).first();
 
 function b64url(bytes) {
   let bin = '';
@@ -146,20 +150,28 @@ export async function createInvite(env, { email, name, role }, { nameKey = null,
   return code;
 }
 
-// POST /v1/auth/salt {identifier} (a username or an email; the older {email} still works) -> {salt, kdf}. The same
-// salt answers a person's username and their email. A known and an unknown name get answers of the same shape (an
-// unknown one gets a stable made-up salt). This one lookup also serves the first run and "create your new password".
+// POST /v1/auth/salt {identifier} (a username, or the email of an account that has none; the older {email} still works) ->
+// {salt, kdf}. The real salt answers only the name that reaches the account (resolveUser): an account with a username answers
+// only to it, and its email gets a made-up salt like any unknown name (stable per name, 22 characters like a real one), so the
+// answers cannot be used to pair a username with an email or to tell a real name from a made-up one. One lookup and one HMAC
+// for every name. At most 30 asks per 10 minutes per network (429 locked {retryAfter}), so probing cannot be scripted cheaply.
+// This one lookup also serves the first run and "create your new password".
+export const SALT_MAX = 30;
+export const SALT_WINDOW_MS = 10 * 60 * 1000;
 export async function saltRoute(request, _m, env) {
   const body = await readJson(request, JSON_LIMIT);
   const ident = identOf(body);
   if (!ident) return error(400, 'bad_request');
+  const t = await throttle(env, saltKey(request), SALT_MAX, SALT_WINDOW_MS, Date.now());
+  if (!t.ok) return lockedAnswer(t.wait);
   const fake = await fakeSalt(env, ident); // computed for every name, so both paths do the same work
-  const u = await env.DB.prepare('SELECT salt FROM users WHERE email = ?1 OR lower(username) = ?1').bind(ident).first();
+  const u = await env.DB.prepare(`SELECT salt FROM users WHERE ${REACH}`).bind(ident).first();
   return json({ salt: u?.salt || fake, kdf: KDF });
 }
 
 // POST /v1/setup/accept, two steps (owner's decisions 2026-12-09):
-//   1. {email, code, key, deviceId, deviceName?} -> the invitation key (`code`) is checked, each try counted against
+//   1. {identifier (or email), code, key, deviceId, deviceName?} (identifier: the username, or the email of an account that has
+//      none, as for sign-in: resolveUser) -> the invitation key (`code`) is checked, each try counted against
 //      the network's lockout (400 invite_invalid, audited; 429 locked); then an email OTP is sent to the invited
 //      address: 401 {error: "otp_needed", challenge, stage: "email", maskedEmail, expiresIn, resendIn} (or 429
 //      otp_wait {retryAfter, hourly}, 503 mail_unavailable; there is no other way in without mail). Nothing is set yet.
@@ -169,15 +181,14 @@ export async function saltRoute(request, _m, env) {
 // deviceId: the app's device id (43 characters base64url), required. totp and backup have no place here (400).
 export async function acceptRoute(request, _m, env, ctx) {
   const body = await readJson(request, JSON_LIMIT);
-  const { email, code, key, deviceId, challenge, emailOtp } = body;
+  const { code, key, deviceId, challenge, emailOtp } = body;
+  const ident = identOf(body);
   const name = deviceOf(body.deviceName, { cut: true });
-  if (typeof email !== 'string' || typeof code !== 'string' || typeof key !== 'string' || name === null) return error(400, 'bad_request');
+  if (!ident || typeof code !== 'string' || typeof key !== 'string' || name === null) return error(400, 'bad_request');
   if (!isDeviceId(deviceId) || (challenge !== undefined && !isChallengeId(challenge))) return error(400, 'bad_request');
   if ((emailOtp !== undefined && typeof emailOtp !== 'string') || body.totp !== undefined || body.backup !== undefined) return error(400, 'bad_request');
   if (challenge === undefined && emailOtp !== undefined) return error(400, 'bad_request');
   if (!isKey(key)) return error(400, 'bad_key');
-  const e = normEmail(email);
-  if (e.length > 254) return error(400, 'bad_request');
 
   const now = Date.now();
   // Every try at the invitation key costs a try of the NETWORK's lockout first (never the account's: guesses must
@@ -185,8 +196,8 @@ export async function acceptRoute(request, _m, env, ctx) {
   const net = await reserve(env, [requestNet(request)], now);
   if (net.wait) return lockedAnswer(net.wait);
   const row = await env.DB.prepare(
-    'SELECT u.id, u.active, u.otp_locked_at, i.code_hash AS invite_hash, i.expires_at AS invite_expires FROM users u LEFT JOIN invites i ON i.user_id = u.id AND i.kind = \'invite\' WHERE u.email = ?',
-  ).bind(e).first();
+    `SELECT u.id, u.email, u.active, u.otp_locked_at, i.code_hash AS invite_hash, i.expires_at AS invite_expires FROM users u LEFT JOIN invites i ON i.user_id = u.id AND i.kind = 'invite' WHERE lower(u.username) = ?1 OR (u.username IS NULL AND u.email = ?1)`,
+  ).bind(ident).first();
   // One path for every refusal (unknown email, no invite, wrong, used or expired key, inactive user):
   // the key is always hashed and compared.
   const given = await inviteHash(env.PEPPER, normOtp(code));
@@ -202,14 +213,14 @@ export async function acceptRoute(request, _m, env, ctx) {
 
   // The email OTP: sent first (and again on request), then checked (each check a counted try of the lockout) and used up.
   const deviceHash = await sha256Hex(deviceId);
-  const person = { id: row.id, email: e, totp_on: 0 };
+  const person = { id: row.id, email: row.email, totp_on: 0 };
   if (emailOtp === undefined) {
     await refundAll(env, net.slots);
     if (challenge === undefined) return issueEmail(env, person, await openChallenge(env, row.id, 'accept', deviceHash, 'email', now), 'accept', name, now);
     const open = await openRow(env, challenge, row.id, 'accept', deviceHash, now);
     return open ? issueEmail(env, person, open.id, 'accept', name, now) : error(401, 'challenge_expired');
   }
-  const acct = await reserve(env, [accountKey(e)], now);
+  const acct = await reserve(env, [accountKey(row.email)], now);
   if (acct.wait) {
     await refundAll(env, net.slots);
     return lockedAnswer(acct.wait);

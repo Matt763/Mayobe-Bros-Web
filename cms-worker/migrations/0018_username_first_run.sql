@@ -3,11 +3,14 @@
 -- NOT idempotent (ALTER TABLE ADD COLUMN cannot be repeated): `wrangler d1 migrations apply` runs it exactly once. Nothing is
 -- converted or deleted: every new column is nullable or has a default, so the people and invitations that already exist stay valid.
 
--- The name a person signs in with (or their email: both work). Lowercase letters, digits, dot, underscore and hyphen,
--- 3 to 30 characters, unique. NULL for a person invited without one (they sign in by email). The CHECK is the database's own
--- guard behind the Worker's checks (cms-worker/src/username.js); GLOB is case-sensitive, so an upper-case letter is refused.
+-- The name a person signs in with. Lowercase letters, digits, dot, underscore and hyphen, 3 to 30 characters, unique.
+-- NULL for a person invited without one. WHO IT REACHES (security review, 2026-12-14): a person WITH a username is reached
+-- only by it; their email finds nobody, like an unknown name (so a username can never be paired with an email by asking). A
+-- person WITHOUT a username is reached by their email as before. That only works if a username can never look like an email:
+-- the CHECK below refuses an "@" (twice: through the allowed set, and by name), as cms-worker/src/username.js does first.
+-- The CHECK is the database's own guard behind the Worker's checks; GLOB is case-sensitive, so an upper-case letter is refused.
 ALTER TABLE users ADD COLUMN username TEXT
-  CHECK (username IS NULL OR (length(username) BETWEEN 3 AND 30 AND username NOT GLOB '*[^a-z0-9._-]*'));
+  CHECK (username IS NULL OR (length(username) BETWEEN 3 AND 30 AND username NOT GLOB '*[^a-z0-9._-]*' AND instr(username, '@') = 0));
 CREATE UNIQUE INDEX users_username ON users(lower(username)) WHERE username IS NOT NULL;
 
 -- The owner's first run: HMAC-SHA-256(PEPPER, "boot:" + key) of the initial password's Argon2id key, and when it stops

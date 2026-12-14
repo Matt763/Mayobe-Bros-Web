@@ -61,15 +61,22 @@ word "code").
 Design: `docs/superpowers/specs/2026-12-14-first-run-and-password-policy-design.md` (its "API contract" section lists every
 route, body and error id the app builds against). Migration `0018_username_first_run.sql`.
 
-**Usernames.** A person signs in with a username **or** their email. A username is 3 to 30 of `a-z 0-9 . _ -`
+**Usernames.** A person signs in with their username; a person who has none (rows made before 0018) signs in with their email.
+**A person who has a username is reached ONLY by it**: their email is an unknown name on every route (salt, sign-in, temporary
+password, invitation accept), with the same answer, the same counted try and the same statements, so nobody can pair a username
+with an email by asking (the first design accepted both, and the real salt then answered both: a linkage oracle, found in review
+and closed). A username is 3 to 30 of `a-z 0-9 . _ -`
 (typed in any case, stored lower case), unique without regard to case, and never one of the reserved words
 (`admin`, `owner`, `root`, `system`, `support`, `mayobe`, `ceo` ... and any spelling of them with dots, underscores
 or hyphens added, see `src/username.js`). The owner chooses it for the team when inviting (`POST /v1/team/invite
-{username}`; optional on the server today, a person without one signs in by email). `POST /v1/auth/login` and
-`POST /v1/auth/salt` take `identifier` (the older `email` field still works; both given must be equal). The lockout belongs to the
-account, not to what was typed: a username and its email share one budget (one `acct:<email>` row), so alternating the
-two gives an attacker nothing. An unknown name is counted like a known one, and every refusal answers the same
-`401 sign_in_failed` after the same statements.
+{username}`; optional on the server today, the app should require it; it can never hold an "@", also enforced by the table's CHECK).
+`POST /v1/auth/login`, `POST /v1/auth/salt`, `POST /v1/temp-password/accept` and `POST /v1/setup/accept` take `identifier` (the older
+`email` field still works; both given must be equal). Lockout keys: an account found by its name is `acct:<its email>`; a name that
+reaches nobody (unknown, or the email of a username account) is `anon:<name as typed>`. The two forms never share a budget, so
+alternating them gives an attacker no extra tries at the account and reveals no link; an unknown name is counted exactly like a known one,
+and every refusal answers the same `401 sign_in_failed` after the same statements and HMAC work. The salt route is limited to 30 asks per
+10 minutes per network (`429 locked`, `login_fails` key `salt:<network>`), and a made-up salt has the same length and alphabet as a
+real one. The owner's Unlock (and a reset) clear `acct:<email>`.
 
 **The owner's first run (no invitation key).** The first owner gets in with an initial password they choose, **typed
 only into the environment, never as an argument** (an argument stays in the shell history and the process list). The real
