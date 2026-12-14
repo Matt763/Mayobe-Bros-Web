@@ -50,7 +50,6 @@ test('untouched: a calm neutral state, nothing earned, nothing said', async () =
   await win.waitForTimeout(900);
   expect(await met()).toEqual([]);
   await expect(win.locator('li[data-rule][data-emph="true"]')).toHaveCount(0);
-  await expect(win.getByTestId('pw-track')).toHaveAttribute('data-on', '0');
   await expect(win.locator('.pwc .count')).toHaveCount(0);
   await expect(summary()).toHaveText('');
   await expect(live()).toHaveText('');
@@ -86,14 +85,13 @@ test('typing: "A" earns nothing, "AB" earns only the uppercase row, deleting tak
   expect(await met()).toEqual([]);
   await win.keyboard.type('B');
   expect(await met()).toEqual(['upper']);
-  await expect(live()).toHaveText('2 uppercase letters: done', { timeout: 3_000 });
+  await expect(live()).toHaveText('2 uppercase letters: done. Next: 2 lowercase letters', { timeout: 3_000 });
   await expect(summary()).toContainText('Add 2 lowercase letters');
   expect(await colourOf('lower')).toBe(await colourOf('digit')); // unmet rows share one calm colour...
   expect(await win.locator('li[data-rule][data-emph="true"]').count()).toBe(0); // ...and none is emphasised
   expect(neutral).not.toBe('');
   await win.keyboard.press('Backspace');
   expect(await met()).toEqual([]);
-  await expect(win.getByTestId('pw-track')).toHaveAttribute('data-on', '0');
   await expect(live()).toHaveText('2 uppercase letters: not done', { timeout: 3_000 });
 });
 
@@ -104,7 +102,7 @@ test('blur with unmet rules: only then a subtle emphasis on the words (no cross)
   await expect(win.locator('li[data-rule="lower"]')).toHaveAttribute('data-emph', 'true');
   await expect(win.locator('li[data-rule="upper"]')).toHaveAttribute('data-emph', 'false'); // a met row is never emphasised
   await expect(win.locator('li[data-rule="digit"]')).toHaveAttribute('data-emph', 'false'); // only the FIRST unmet row is tinted
-  await expect(win.getByTestId('pw-calm')).toHaveText('Add 2 lowercase letters, 3 numbers, 1 symbol, 10 characters.'); // and a calm sentence says what to add
+  await expect(win.getByTestId('pw-calm')).toHaveText('Add 2 lowercase letters.'); // and a calm sentence says what to add
   await win.waitForTimeout(400);
   expect(await colourOf('lower')).not.toBe(calm);
   await expect(win.locator('.pwc .ring svg path')).toHaveCount(6); // the check path only: no cross is ever drawn
@@ -137,7 +135,6 @@ test('a paste earns every row at once and turns the button on', async () => {
   await win.keyboard.insertText(STRONG); // one input event, like a paste
   await again().click();
   await win.keyboard.insertText(STRONG);
-  await expect(win.getByTestId('pw-track')).toHaveAttribute('data-on', '5');
   expect((await met()).sort()).toEqual(['digit', 'length', 'lower', 'match', 'symbol', 'upper']);
   await expect(create()).toBeEnabled();
 });

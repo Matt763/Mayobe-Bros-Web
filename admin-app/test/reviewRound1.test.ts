@@ -250,7 +250,7 @@ describe('13. polish: motion rules of the checklist and the button', () => {
   it('only transform and opacity animate, plus the one stroke-dashoffset the comment justifies', () => {
     expect(css).not.toMatch(/(?:transition:|,)\s*(color|border-color|background(?:-color)?|fill|stroke(?!-dashoffset)|width|height|margin|padding|top|left|box-shadow|filter)\b/);
     expect(css).toMatch(/transition: stroke-dashoffset/);
-    expect(file('../src/renderer/ui/PasswordChecklist.svelte')).toContain('ONE stroke-dashoffset');
+    expect(file('../src/renderer/ui/PasswordChecklist.svelte')).toContain('stroke-dashoffset on two tiny SVG strokes');
   });
   it('the emphasis is the first unmet row only, softer than the error colour', () => {
     const rows = checklistRows('', undefined, { used: true, blurred: true });
@@ -259,7 +259,7 @@ describe('13. polish: motion rules of the checklist and the button', () => {
   });
   it('a calm sentence under the list says what to add, only after the field was left', () => {
     expect(calmText('AB', { used: true })).toBe('');
-    expect(calmText('AB', { used: true, blurred: true })).toBe('Add 2 lowercase letters, 3 numbers, 1 symbol, 10 characters.');
+    expect(calmText('AB', { used: true, blurred: true })).toBe('Add 2 lowercase letters.'); // the NEXT unmet rule only
     expect(calmText('AAaa111!ab', { used: true, blurred: true })).toBe('');
     expect(calmText('AAaa111!ab' + u(0x200b), { used: true })).toBe('No hidden or line-break characters.');
   });

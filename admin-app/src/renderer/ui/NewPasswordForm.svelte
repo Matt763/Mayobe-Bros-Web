@@ -32,7 +32,7 @@
 </script>
 
 <PasswordField id="{idPrefix}-new" label={passwordLabel} autocomplete="new-password" bind:value={password} error={errors.password}
-  describe="{idPrefix}-rules-summary" oninput={() => { used = true; blurred = false; }} onleave={() => (blurred = used)} />
+  describe="{idPrefix}-rules-requirement {idPrefix}-rules-summary" oninput={() => { used = true; blurred = false; }} onleave={() => (blurred = used)} />
 <PasswordChecklist id="{idPrefix}-rules" {password} confirm={again} {used} confirmUsed={usedAgain} {blurred} confirmBlurred={blurredAgain} />
 <div onfocusout={() => (touched = true)} role="presentation">
   <PasswordField id="{idPrefix}-again" label={againLabel} autocomplete="new-password" bind:value={again}

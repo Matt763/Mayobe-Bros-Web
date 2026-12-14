@@ -5,55 +5,85 @@ import { checkPassword, HIDDEN_TEXT, type RuleId } from './passwordPolicy';
 export type RowId = RuleId | 'match';
 /** `met`: the value satisfies the rule. `shown`: the check is EARNED, i.e. met AND the field it belongs to has been typed in
  * (a check is never a default). `emph`: the field lost focus with this row still unmet: a subtle emphasis, never a cross. */
-export type Row = { id: RowId; label: string; met: boolean; shown: boolean; emph: boolean; have: number; need: number };
-export type RowState = { id: RowId; label: string; met: boolean };
+export type Row = {
+  id: RowId; label: string; met: boolean; shown: boolean; emph: boolean; have: number; need: number;
+  /** The words of this row are visible (the rules appear one by one; the match row only once all five rules are met). */
+  revealed: boolean;
+  /** The ring and check of this row are drawn (the drawing queue has finished it). */
+  drawn: boolean;
+};
+/** What the reveal queue (lib/passwordReveal.ts) has shown so far. Without it every row counts as revealed, and drawn when earned. */
+export type Visual = { revealed: number; drawn: boolean[] };
+
+/** The whole requirement in one sentence, for a screen reader from the first render (the rules are only SHOWN one by one). */
+export const REQUIREMENT_TEXT = 'Password needs at least 10 characters, with 2 uppercase letters, 2 lowercase letters, 3 numbers and 1 symbol.';
+/** The visible one-line outline above the list, always shown (NN/g: rules must stay findable). No counts: those appear one by one. */
+export const OUTLINE_TEXT = 'Use uppercase and lowercase letters, numbers, a symbol and at least 10 characters.';
+export type RowState = { id: RowId; label: string; met: boolean; /** Shown to the reader (default true). */ revealed?: boolean };
 
 /** What this screen visit knows about the two fields. "Used" = at least one input event (focus alone does not count; a
  * paste and a password manager's autofill both fire input events). "Blurred" = left again while still unmet; cleared by typing. */
 export type Flags = { used?: boolean; confirmUsed?: boolean; blurred?: boolean; confirmBlurred?: boolean };
 
-/** The first draw rises in row by row, at most this far apart (ms). */
-export const STAGGER_MS = 40;
-
 /** The five rules, and, when the screen has a confirm field (`confirm` is a string), a "Passwords match" row. */
-export function checklistRows(pw: string, confirm: string | undefined, flags: Flags = {}): Row[] {
+export function checklistRows(pw: string, confirm: string | undefined, flags: Flags = {}, visual?: Visual): Row[] {
   const used = flags.used === true;
-  // Only the FIRST unmet row is emphasised (after the field was left): one calm pointer, not a wall of red.
+  const policy = checkPassword(pw);
+  // Only the FIRST unmet row that is visible is emphasised (after the field was left): one calm pointer, not a wall of red.
   let firstUnmet = true;
-  const rows: Row[] = checkPassword(pw).rules.map((r) => {
-    const emph = flags.blurred === true && used && !r.met && firstUnmet;
-    if (!r.met) firstUnmet = false;
-    return { id: r.id, label: r.label, met: r.met, shown: used && r.met, emph, have: Math.min(r.have, r.need), need: r.need };
+  const rows: Row[] = policy.rules.map((r, i) => {
+    const revealed = visual ? i < visual.revealed : true;
+    const drawn = visual ? revealed && visual.drawn[i] === true : used && r.met;
+    const emph = flags.blurred === true && used && revealed && !r.met && firstUnmet;
+    if (revealed && !r.met) firstUnmet = false;
+    return { id: r.id, label: r.label, met: r.met, shown: used && r.met, emph, have: Math.min(r.have, r.need), need: r.need, revealed, drawn };
   });
   if (confirm !== undefined) {
     const met = confirm.length > 0 && confirm === pw;
     const cu = flags.confirmUsed === true;
-    // a mismatch is said ONCE, by the confirm field's own message ("Passwords do not match."): the row never takes the emphasis
-    rows.push({ id: 'match', label: 'Passwords match', met, shown: cu && met, emph: false, have: met ? 1 : 0, need: 1 });
+    // The match row belongs to the confirm field: it appears once that field has input AND all five rules are met (the logic, not the
+    // drawing), and ticks while the two are equal. A mismatch is said ONCE, by the confirm field's own message ("Passwords do not
+    // match."): the row never takes the emphasis.
+    // (with the drawing: the queue shows it once all five rules above it are drawn and the confirm field has input, and takes it away
+    // again when a rule breaks or the confirm field is emptied: visibility follows the current input, see lib/passwordReveal.ts)
+    const revealed = visual ? visual.revealed >= 6 : true;
+    rows.push({ id: 'match', label: 'Passwords match', met, shown: cu && met, emph: false, have: met ? 1 : 0, need: 1, revealed, drawn: revealed && cu && met });
   }
   return rows;
 }
 
-/** The calm sentence under the list (visible): what to add once the field was left, or why a value is refused. Empty otherwise. */
-export function calmText(pw: string, flags: Flags = {}): string {
+const NOUN: Record<RuleId, [string, string]> = {
+  upper: ['uppercase letter', 'uppercase letters'],
+  lower: ['lowercase letter', 'lowercase letters'],
+  digit: ['number', 'numbers'],
+  symbol: ['symbol', 'symbols'],
+  length: ['character', 'characters'],
+};
+
+/** "Add 2 uppercase letters." or, once some are there, "Add 1 more number." */
+export function moreText(id: RuleId, have: number, need: number): string {
+  const left = Math.max(1, need - have);
+  const noun = NOUN[id][left === 1 ? 0 : 1];
+  return `Add ${left}${have > 0 ? ' more' : ''} ${noun}.`;
+}
+
+/** The calm sentence under the list (visible): once the field was left, what to add NEXT (the first unmet rule that is shown; a
+ * rule that has not appeared yet is never named here), or why a value is refused. Empty otherwise. */
+export function calmText(pw: string, flags: Flags = {}, revealed?: number): string {
   const r = checkPassword(pw);
   if (flags.used !== true) return '';
   if (r.hasControl) return HIDDEN_TEXT;
   if (r.tooLong) return 'Use at most 128 characters.';
   if (flags.blurred !== true) return '';
-  const miss = r.rules.filter((x) => !x.met).map((x) => x.label);
-  return miss.length ? `Add ${miss.join(', ')}.` : '';
+  const shown = revealed === undefined ? r.rules : r.rules.slice(0, revealed);
+  const next = shown.find((x) => !x.met);
+  return next ? moreText(next.id as RuleId, next.have, next.need) : '';
 }
 
 /** The id of the field that needs attention first when the button is pressed too early: the password field while a rule is
  * unmet, otherwise the confirm field. */
 export function firstFieldToFix(pw: string, confirm: string, ids: { password: string; again: string }): string {
   return checkPassword(pw).allMet ? ids.again : ids.password;
-}
-
-/** The slim track: one segment per rule (the match row is not part of it), on as far as the rules are met. */
-export function trackSegments(pw: string, used = true): boolean[] {
-  return checkPassword(pw).rules.map((r) => used && r.met);
 }
 
 /** The sentence the gated button points to (aria-describedby): what to add. Nothing at all before the field has been used. */
@@ -72,17 +102,22 @@ export function summaryText(rows: Row[], flags: Flags = {}): string {
 /** The ONE short sentence for a change of state, or null. One rule changed: that rule. Several at once (a paste): the
  * whole set when all are met now, else the first that changed. */
 export function diffAnnouncement(prev: RowState[], next: RowState[]): string | null {
-  const before = new Map(prev.map((r) => [r.id, r.met]));
-  const changed = next.filter((r) => before.get(r.id) !== r.met);
-  if (!changed.length) return null;
+  const before = new Map(prev.map((r) => [r.id, r]));
+  const vis = (r: RowState | undefined) => (r ? r.revealed !== false : false);
+  const changed = next.filter((r) => vis(r) && before.get(r.id)?.met !== r.met && (vis(before.get(r.id)) || r.met));
+  // a rule that has just appeared: the reader is told which one to do next
+  const appeared = next.find((r) => vis(r) && !vis(before.get(r.id)) && !r.met && r.id !== 'match');
+  if (!changed.length && !appeared) return null;
   if (changed.length > 1 && next.every((r) => r.met)) return 'All rules are met.';
-  const c = changed[0];
-  return `${c.label}: ${c.met ? 'done' : 'not done'}`;
+  const parts: string[] = [];
+  if (changed.length) parts.push(`${changed[0].label}: ${changed[0].met ? 'done' : 'not done'}`);
+  if (appeared) parts.push(`Next: ${appeared.label}`);
+  return parts.join('. ');
 }
 
 /** Debounced announcements: typing says nothing until it pauses; then ONE sentence for what differs from what was last
  * said. The first state given is only remembered. `say` writes the sentence into the polite live region. */
-export function createAnnouncer(say: (text: string) => void, delay = 400) {
+export function createAnnouncer(say: (text: string) => void, delay = 500) {
   let said: RowState[] | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   return {
@@ -104,18 +139,4 @@ export function createAnnouncer(say: (text: string) => void, delay = 400) {
       timer = null;
     },
   };
-}
-
-/** When several rows turn on at once (a paste of a strong password) their ticks draw one after another: the position of each
- * NEWLY earned row among the newly earned ones, at most 4 (so five rows, 30 ms apart). Every other row draws at once (0). */
-export const CASCADE_MS = 30;
-export function cascadeSteps(before: Record<string, boolean>, rows: Row[]): Record<string, number> {
-  const out: Record<string, number> = {};
-  let k = 0;
-  for (const r of rows) {
-    const fresh = r.shown && !before[r.id];
-    out[r.id] = fresh ? Math.min(k, 4) : 0;
-    if (fresh) k++;
-  }
-  return out;
 }

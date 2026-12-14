@@ -25,7 +25,7 @@ describe('PasswordChecklist', () => {
     expect(out).not.toContain('data-met="true"');
     expect(out).not.toContain('data-emph="true"');
     expect(out).not.toContain('class="count');
-    expect(out).toContain('data-on="0"');
+    expect(out).not.toContain('pw-track');
     expect(out).not.toContain('Passwords match');
     expect(out).toContain('id="x"');
     expect(out).toMatch(/id="x-summary"[^>]*><\/p>/);
@@ -49,12 +49,10 @@ describe('PasswordChecklist', () => {
     expect(html(PasswordChecklist, { id: 'x', password: 'TesT.Pass123', confirm: 'TesT.Pass123' })).toMatch(/data-rule="match"[^>]*data-met="false"/);
     expect(html(PasswordChecklist, { id: 'x', password: 'TesT.Pass123', confirm: 'TesT.Pass123', ...USED })).toMatch(/data-rule="match"[^>]*data-met="true"/);
   });
-  it('the track has five segments, as many on as rules met, and is empty at rest', () => {
+  it('there is no strength track: no segment bar exists in the checklist (owner, 2026-12-14)', () => {
     const out = html(PasswordChecklist, { id: 'x', password: 'ABcd123', used: true });
-    expect(out).toContain('data-on="3"');
-    expect(out.match(/class="seg[^"]*"/g)).toHaveLength(5);
-    expect(out.match(/class="seg[^"]*on[^"]*"/g)).toHaveLength(3);
-    expect(html(PasswordChecklist, { id: 'x', password: 'ABcd123' })).toContain('data-on="0"');
+    expect(out).not.toMatch(/pw-track|class="seg|data-on=/);
+    expect(file('../src/renderer/ui/PasswordChecklist.svelte')).not.toMatch(/\.track|\.seg\b|pw-track/);
   });
   it('after blur, unmet rows are emphasised in words only: no cross icon exists', () => {
     const out = html(PasswordChecklist, { id: 'x', password: 'AB', used: true, blurred: true });
@@ -63,7 +61,7 @@ describe('PasswordChecklist', () => {
     expect(rowOf(out, 'upper')).toContain('data-emph="false"');
     expect(html(PasswordChecklist, { id: 'x', password: 'AB', used: true })).not.toContain('data-emph="true"');
     expect(out.match(/<path /g)).toHaveLength(5);
-    expect(out).not.toMatch(/<line|<circle|cross/);
+    expect(out).not.toMatch(/<line|cross/);
   });
   it('the summary says what to add once used; the live region starts empty and polite (nothing is announced on mount)', () => {
     const out = html(PasswordChecklist, { id: 'x', password: 'ABcd123', used: true });
@@ -73,7 +71,7 @@ describe('PasswordChecklist', () => {
     expect(html(PasswordChecklist, { id: 'x', password: 'TesT.Pass123', used: true })).toMatch(/data-testid="pw-live"[^>]*><\/p>/);
   });
   it('the rows are readable without colour: no state is carried by a class alone', () => {
-    const out = html(PasswordChecklist, { id: 'x', password: '' });
+    const out = html(PasswordChecklist, { id: 'x', password: 'A', used: true });
     expect(out).toContain('not done');
     expect(out).toMatch(/<path class="tick[^"]*"/);
   });
@@ -120,7 +118,7 @@ describe('PasswordField and NewPasswordForm', () => {
     expect(out.indexOf('id="np-new"')).toBeLessThan(out.indexOf('data-testid="pw-checklist"'));
     expect(out.indexOf('data-testid="pw-checklist"')).toBeLessThan(out.indexOf('id="np-again"'));
     expect(out).toContain('Passwords do not match.');
-    expect(out).toContain('aria-describedby="np-rules-summary"');
+    expect(out).toContain('aria-describedby="np-rules-requirement np-rules-summary"');
     expect(html(NewPasswordForm, { idPrefix: 'np', password: 'TesT.Pass123', again: 'TesT.Pass123' })).not.toContain('Passwords do not match.');
   });
   it('the paste is allowed: nothing blocks it', () => {
@@ -149,12 +147,12 @@ describe('motion rules of the new styles', () => {
   })();
   it('every keyframe is named pw-* and the names are unique across the app', () => {
     const names = [...css.matchAll(/@keyframes\s+([\w-]+)/g)].map((m) => m[1]);
-    expect(names.length).toBeGreaterThanOrEqual(3);
+    expect(names.length).toBeGreaterThanOrEqual(2);
     for (const n of names) expect(n).toMatch(/^pw-/);
     expect(new Set(names).size).toBe(names.length);
   });
   it('keyframes animate only transform and opacity', () => {
-    expect(blocks.length).toBeGreaterThanOrEqual(3);
+    expect(blocks.length).toBeGreaterThanOrEqual(2);
     for (const b of blocks) {
       // inside each keyframe's braces: the declarations
       const decls = [...b.text.matchAll(/\{([^}]*)\}/g)].flatMap((m) => m[1].split(';')).map((d) => d.split(':')[0].trim()).filter(Boolean);
@@ -167,10 +165,25 @@ describe('motion rules of the new styles', () => {
     expect(css).toMatch(/prefers-reduced-motion:\s*no-preference/); // the animations only run when motion is welcome
     expect(css).toMatch(/prefers-reduced-motion:\s*reduce\)\s*\{[^}]*transition:\s*none/);
   });
-  it('rows that flip together cascade 30 ms apart; the tick draws in 220 ms and undraws in 140 ms', () => {
-    expect(css).toMatch(/--cascade/);
-    expect(css).toMatch(/\.row\.met \.tick \{[^}]*0\.22s ease-out/);
-    expect(css).toMatch(/\.tick \{[^}]*0\.14s/);
+  it('the ring sweeps in 260 ms, then the check draws in 140 ms; un-meeting undraws the check (90 ms) then the ring (120 ms)', () => {
+    expect(css).toMatch(/\.go \.arc \{[^}]*calc\(0\.26s \* var\(--sp, 1\)\) cubic-bezier\(0\.05, 0\.7, 0\.1, 1\)/);
+    expect(css).toMatch(/\.go \.tick \{[^}]*calc\(0\.14s \* var\(--sp, 1\)\) ease-out calc\(0\.26s \* var\(--sp, 1\)\)/);
+    expect(css).toMatch(/\.tick \{[^}]*stroke-dashoffset 0\.09s/);
+    expect(css).toMatch(/\.arc \{[^}]*stroke-dashoffset 0\.12s ease-in 0\.09s/);
+    expect(css).toMatch(/pathLength|stroke-dasharray/); // the strokes are drawn by dashoffset
+  });
+  it('a row grows from 0 to its height (grid-template-rows 0fr to 1fr, a spring) while its words fade and rise 6 px a moment later', () => {
+    expect(css).toMatch(/\.row \{[^}]*grid-template-rows: 0fr/);
+    expect(css).toMatch(/\.row\.revealed \{[^}]*grid-template-rows: 1fr; transition: grid-template-rows var\(--gd, 0\.42s\) var\(--spring\)/);
+    expect(css).toMatch(/--spring: cubic-bezier\(0\.2, 1, 0\.3, 1\)/); // the fallback
+    expect(css).toMatch(/linear\(0,/); // the spring
+    expect(css).toMatch(/\.line \{[^}]*opacity: 0; transform: translateY\(6px\)/);
+    expect(css).toMatch(/\.row\.revealed \.line \{[^}]*opacity 0\.18s ease-out 0\.06s/);
+  });
+  it('the layout transition is the one named exception, and only on the rows', () => {
+    const layout = [...css.matchAll(/transition:[^;}]*\b(grid-template-rows|height|width|margin|padding|top|left)\b/g)].map((m) => m[1]);
+    expect(new Set(layout)).toEqual(new Set(['grid-template-rows']));
+    expect(file('../src/renderer/ui/PasswordChecklist.svelte')).toContain('SQUEEZE DOWN');
   });
   it('the emphasis is colour on the words only: no icon, no cross, no shake', () => {
     expect(css).toMatch(/\.row\.emph \{ color: color-mix\(in srgb, var\(--err\) 60%, var\(--text-2\)\); \}/);

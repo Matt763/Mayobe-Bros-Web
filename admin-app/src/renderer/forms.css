@@ -32,7 +32,8 @@
   .auth-card { animation-delay: 0.05s; }
 }
 /* The create-password screens are the tall ones (two fields, five rules, a button): tighter rhythm so the button is on screen at 960 x 700. */
-.screen.compact { gap: 0.5rem; padding: 0.75rem 1.5rem; }
+/* Anchored at the TOP (not centred): the rules squeeze in below the field being typed in, so only the card's bottom edge moves while it grows. */
+.screen.compact { gap: 0.5rem; padding: clamp(0.75rem, calc((100vh - 46rem) / 3), 4rem) 1.5rem 0.75rem; align-content: start; }
 .screen.compact .auth-sub { display: none; }
 .screen.compact .auth-badge { width: 2.75rem; height: 2.75rem; margin-bottom: 0.1rem; }
 .screen.compact .auth-head .brand { font-size: 1.25rem; }

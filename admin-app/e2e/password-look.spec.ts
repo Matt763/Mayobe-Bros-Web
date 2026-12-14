@@ -54,13 +54,15 @@ const again = () => win.getByLabel('New password again');
 async function setStates(a: string, b: string) {
   await pw().fill(a);
   await again().fill(b);
-  await win.waitForTimeout(700);
+  await win.waitForTimeout(2300); // the reveal queue catches up (a pasted strong password takes up to about 1.6 s)
 }
 
 // Checks are earned: the screen is neutral until typed in, so the order matters (used stays on for the screen visit).
 const STATES: [string, string, string][] = [
   ['empty', '', ''],
   ['one-rule', 'A', ''],
+  ['two-rules-a', 'AB', ''],
+  ['c-revealed', 'ABab', ''],
   ['three-rules', 'ABab123', 'ABab123'],
   ['all-met', 'Harbour-Lamp-Quiet-471', 'Harbour-Lamp-Quiet-471'],
   ['mismatch', 'Harbour-Lamp-Quiet-471', 'Harbour-Lamp-Quiet-47'],

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { HIDDEN_TEXT, passwordLength, firstMissing, checkPassword, POLICY, passwordStrength, PASSWORD_MAX } from '../src/renderer/lib/passwordPolicy';
+import { HIDDEN_TEXT, passwordLength, firstMissing, checkPassword, POLICY, PASSWORD_MAX } from '../src/renderer/lib/passwordPolicy';
 
 const rule = (pw: string, id: string) => checkPassword(pw).rules.find((r) => r.id === id)!;
 const rep = (c: string, n: number) => c.repeat(n);
@@ -17,7 +17,6 @@ describe('password policy: the five rules and their labels', () => {
     const r = checkPassword('');
     expect(r.allMet).toBe(false);
     expect(r.rules.every((x) => !x.met && x.have === 0)).toBe(true);
-    expect(passwordStrength('')).toBe(0);
   });
 });
 
@@ -81,10 +80,9 @@ describe('what is a letter, a number, a symbol (spec decision 6)', () => {
   });
 });
 
-describe('allMet and strength', () => {
+describe('allMet', () => {
   it('a password that meets every rule', () => {
     expect(checkPassword('AB12!cd3ef').allMet).toBe(true);
-    expect(passwordStrength('AB12!cd3ef')).toBe(5);
   });
   it('10 characters is the floor even when the classes are met', () => {
     expect(checkPassword('AAaa111!').allMet).toBe(false);
@@ -97,12 +95,8 @@ describe('allMet and strength', () => {
     expect(checkPassword('AAaa1112ab').allMet).toBe(false); // no symbol
     expect(checkPassword('AAaa111!a').allMet).toBe(false); // 9 characters
   });
-  it('strength is the number of rules met (0 to 5)', () => {
-    expect(passwordStrength('AB')).toBe(1);
-    expect(passwordStrength('ABcd')).toBe(2);
-    expect(passwordStrength('ABcd123')).toBe(3);
-    expect(passwordStrength('ABcd123!')).toBe(4);
-    expect(passwordStrength('ABcd123!xy')).toBe(5);
+  it('there is no strength score any more (the slim track was removed)', () => {
+    expect(Object.keys(checkPassword('ABcd123!xy'))).not.toContain('strength');
   });
   it('the shape of the server made-up temporary password satisfies it', () => {
     expect(checkPassword('Ab3!Ab3&Ab3k').allMet).toBe(true);

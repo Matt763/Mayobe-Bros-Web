@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { checklistRows, summaryText, diffAnnouncement, createAnnouncer, trackSegments, cascadeSteps, CASCADE_MS, STAGGER_MS } from '../src/renderer/lib/passwordChecklist';
+import { checklistRows, summaryText, diffAnnouncement, createAnnouncer } from '../src/renderer/lib/passwordChecklist';
 
 describe('checklist rows', () => {
   it('five rows for a new password; a sixth "Passwords match" row only when a confirm field exists', () => {
@@ -19,11 +19,6 @@ describe('checklist rows', () => {
     expect(checklistRows('TesT.Pass123', 'TesT.Pass12').at(-1)!.met).toBe(false);
     expect(checklistRows('TesT.Pass123', 'TesT.Pass123').at(-1)!.met).toBe(true);
     expect(checklistRows('', '').at(-1)!.met).toBe(false);
-  });
-  it('the track has five segments, as many on as rules met (the match row is not part of it)', () => {
-    expect(trackSegments('')).toEqual([false, false, false, false, false]);
-    expect(trackSegments('ABcd123')).toEqual([true, true, true, false, false]);
-    expect(trackSegments('ABcd123!xy')).toEqual([true, true, true, true, true]);
   });
 });
 
@@ -50,11 +45,10 @@ describe('the summary the button points to', () => {
 });
 
 describe('a check is earned, never a default', () => {
-  it('untouched: no row is shown met, none is emphasised, the track is empty, whatever the values', () => {
+  it('untouched: no row is shown met, none is emphasised, whatever the values', () => {
     for (const rows of [checklistRows('', undefined), checklistRows('', ''), checklistRows('TesT.Pass123', 'TesT.Pass123')]) {
       expect(rows.every((r) => !r.shown && !r.emph)).toBe(true);
     }
-    expect(trackSegments('TesT.Pass123', false)).toEqual([false, false, false, false, false]);
   });
   it('an empty confirm never matches an empty password, used or not', () => {
     for (const f of [{}, { confirmUsed: true }, { used: true, confirmUsed: true }]) {
@@ -80,14 +74,6 @@ describe('a check is earned, never a default', () => {
     expect(m('TesT.Pass123', 'TesT.Pass12', { confirmUsed: true })).toMatchObject({ shown: false, emph: false });
     expect(m('TesT.Pass123', 'TesT.Pass12', { confirmUsed: true, confirmBlurred: true })).toMatchObject({ shown: false, emph: false }); // a mismatch is said once, by the field's own message
   });
-  it('a paste of a strong password earns all five at once; they cascade 30 ms apart, at most 5 steps', () => {
-    const rows = checklistRows('ABcd123!xy', 'ABcd123!xy', U);
-    expect(rows.every((r) => r.shown)).toBe(true);
-    expect(Object.values(cascadeSteps({}, rows))).toEqual([0, 1, 2, 3, 4, 4]);
-    expect(CASCADE_MS).toBe(30);
-    const before = Object.fromEntries(rows.map((r) => [r.id, r.id !== 'digit']));
-    expect(cascadeSteps(before, rows)).toMatchObject({ digit: 0, upper: 0 });
-  });
 });
 
 describe('what is announced', () => {
@@ -109,10 +95,7 @@ describe('what is announced', () => {
   it('the match row speaks too', () => {
     expect(diffAnnouncement(met('TesT.Pass123', ''), met('TesT.Pass123', 'TesT.Pass123'))).toBe('Passwords match: done');
   });
-  it('the stagger of the first draw is at most 40 ms apart', () => {
-    expect(STAGGER_MS).toBeLessThanOrEqual(40);
-  });
-  it('the default pause is 400 ms and nothing is said on mount', () => {
+  it('the default pause is 500 ms and nothing is said on mount', () => {
     vi.useFakeTimers();
     try {
       const said: string[] = [];
@@ -122,7 +105,7 @@ describe('what is announced', () => {
       vi.advanceTimersByTime(5000);
       expect(said).toEqual([]);
       a.update(st('AB', { used: true }));
-      vi.advanceTimersByTime(399);
+      vi.advanceTimersByTime(499);
       expect(said).toEqual([]);
       vi.advanceTimersByTime(2);
       expect(said).toEqual(['2 uppercase letters: done']);

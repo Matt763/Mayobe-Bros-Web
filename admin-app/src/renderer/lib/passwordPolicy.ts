@@ -58,11 +58,6 @@ export function checkPassword(raw: string): PolicyResult {
   return { rules, allMet: rules.every((r) => r.met) && !tooLong && !hasControl, tooLong, hasControl };
 }
 
-/** How many of the five rules are met (0 to 5): the slim track under the field. */
-export function passwordStrength(pw: string): number {
-  return checkPassword(pw).rules.filter((r) => r.met).length;
-}
-
 /** The first problem in plain words (for a refusal that names one thing), or null when the password passes. */
 export function firstMissing(pw: string): string | null {
   const r = checkPassword(pw);
