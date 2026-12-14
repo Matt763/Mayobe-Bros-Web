@@ -56,8 +56,8 @@ describe('the Page speed panel', () => {
   });
   it('shows the newest day and the typical day, labelled apart, with the units', () => {
     const t = text(html(props(loaded(answer()))));
-    expect(t).toContain('Newest day with data: 10 December 2026');
-    expect(t).toContain('Typical day: the middle of the daily values in this range, 7 days');
+    expect(t).toContain('Latest daily 75th percentile: 10 December 2026');
+    expect(t).toContain('Typical day: the middle of the daily 75th percentiles in this range, 7 days');
     expect(t).toContain('3.00 s');
     expect(t).toContain('2.35 s');
     expect(t).toContain('180 ms');
@@ -91,6 +91,13 @@ describe('the Page speed panel', () => {
     const h = html(props(loaded(a)));
     const table = h.slice(h.indexOf('data-testid="speed-table"'));
     expect(text(table)).not.toMatch(/6 December 2026 0 0 0/);
+  });
+  it('missing page views say "No data" in the visits block, the same words as the Overview card and the table', () => {
+    const a = answer({ days: DAYS.map((d) => day(d, { pageviews: null })) });
+    const h = html(props(loaded(a)));
+    const block = h.slice(h.indexOf('data-testid="speed-visits-pageviews"'), h.indexOf('data-testid="speed-visits-coverage"'));
+    expect(text(block)).toContain('Page views No data');
+    expect(text(h)).not.toContain('Not collected');
   });
   it('a shortened range: the sentence and the label follow the real range', () => {
     const a = answer({ asked: 'year', range: { from: '2026-11-11', to: '2026-12-10' }, clamped: { from: '2026-11-11', to: '2026-12-10', reason: 'rows_budget', asked: 'year' } });

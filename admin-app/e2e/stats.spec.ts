@@ -602,7 +602,8 @@ test('owner: Page speed: three vitals with a word and an icon, three charts, Clo
   const view = win.getByTestId('speed-view');
   await expect(view.getByTestId('speed-card-lcp')).toBeVisible({ timeout: 30_000 });
   const SOURCE = 'Source: Cloudflare Web Analytics (sampled)';
-  const unit = { lcp: /^\d\.\d\d s$/, inp: /^\d+ ms$/, cls: /^\d\.\d{3}$/ };
+  // within 1% of a limit the text is at full precision (2,492 ms, 200.4 ms, 0.1004) so it never contradicts the word
+  const unit = { lcp: /^(\d\.\d\d s|[\d,]+(\.\d+)? ms)$/, inp: /^\d+(\.\d+)? ms$/, cls: /^\d\.\d{3,6}$/ };
   for (const id of ['lcp', 'inp', 'cls'] as const) {
     const card = view.getByTestId(`speed-card-${id}`);
     await expect(card).toContainText(SOURCE);
@@ -614,8 +615,8 @@ test('owner: Page speed: three vitals with a word and an icon, three charts, Clo
       await expect(status).toHaveText(/^(Good|Needs work|Poor)$/);
       await expect(status.locator('svg')).toHaveCount(1);
     }
-    await expect(card).toContainText('Newest day with data:');
-    await expect(card).toContainText('Typical day: the middle of the daily values in this range');
+    await expect(card).toContainText('Latest daily 75th percentile:');
+    await expect(card).toContainText('Typical day: the middle of the daily 75th percentiles in this range');
     // a chart of its own
     const chart = view.getByTestId(`speed-chart-${id}`);
     await expect(chart.locator('.source')).toHaveText(SOURCE);

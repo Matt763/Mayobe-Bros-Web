@@ -10,7 +10,7 @@
 import { plainText, formatNumber, formatVital } from './format';
 import { longDay, lineTable, type Series } from '../charts/scale';
 import {
-  clampedNote, effectiveRangeLabel, gapNote, loadedOf, vitalStatus, VITAL_WORDS, NOT_COLLECTED, type Loaded, type VitalMetric, type VitalStatus,
+  clampedNote, effectiveRangeLabel, gapNote, loadedOf, vitalStatus, VITAL_WORDS, type Loaded, type VitalMetric, type VitalStatus,
 } from './stats';
 import { createAnswerGuard } from './freshAnswer';
 import type { StatsRange } from './statsView';
@@ -56,6 +56,9 @@ const VITAL_DEF: Record<VitalMetric, { label: string; full: string; what: string
 };
 const ICON: Record<VitalStatus, 'circle-check' | 'circle-alert' | 'circle-x'> = { good: 'circle-check', 'needs-work': 'circle-alert', poor: 'circle-x' };
 
+/** The one wording for a number Cloudflare gave no figure for (Overview card, panel, table and CSV). */
+export const NO_DATA = 'No data';
+
 /** 2400 ms as "2.40 s", 180 ms as "180 ms", a layout score as "0.080" (lib/format.ts formatVital). */
 export const vitalValueText = formatVital;
 // the value as a chart and table number: LCP in seconds on the chart, in ms in the table
@@ -84,8 +87,8 @@ export function vitalCards(answer: unknown): VitalCard[] {
     const m = obj(obj(a.median)[id]);
     return {
       id, ...VITAL_DEF[id],
-      latestLabel: 'Newest day with data',
-      medianLabel: 'Typical day: the middle of the daily values in this range',
+      latestLabel: 'Latest daily 75th percentile',
+      medianLabel: 'Typical day: the middle of the daily 75th percentiles in this range',
       latest: reading(id, l, isDay(l.day) ? { day: longDay(l.day) } : {}),
       median: reading(id, m, fin(m.days) ? { days: m.days } : {}),
     };
@@ -146,11 +149,11 @@ export function speedTable(answer: unknown): Table {
   return {
     columns: [
       { key: 'day', label: 'Day' },
-      { key: 'lcp', label: 'Largest Contentful Paint (ms)', numeric: true },
-      { key: 'inp', label: 'Interaction to Next Paint (ms)', numeric: true },
-      { key: 'cls', label: 'Cumulative Layout Shift', numeric: true },
-      { key: 'visits', label: 'Visits (sampled)', numeric: true },
-      { key: 'pageviews', label: 'Page views (sampled)', numeric: true },
+      { key: 'lcp', label: 'LCP (ms)', numeric: true },
+      { key: 'inp', label: 'INP (ms)', numeric: true },
+      { key: 'cls', label: 'CLS', numeric: true },
+      { key: 'visits', label: 'Visits', numeric: true },
+      { key: 'pageviews', label: 'Page views', numeric: true },
     ],
     rows: daysOf(answer).map((d) => ({ day: d.day as string, lcp: val('lcp', d.lcp), inp: val('inp', d.inp), cls: val('cls', d.cls), visits: count(d.visits), pageviews: count(d.pageviews) })),
   };
@@ -236,7 +239,7 @@ export function cloudflareCard(l: Loaded | null, range: StatsRange): CloudflareC
   return {
     kind: 'figures',
     visits: formatNumber(v.visits),
-    pageviews: v.pageviews === null ? NOT_COLLECTED : formatNumber(v.pageviews),
+    pageviews: v.pageviews === null ? NO_DATA : formatNumber(v.pageviews),
     coverage: v.coverage,
     source: SPEED_SOURCE,
     rangeLabel: n.rangeLabel,

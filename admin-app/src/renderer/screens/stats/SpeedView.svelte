@@ -15,7 +15,7 @@
   import { LOAD_FAILED, STATS_REFUSED } from '../../lib/stats';
   import {
     speedState, speedNotes, speedFailure, vitalCards, vitalChart, visitsChart, cfVisits, speedTable,
-    SPEED_SOURCE, SPEED_DAYS_FOOTER, SPEED_EMPTY, SPEED_NOT_CONNECTED, type SpeedLoad,
+    SPEED_SOURCE, SPEED_DAYS_FOOTER, SPEED_EMPTY, SPEED_NOT_CONNECTED, NO_DATA, type SpeedLoad,
   } from '../../lib/statsSpeed';
   import { formatNumber } from '../../lib/format';
   import type { StatsRange } from '../../lib/statsView';
@@ -90,7 +90,7 @@
                 <p class="value">{c.latest.text}</p>
                 <p class="status" data-status={c.latest.status} data-testid="speed-{c.id}-latest-status"><Icon name={c.latest.icon} size={16} /><span>{c.latest.word}</span></p>
               {:else}
-                <p class="value none">No data</p>
+                <p class="value none">{NO_DATA}</p>
               {/if}
             </div>
             <div class="read" data-testid="speed-{c.id}-median">
@@ -99,7 +99,7 @@
                 <p class="value small">{c.median.text}</p>
                 <p class="status" data-status={c.median.status} data-testid="speed-{c.id}-median-status"><Icon name={c.median.icon} size={16} /><span>{c.median.word}</span></p>
               {:else}
-                <p class="value small none">No data</p>
+                <p class="value small none">{NO_DATA}</p>
               {/if}
             </div>
             <p class="note">{c.rule}</p>
@@ -129,7 +129,7 @@
             </div>
             <div data-testid="speed-visits-pageviews">
               <p class="label">Page views</p>
-              <p class="value">{visits.pageviews === null ? 'No data' : formatNumber(visits.pageviews)}</p>
+              <p class="value">{visits.pageviews === null ? NO_DATA : formatNumber(visits.pageviews)}</p>
             </div>
           </div>
           <p class="note" data-testid="speed-visits-coverage">{notes.rangeLabel}: {visits.coverage}.</p>
@@ -149,7 +149,7 @@
       <section class="card glass" aria-labelledby="sp-table" data-testid="speed-table">
         <h3 id="sp-table">Every day</h3>
         <p class="source" data-source="cloudflare">Source: {SPEED_SOURCE}</p>
-        <DataTable columns={table.columns} rows={table.rows} caption="Page speed and visits per day. Source: {SPEED_SOURCE}" />
+        <DataTable columns={table.columns} rows={table.rows} caption="Page speed and visits per day. Source: {SPEED_SOURCE}. Visits and page views are sampled." />
         <p class="note">{SPEED_DAYS_FOOTER}</p>
       </section>
     {/if}

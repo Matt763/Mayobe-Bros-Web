@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { vitalStatus } from '../src/renderer/lib/stats';
 import { postBars } from '../src/renderer/lib/statsPanels';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -90,9 +91,47 @@ describe('format: TSh', () => {
   });
 });
 
+describe('formatVital: the text never contradicts the word (one rule: within 1% of a threshold it shows full precision)', () => {
+  it('shows milliseconds, one decimal and four decimals at the edge', () => {
+    expect(formatVital('lcp', 2504)).toBe('2,504 ms');
+    expect(formatVital('lcp', 2500)).toBe('2,500 ms');
+    expect(formatVital('lcp', 2496)).toBe('2,496 ms');
+    expect(formatVital('lcp', 4040)).toBe('4,040 ms');
+    expect(formatVital('inp', 200.4)).toBe('200.4 ms');
+    expect(formatVital('inp', 499.6)).toBe('499.6 ms');
+    expect(formatVital('cls', 0.1004)).toBe('0.1004');
+    expect(formatVital('cls', 0.0995)).toBe('0.0995');
+    expect(formatVital('cls', 0.2501)).toBe('0.2501');
+  });
+  it('keeps the short form away from a threshold', () => {
+    expect(formatVital('lcp', 2400)).toBe('2.40 s');
+    expect(formatVital('lcp', 2600)).toBe('2.60 s');
+    expect(formatVital('inp', 180.4)).toBe('180 ms');
+    expect(formatVital('inp', 204)).toBe('204 ms');
+    expect(formatVital('cls', 0.0823)).toBe('0.082');
+  });
+  it('the displayed number gives the same word as the raw number, all along each edge', () => {
+    const num = (t: string) => Number(t.replace(/[ ,a-z]/g, ''));
+    const check = (m: 'lcp' | 'inp' | 'cls', from: number, to: number, step: number) => {
+      for (let v = from; v <= to; v += step) {
+        const raw = Math.round(v * 1e6) / 1e6;
+        const t = formatVital(m, raw);
+        const shown = m === 'lcp' && t.endsWith(' s') ? num(t) * 1000 : num(t);
+        expect(vitalStatus(m, shown), `${m} ${raw} shows "${t}"`).toBe(vitalStatus(m, raw));
+      }
+    };
+    check('lcp', 2400, 2600, 1);
+    check('lcp', 3900, 4100, 1);
+    check('inp', 190, 210, 0.1);
+    check('inp', 490, 510, 0.1);
+    check('cls', 0.09, 0.11, 0.0001);
+    check('cls', 0.24, 0.26, 0.0001);
+  });
+});
+
 describe('formatVital: a page speed value in its own unit', () => {
   it('LCP in seconds with two decimals, INP in whole ms, CLS with three decimals', () => {
-    expect(formatVital('lcp', 2487)).toBe('2.49 s');
+    expect(formatVital('lcp', 2287)).toBe('2.29 s');
     expect(formatVital('inp', 180.4)).toBe('180 ms');
     expect(formatVital('cls', 0.0823)).toBe('0.082');
     expect(formatVital('cls', 0)).toBe('0.000');

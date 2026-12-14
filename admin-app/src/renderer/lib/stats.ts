@@ -10,6 +10,7 @@ import { xDays, longDay, weekDay, lineTable, type Series, type BarRow } from '..
 import { formatNumber, countText, hourLabel, clock24 } from './format';
 import type { StatsRange } from './statsView';
 import { previousLine } from './statsCompare';
+import { VITAL_THRESHOLDS, type VitalMetric } from './vitalLimits';
 
 export type Estimated = { day: string; hours: number[]; rate: number }[];
 export type CardKind = 'views' | 'visitors' | 'reads' | 'count';
@@ -406,10 +407,9 @@ export function gapNote(gaps: unknown): string | null {
 
 // ---------- page speed words (C3) ----------
 
-export type VitalMetric = 'lcp' | 'inp' | 'cls';
+export type { VitalMetric } from './vitalLimits';
 export type VitalStatus = 'good' | 'needs-work' | 'poor';
-/** Google's Core Web Vitals thresholds (LCP and INP in ms, CLS a score): good up to and including the first number, poor above the second. */
-export const VITAL_THRESHOLDS: Readonly<Record<VitalMetric, readonly [number, number]>> = Object.freeze({ lcp: [2500, 4000], inp: [200, 500], cls: [0.1, 0.25] });
+export { VITAL_THRESHOLDS } from './vitalLimits';
 export const VITAL_WORDS: Readonly<Record<VitalStatus, string>> = Object.freeze({ good: 'Good', 'needs-work': 'Needs work', poor: 'Poor' });
 
 /** The word of a value (the same rule as the server's vitalStatus in cms-worker/src/stats/cwa.js); no value gives null, never "good". */

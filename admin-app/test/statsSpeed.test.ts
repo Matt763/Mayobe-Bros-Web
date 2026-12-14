@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   speedState, vitalCards, vitalChart, cfVisits, speedTable, speedNotes, speedFailure, createSpeedController, cloudflareCard,
-  SPEED_SOURCE, SPEED_EMPTY, SPEED_NOT_CONNECTED, SPEED_DAYS_FOOTER, vitalValueText,
+  SPEED_SOURCE, SPEED_EMPTY, SPEED_NOT_CONNECTED, SPEED_DAYS_FOOTER, vitalValueText, NO_DATA,
 } from '../src/renderer/lib/statsSpeed';
 
 const DAYS = ['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10'];
@@ -82,7 +82,7 @@ describe('vital cards: latest and median, each with a word and an icon', () => {
     const c = vitalCards(answer())[0];
     expect(c.medianLabel).toMatch(/middle of the daily/i);
     expect(c.medianLabel).not.toMatch(/^75/);
-    expect(c.latestLabel).toMatch(/newest day/i);
+    expect(c.latestLabel).toMatch(/latest daily 75th percentile/i);
   });
   it('the median shown is the server\'s median, the latest is the server\'s latest (not swapped)', () => {
     const c = vitalCards(answer())[0];
@@ -172,7 +172,7 @@ describe('Cloudflare visits: their own block, summed only within the source and 
   });
   it('the table has the day, the three vitals in ms/score, visits and page views; a gap is null', () => {
     const t = speedTable(withGap());
-    expect(t.columns.map((c) => c.label)).toEqual(['Day', 'Largest Contentful Paint (ms)', 'Interaction to Next Paint (ms)', 'Cumulative Layout Shift', 'Visits (sampled)', 'Page views (sampled)']);
+    expect(t.columns.map((c) => c.label)).toEqual(['Day', 'LCP (ms)', 'INP (ms)', 'CLS', 'Visits', 'Page views']);
     expect(t.rows[0]).toMatchObject({ day: '2026-12-04', lcp: 2400, inp: 180, cls: 0.08, visits: 80, pageviews: 150 });
     expect(t.rows[2]).toMatchObject({ day: '2026-12-06', lcp: null, inp: null, cls: null, visits: null, pageviews: null });
   });
@@ -361,5 +361,31 @@ describe('the controller: late answers are dropped', () => {
     const f = createSpeedController({ call: async () => ({ ok: false as const, status: 503, error: 'x' }), user: () => 1 });
     await f.load('week', (s) => (last = s as never));
     expect(last.speed?.state).toBe('failed');
+  });
+});
+
+describe('C3 fix round 1: text and word agree, one wording for a missing number, the 75th percentile on the card', () => {
+  const lcpCard = (v: number) => vitalCards(answer({ latest: { lcp: { value: v, day: '2026-12-10' } }, median: {} })).find((c) => c.id === 'lcp')!;
+  it('LCP 2504 ms: the text is 2,504 ms (never "2.50 s" beside "Needs work")', () => {
+    const r = lcpCard(2504).latest!;
+    expect(r.text).toBe('2,504 ms');
+    expect(r.word).toBe('Needs work');
+  });
+  it('LCP 2500 ms is Good and says 2,500 ms; 2501 is Needs work', () => {
+    expect(lcpCard(2500).latest).toMatchObject({ text: '2,500 ms', word: 'Good' });
+    expect(lcpCard(2501).latest).toMatchObject({ text: '2,501 ms', word: 'Needs work' });
+  });
+  it('the cards say what the number is: a 75th percentile', () => {
+    const c = vitalCards(answer())[0];
+    expect(c.latestLabel).toBe('Latest daily 75th percentile');
+    expect(c.medianLabel).toBe('Typical day: the middle of the daily 75th percentiles in this range');
+  });
+  it('one wording, "No data", for a missing page view count: Overview card, table, panel', () => {
+    expect(NO_DATA).toBe('No data');
+    const a = answer({ days: DAYS.map((d) => day(d, { pageviews: null })) });
+    const f = cloudflareCard(loaded(a), 'week') as Extract<ReturnType<typeof cloudflareCard>, { kind: 'figures' }>;
+    expect(f.pageviews).toBe('No data');
+    expect(f.visits).toBe('560');
+    expect(speedTable(a).rows[0].pageviews).toBeNull();
   });
 });

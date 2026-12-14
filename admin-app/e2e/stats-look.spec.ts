@@ -282,6 +282,8 @@ test('long labels: cut with an ellipsis, whole in the tooltip and in the table, 
   expect(await sticksOut(win), 'Page speed at 1000 x 700').toEqual([]);
   await showTables(win);
   expect(await sticksOut(win), 'Page speed tables at 1000 x 700').toEqual([]);
+  const hidden = await win.getByTestId('speed-table').evaluate((root) => [root, ...Array.from(root.querySelectorAll('*'))].filter((e) => { const el = e as HTMLElement; const o = getComputedStyle(el).overflowX; return (o === 'auto' || o === 'scroll') && el.scrollWidth > el.clientWidth + 1; }).map((e) => `${(e as HTMLElement).className} ${(e as HTMLElement).scrollWidth} > ${(e as HTMLElement).clientWidth}`));
+  expect(hidden, 'every column of the Page speed table fits at 1000 x 700 (nothing is cut off behind a scroll)').toEqual([]);
   await openTab(win, '404 pages');
   await check(win.getByTestId('notfound-list'), PATH404, '404 path');
   await openTab(win, 'Posts');

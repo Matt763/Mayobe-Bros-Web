@@ -4,7 +4,9 @@
 // is not a figure to publish) while 0 and 5 up are numbers. Nothing here reads the computer's locale: the same figure
 // reads the same on every computer.
 
-const NF0 = new Intl.NumberFormat('en', { maximumFractionDigits: 0 });
+import { VITAL_THRESHOLDS, VITAL_EDGE, type VitalMetric } from './vitalLimits';
+
+const NF0 =new Intl.NumberFormat('en', { maximumFractionDigits: 0 });
 const NF2 = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const NFC = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 
@@ -57,12 +59,23 @@ export function formatRate(rate: number): string {
   return Number.isFinite(rate) ? `${(rate * 100).toFixed(1)}%` : '';
 }
 
-/** A page speed value in its own unit: LCP in ms as "2.40 s", INP in ms as "180 ms", a layout shift score as "0.080". */
-export function formatVital(metric: 'lcp' | 'inp' | 'cls', value: number): string {
+/** True when `value` is within 1% of one of the metric's thresholds, where rounding could put the text on the other side of the word. */
+function nearEdge(metric: VitalMetric, value: number): boolean {
+  return VITAL_THRESHOLDS[metric].some((t) => Math.abs(value - t) <= t * VITAL_EDGE);
+}
+const trimmed = (v: number, places: number) => String(Number(v.toFixed(places)));
+
+/**
+ * A page speed value in its own unit: LCP "2.40 s", INP "180 ms", CLS "0.082". ONE rule keeps the text and the word
+ * together: within 1% of a threshold the value is shown at full precision (LCP in ms as "2,504 ms", INP "200.4 ms",
+ * CLS "0.1004"), so "2.50 s" can never sit beside "Needs work" and "Good: 2.5 s or less".
+ */
+export function formatVital(metric: VitalMetric, value: number): string {
   if (!Number.isFinite(value)) return '';
-  if (metric === 'lcp') return `${(value / 1000).toFixed(2)} s`;
-  if (metric === 'inp') return `${Math.round(value)} ms`;
-  return value.toFixed(3);
+  const near = nearEdge(metric, value);
+  if (metric === 'lcp') return near ? `${Number(trimmed(value, 3)).toLocaleString('en-US', { maximumFractionDigits: 3 })} ms` : `${(value / 1000).toFixed(2)} s`;
+  if (metric === 'inp') return near ? `${trimmed(value, 3)} ms` : `${Math.round(value)} ms`;
+  return near ? trimmed(value, 6) : value.toFixed(3);
 }
 
 /** '3 views' / '1 view' with the number grouped. */
