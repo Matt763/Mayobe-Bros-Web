@@ -40,7 +40,7 @@
       "binding": "DB",
       "database_name": "mayobe-cms",
       // The owner fills this in with the id printed by `npx wrangler d1 create mayobe-cms`.
-      "database_id": "FILL-IN-AFTER-wrangler-d1-create",
+      "database_id": "49e4af1f-5709-4bf7-b958-02ab73491938",
       "migrations_dir": "migrations"
     }
   ],
