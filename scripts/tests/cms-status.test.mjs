@@ -459,9 +459,9 @@ test('cms dev server: the dev-only failure control (Stats Retry) takes only a sm
   const fail = { count: 0, path: '' };
   let r = await devControl(fake, 'POST', '/__dev/fail', { count: 1, path: '/v1/stats/events' }, null, null, null, fail);
   assert.equal(r.status, 200);
-  assert.deepEqual(fail, { count: 1, path: '/v1/stats/events' });
+  assert.deepEqual(fail, { count: 1, path: '/v1/stats/events', status: 500 });
   r = await devControl(fake, 'POST', '/__dev/fail', { count: 0, path: '/v1/stats/events' }, null, null, null, fail);
-  assert.deepEqual(fail, { count: 0, path: '/v1/stats/events' });
+  assert.deepEqual(fail, { count: 0, path: '/v1/stats/events', status: 500 });
   for (const bad of [{ count: -1, path: '/v1/x' }, { count: 21, path: '/v1/x' }, { count: 1.5, path: '/v1/x' }, { count: 1 }, { count: 1, path: '/__dev/fail' }, { count: 1, path: '/v1/' }, { count: 1, path: 'v1/x' }]) {
     assert.equal((await devControl(fake, 'POST', '/__dev/fail', bad, null, null, null, fail)).status, 400, JSON.stringify(bad));
   }
