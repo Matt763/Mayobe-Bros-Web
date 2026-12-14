@@ -1,13 +1,13 @@
 // Pure rules and wording for the sign-in and first-login screens (no DOM, so the unit tests run in Node).
 // The server checks everything again; these checks only spare a round trip and say what is wrong at once.
 import type { CallResult } from '../../shared/ipc';
+import { checkPassword, firstMissing } from './passwordPolicy';
 
 export type Setup = { password: boolean; totp: boolean; totpRequired: boolean; recoveryAcked?: boolean; profile: boolean };
 export type Social = Partial<Record<'facebook' | 'twitter' | 'instagram' | 'linkedin', string>>;
 export type Profile = { name: string; slug: string; roleLine: string; bio: string; photoAlt?: string; social?: Social };
-export type Me = { id: number; email: string; name: string; role: 'owner' | 'admin' | 'publisher' | string; setup: Setup; profile: Profile | null; backupLeft?: number };
+export type Me = { id: number; email: string; username?: string | null; name: string; role: 'owner' | 'admin' | 'publisher' | string; setup: Setup; profile: Profile | null; backupLeft?: number };
 
-export const MIN_PASSWORD = 12;
 /** Character limits (the plan's Global Constraints; cms-worker/src/profile.js checks the same). */
 export const LIMITS = { name: [2, 60], slug: [2, 60], roleLine: [3, 80], bio: [150, 700], photoAlt: 140, link: 200 } as const;
 export const PHOTO_PX = 400;
@@ -17,7 +17,7 @@ export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Every sentence the screens show, in the site's visitor style (short; no apology, plea or exclamation mark).
  * The OTP sentences are in lib/otp.ts. */
 export const MESSAGES = {
-  wrong: 'Email or password is wrong.',
+  wrong: 'Username or password is incorrect.',
   wrongPassword: 'Password is wrong.',
   network: 'The server cannot be reached.',
   noServer: 'No server address is set for this app.',
@@ -28,9 +28,16 @@ export const MESSAGES = {
   emailBad: 'Email looks incorrect.',
   passwordRequired: 'Password is required.',
   inviteRequired: 'Invitation key is required.',
-  short: `Password needs at least ${MIN_PASSWORD} characters.`,
+  weak: 'Password does not meet the rules.',
+  notNew: 'Choose a different password.',
+  tempWrong: 'Temporary password is incorrect or has expired.',
+  tempRequired: 'Temporary password is required.',
+  usernameRequired: 'Username is required.',
+  usernameTaken: 'Username is taken.',
+  created: 'Password created. Sign in with your new password.',
+  checkEmail: 'We sent a temporary password to the email on this account.',
   common: 'That password is too common.',
-  emailPart: 'Password must not contain your email name.',
+  emailPart: 'Password must not contain your username.',
   mismatch: 'Passwords do not match.',
   setupWrong: 'That authenticator OTP is wrong.',
   setupExpired: 'The setup key expired. A new one is shown.',
@@ -50,10 +57,10 @@ export const MESSAGES = {
   deviceRemoved: 'This computer was removed. Sign in again.',
   sessionDaily: 'Signed out after 24 hours. Sign in again.',
   sessionUnlock: 'Signed out after 5 wrong passwords. Sign in again.',
-  needEmail: 'Enter the email of this account too.',
+  needEmail: 'Enter the username of this account too.',
   accountLocked: 'This account is locked after many wrong OTPs. Ask the owner to unlock it.',
   capsLock: 'Caps Lock is on.',
-  forgot: 'Forgot your password? Ask the owner to reset your account.',
+  forgot: 'Forgot your password? Ask the Administrator to reset it.',
 } as const;
 
 /** Messages allowed past 80 characters (none today; the long OTP sentences are in lib/otp.ts). */
@@ -88,6 +95,17 @@ export function signInMessage(r: Extract<CallResult, { ok: false }>): string {
   return MESSAGES.server;
 }
 
+/** What "create your new password" says for a refused step (a temporary password that is wrong, expired or used up is one answer). */
+export function createMessage(r: Extract<CallResult, { ok: false }>): string {
+  if (r.error === 'password_weak') return MESSAGES.weak;
+  if (r.error === 'password_not_new') return MESSAGES.notNew;
+  if (r.error === 'temp_password_invalid') return MESSAGES.tempWrong;
+  const c = common(r);
+  if (c) return c;
+  if (r.status === 401) return MESSAGES.tempWrong;
+  return MESSAGES.server;
+}
+
 /** The lock screen: the tries left before the session ends (the server's `left`). */
 export function unlockMessage(r: Extract<CallResult, { ok: false }>): string {
   if (r.error === 'need_email') return MESSAGES.needEmail;
@@ -104,7 +122,7 @@ export function generalMessage(r: Extract<CallResult, { ok: false }>): string {
   return common(r) ?? MESSAGES.server;
 }
 
-// About 50 passwords that are long enough to pass the length rule and still guessed first.
+// About 50 passwords that are close to the policy's shape and are still guessed first (checked after the policy).
 export const COMMON_PASSWORDS: ReadonlySet<string> = new Set([
   'password1234', 'password12345', 'password123456', 'passwordpassword', 'password1234!', 'p@ssword1234', 'p@ssw0rd1234',
   'passw0rd1234', 'mypassword123', 'password@123', 'adminadmin123', 'administrator', 'admin1234567', 'welcome12345',
@@ -116,15 +134,26 @@ export const COMMON_PASSWORDS: ReadonlySet<string> = new Set([
   'mayobebros123', 'mayobebros1234', 'tanzania1234', 'darussalaam1',
 ]);
 
-/** The first problem with a new password and its second copy, or null. `field`: which field the message belongs to. */
-export function passwordProblem(pw: string, again: string, email: string): { field: 'password' | 'again'; message: string } | null {
-  if ([...pw].length < MIN_PASSWORD) return { field: 'password', message: MESSAGES.short };
+/** The first problem with a NEW password and its second copy, or null. `who`: the username or email (a password may not
+ * contain its name part). `field`: which field the message belongs to. The screens gate their button on the policy and the
+ * match, so this is the sentence a refused submit shows. */
+export function passwordProblem(pw: string, again: string, who: string): { field: 'password' | 'again'; message: string } | null {
+  const miss = firstMissing(pw);
+  if (miss) return { field: 'password', message: miss };
   const lower = pw.toLowerCase();
   if (COMMON_PASSWORDS.has(lower)) return { field: 'password', message: MESSAGES.common };
-  const local = email.split('@')[0]?.trim().toLowerCase() ?? '';
+  const local = who.split('@')[0]?.trim().toLowerCase() ?? '';
   if (local.length >= 3 && lower.includes(local)) return { field: 'password', message: MESSAGES.emailPart };
   if (pw !== again) return { field: 'again', message: MESSAGES.mismatch };
   return null;
+}
+
+/** Whether a NEW password and its copy may be sent: the policy is met and the two match (the button's gate). */
+export const canCreate = (pw: string, again: string): boolean => checkPassword(pw).allMet && pw === again;
+
+/** The sign-in and accept screens' name field: any text is a name; only an empty field is refused here (the server decides). */
+export function nameProblem(v: string): string | null {
+  return v.trim() ? null : MESSAGES.usernameRequired;
 }
 
 export function emailProblem(email: string): string | null {

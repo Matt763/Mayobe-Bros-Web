@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  COMMON_PASSWORDS, passwordProblem, slugify, profileProblems, groupSecret, setupStep, isSetUp, pickQuality,
+  COMMON_PASSWORDS, passwordProblem, canCreate, createMessage, nameProblem, slugify, profileProblems, groupSecret, setupStep, isSetUp, pickQuality,
   signInMessage, unlockMessage, MESSAGES, LIMITS, LONG_MESSAGES, capsLockOn,
 } from '../src/renderer/lib/forms';
 
@@ -10,23 +10,33 @@ const me = (setup: Partial<{ password: boolean; totp: boolean; totpRequired: boo
 });
 
 describe('passwordProblem', () => {
-  it('needs 12 characters, counted as characters', () => {
-    expect(passwordProblem('short', 'short', 'a@b.co')).toEqual({ field: 'password', message: 'Password needs at least 12 characters.' });
-    expect(passwordProblem('ñandú-ñandú-', 'ñandú-ñandú-', 'a@b.co')).toBeNull();
+  it('follows the policy first and names what is missing', () => {
+    expect(passwordProblem('short', 'short', 'a@b.co')).toEqual({ field: 'password', message: 'Password needs 2 uppercase letters.' });
+    expect(passwordProblem('ABshort', 'ABshort', 'a@b.co')?.message).toBe('Password needs 3 numbers.');
+    expect(passwordProblem('ABshort123', 'ABshort123', 'a@b.co')?.message).toBe('Password needs 1 symbol.');
+    expect(passwordProblem('AB.t123', 'AB.t123', 'a@b.co')?.message).toBe('Password needs 2 lowercase letters.');
+    expect(passwordProblem('ñandú-ñandú-', 'ñandú-ñandú-', 'a@b.co')?.message).toBe('Password needs 2 uppercase letters.');
+    expect(passwordProblem('AB.cd123', 'AB.cd123', 'a@b.co')?.message).toBe('Password needs 10 characters.');
+    expect(passwordProblem('TesT.Pass123', 'TesT.Pass123', 'a@b.co')).toBeNull();
   });
-  it('refuses the common list, whatever the case', () => {
+  it('refuses the common list, whatever the case, once the policy is met', () => {
     expect(COMMON_PASSWORDS.size).toBeGreaterThanOrEqual(45);
-    for (const p of ['password1234', '123456789012', 'qwertyuiopas', 'PASSWORD1234']) {
-      expect(passwordProblem(p, p, 'a@b.co')?.message).toBe('That password is too common.');
-    }
+    expect(passwordProblem('PAssWORD1234!', 'PAssWORD1234!', 'a@b.co')?.message).toBe('That password is too common.');
   });
-  it('refuses a password holding the email name', () => {
-    expect(passwordProblem('my-Owner-account', 'my-Owner-account', 'owner@dev.local')?.message).toBe('Password must not contain your email name.');
-    // a one- or two-letter email name would refuse too much; it is ignored
-    expect(passwordProblem('a-long-pass-phrase', 'a-long-pass-phrase', 'a@b.co')).toBeNull();
+  it('refuses a password holding the username (or the email name)', () => {
+    expect(passwordProblem('My-Owner.Acc123', 'My-Owner.Acc123', 'owner@dev.local')?.message).toBe('Password must not contain your username.');
+    expect(passwordProblem('My-Mclean.Acc123', 'My-Mclean.Acc123', 'mclean')?.message).toBe('Password must not contain your username.');
+    // a one- or two-letter name would refuse too much; it is ignored
+    expect(passwordProblem('Aa-long.Pass123', 'Aa-long.Pass123', 'a@b.co')).toBeNull();
+  });
+  it('canCreate: the policy is met and the two copies match', () => {
+    expect(canCreate('TesT.Pass123', 'TesT.Pass123')).toBe(true);
+    expect(canCreate('TesT.Pass123', 'TesT.Pass12')).toBe(false);
+    expect(canCreate('weak', 'weak')).toBe(false);
+    expect(canCreate('', '')).toBe(false);
   });
   it('needs the second copy to match', () => {
-    expect(passwordProblem('river-lantern-47', 'river-lantern-48', 'x@y.z')).toEqual({ field: 'again', message: 'Passwords do not match.' });
+    expect(passwordProblem('River.Lantern471', 'River.Lantern481', 'x@y.z')).toEqual({ field: 'again', message: 'Passwords do not match.' });
   });
 });
 
@@ -114,7 +124,7 @@ describe('pickQuality', () => {
 
 describe('messages', () => {
   it('says only that email or password is wrong, and the wait in minutes', () => {
-    expect(signInMessage({ ok: false, status: 401, error: 'sign_in_failed' })).toBe('Email or password is wrong.');
+    expect(signInMessage({ ok: false, status: 401, error: 'sign_in_failed' })).toBe('Username or password is incorrect.');
     expect(signInMessage({ ok: false, status: 429, error: 'locked', retryAfter: 900 })).toBe('Too many tries. Try again in 15 minutes.');
     expect(signInMessage({ ok: false, status: 429, error: 'locked', retryAfter: 30 })).toBe('Too many tries. Try again in 1 minute.');
     expect(signInMessage({ ok: false, status: 0, error: 'network' })).toBe('The server cannot be reached.');
@@ -125,7 +135,7 @@ describe('messages', () => {
     expect(unlockMessage({ ok: false, status: 401, error: 'unlock_failed', left: 3 })).toBe('Password is wrong. 3 tries left.');
     expect(unlockMessage({ ok: false, status: 401, error: 'unlock_failed', left: 1 })).toBe('Password is wrong. 1 try left.');
     expect(unlockMessage({ ok: false, status: 401, error: 'unlock_failed' })).toBe('Password is wrong.');
-    expect(unlockMessage({ ok: false, status: 0, error: 'need_email' })).toBe('Enter the email of this account too.');
+    expect(unlockMessage({ ok: false, status: 0, error: 'need_email' })).toBe('Enter the username of this account too.');
     expect(MESSAGES.sessionDaily).toBe('Signed out after 24 hours. Sign in again.');
   });
   it('every message is short, with no apology, plea or exclamation mark', () => {
@@ -153,5 +163,28 @@ describe('centreSquare', () => {
     expect(centreSquare(500, 500)).toEqual({ sx: 0, sy: 0, side: 500 });
     expect(centreSquare(800, 600, -1)).toEqual({ sx: 0, sy: 0, side: 600 });
     expect(centreSquare(800, 600, 1)).toEqual({ sx: 200, sy: 0, side: 600 });
+  });
+});
+
+describe('first run and create-password wording', () => {
+  it('any failed sign-in or first-run step is one sentence', () => {
+    for (const status of [400, 401]) expect(signInMessage({ ok: false, status, error: 'sign_in_failed' })).toBe('Username or password is incorrect.');
+  });
+  it('create password: the temporary password, a weak or reused password, the wait', () => {
+    expect(createMessage({ ok: false, status: 401, error: 'temp_password_invalid' })).toBe('Temporary password is incorrect or has expired.');
+    expect(createMessage({ ok: false, status: 400, error: 'password_weak' })).toBe('Password does not meet the rules.');
+    expect(createMessage({ ok: false, status: 400, error: 'password_not_new' })).toBe('Choose a different password.');
+    expect(createMessage({ ok: false, status: 429, error: 'locked', retryAfter: 900 })).toBe('Too many tries. Try again in 15 minutes.');
+    expect(createMessage({ ok: false, status: 0, error: 'network' })).toBe('The server cannot be reached.');
+    expect(createMessage({ ok: false, status: 500, error: 'boom' })).toBe(MESSAGES.server);
+  });
+  it('the fixed sentences', () => {
+    expect(MESSAGES.mismatch).toBe('Passwords do not match.');
+    expect(MESSAGES.usernameTaken).toBe('Username is taken.');
+    expect(MESSAGES.created).toBe('Password created. Sign in with your new password.');
+    expect(MESSAGES.forgot).toBe('Forgot your password? Ask the Administrator to reset it.');
+    expect(MESSAGES.checkEmail).toBe('We sent a temporary password to the email on this account.');
+    expect(nameProblem('  ')).toBe('Username is required.');
+    expect(nameProblem('mclean.mbaga')).toBeNull();
   });
 });

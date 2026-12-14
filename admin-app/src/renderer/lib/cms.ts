@@ -14,6 +14,7 @@ export interface CmsBridge {
   cancelSignIn(): Promise<void>;
   unlock(password: string, email?: string): Promise<CallResult>;
   changePassword(current: string, next: string, totp?: string, backup?: string): Promise<CallResult>;
+  createPassword(identifier: string, temp: string, next: string): Promise<CallResult>;
   state(): Promise<AppState>;
   on(event: 'app:signed-out' | 'app:account-off' | 'app:device-removed' | 'app:session-daily' | 'app:session-unlock' | 'app:locked', cb: () => void): () => void;
   pickImage(): Promise<PickResult>;

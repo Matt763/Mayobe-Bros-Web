@@ -87,7 +87,7 @@ async function startMeasured(email: string, password: string, who: { secret: str
   await expect(win.getByRole('heading', { name: 'Sign in' })).toBeVisible({ timeout: 20_000 });
   await size(app, 1440, 900);
   const seen = codeMails(email, outbox).length;
-  await win.getByLabel('Email').fill(email);
+  await win.getByLabel('Username').fill(email);
   await win.getByLabel('Password', { exact: true }).fill(password);
   await win.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(win.getByRole('heading', { name: 'Authenticator OTP' })).toBeVisible({ timeout: 20_000 });

@@ -41,6 +41,7 @@ describe('registerIpc', () => {
     call: vi.fn(async () => ({ ok: true as const, data: 1 })),
     login: vi.fn(async () => ({ ok: true as const, data: {} })),
     acceptInvite: vi.fn(async () => ({ ok: true as const, data: {} })),
+    createPassword: vi.fn(async () => ({ ok: true as const, data: { username: null } })),
     submitCodes: vi.fn(async () => ({ ok: true as const, data: {} })),
     resendCode: vi.fn(async () => ({ ok: true as const, data: {} })),
     cancelSignIn: vi.fn(() => undefined),
@@ -148,6 +149,16 @@ describe('registerIpc', () => {
     expect(api.cancelSignIn).toHaveBeenCalledTimes(1);
     await handlers.get(CHANNELS.password)!(own, 'old password', 'new password!!', undefined, 'ABCD-EFGH-JKMNP');
     expect(api.changePassword).toHaveBeenCalledWith('old password', 'new password!!', undefined, 'ABCD-EFGH-JKMNP');
+    await handlers.get(CHANNELS.createPassword)!(own, 'ann.writer', 'Ab3!Ab3&Ab3k', 'TesT.Pass123');
+    expect(api.createPassword).toHaveBeenCalledWith('ann.writer', 'Ab3!Ab3&Ab3k', 'TesT.Pass123');
+  });
+
+  it('create-password: a stranger is refused and wrong shapes throw before main sees them', async () => {
+    await expect(Promise.resolve().then(() => handlers.get(CHANNELS.createPassword)!(foreign, 'a', 'b', 'c'))).rejects.toThrow('forbidden');
+    for (const bad of [[], ['a', 'b'], ['a', 'b', 'c', 'd'], ['a'.repeat(255), 'b', 'c'], ['a', 'b'.repeat(65), 'c'], ['a', 'b', 'c'.repeat(1025)], ['a', 1, 'c'], ['a', 'b', { x: 1 }]]) {
+      await expect(Promise.resolve().then(() => handlers.get(CHANNELS.createPassword)!(own, ...bad))).rejects.toThrow('bad_arguments');
+    }
+    expect(api.createPassword).not.toHaveBeenCalled();
   });
 
   it('unlock takes the password and, when the app does not know the account, the email', async () => {

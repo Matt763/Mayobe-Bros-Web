@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  TEAM_TEXT, actionLabel, filterAudit, auditFacets, targetName, detailText, inviteMessage, teamMessage, when, day, asTeam, asAudit,
+  usernameProblem, resetResult, emailedLine, TEAM_TEXT, actionLabel, filterAudit, auditFacets, targetName, detailText, inviteMessage, teamMessage, when, day, asTeam, asAudit,
   type AuditItem, type Member,
 } from '../src/renderer/lib/team';
 import { MESSAGES } from '../src/renderer/lib/forms';
@@ -93,5 +93,42 @@ describe('team messages', () => {
     expect(teamMessage(fail(403, 'forbidden'))).toBe(TEAM_TEXT.forbidden);
     expect(teamMessage(fail(500, 'server_error'))).toBe(MESSAGES.server);
     expect(TEAM_TEXT.unlocked).toBe('Account unlocked. They can sign in again.');
+  });
+});
+
+describe("usernames and the CEO's reset (spec 2026-12-14)", () => {
+  it('a username: 3 to 30 letters, digits, dots, underscores or hyphens; never an @; saved in lower case', () => {
+    expect(usernameProblem('ana.writer')).toBeNull();
+    expect(usernameProblem('Ana_Writer-2')).toBeNull();
+    expect(usernameProblem('a'.repeat(30))).toBeNull();
+    for (const bad of ['ab', 'a'.repeat(31), 'ana writer', 'ana@example.com', 'ana!', 'ñandú']) {
+      expect(usernameProblem(bad), bad).toBe('Username needs 3 to 30 letters, digits, dots, underscores or hyphens.');
+    }
+    expect(usernameProblem('  ')).toBe('Username is required.');
+    expect(usernameProblem('')).toBe('Username is required.');
+  });
+  it('the invite answers a taken or a reserved username on the username field', () => {
+    expect(inviteMessage({ ok: false, status: 409, error: 'username_taken' })).toEqual({ fields: { username: 'Username is taken.' } });
+    expect(inviteMessage({ ok: false, status: 422, error: 'invalid', fields: { username: 'That username is not available.' } })).toEqual({ fields: { username: 'That username is not available.' } });
+  });
+  it('the reset answer is read from `temp`, never `code`; `emailed` decides the line', () => {
+    expect(resetResult({ temp: 'Ab3!Ab3&Ab3k', expiresIn: 86400, emailed: true })).toEqual({ temp: 'Ab3!Ab3&Ab3k', emailed: true });
+    expect(resetResult({ temp: 'Ab3!Ab3&Ab3k', expiresIn: 86400, emailed: false })).toEqual({ temp: 'Ab3!Ab3&Ab3k', emailed: false });
+    expect(resetResult({ code: 'ABCDEFGHJKMNPQRS' })).toBeNull();
+    expect(resetResult({ temp: '' })).toBeNull();
+    expect(resetResult(null)).toBeNull();
+    expect(resetResult({ temp: 42 })).toBeNull();
+    // a missing flag is never taken for a sent email
+    expect(resetResult({ temp: 'Ab3!Ab3&Ab3k' })).toEqual({ temp: 'Ab3!Ab3&Ab3k', emailed: false });
+  });
+  it('the lines under the temporary password', () => {
+    expect(emailedLine('Ana Writer')).toBe('Emailed to Ana Writer.');
+    expect(TEAM_TEXT.notEmailed).toBe('The email did not go out. Give it to them yourself.');
+    expect(TEAM_TEXT.tempOnce).toBe('Send this temporary password privately. It works once, for 24 hours.');
+    expect(TEAM_TEXT.resetDone).toBe('Account reset. Give them the temporary password.');
+  });
+  it('an entry of the team list carries the username (or null)', () => {
+    const t = asTeam([{ id: 1, email: 'a@x.co', username: 'ana.writer', name: 'Ana', role: 'publisher', active: true, setupDone: true, lastSeen: null }]);
+    expect(t?.[0].username).toBe('ana.writer');
   });
 });

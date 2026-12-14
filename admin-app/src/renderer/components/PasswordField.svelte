@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { CAPS } from '../../shared/caps';
   // One password field with a show/hide button and a Caps Lock note (audit L-6). The value is bound by the parent,
   // which clears it once it is sent. The button keeps the focus where it is and says its state with aria-pressed.
   import Icon from '../ui/Icon.svelte';
@@ -13,15 +14,24 @@
     error = '',
     hint = '',
     describe = '',
+    oninput,
+    max = CAPS.password,
+    onleave,
   }: {
     id: string;
     label: string;
     value?: string;
-    autocomplete: 'current-password' | 'new-password';
+    autocomplete: 'current-password' | 'new-password' | 'off';
     error?: string;
     hint?: string;
     /** One more id for aria-describedby (a form error, for instance). */
     describe?: string;
+    /** A real input event (typing, paste, autofill). */
+    oninput?: () => void;
+    /** Longest value the field takes (HTML maxlength; main checks it again before any key is derived). */
+    max?: number;
+    /** The field lost focus. */
+    onleave?: () => void;
   } = $props();
 
   let shown = $state(false);
@@ -35,8 +45,8 @@
 <div class="field">
   <label for={id}>{label}</label>
   <div class="pw">
-    <input {id} type={shown ? 'text' : 'password'} {autocomplete} spellcheck="false" autocapitalize="off" bind:value
-      onkeydown={keys} onkeyup={keys} onblur={() => (caps = false)}
+    <input {id} type={shown ? 'text' : 'password'} {autocomplete} maxlength={max} spellcheck="false" autocapitalize="off" bind:value
+      onkeydown={keys} onkeyup={keys} onblur={() => { caps = false; onleave?.(); }} oninput={() => oninput?.()}
       aria-invalid={error ? 'true' : undefined}
       aria-describedby={describedBy(hint && `${id}-hint`, caps && `${id}-caps`, error && `${id}-error`, describe)} />
     <button type="button" class="eye" aria-label="Show password" aria-pressed={shown} aria-controls={id}

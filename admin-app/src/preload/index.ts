@@ -18,6 +18,8 @@ const cms = Object.freeze({
   unlock: (password: string, email?: string) => ipcRenderer.invoke(CHANNELS.unlock, password, email),
   changePassword: (current: string, next: string, totp?: string, backup?: string) =>
     ipcRenderer.invoke(CHANNELS.password, current, next, totp, backup),
+  /** "Create your new password": username (or email), the temporary password, the new password. Main checks the policy, derives the key and asks the server; answers {username} or a failure. */
+  createPassword: (who: string, temp: string, next: string) => ipcRenderer.invoke(CHANNELS.createPassword, who, temp, next),
   pickImage: () => ipcRenderer.invoke(CHANNELS.pickImage),
   /** A JPEG, PNG or WebP of at most 10 MB for the author photo (cropped and made WebP in the renderer). */
   pickPhoto: () => ipcRenderer.invoke(CHANNELS.pickPhoto),

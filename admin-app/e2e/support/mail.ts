@@ -27,6 +27,25 @@ export function codeMails(to: string, file = outboxOf()): { code: string; at: nu
   return out;
 }
 
+/** The temporary passwords emailed to `to`, oldest first (a test only: the 12 characters on a line of their own). */
+export function tempMails(to: string, file = outboxOf()): string[] {
+  let text = '';
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    const m = JSON.parse(line) as Mail;
+    if (m.to !== to || !/temporary password/i.test(m.subject)) continue;
+    const t = /^ *(\S{12}) *$/m.exec(m.text);
+    if (t) out.push(t[1]);
+  }
+  return out;
+}
+
 /** Waits for a code email newer than the first `seen` ones and answers its code. */
 export async function nextCode(to: string, seen: number, file = outboxOf()): Promise<string> {
   await expect.poll(() => codeMails(to, file).length, { timeout: 15_000 }).toBeGreaterThan(seen);

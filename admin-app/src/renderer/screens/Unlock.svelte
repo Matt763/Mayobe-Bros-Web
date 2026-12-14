@@ -76,8 +76,8 @@
     <form novalidate onsubmit={unlock} aria-describedby={error ? 'lock-error' : undefined}>
       {#if askEmail}
         <div class="field">
-          <label for="lock-email">Email</label>
-          <input id="lock-email" type="email" autocomplete="username" bind:value={email} aria-describedby={describedBy(error && 'lock-error')} />
+          <label for="lock-email">Username</label>
+          <input id="lock-email" type="text" maxlength="254" autocomplete="username" autocapitalize="off" spellcheck="false" bind:value={email} aria-describedby={describedBy(error && 'lock-error')} />
         </div>
       {/if}
       <PasswordField id="lock-password" label="Password" autocomplete="current-password" bind:value={password} describe={error ? 'lock-error' : ''} />

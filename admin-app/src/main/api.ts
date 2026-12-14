@@ -9,18 +9,19 @@
 // (cancelSignIn). The flow ends on success, a lockout, an expired step, cancel, lock or sign-out, or after FLOW_MS.
 // The server may also lock a session that was idle for over an hour (401 locked: the app locks, the password opens
 // it) and ends it 24 hours after the full sign-in (401 session_ended, reason daily).
+import { CAPS } from '../shared/caps';
 import { z } from 'zod';
 import { ROUTES, isRouteName, buildPath, type RouteName, type RouteDef } from './routes';
 import { deriveKey, checkKdf } from './kdf';
+import { checkPassword } from '../renderer/lib/passwordPolicy';
 import type { Vault } from './vault';
-import { EVENTS, type AppEvent, type AppState, type CallResult, type OtpInput, type OtpStep } from '../shared/ipc';
+import { EVENTS, type AppEvent, type AppState, type CallResult, type OtpInput, type OtpStep, type TempStep } from '../shared/ipc';
 
 export const MAX_RESPONSE = 2 * 1024 * 1024;
 export const TIMEOUT_MS = 20_000;
-export const MIN_PASSWORD = 12;
 /** How long main keeps a sign-in flow's key and challenge (the server keeps a challenge at most 20 minutes). */
 export const FLOW_MS = 20 * 60 * 1000;
-const MAX_PASSWORD = 1024;
+const MAX_PASSWORD = CAPS.password;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 /** 401 answers that mean "a wrong password or OTP", not "this session is gone". */
 const NOT_SIGNED_OUT = new Set([
@@ -55,16 +56,17 @@ export interface ApiDeps {
   now?: () => number;
 }
 
-/** A sign-in or invite acceptance waiting for its next OTP. */
+/** A sign-in or invite acceptance waiting for its next OTP (or, on a first run, for the temporary password). */
 type Flow = {
   kind: 'login' | 'accept';
+  /** What the person typed to name the account: a username, or the email of an account that has none. Sent as typed. */
   email: string;
   invite?: string;
   key: string;
   /** The server's challenge; null until it answered one (an invite whose first email had to wait has none). */
   challenge: string | null;
   /** Which OTP the server waits for: 'totp' (authenticator OTP or backup OTP) or 'email'. */
-  stage: 'totp' | 'email' | null;
+  stage: 'totp' | 'email' | 'temp' | null;
   /** What passed the 'totp' stage (sent at it, kept unless refused). */
   factor: 'totp' | 'backup' | null;
   /** The email OTP could not be sent for a passing reason: the other OTP may stand in for it. */
@@ -137,10 +139,15 @@ function check<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
 
 const password = (min: number) =>
   z.string().refine((s) => [...s].length >= min && s.length <= MAX_PASSWORD, min > 1 ? 'password_too_short' : 'password_missing');
+/** A NEW password (first run, a reset, change password, an invitation): the policy is checked here, in main, before any
+ * key is derived. The server only ever sees a key, so this is the one place the format is enforced. */
+const newPassword = z.string().max(MAX_PASSWORD);
+const weak = (pw: string): boolean => !checkPassword(pw).allMet;
+const WEAK = (): CallResult => fail(400, 'password_weak');
 const emailArg = z.string().trim().min(3).max(254);
-const otpArg = z.string().max(32).optional();
+const otpArg = z.string().max(CAPS.backupOtp).optional();
 const otpInput = z
-  .strictObject({ emailOtp: z.string().max(16).optional(), totp: z.string().max(16).optional(), backup: z.string().max(32).optional() })
+  .strictObject({ emailOtp: z.string().max(CAPS.otp).optional(), totp: z.string().max(CAPS.otp).optional(), backup: z.string().max(CAPS.backupOtp).optional() })
   .refine((c) => [c.emailOtp, c.totp, c.backup].filter((v) => v !== undefined).length === 1, 'one_otp');
 const otpNeeded = z.object({
   error: z.literal('otp_needed'),
@@ -156,7 +163,16 @@ const normOtp = (s: string) => s.toUpperCase().replace(/[\s-]+/g, '');
 const optOtp = (s: string | undefined) => (s === undefined ? undefined : normOtp(s));
 const saltAnswer = z.object({ salt: z.string(), kdf: z.unknown() });
 const signInAnswer = z.object({ token: z.string().regex(TOKEN_RE), me: z.unknown() });
-const meAnswer = z.object({ email: z.string().min(3) });
+const meAnswer = z.object({ email: z.string().min(3), username: z.string().min(3).nullable().optional() });
+/** The name that reaches this account: its username, or its email when it has none (the server reaches an account by one only). */
+const idOf = (m: { email: string; username?: string | null }): string => m.username || m.email;
+const tempAnswer = z.object({
+  stage: z.literal('temp_password'),
+  maskedEmail: z.string().max(260),
+  expiresIn: z.number().int().min(0).max(172800),
+  resendIn: z.number().int().min(0).max(3600),
+});
+const tempDone = z.object({ ok: z.literal(true), username: z.string().nullable().optional() });
 const unlockEmail = z.string().trim().min(3).max(254).optional();
 
 export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, derive = deriveKey, now = Date.now }: ApiDeps) {
@@ -263,7 +279,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       }
       if (name === 'me.get' && tok === token) {
         const a = meAnswer.safeParse(data);
-        if (a.success) account = a.data.email;
+        if (a.success) account = idOf(a.data);
       }
       return { ok: true, data };
     }
@@ -294,9 +310,9 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     return out;
   }
 
-  /** The key for `pw` with this email's salt (from the server, with KDF parameters checked). */
-  async function keyFor(email: string, pw: string): Promise<{ key: string } | { fail: CallResult }> {
-    const s = await send('auth.salt', {}, { email });
+  /** The key for `pw` with this account's salt (from the server, with KDF parameters checked). `who` is the name as typed. */
+  async function keyFor(who: string, pw: string): Promise<{ key: string } | { fail: CallResult }> {
+    const s = await send('auth.salt', {}, { identifier: who });
     if (!s.ok) return { fail: s };
     const a = saltAnswer.safeParse(s.data);
     if (!a.success) return { fail: fail(0, 'bad_answer') };
@@ -317,7 +333,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       return { fail: me };
     }
     const a = meAnswer.safeParse(me.data);
-    return a.success ? { email: a.data.email } : { fail: fail(0, 'bad_answer') };
+    return a.success ? { email: idOf(a.data) } : { fail: fail(0, 'bad_answer') };
   }
 
   /** Ends the current session: forgotten here at once (memory and vault), then the server is told (best effort). */
@@ -338,7 +354,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
   async function flowStep(f: Flow, extra: Record<string, unknown>): Promise<CallResult> {
     const route = f.kind === 'login' ? 'auth.login' : 'setup.accept';
     const id = await deviceId();
-    const base: Record<string, unknown> = { email: f.email, ...(f.invite !== undefined ? { code: f.invite } : {}), key: f.key, deviceId: id };
+    const base: Record<string, unknown> = { identifier: f.email, ...(f.invite !== undefined ? { code: f.invite } : {}), key: f.key, deviceId: id };
     if (device) base.deviceName = device;
     const body = check(ROUTES[route].body!, { ...base, ...extra }, 'body');
     const r = await send(route, {}, body);
@@ -349,12 +365,19 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       return fail(0, 'flow_gone');
     }
     if (r.ok) {
+      // the first run: the right initial password made the server email a temporary password (no token yet)
+      const t = f.kind === 'login' ? tempAnswer.safeParse(r.data) : null;
+      if (t?.success) {
+        f.stage = 'temp';
+        const step: TempStep = { step: 'temp', maskedEmail: t.data.maskedEmail, expiresIn: t.data.expiresIn, resendIn: t.data.resendIn };
+        return { ok: true, data: step };
+      }
       endFlow();
       const a = signInAnswer.safeParse(r.data);
       if (!a.success) return fail(0, 'bad_answer');
       await startSession(a.data.token);
       const m = meAnswer.safeParse(a.data.me);
-      if (m.success) account = m.data.email;
+      if (m.success) account = idOf(m.data);
       return { ok: true, data: { me: a.data.me, usedBackup: f.factor === 'backup' || f.last === 'backup' } };
     }
     if (r.error === 'otp_needed') {
@@ -478,8 +501,9 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     /** Invite acceptance, step 1: like login; the email OTP is sent now and the password is set only after it. */
     async acceptInvite(email: unknown, invitation: unknown, pw: unknown): Promise<CallResult> {
       const e = check(emailArg, email, 'email');
-      const c = normOtp(check(z.string().trim().min(1).max(64), invitation, 'invitation'));
-      const p = check(password(MIN_PASSWORD), pw, 'password');
+      const c = normOtp(check(z.string().trim().min(1).max(CAPS.invitationKey), invitation, 'invitation'));
+      const p = check(newPassword, pw, 'password');
+      if (weak(p)) return WEAK();
       return exclusive(() => startFlow({ kind: 'accept', email: e, invite: c }, p));
     },
 
@@ -502,7 +526,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       return exclusive(async () => {
         const f = liveFlow();
         if (!f) return fail(0, 'flow_gone');
-        if (f.stage !== 'email') return fail(0, 'wrong_step');
+        if (f.stage !== 'email' && f.stage !== 'temp') return fail(0, 'wrong_step');
         // an invite whose first email had to wait has no challenge yet: it starts again
         return flowStep(f, f.challenge ? { challenge: f.challenge } : {});
       });
@@ -537,10 +561,11 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
 
     async changePassword(current: unknown, next: unknown, totp?: unknown, backup?: unknown): Promise<CallResult> {
       const cur = check(password(1), current, 'password');
-      const nxt = check(password(MIN_PASSWORD), next, 'new_password');
+      const nxt = check(newPassword, next, 'new_password');
       const t = optOtp(check(otpArg, totp, 'totp'));
       const bk = optOtp(check(otpArg, backup, 'backup'));
       if (locked) return fail(423, 'locked');
+      if (weak(nxt)) return WEAK();
       return exclusive(async () => {
         const me = await myEmail();
         if ('fail' in me) return me.fail;
@@ -549,6 +574,27 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
         const b = await keyFor(me.email, nxt);
         if ('fail' in b) return b.fail;
         return send('me.password', {}, check(ROUTES['me.password'].body!, { key: a.key, newKey: b.key, totp: t, backup: bk }, 'body'));
+      });
+    },
+
+    /** "Create your new password": the temporary password (from the first-run email or the CEO's reset) opens it. The policy is
+     * checked here BEFORE any key is derived; the new password's key uses the account's salt, asked with the name as typed.
+     * The temporary password goes to the server as it is typed; the new password never leaves main except as its key. On success
+     * the first-run flow (which holds the INITIAL password's key) is dropped. */
+    async createPassword(identifier: unknown, temp: unknown, newPass: unknown): Promise<CallResult> {
+      const who = check(emailArg, identifier, 'identifier');
+      const t = check(z.string().trim().min(1).max(CAPS.tempPassword), temp, 'temp_password');
+      const nxt = check(newPassword, newPass, 'new_password');
+      if (weak(nxt)) return WEAK();
+      return exclusive(async () => {
+        const k = await keyFor(who, nxt);
+        if ('fail' in k) return k.fail;
+        const r = await send('temp.accept', {}, check(ROUTES['temp.accept'].body!, { identifier: who, tempPassword: t, key: k.key }, 'body'));
+        if (!r.ok) return r;
+        endFlow();
+        const a = tempDone.safeParse(r.data);
+        if (!a.success) return fail(0, 'bad_answer');
+        return { ok: true, data: { username: a.data.username ?? null } };
       });
     },
 

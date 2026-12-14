@@ -61,7 +61,7 @@ async function run(dataDir: string, env: Record<string, string>, port: number, r
     const read = (b: Buffer) => {
       out += b.toString();
       const m = out.match(/invite code \(email owner@dev\.local, name ([^)]+)\): (\S+)/);
-      if (/Listening on/.test(out) && (m || !reset)) {
+      if (/Listening on/.test(out) && (m || !reset || extra.includes('--first-run'))) {
         clearTimeout(timer);
         resolve(m ? { name: m[1], code: m[2] } : known);
       }

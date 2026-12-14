@@ -28,7 +28,7 @@ test.describe.configure({ mode: 'serial' });
 
 const EMAIL = 'owner@dev.local';
 const MASKED = 'o•••@d•••.local';
-const PASSWORD = 'river-lantern-quiet-47';
+const PASSWORD = 'River-Lantern-Quiet-471';
 const PHOTO = fileURLToPath(new URL('../../assets/img/icon-512.png', import.meta.url));
 const BIO =
   'Writes and checks guides on study, careers and small business for readers in Tanzania. Every fact is compared with an official source before it goes out.';
@@ -50,7 +50,7 @@ const password = (win: Page) => win.getByLabel('Password', { exact: true });
 
 /** Email and password, up to the authenticator OTP step. */
 async function toTotp(win: Page) {
-  await win.getByLabel('Email').fill(EMAIL);
+  await win.getByLabel('Username').fill(EMAIL);
   await password(win).fill(PASSWORD);
   await win.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(win.getByRole('heading', { name: 'Authenticator OTP' })).toBeVisible({ timeout: 20_000 });
@@ -75,43 +75,33 @@ test('first login: invite, email OTP, authenticator, backup OTPs, profile, then 
     let win = await app.firstWindow();
     await expect(win.getByRole('heading', { name: 'Sign in' })).toBeVisible();
     await noMenu(win);
-    await expect(win.getByText('Forgot your password? Ask the owner to reset your account.')).toBeVisible();
+    await expect(win.getByText('Forgot your password? Ask the Administrator to reset it.')).toBeVisible();
     await shootAt(app, win, '01-password-step');
 
     await win.getByRole('button', { name: 'I have an invitation key' }).click();
     await expect(win.getByRole('heading', { name: 'Accept your invite' })).toBeVisible();
-    await win.getByLabel('Email').fill(EMAIL);
+    await win.getByLabel('Username').fill(EMAIL);
     await win.getByLabel('Invitation key').fill(process.env.E2E_INVITE!);
     const pw = win.getByLabel('New password', { exact: true });
     const again = win.getByLabel('New password again');
     await expect(pw).toHaveAttribute('autocomplete', 'new-password');
 
-    // the app's own password rules, before anything is sent
+    // the app's own password rules: the button stays off until every rule is met and the copy matches
+    const accept = win.getByRole('button', { name: 'Accept invite', exact: true });
+    await win.getByLabel('Invitation key').fill(process.env.E2E_INVITE!);
     await pw.fill('short');
     await again.fill('short');
-    await win.getByRole('button', { name: 'Accept invite', exact: true }).click();
-    await expect(win.getByText('Password needs at least 12 characters.')).toBeVisible();
-    await expect(pw).toBeFocused();
-    await pw.fill('password1234');
-    await again.fill('password1234');
-    await win.getByRole('button', { name: 'Accept invite', exact: true }).click();
-    await expect(win.getByText('That password is too common.')).toBeVisible();
-    await pw.fill('my-owner-account-pass');
-    await again.fill('my-owner-account-pass');
-    await win.getByRole('button', { name: 'Accept invite', exact: true }).click();
-    await expect(win.getByText('Password must not contain your email name.')).toBeVisible();
+    await expect(accept).toBeDisabled();
+    await expect(win.getByText('Add ', { exact: false }).first()).toBeAttached();
     await pw.fill(PASSWORD);
     await again.fill(PASSWORD + 'x');
-    await win.getByRole('button', { name: 'Accept invite', exact: true }).click();
-    await expect(win.getByText('Passwords do not match.')).toBeVisible();
-    // nothing was sent: both passwords stay to be checked with Show password (M-9)
-    await expect(pw).toHaveValue(PASSWORD);
-    await expect(again).toHaveValue(PASSWORD + 'x');
-    // an error on another field keeps them too (L-6)
-    await win.getByLabel('Invitation key').fill('');
+    await expect(accept).toBeDisabled();
+    await expect(win.getByText('Passwords do not match.').first()).toBeVisible();
+    // an error on another field keeps the passwords too (L-6)
     await again.fill(PASSWORD);
-    await win.getByRole('button', { name: 'Accept invite', exact: true }).click();
-    await expect(win.getByText('Invitation key is required.')).toBeVisible();
+    await expect(accept).toBeEnabled();
+    await win.getByLabel('Invitation key').fill('');
+    await expect(accept).toBeDisabled();
     await expect(pw).toHaveValue(PASSWORD);
     await win.getByLabel('Invitation key').fill(process.env.E2E_INVITE!);
     const seen = codeMails(EMAIL).length;
@@ -276,11 +266,11 @@ test('a wrong password says only that email or password is wrong; the password c
   const app = await launch();
   try {
     const win = await app.firstWindow();
-    await win.getByLabel('Email').fill(EMAIL);
+    await win.getByLabel('Username').fill(EMAIL);
     const pw = password(win);
     await expect(pw).toHaveAttribute('type', 'password');
     await expect(pw).toHaveAttribute('autocomplete', 'current-password');
-    await pw.fill('river-lantern-quiet-48');
+    await pw.fill('River-Lantern-Quiet-481');
     const eye = win.getByRole('button', { name: 'Show password' });
     await expect(eye).toHaveAttribute('aria-pressed', 'false');
     await eye.click();
@@ -289,7 +279,7 @@ test('a wrong password says only that email or password is wrong; the password c
     await eye.click();
     await expect(pw).toHaveAttribute('type', 'password');
     await win.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await expect(win.getByText('Email or password is wrong.')).toBeVisible({ timeout: 20_000 });
+    await expect(win.getByText('Username or password is incorrect.')).toBeVisible({ timeout: 20_000 });
     await expect(pw).toHaveValue('');
     await noMenu(win);
   } finally {
@@ -430,7 +420,7 @@ test('an invite whose email cannot be sent says to ask the owner', async () => {
   try {
     const win = await app.firstWindow();
     await win.getByRole('button', { name: 'I have an invitation key' }).click();
-    await win.getByLabel('Email').fill(EMAIL);
+    await win.getByLabel('Username').fill(EMAIL);
     await win.getByLabel('Invitation key').fill(server.invite);
     await win.getByLabel('New password', { exact: true }).fill(PASSWORD);
     await win.getByLabel('New password again').fill(PASSWORD);

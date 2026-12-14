@@ -1,6 +1,7 @@
 // IPC between the renderer and main. Every handler first checks that the sender is the app's own top frame (the built
 // renderer file, or the checked dev server address), then checks its arguments with zod. Only type imports from
 // 'electron', so the tests run in plain Node.
+import { CAPS } from '../shared/caps';
 import type { BrowserWindow, Dialog, IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
 import { open, rename, unlink, type FileHandle } from 'node:fs/promises';
@@ -50,6 +51,7 @@ export interface IpcApi {
   cancelSignIn(): void;
   unlock(password: unknown, email?: unknown): Promise<CallResult>;
   changePassword(current: unknown, next: unknown, totp?: unknown, backup?: unknown): Promise<CallResult>;
+  createPassword(identifier: unknown, temp: unknown, next: unknown): Promise<CallResult>;
   state(): AppState;
 }
 
@@ -74,13 +76,14 @@ const s = (max: number) => z.string().max(max);
 const opt = (max: number) => z.string().max(max).optional().nullable().transform((v) => v ?? undefined);
 const ARGS = {
   call: z.tuple([s(64), z.unknown().optional(), z.unknown().optional()]),
-  login: z.tuple([s(254), s(1024)]),
-  accept: z.tuple([s(254), s(64), s(1024)]),
-  codes: z.tuple([z.strictObject({ emailOtp: s(16).optional(), totp: s(16).optional(), backup: s(32).optional() })]),
+  login: z.tuple([s(254), s(CAPS.password)]),
+  accept: z.tuple([s(254), s(CAPS.invitationKey), s(CAPS.password)]),
+  codes: z.tuple([z.strictObject({ emailOtp: s(CAPS.otp).optional(), totp: s(CAPS.otp).optional(), backup: s(CAPS.backupOtp).optional() })]),
   resend: z.tuple([]),
   cancelSignIn: z.tuple([]),
-  unlock: z.union([z.tuple([s(1024)]), z.tuple([s(1024), opt(254)])]),
-  password: z.tuple([s(1024), s(1024), opt(32), opt(32)]),
+  unlock: z.union([z.tuple([s(CAPS.password)]), z.tuple([s(CAPS.password), opt(254)])]),
+  password: z.tuple([s(CAPS.password), s(CAPS.password), opt(CAPS.otp), opt(CAPS.backupOtp)]),
+  createPassword: z.tuple([s(254), s(CAPS.tempPassword), s(CAPS.password)]),
   pickImage: z.tuple([]),
   pickPhoto: z.tuple([]),
   saveText: z.tuple([s(100), z.string().refine((t) => Buffer.byteLength(t, 'utf8') <= MAX_SAVE_TEXT, 'too long')]),
@@ -132,6 +135,10 @@ export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copy
   ipcMain.handle(CHANNELS.password, guard((_e, a) => {
     const [cur, next, totp, backup] = args(ARGS.password, a);
     return api.changePassword(cur, next, totp, backup);
+  }));
+  ipcMain.handle(CHANNELS.createPassword, guard((_e, a) => {
+    const [who, temp, next] = args(ARGS.createPassword, a);
+    return api.createPassword(who, temp, next);
   }));
   ipcMain.handle(CHANNELS.state, guard((_e, a) => {
     args(ARGS.state, a);

@@ -2,6 +2,7 @@
 // `params` are the path's :names plus any query keys (a param that is not in the path goes into the query string);
 // both params and body are checked with zod BEFORE any request. The server checks every value again.
 // internal: only main may call it (it carries a password key or returns a token); the renderer's call() refuses it.
+import { CAPS } from '../shared/caps';
 import { z } from 'zod';
 
 const MEDIA_MAX = 250 * 1024; // the server's picture limit (drafts.js PICTURE_MAX)
@@ -91,14 +92,18 @@ const r = (method: Method, path: string, params: z.ZodType, extra: Partial<Route
 
 export const ROUTES = Object.freeze({
   // sign-in (main only)
-  'auth.salt': r('POST', '/v1/auth/salt', P.none, { auth: false, internal: true, body: z.strictObject({ email }) }),
+  'auth.salt': r('POST', '/v1/auth/salt', P.none, { auth: false, internal: true, body: z.strictObject({ identifier: email }) }),
   'auth.login': r('POST', '/v1/auth/login', P.none, {
-    auth: false, internal: true, body: z.strictObject({ email, key, ...codes, ...signInStep }),
+    auth: false, internal: true, body: z.strictObject({ identifier: email, key, ...codes, ...signInStep }),
   }),
   'auth.unlock': r('POST', '/v1/auth/unlock', P.none, { internal: true, body: z.strictObject({ key }) }),
   'auth.logout': r('POST', '/v1/auth/logout', P.none),
   'setup.accept': r('POST', '/v1/setup/accept', P.none, {
-    auth: false, internal: true, body: z.strictObject({ email, code: str(64), key, ...signInStep }),
+    auth: false, internal: true, body: z.strictObject({ identifier: email, code: str(64), key, ...signInStep }),
+  }),
+  // "Create your new password": a temporary password (first run, or the CEO's reset) and the NEW password's key
+  'temp.accept': r('POST', '/v1/temp-password/accept', P.none, {
+    auth: false, internal: true, body: z.strictObject({ identifier: email, tempPassword: str(64), key }),
   }),
   'setup.recoveryAck': r('POST', '/v1/setup/recovery-ack', P.none),
   'setup.recoveryRegenerate': r('POST', '/v1/setup/recovery-regenerate', P.none),
@@ -131,7 +136,7 @@ export const ROUTES = Object.freeze({
   'me.photoGet': r('GET', '/v1/me/photo', P.none, { bytes: true }),
   // team (owner)
   'team.list': r('GET', '/v1/team', P.none),
-  'team.invite': r('POST', '/v1/team/invite', P.none, { body: z.strictObject({ email, name: str(200), role }) }),
+  'team.invite': r('POST', '/v1/team/invite', P.none, { body: z.strictObject({ email, name: str(200), role, username: str(CAPS.username).optional() }) }),
   'team.patch': r('PATCH', '/v1/team/:userId', P.userId, { body: z.strictObject({ role: role.optional(), active: z.boolean().optional() }) }),
   'team.reset': r('POST', '/v1/team/:userId/reset', P.userId),
   // clears a member's account lock (wrong tries by others, or 100 wrong OTPs in a row)

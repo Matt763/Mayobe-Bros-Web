@@ -49,7 +49,7 @@ import { wrapD1 } from '../scripts/lib/d1-shim.mjs';
 import { makeR2 } from './test/helpers.mjs';
 import { FakeGitHub } from './test/fake-github.mjs';
 import { fakeAe, point, ACCOUNT } from './test/fake-ae.mjs';
-import { ownerInviteSql } from './scripts/owner-invite.mjs';
+import { ownerInviteSql, ownerFirstRunSql } from './scripts/owner-invite.mjs';
 import { latestDay, addDays as gscAddDay, ARTICLE_PATH_RE } from './src/stats/gsc.js';
 import { latestDay as cwaLatestDay } from './src/stats/cwa.js';
 
@@ -61,7 +61,7 @@ const DEV_FILES = new Set(['cms.sqlite', 'cms.sqlite-wal', 'cms.sqlite-shm', 'cm
 const CODE_LINE = /^ *([23456789A-HJKMNP-Z]{3}) ([23456789A-HJKMNP-Z]{2}) *$/m; // the code line of a sign-in email
 const BODY_MAX =32 * 1024 * 1024; // the Worker applies its own, smaller limits
 
-const USAGE = `Usage: node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset] [--seed-stats]
+const USAGE = `Usage: node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset] [--seed-stats] [--first-run]
 Local development server for the CMS Worker. It listens on ${HOST} only and talks to a fake GitHub
 loaded from the local repository: nothing is committed to the real repository or sent anywhere.`;
 
@@ -73,6 +73,7 @@ function args() {
         repo: { type: 'string', default: path.resolve(HERE, '..') },
         reset: { type: 'boolean', default: false },
         'seed-stats': { type: 'boolean', default: false },
+        'first-run': { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -808,12 +809,21 @@ async function main() {
     console.error(e.code === 'EADDRINUSE' ? `Port ${port} is in use. Choose another with --port.` : e.message);
     process.exit(1);
   });
+  // --first-run (development only): the owner starts with the made-up initial password 0700000000 and the username dev.owner,
+  // as `owner-invite.mjs --first-run` makes them, instead of an invitation key (e2e/first-run.spec.ts).
+  let firstRun = false;
+  if (opt['first-run'] && !db.prepare("SELECT id FROM users WHERE role = 'owner'").get()) {
+    const f = await ownerFirstRunSql({ email: DEV_EMAIL, name: ownerName, username: 'dev.owner', pepper: env.PEPPER, password: '0700000000' });
+    for (const s of f.sql) db.exec(s);
+    firstRun = true;
+  }
   server.listen(port, HOST, () => {
-    const code = ownerInvite(db, ownerName, env.PEPPER);
+    const code = opt['first-run'] ? null : ownerInvite(db, ownerName, env.PEPPER);
     const posts = [...files.keys()].filter((k) => k.startsWith('content/posts/')).length;
     console.log('Mayobe Bros CMS dev server (development only, fake GitHub, nothing is published).');
     console.log(`Repository read from ${repo}: ${posts} posts. Data in ${dir}`);
-    if (code) console.log(`Dev owner invite code (email ${DEV_EMAIL}, name ${ownerName}): ${code}`);
+    if (opt['first-run']) console.log(firstRun ? `Dev owner first run (email ${DEV_EMAIL}, username dev.owner, name ${ownerName}): the initial password is 0700000000` : `The dev owner (${DEV_EMAIL}) already exists.`);
+    else if (code) console.log(`Dev owner invite code (email ${DEV_EMAIL}, name ${ownerName}): ${code}`);
     else console.log(`The dev owner (${DEV_EMAIL}) has already signed up. Run with --reset to start over.`);
     console.log(`Emails go to ${path.join(dir, 'outbox.jsonl')}; email OTPs are printed here as [mail] lines.`);
     console.log(`Listening on http://${HOST}:${port}`);

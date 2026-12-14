@@ -355,7 +355,7 @@ describe('server-side limits', () => {
   it('a wrong OTP on a signed-in check (password change) does not sign out', async () => {
     for (const error of ['totp_wrong', 'totp_used', 'backup_wrong', 'otp_needed']) {
       const { api, emit } = await signedIn(answering(() => jsonRes({ error }, 401)));
-      expect(await api.changePassword('a long password 1', 'a long password 2', '123456')).toMatchObject({ ok: false, error });
+      expect(await api.changePassword('TesT.Pass123', 'TesT.Pass456', '123456')).toMatchObject({ ok: false, error });
       expect(api.signedIn(), error).toBe(true);
       expect(emit).not.toHaveBeenCalled();
     }
@@ -399,7 +399,7 @@ describe('password flows', () => {
 
   const body = (c: Call) => JSON.parse(String(c.init.body));
   const path = (c: Call) => new URL(c.url).pathname;
-  const BASE_BODY = { email: 'ann@example.com', key: KEY, deviceId: DEVICE_ID, deviceName: 'test' };
+  const BASE_BODY = { identifier: 'ann@example.com', key: KEY, deviceId: DEVICE_ID, deviceName: 'test' };
 
   it('login: password, then the authenticator OTP, then the email OTP; never the password or token back', async () => {
     const { api, calls, vault, derive } = setup(server);
@@ -659,11 +659,11 @@ describe('password flows', () => {
     expect(await api.resendCode()).toMatchObject({ error: 'flow_gone' });
   });
 
-  it('accept needs 12 characters, sends email, invitation key, key and device, then the email OTP', async () => {
+  it('accept refuses a weak password before any key is derived, sends the name, invitation key, invitation key, key and device, then the email OTP', async () => {
     const { api, calls, derive } = setup(server);
-    await expect(api.acceptInvite('ann@example.com', 'ABCDEFGHJKMNPQRS', 'short')).rejects.toThrow();
+    expect(await api.acceptInvite('ann@example.com', 'ABCDEFGHJKMNPQRS', 'short')).toEqual({ ok: false, status: 400, error: 'password_weak' });
     expect(calls).toHaveLength(0);
-    expect(await api.acceptInvite('ann@example.com', 'abcd-efgh-jkmn-pqrs', 'a long password 1')).toEqual({
+    expect(await api.acceptInvite('ann@example.com', 'abcd-efgh-jkmn-pqrs', 'TesT.Pass123')).toEqual({
       ok: true, data: { step: 'email', email: 'ann@example.com', masked: MASKED, expiresIn: 600, resendIn: 60, sent: true },
     });
     expect(body(calls[1])).toEqual({ ...BASE_BODY, code: 'ABCDEFGHJKMNPQRS' });
@@ -677,11 +677,11 @@ describe('password flows', () => {
 
   it('accept with the email failing keeps no flow (there is no other way in); a first-step wait keeps it', async () => {
     const a = setup((c) => (path(c) === '/v1/setup/accept' ? jsonRes({ error: 'mail_unavailable', backupAllowed: false }, 503) : server(c)));
-    expect(await a.api.acceptInvite('ann@example.com', 'ABCDEFGHJKMNPQRS', 'a long password 1')).toMatchObject({ status: 503, error: 'mail_unavailable' });
+    expect(await a.api.acceptInvite('ann@example.com', 'ABCDEFGHJKMNPQRS', 'TesT.Pass123')).toMatchObject({ status: 503, error: 'mail_unavailable' });
     expect(a.api.hasFlow()).toBe(false);
     let wait = true;
     const b = setup((c) => (path(c) === '/v1/setup/accept' && wait ? jsonRes({ error: 'otp_wait', retryAfter: 30, hourly: false }, 429) : server(c)));
-    expect(await b.api.acceptInvite('ann@example.com', 'ABCDEFGHJKMNPQRS', 'a long password 1')).toMatchObject({ error: 'otp_wait', retryAfter: 30 });
+    expect(await b.api.acceptInvite('ann@example.com', 'ABCDEFGHJKMNPQRS', 'TesT.Pass123')).toMatchObject({ error: 'otp_wait', retryAfter: 30 });
     wait = false;
     // no challenge came back: the resend starts the email step again
     expect(await b.api.resendCode()).toMatchObject({ ok: true, data: { step: 'email', sent: true } });
@@ -709,12 +709,13 @@ describe('password flows', () => {
 
   it('password change sends key, newKey and the backup OTP', async () => {
     const { api, calls, derive } = await signedIn(server);
-    expect(await api.changePassword('correct horse battery', 'a brand new password', undefined, 'abcd-efgh-jkmnp')).toEqual({ ok: true, data: null });
+    expect(await api.changePassword('correct horse battery', 'NewT.Pass789', undefined, 'abcd-efgh-jkmnp')).toEqual({ ok: true, data: null });
     expect(derive).toHaveBeenCalledTimes(2);
     const last = calls[calls.length - 1];
     expect(new URL(last.url).pathname).toBe('/v1/me/password');
     expect(JSON.parse(String(last.init.body))).toEqual({ key: KEY, newKey: KEY, backup: 'ABCDEFGHJKMNP' });
-    await expect(api.changePassword('correct horse battery', 'too short')).rejects.toThrow();
+    expect(await api.changePassword('correct horse battery', 'too short')).toEqual({ ok: false, status: 400, error: 'password_weak' });
+    expect(derive).toHaveBeenCalledTimes(2);
   });
 
   it('logout forgets locally even when the server fails or times out', async () => {
@@ -762,7 +763,7 @@ describe('password flows', () => {
     const first = s.api.login('ann@example.com', 'correct horse battery');
     await new Promise((r) => setTimeout(r, 5));
     expect(await s.api.login('ann@example.com', 'correct horse battery')).toEqual({ ok: false, status: 0, error: 'busy' });
-    expect(await s.api.acceptInvite('ann@example.com', 'ABCDEFGHJKMNPQRS', 'a long password 1')).toMatchObject({ error: 'busy' });
+    expect(await s.api.acceptInvite('ann@example.com', 'ABCDEFGHJKMNPQRS', 'TesT.Pass123')).toMatchObject({ error: 'busy' });
     release();
     expect(await first).toMatchObject({ ok: true });
     expect(await s.api.login('ann@example.com', 'correct horse battery')).toMatchObject({ ok: true });

@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { CAPS } from '../../shared/caps';
   // The owner's Team screen: everyone's account (name, email, role, setup, last seen), inviting a person (the invitation key is
-  // shown once with Copy), and per person: role, switch off or on, reset (a new invitation key), unlock, sessions with "Sign out
+  // shown once with Copy; a username is asked for), and per person: role, switch off or on, reset (a temporary password, shown
+  // once with Copy and emailed to the person), unlock, sessions with "Sign out
   // everywhere", and computers with Remove. Device names are typed by people: shown as text only.
   import { onMount, tick } from 'svelte';
   import { cms, safe, type Fail } from '../lib/cms';
@@ -8,7 +10,7 @@
   import { describedBy, focusFirstError } from '../lib/focus';
   import { me, syncState, openPage } from '../lib/stores';
   import {
-    TEAM_TEXT, asTeam, asList, inviteMessage, teamMessage, when, day, type Member, type Session, type Device,
+    TEAM_TEXT, asTeam, asList, inviteMessage, teamMessage, usernameProblem, resetResult, emailedLine, when, day, type Member, type Session, type Device,
   } from '../lib/team';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
@@ -40,13 +42,14 @@
 
   // invite
   let email = $state('');
+  let username = $state('');
   let name = $state('');
   let role = $state<'publisher' | 'admin'>('publisher');
   let errors = $state<Record<string, string>>({});
   let formError = $state('');
   let inviting = $state(false);
-  /** The code shown once (after an invite or a reset). */
-  let shown = $state<{ code: string; who: string; invite: boolean } | null>(null);
+  /** The invitation key or temporary password shown once (after an invite or a reset). `emailed`: the reset's email went out. */
+  let shown = $state<{ code: string; who: string; name: string; username?: string; invite: boolean; emailed?: boolean } | null>(null);
   let copyStatus = $state('');
 
   // the person opened below the list
@@ -66,7 +69,7 @@
 
   const open = $derived(team.find((m) => m.id === openId) ?? null);
   const self = $derived(open != null && open.id === $me?.id);
-  const ORDER = ['email', 'name', 'role'];
+  const ORDER = ['email', 'username', 'name', 'role'];
   const idOf = (k: string) => `ti-${k}`;
 
   async function failed(r: Fail): Promise<string> {
@@ -125,12 +128,14 @@
     const next: Record<string, string> = {};
     const ep = emailProblem(email);
     if (ep) next.email = ep;
+    const up = usernameProblem(username);
+    if (up) next.username = up;
     const n = name.trim();
     if ([...n].length < 2 || [...n].length > 60) next.name = TEAM_TEXT.nameRequired;
     errors = next;
     if (Object.keys(next).length) return focusFirstError(next, ORDER, idOf);
     inviting = true;
-    const r = await safe(() => cms.call('team.invite', {}, { email: email.trim(), name: n, role }));
+    const r = await safe(() => cms.call('team.invite', {}, { email: email.trim(), name: n, role, username: username.trim().toLowerCase() }));
     inviting = false;
     if (!r.ok) {
       const m = inviteMessage(r);
@@ -147,14 +152,15 @@
       formError = TEAM_TEXT.loadFailed;
       return;
     }
-    await showCode({ code, who: email.trim(), invite: true });
+    await showCode({ code, who: email.trim(), name: n, username: username.trim().toLowerCase(), invite: true });
     email = '';
+    username = '';
     name = '';
     role = 'publisher';
     await load();
   }
 
-  async function showCode(c: { code: string; who: string; invite: boolean }) {
+  async function showCode(c: NonNullable<typeof shown>) {
     shown = c;
     copyStatus = '';
     await tick();
@@ -237,10 +243,11 @@
   function reset() {
     if (!open) return;
     const who = open.email;
-    ask(`Reset ${open.name}?`, 'Their password, authenticator and backup one-time passwords (OTPs) are cleared and they are signed out. They set up again with a new invitation key. Their profile and drafts stay.', 'Reset',
+    const name = open.name;
+    ask(`Reset ${open.name}?`, 'Their password, authenticator and backup one-time passwords (OTPs) are cleared and they are signed out. A temporary password is made, emailed to them and shown to you once. They use it to create a new password. Their profile and drafts stay.', 'Reset password',
       () => act(() => cms.call('team.reset', uid()), TEAM_TEXT.resetDone, async (data) => {
-        const code = (data as { code?: unknown })?.code;
-        if (typeof code === 'string') await showCode({ code, who, invite: false });
+        const t = resetResult(data);
+        if (t) await showCode({ code: t.temp, who, name, invite: false, emailed: t.emailed });
       }));
   }
 
@@ -295,16 +302,17 @@
 
   {#if shown}
     <section class="card code-card" aria-labelledby="code-title">
-      <h2 id="code-title" tabindex="-1">{shown.invite ? 'Invitation key' : 'New invitation key'} for {shown.who}</h2>
-      <p class="code" data-testid="invite-code">{shown.code}</p>
+      <h2 id="code-title" tabindex="-1">{shown.invite ? 'Invitation key' : 'Temporary password'} for {shown.invite ? shown.who : shown.name}</h2>
+      {#if shown.invite && shown.username}<p class="note" data-testid="invite-username">Username: <strong>{shown.username}</strong>. Tell them this with the key.</p>{/if}
+      <p class="code" data-testid={shown.invite ? 'invite-code' : 'temp-password'}>{shown.code}</p>
       <div class="actions tight">
         <button type="button" class="btn btn-secondary" onclick={copy}>Copy</button>
         <p class="status" role="status">{copyStatus}</p>
       </div>
-      <p class="note">{TEAM_TEXT.codeOnce}</p>
-      {#if shown.invite}<p class="note">{TEAM_TEXT.verifyAddress}</p>{/if}
+      <p class="note">{shown.invite ? TEAM_TEXT.codeOnce : TEAM_TEXT.tempOnce}</p>
+      {#if shown.invite}<p class="note">{TEAM_TEXT.verifyAddress}</p>{:else}<p class="note" data-testid="temp-emailed">{shown.emailed ? emailedLine(shown.name) : TEAM_TEXT.notEmailed}</p>{/if}
       <div class="actions tight">
-        <button type="button" class="link-btn" onclick={() => (shown = null)}>Done, hide the key</button>
+        <button type="button" class="link-btn" onclick={() => (shown = null)}>{shown.invite ? 'Done, hide the key' : 'Done, hide the password'}</button>
       </div>
     </section>
   {/if}
@@ -325,7 +333,7 @@
           <tbody use:reveal>
             {#each team as m (m.id)}
               <tr class:sel={m.id === openId}>
-                <td><span class="name" title={m.name}>{m.name}</span><span class="muted email">{emailHead(m.email)}<wbr />{emailTail(m.email)}</span></td>
+                <td><span class="name" title={m.name}>{m.name}</span>{#if m.username}<span class="muted uname" data-testid="member-username">{m.username}</span>{/if}<span class="muted email">{emailHead(m.email)}<wbr />{emailTail(m.email)}</span></td>
                 <td class="cap nowrap"><span class="role role-{roleOf(m.role)}" style:--rc-l={ROLE_THEMES[roleOf(m.role)].light.focus}
                   style:--rc-d={ROLE_THEMES[roleOf(m.role)].dark.focus}><Icon name={ROLE_ICON[roleOf(m.role)]} size={15} />{m.role}</span></td>
                 <td class="nowrap">{m.setupDone ? 'Done' : 'Not yet'}</td>
@@ -361,6 +369,13 @@
           {#if errors.email}<p class="field-error" id="ti-email-error">{errors.email}</p>{/if}
         </div>
         <div class="field">
+          <label for="ti-username">Username</label>
+          <input id="ti-username" type="text" maxlength={CAPS.username} autocomplete="off" autocapitalize="off" spellcheck="false" bind:value={username}
+            aria-invalid={errors.username ? 'true' : undefined} aria-describedby={describedBy('ti-username-hint', errors.username && 'ti-username-error')} />
+          <p class="hint" id="ti-username-hint">What they sign in with. Letters, digits, dots, underscores or hyphens.</p>
+          {#if errors.username}<p class="field-error" id="ti-username-error">{errors.username}</p>{/if}
+        </div>
+        <div class="field">
           <label for="ti-name">Name</label>
           <input id="ti-name" type="text" autocomplete="off" bind:value={name}
             aria-invalid={errors.name ? 'true' : undefined} aria-describedby={describedBy('ti-name-hint', errors.name && 'ti-name-error')} />
@@ -386,7 +401,7 @@
   {#if open}
     <section class="card person" id="person" aria-labelledby="person-title">
       <h2 id="person-title" tabindex="-1">{open.name}</h2>
-      <p class="muted">{open.email}</p>
+      <p class="muted">{open.email}{#if open.username} · {open.username}{/if}</p>
       <p class="status" role="status">{status}</p>
       {#if actError}<p class="form-error" role="alert">{actError}</p>{/if}
 
@@ -408,7 +423,7 @@
             {:else}
               <button type="button" class="btn btn-secondary" disabled={acting} onclick={switchOn}>Switch on</button>
             {/if}
-            <button type="button" class="btn btn-danger" disabled={acting || !open.active} onclick={reset}>Reset</button>
+            <button type="button" class="btn btn-danger" disabled={acting || !open.active} onclick={reset}>Reset password</button>
             {#if !open.active}<p class="muted">Switch the account on to reset it.</p>{/if}
           </div>
         </div>
@@ -501,6 +516,7 @@
   .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; font-weight: 700; color: var(--text); }
   .cap { text-transform: capitalize; }
   .email { overflow-wrap: anywhere; }
+  .uname { display: block; font-weight: 600; }
   tr.sel td { background: var(--bg-alt); }
   .code-card { border-color: var(--btn-bg); }
   .row-acts { display: flex; flex-wrap: wrap; gap: 0.4rem; justify-content: flex-end; }

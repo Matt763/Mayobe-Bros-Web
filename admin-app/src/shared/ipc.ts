@@ -8,6 +8,7 @@ export const CHANNELS = Object.freeze({
   cancelSignIn: 'cms:cancel-sign-in',
   unlock: 'cms:unlock',
   password: 'cms:password',
+  createPassword: 'cms:create-password',
   pickImage: 'cms:pick-image',
   pickPhoto: 'cms:pick-photo',
   saveText: 'cms:save-text',
@@ -62,3 +63,7 @@ export type OtpInput = { totp?: string; backup?: string; emailOtp?: string };
 export type OtpStep =
   | { step: 'totp'; email: string; emailNext: boolean }
   | { step: 'email'; email: string; masked: string; expiresIn: number; resendIn: number; sent: boolean };
+
+/** What the first run answers when the right initial password made the server email a temporary password. The key and the
+ * password stay in main; `resendIn` says when "Send it again" may be asked. */
+export type TempStep = { step: 'temp'; maskedEmail: string; expiresIn: number; resendIn: number };

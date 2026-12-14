@@ -21,8 +21,8 @@ export async function emailOtp(win: Page, email: string, seen: number, outbox?: 
 }
 
 /** Email and password, then the authenticator OTP. Leaves the app on whatever comes next. */
-export async function passwordAndTotp(win: Page, email: string, password: string, who: Who): Promise<void> {
-  await win.getByLabel('Email').fill(email);
+export async function passwordAndTotp(win: Page, email: string, password: string, who: Who, loginName = email): Promise<void> {
+  await win.getByLabel('Username').fill(loginName);
   await win.getByLabel('Password', { exact: true }).fill(password);
   await win.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(win.getByRole('heading', { name: 'Authenticator OTP' })).toBeVisible({ timeout: 20_000 });
@@ -46,9 +46,9 @@ export async function toPostsPage(win: Page): Promise<void> {
 
 /** A full sign-in; the email OTP only when asked. Ends on Posts (opened from the Dashboard, the first page), or stays on
  * the Dashboard with `land` 'dashboard', or on whatever comes next with `land` false. */
-export async function signInApp(win: Page, email: string, password: string, who: Who, outbox?: string, land: boolean | 'dashboard' = true): Promise<void> {
+export async function signInApp(win: Page, email: string, password: string, who: Who, outbox?: string, land: boolean | 'dashboard' = true, loginName = email): Promise<void> {
   const seen = codeMails(email, outbox).length;
-  await passwordAndTotp(win, email, password, who);
+  await passwordAndTotp(win, email, password, who, loginName);
   await expect(win.getByRole('heading', { name: 'Authenticator OTP' })).toHaveCount(0, { timeout: 20_000 });
   if ((await win.getByRole('heading', { name: 'Email OTP' }).count()) > 0) {
     const otp = await emailOtp(win, email, seen, outbox);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { CAPS } from '../../shared/caps';
   import Loader from '../ui/Loader.svelte';
   // The signed-in person's own account: sessions (this one marked), computers with Remove (this computer marked;
   // removing it signs this app out), password change (current password, new twice, and the authenticator OTP or a
@@ -7,7 +8,7 @@
   // backup OTP or the current authenticator OTP; offered first after a sign-in with a backup OTP).
   import { onMount, tick } from 'svelte';
   import { cms, safe, type Fail } from '../lib/cms';
-  import { MESSAGES, passwordProblem, waitText, generalMessage } from '../lib/forms';
+  import { MESSAGES, canCreate, passwordProblem, waitText, generalMessage } from '../lib/forms';
   import { backupProblem, normalise, otpMessage, totpProblem } from '../lib/otp';
   import { describedBy, focusFirstError } from '../lib/focus';
   import { backupSignIn, me, reloadMe, signedOut, syncState } from '../lib/stores';
@@ -17,6 +18,8 @@
   import RecoveryStep from './setup/RecoveryStep.svelte';
   import PhoneStep from './setup/PhoneStep.svelte';
   import PasswordField from '../components/PasswordField.svelte';
+  import NewPasswordForm from '../ui/NewPasswordForm.svelte';
+  import GatedButton from '../ui/GatedButton.svelte';
   import Icon from '../ui/Icon.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
 
@@ -115,6 +118,7 @@
 
   function refusal(r: Fail): string {
     if (r.error === 'sign_in_failed') return MESSAGES.wrongPassword;
+    if (r.error === 'password_weak') return MESSAGES.weak;
     const o = otpMessage(r);
     if (o) return o;
     if (r.status === 429) return waitText(r.retryAfter);
@@ -129,7 +133,7 @@
     pwStatus = '';
     const next: Record<string, string> = {};
     if (!pwCur) next.cur = MESSAGES.passwordRequired;
-    const p = passwordProblem(pwNew, pwAgain, $me?.email ?? '');
+    const p = passwordProblem(pwNew, pwAgain, $me?.username || $me?.email || '');
     if (p) next[p.field === 'password' ? 'new' : 'again'] = p.message;
     const o = pwBackup ? backupProblem(pwOtp) : totpProblem(pwOtp);
     if (o) next.otp = o;
@@ -328,12 +332,11 @@
         <form novalidate onsubmit={changePassword} aria-describedby={pwError ? 'ap-form-error' : undefined}>
           <PasswordField id="ap-cur" label="Current password" autocomplete="current-password" bind:value={pwCur} error={pwErrors.cur}
             describe={pwError ? 'ap-form-error' : ''} />
-          <PasswordField id="ap-new" label="New password" autocomplete="new-password" bind:value={pwNew} error={pwErrors.new} />
-          <PasswordField id="ap-again" label="New password again" autocomplete="new-password" bind:value={pwAgain} error={pwErrors.again} />
+          <NewPasswordForm idPrefix="ap" bind:password={pwNew} bind:again={pwAgain} errors={{ password: pwErrors.new, again: pwErrors.again }} />
           <div class="field">
             <label for="ap-otp">{pwBackup ? 'Backup OTP' : 'Authenticator OTP'}</label>
             <input id="ap-otp" class="otp" type="text" inputmode={pwBackup ? 'text' : 'numeric'} autocomplete="one-time-code"
-              maxlength={pwBackup ? 20 : 7} spellcheck="false" bind:value={pwOtp}
+              maxlength={pwBackup ? CAPS.backupOtp : CAPS.otp} spellcheck="false" bind:value={pwOtp}
               aria-invalid={pwErrors.otp ? 'true' : undefined} aria-describedby={describedBy(pwErrors.otp && 'ap-otp-error')} />
             {#if pwErrors.otp}<p class="field-error" id="ap-otp-error">{pwErrors.otp}</p>{/if}
           </div>
@@ -342,7 +345,9 @@
               {pwBackup ? 'Use the authenticator OTP instead' : 'Use a backup OTP instead'}
             </button>
           </div>
-          <button class="btn btn-primary" type="submit" disabled={pwBusy}>{#if pwBusy}<Loader label="Checking…" size="sm" inline status={false} />{:else}Change password{/if}</button>
+          <GatedButton block={false} enabled={(pwCur.length > 0 && pwOtp.trim().length > 0 && canCreate(pwNew, pwAgain)) || pwBusy} busy={pwBusy} describedBy="ap-rules-summary">
+            {#if pwBusy}<Loader label="Checking…" size="sm" inline status={false} />{:else}Change password{/if}
+          </GatedButton>
           <p class="status" role="status">{pwStatus}</p>
           {#if pwError}<p class="form-error" id="ap-form-error" role="alert">{pwError}</p>{/if}
         </form>
@@ -381,7 +386,7 @@
           <div class="field">
             <label for="na-otp">{naBackup ? 'Backup OTP' : 'Authenticator OTP from the old phone'}</label>
             <input id="na-otp" class="otp" type="text" inputmode={naBackup ? 'text' : 'numeric'} autocomplete="one-time-code"
-              maxlength={naBackup ? 20 : 7} spellcheck="false" bind:value={naOtp}
+              maxlength={naBackup ? CAPS.backupOtp : CAPS.otp} spellcheck="false" bind:value={naOtp}
               aria-invalid={naErrors.otp ? 'true' : undefined} aria-describedby={describedBy(naErrors.otp && 'na-otp-error')} />
             {#if naErrors.otp}<p class="field-error" id="na-otp-error">{naErrors.otp}</p>{/if}
           </div>

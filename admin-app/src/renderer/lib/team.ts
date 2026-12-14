@@ -7,6 +7,8 @@ type Fail = Extract<CallResult, { ok: false }>;
 export type Member = {
   id: number;
   email: string;
+  /** The name they sign in with (null for an account made before usernames: it signs in with its email). */
+  username?: string | null;
   name: string;
   role: 'owner' | 'admin' | 'publisher' | string;
   active: boolean;
@@ -44,7 +46,11 @@ export const TEAM_TEXT = {
   roleSaved: 'Role saved. Their sessions ended.',
   switchedOff: 'Account switched off. Their sessions ended.',
   switchedOn: 'Account switched on.',
-  resetDone: 'Account reset. Give them the new invitation key.',
+  resetDone: 'Account reset. Give them the temporary password.',
+  tempOnce: 'Send this temporary password privately. It works once, for 24 hours.',
+  notEmailed: 'The email did not go out. Give it to them yourself.',
+  usernameRequired: 'Username is required.',
+  usernameBad: 'Username needs 3 to 30 letters, digits, dots, underscores or hyphens.',
   sessionsEnded: 'Every session ended.',
   deviceRemoved: 'Computer removed.',
   sessionEnded: 'Session ended.',
@@ -162,8 +168,26 @@ export function when(t: number | null | undefined): string {
   return new Date(t).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
+/** The username of a new invitation: 3 to 30 letters, digits, dots, underscores or hyphens (never an @); the server saves it in lower case. */
+export function usernameProblem(v: string): string | null {
+  const u = v.trim();
+  if (!u) return TEAM_TEXT.usernameRequired;
+  return /^[A-Za-z0-9._-]{3,30}$/.test(u) ? null : TEAM_TEXT.usernameBad;
+}
+
+/** The CEO's reset answer: the temporary password (`temp`, shown once) and whether the email went out. An answer without `temp`
+ * (the old `code`) is refused, and a missing `emailed` is never taken for a sent email. */
+export function resetResult(v: unknown): { temp: string; emailed: boolean } | null {
+  const o = v as { temp?: unknown; emailed?: unknown } | null;
+  if (!o || typeof o.temp !== 'string' || !o.temp) return null;
+  return { temp: o.temp, emailed: o.emailed === true };
+}
+
+export const emailedLine = (name: string): string => `Emailed to ${name}.`;
+
 export function inviteMessage(r: Fail): { fields: Record<string, string> } | { form: string } {
   if (r.status === 409 && r.error === 'user_exists') return { fields: { email: TEAM_TEXT.userExists } };
+  if (r.status === 409 && r.error === 'username_taken') return { fields: { username: MESSAGES.usernameTaken } };
   if (r.status === 422 && r.fields) return { fields: r.fields };
   if (r.error === 'catalog_unavailable') return { form: TEAM_TEXT.catalog };
   return { form: generalMessage(r) };

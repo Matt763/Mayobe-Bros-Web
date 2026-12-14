@@ -20,7 +20,8 @@ test.describe.configure({ mode: 'serial' });
 
 const OWNER_PW = 'harbour-kettle-violet-82';
 const PUB_EMAIL = 'pat@dev.local';
-const PUB_PW = 'maple-signal-copper-19';
+const PUB_USER = 'pat.writer';
+const PUB_PW = 'Maple-Signal-Copper-191';
 const BIO =
   'Writes and checks guides on study, careers and small business for readers in Tanzania. Every fact is compared with an official source before it goes out.';
 const SHOTS = process.env.E2E_SHOTS;
@@ -43,7 +44,7 @@ async function shoot(win: Page, name: string) {
 }
 
 async function signIn(win: Page, email: string, password: string, secret: string, clock: { lastStep: number }) {
-  await signInApp(win, email, password, { secret, clock }, outbox);
+  await signInApp(win, email, password, { secret, clock }, outbox, true, email === PUB_EMAIL ? PUB_USER : email);
 }
 
 const nav = (win: Page, name: string) => win.getByRole('navigation', { name: 'Main' }).getByRole('button', { name, exact: true });
@@ -86,12 +87,20 @@ test('the owner invites a publisher: the invitation key is shown once with Copy 
   await expect(form.getByText('Email is required.')).toBeVisible();
   await expect(form.getByLabel('Email')).toBeFocused();
   await form.getByLabel('Email').fill(PUB_EMAIL);
+  await form.getByRole('button', { name: 'Invite', exact: true }).click();
+  await expect(form.getByText('Username is required.')).toBeVisible();
+  await expect(form.getByLabel('Username')).toBeFocused();
+  await form.getByLabel('Username').fill('ab');
+  await form.getByRole('button', { name: 'Invite', exact: true }).click();
+  await expect(form.getByText('Username needs 3 to 30 letters, digits, dots, underscores or hyphens.')).toBeVisible();
+  await form.getByLabel('Username').fill(PUB_USER);
   await form.getByLabel('Name', { exact: true }).fill('Pat Publisher');
   await form.getByLabel('Role').selectOption('publisher');
   await form.getByRole('button', { name: 'Invite', exact: true }).click();
   const code = (await win.getByTestId('invite-code').innerText()).trim();
   expect(code).toMatch(/^[23456789A-HJKMNP-Z]{16}$/);
   await expect(win.getByRole('heading', { name: 'Invitation key for pat@dev.local' })).toBeVisible();
+  await expect(win.getByTestId('invite-username')).toContainText(PUB_USER);
   await expect(win.getByText('Send this invitation key privately. It works for 7 days.')).toBeVisible();
   await expect(win.getByText('The email OTP goes to this address when they sign in on a new device.')).toBeVisible();
   await win.getByRole('button', { name: 'Copy', exact: true }).click();
@@ -111,6 +120,7 @@ test('the owner invites a publisher: the invitation key is shown once with Copy 
   await expect(win.getByRole('heading', { name: 'Team', level: 1 })).toBeVisible();
   // the same email again: the server's answer lands on the Email field
   await form.getByLabel('Email').fill(PUB_EMAIL);
+  await form.getByLabel('Username').fill('pat.other');
   await form.getByLabel('Name', { exact: true }).fill('Pat Other');
   await form.getByRole('button', { name: 'Invite', exact: true }).click();
   await expect(form.getByText('That email already has an account.')).toBeVisible();
@@ -124,7 +134,7 @@ test('a second app instance accepts the invite and sets up; its menu has no Team
   pubWin = await pubApp.firstWindow();
   const win = pubWin;
   await win.getByRole('button', { name: 'I have an invitation key' }).click();
-  await win.getByLabel('Email').fill(PUB_EMAIL);
+  await win.getByLabel('Username').fill(PUB_USER);
   await win.getByLabel('Invitation key').fill(process.env.E2E_PUB_INVITE!);
   await win.getByLabel('New password', { exact: true }).fill(PUB_PW);
   await win.getByLabel('New password again').fill(PUB_PW);

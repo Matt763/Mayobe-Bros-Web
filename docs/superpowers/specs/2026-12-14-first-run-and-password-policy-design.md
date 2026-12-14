@@ -53,7 +53,7 @@ This builds on `2026-12-08-admin-cms-app-design.md` (login and roles) and `2026-
    backup OTPs, sessions and devices (as the reset does now), makes a temporary password (24 hours), **emails it to the member and shows it to the CEO
    once** (a copy button; "Give it to them yourself if the email does not arrive"). The member opens the sign-in window, chooses "I have a temporary
    password", enters username and temporary password, creates a new password, returns to the sign-in window. There is no self-service "forgot password":
-   the sign-in window says "Forgot your password? Ask the CEO to reset it." The owner (CEO) who loses access uses the owner break-glass script.
+   the sign-in window says "Forgot your password? Ask the Administrator to reset it." The owner (CEO) who loses access uses the owner break-glass script.
 6. **Password policy** (in the app: `lib/passwordPolicy.ts`, shared by the checklist and by the main process, which refuses a weak password before
    deriving a key): at least 2 uppercase letters, 2 lowercase letters, 3 digits, 1 symbol (any printable character that is not a letter or digit,
    space allowed), at least 10 characters, at most 128. Letters are Unicode-aware for "uppercase / lowercase" only if it stays simple: the policy counts
@@ -229,3 +229,9 @@ button and dialog are "Reset password" and the answer is read from `temp`, an an
   pending temporary password for 5 minutes at a time (a delay, never a loss: sign in again with the initial password, or wait). (3) Resend keeps sent mail for its
   retention period; the temporary password in it is short-lived and single-use.
 - **Rollback of migration 0018** (only before the app uses the new columns; SQLite 3.35+ `DROP COLUMN`, tested on a copy in `scripts/tests/cms-first-run.test.mjs`): see the README, "Rolling back migration 0018".
+
+## Design section 7, revised: checks are earned (2026-12-14, owner's request)
+
+"In check marks don't make them show up, it will show check mark only when the input has been used." Built: untouched or empty = neutral hollow rings (no tick, no cross, no red or green; the match row and the track are neutral too, and an empty confirm never matches an empty new field). While typing, a row's ring fills and draws its check only when the value meets the rule; unmet rows stay neutral. Red emphasis (text only, no cross) appears only after blur with rules still unmet and clears on the next input. The match row ticks only while confirm is non-empty and equal. Track segments fill only for met rules. The button is unchanged. The describedby summary gives hints ("Add ...") only after use. "Used" means at least one input event (paste and autofill count; focus alone does not); state is per screen visit and stored nowhere. Motion: tick 220 ms in, 140 ms out, 30 ms cascade (max 5), a small track settle the first time a row turns on, instant under reduced motion. The live region announces only changes after first use, never on mount, debounced 400 ms, one sentence.
+
+Wording: text that tells a person who to contact says "Administrator" (the sign-in forgot line and the temporary-password lead), never "the CEO"; role labels keep "CEO".

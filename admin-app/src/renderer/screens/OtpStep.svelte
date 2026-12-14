@@ -18,7 +18,7 @@
   import { MESSAGES, asMe, signInMessage, type Me } from '../lib/forms';
   import {
     OTP_TEXT, OTP_LEAD, KEEPS_FLOW, backupProblem, emailOtpProblem, formatWait, nextEmailText, otpMessage, resendText, totpProblem,
-    worksFor,
+    worksFor, normalise,
   } from '../lib/otp';
   import { describedBy } from '../lib/focus';
   import { syncState } from '../lib/stores';
@@ -221,7 +221,7 @@
     error = bad ?? '';
     if (bad) return focusField();
     busy = true;
-    const r = await safe(() => cms.submitCodes({ [field]: value }));
+    const r = await safe(() => cms.submitCodes({ [field]: normalise(value) }));
     busy = false;
     if (r.ok) {
       const d = r.data as { me?: unknown; usedBackup?: unknown };

@@ -69,7 +69,7 @@ test('a new computer needs the email OTP; the same computer later does not; a ju
   // sign out and in again on the same computer: the authenticator OTP is enough
   await win.getByRole('button', { name: 'Sign out', exact: true }).first().click();
   await expect(win.getByRole('heading', { name: 'Sign in' })).toBeVisible({ timeout: 20_000 });
-  await win.getByLabel('Email').fill(OWNER_EMAIL);
+  await win.getByLabel('Username').fill(OWNER_EMAIL);
   await win.getByLabel('Password', { exact: true }).fill(OWNER_PW);
   await win.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(win.getByRole('heading', { name: 'Authenticator OTP' })).toBeVisible({ timeout: 20_000 });
@@ -91,7 +91,7 @@ test('a new computer needs the email OTP; the same computer later does not; a ju
     owner.clock.lastStep = now;
     await win.getByRole('button', { name: 'Sign out', exact: true }).first().click();
     await expect(win.getByRole('heading', { name: 'Sign in' })).toBeVisible({ timeout: 20_000 });
-    await win.getByLabel('Email').fill(OWNER_EMAIL);
+    await win.getByLabel('Username').fill(OWNER_EMAIL);
     await win.getByLabel('Password', { exact: true }).fill(OWNER_PW);
     await win.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(win.getByRole('heading', { name: 'Authenticator OTP' })).toBeVisible({ timeout: 20_000 });
@@ -134,7 +134,7 @@ test('an account locked after many wrong OTPs says so; the owner unlocks it from
   const pubApp = await launch(userDir(), server.url);
   try {
     const pw = await pubApp.firstWindow();
-    await pw.getByLabel('Email').fill(PUB_EMAIL);
+    await pw.getByLabel('Username').fill(PUB_EMAIL);
     await pw.getByLabel('Password', { exact: true }).fill(PUB_PW);
     await pw.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(pw.getByText('This account is locked after many wrong OTPs. Ask the owner to unlock it.')).toBeVisible({ timeout: 20_000 });
