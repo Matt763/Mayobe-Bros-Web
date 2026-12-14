@@ -51,6 +51,7 @@ const TABS = [
   { tab: 'Audience', id: 'stats-panel-audience' },
   { tab: 'Engagement', id: 'stats-panel-engagement' },
   { tab: 'Google Search', id: 'google-view' },
+  { tab: 'Page speed', id: 'speed-view' },
   { tab: 'On-site search', id: 'stats-panel-search' },
   { tab: '404 pages', id: 'stats-panel-notfound' },
   { tab: 'Data quality', id: 'stats-panel-quality' },
@@ -276,6 +277,11 @@ test('long labels: cut with an ellipsis, whole in the tooltip and in the table, 
   await expect(win.getByTestId('google-table').getByText(TERM, { exact: true }).first(), 'the long search word is whole in the Google table').toBeVisible();
   await win.getByTestId('google-table').getByRole('button', { name: /^Clicks/ }).click();
   expect(await sticksOut(win), 'Google Search at 1000 x 700').toEqual([]);
+  await openTab(win, 'Page speed');
+  await expect(win.getByTestId('speed-card-lcp'), 'Page speed shows the three vitals at 1000 x 700').toBeVisible();
+  expect(await sticksOut(win), 'Page speed at 1000 x 700').toEqual([]);
+  await showTables(win);
+  expect(await sticksOut(win), 'Page speed tables at 1000 x 700').toEqual([]);
   await openTab(win, '404 pages');
   await check(win.getByTestId('notfound-list'), PATH404, '404 path');
   await openTab(win, 'Posts');
@@ -395,4 +401,44 @@ test('admin: Stats is open to an admin, the Overview and the Dashboard pass cont
   await win.getByTestId('stats-range').getByRole('button', { name: /^Month/ }).click();
   await loaded(win);
   await checkContrast(win, 'main.page', 'Admin Stats Overview');
+});
+
+test('Page speed: not connected, connected with nothing saved, failing (with older numbers and with none), data: contrast, no sideways scroll, light and dark, three sizes', async () => {
+  test.setTimeout(900_000);
+  for (const a of apps.splice(0)) await a.close().catch(() => {});
+  const { app, win } = await start(OWNER_EMAIL, OWNER_PW, team.owner);
+  const cwa = async (body: { connected?: boolean; data?: 'empty' | 'full'; failing?: boolean }) => {
+    const r = await fetch(`${server.url}/__dev/cwa`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    expect(r.status).toBe(200);
+  };
+  const states: { name: string; set: () => Promise<void>; speed: string; overview: string }[] = [
+    { name: 'not connected', set: async () => { await cwa({ connected: false }); }, speed: 'speed-not-connected', overview: 'cloudflare-quiet' },
+    { name: 'connected, empty', set: async () => { await cwa({ connected: true, data: 'empty' }); }, speed: 'speed-empty', overview: 'cloudflare-quiet' },
+    { name: 'failing, nothing saved', set: async () => { await cwa({ connected: true, data: 'empty', failing: true }); }, speed: 'speed-failing', overview: 'cloudflare-quiet' },
+    { name: 'failing, older numbers', set: async () => { await cwa({ connected: true, data: 'full' }); await cwa({ failing: true }); }, speed: 'speed-failing', overview: 'cloudflare-failure' },
+  ];
+  try {
+    await nav(win, 'Stats').click();
+    await win.getByTestId('stats-range').getByRole('button', { name: /^Month/ }).click();
+    for (const st of states) {
+      await st.set();
+      for (const [w, h] of SIZES) {
+        await size(app, w, h);
+        await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Page speed', exact: true }).click();
+        await expect(win.getByTestId(st.speed), `${st.name} at ${w}`).toBeVisible({ timeout: 30_000 });
+        await win.waitForTimeout(500);
+        if (w !== 1280) await shots(win, `speed-${slug(st.name)}-${w}`, w);
+        await checkContrast(win, 'main.page', `Page speed ${st.name} ${w}`, { roles: ['admin', 'publisher'] });
+        expect.soft(await sticksOut(win), `Page speed ${st.name} at ${w}`).toEqual([]);
+        await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Overview', exact: true }).click();
+        await expect(win.getByTestId(st.overview), `Overview, ${st.name} at ${w}`).toBeVisible({ timeout: 30_000 });
+        await win.waitForTimeout(500);
+        if (w !== 1280) await shots(win, `overview-cloudflare-${slug(st.name)}-${w}`, w);
+        await checkContrast(win, 'main.page', `Overview, Cloudflare ${st.name} ${w}`, { roles: ['admin', 'publisher'] });
+        expect.soft(await sticksOut(win), `Overview, Cloudflare ${st.name} at ${w}`).toEqual([]);
+      }
+    }
+  } finally {
+    await cwa({ connected: true, data: 'full', failing: false });
+  }
 });

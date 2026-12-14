@@ -59,6 +59,14 @@ async function gsc(body: { connected?: boolean; data?: 'empty' | 'full'; indexin
   expect(res.status).toBe(200);
 }
 
+/** The dev server's Cloudflare Web Analytics controls (dev only): the site tag taken out or put back, the saved days, a failed sync. */
+async function cwa(body: { connected?: boolean; data?: 'empty' | 'full'; failing?: boolean }) {
+  const res = await fetch(`${server.url}/__dev/cwa`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  expect(res.status).toBe(200);
+}
+/** The newest day Cloudflare's answer can hold (UTC, yesterday after 01:00), as the server counts it. */
+const cwaNewest = () => plusDays(new Date(Date.now() - 3600e3).toISOString().slice(0, 10), -1);
+
 async function start(email: string, password: string, who: { secret: string; clock: { lastStep: number } }) {
   const app = await launch(userDir(), server.url);
   apps.push(app);
@@ -98,7 +106,7 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await nav(win, 'Stats').click();
   await expect(win.getByRole('heading', { name: 'Stats', level: 1 })).toBeVisible();
   const tabs = win.getByTestId('stats-tabs');
-  await expect(tabs.getByRole('tab')).toHaveText(['Overview', 'Real time', 'Posts', 'Pages', 'Traffic sources', 'Audience', 'Engagement', 'Google Search', 'On-site search', '404 pages', 'Data quality']);
+  await expect(tabs.getByRole('tab')).toHaveText(['Overview', 'Real time', 'Posts', 'Pages', 'Traffic sources', 'Audience', 'Engagement', 'Google Search', 'Page speed', 'On-site search', '404 pages', 'Data quality']);
   const range = win.getByTestId('stats-range');
   await expect(range.getByRole('button', { name: 'Now' })).toBeVisible();
   await range.getByRole('button', { name: /^Month/ }).click();
@@ -574,6 +582,203 @@ test('owner: Search Console not connected: no figure anywhere, in words; the Ind
   }
 });
 
+test('owner: Page speed: three vitals with a word and an icon, three charts, Cloudflare visits apart from the counter, the server\'s notes, a gap day as "No data"; the Overview has its own Cloudflare group', async () => {
+  test.setTimeout(300_000);
+  await cwa({ connected: true, data: 'full', failing: false });
+  const win = await apps[0].firstWindow();
+  const tabs = win.getByTestId('stats-tabs');
+  const range = win.getByTestId('stats-range');
+  await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+  await range.getByRole('button', { name: /^Month/ }).click();
+
+  // the tab strip: Page speed follows Google Search and takes the arrow keys
+  await tabs.getByRole('tab', { name: 'Google Search', exact: true }).click();
+  await tabs.getByRole('tab', { name: 'Google Search', exact: true }).focus();
+  await win.keyboard.press('ArrowRight');
+  const tab = tabs.getByRole('tab', { name: 'Page speed', exact: true });
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(tab).toBeFocused();
+
+  const view = win.getByTestId('speed-view');
+  await expect(view.getByTestId('speed-card-lcp')).toBeVisible({ timeout: 30_000 });
+  const SOURCE = 'Source: Cloudflare Web Analytics (sampled)';
+  const unit = { lcp: /^\d\.\d\d s$/, inp: /^\d+ ms$/, cls: /^\d\.\d{3}$/ };
+  for (const id of ['lcp', 'inp', 'cls'] as const) {
+    const card = view.getByTestId(`speed-card-${id}`);
+    await expect(card).toContainText(SOURCE);
+    await expect(card.getByTestId(`speed-${id}-latest`).locator('.value')).toHaveText(unit[id]);
+    await expect(card.getByTestId(`speed-${id}-median`).locator('.value')).toHaveText(unit[id]);
+    // the status is a word AND an icon
+    for (const part of ['latest', 'median']) {
+      const status = card.getByTestId(`speed-${id}-${part}-status`);
+      await expect(status).toHaveText(/^(Good|Needs work|Poor)$/);
+      await expect(status.locator('svg')).toHaveCount(1);
+    }
+    await expect(card).toContainText('Newest day with data:');
+    await expect(card).toContainText('Typical day: the middle of the daily values in this range');
+    // a chart of its own
+    const chart = view.getByTestId(`speed-chart-${id}`);
+    await expect(chart.locator('.source')).toHaveText(SOURCE);
+    await expect(chart.getByTestId('chart-footer')).toHaveText('Days: UTC, as Cloudflare counts them');
+  }
+  expect(await view.locator('figure.chart-frame').count(), 'three vitals and the visits: four separate charts').toBe(4);
+
+  // the notes of the server, shown in full
+  const about = view.getByTestId('speed-about');
+  await expect(about).toContainText('Each speed value is the 75th percentile of one day');
+  await expect(about).toContainText('not a 75th percentile of the range');
+  await expect(about).toContainText('Visits and page views are estimates');
+
+  // the visits are a block of their own and never a counter figure
+  const visits = view.getByTestId('speed-visits');
+  await expect(visits).toContainText('Visits seen by Cloudflare (sampled)');
+  await expect(visits).toContainText(SOURCE);
+  await expect(visits).toContainText('never added to the counter');
+  const cfVisitsText = await visits.getByTestId('speed-visits-visits').locator('.value').innerText();
+  expect(cfVisitsText).toMatch(/^[\d,]+$/);
+  await expect(visits.getByTestId('speed-visits-coverage')).toContainText(/\d+ of 30 days, one day has no data/);
+
+  // the table: the gap day and the day without speed numbers
+  const table = view.getByTestId('speed-table');
+  const gapDay = plusDays(cwaNewest(), -6);
+  const noVitals = plusDays(cwaNewest(), -3);
+  const gapRow = table.locator('tr', { hasText: gapDay });
+  await expect(gapRow.locator('td')).toHaveText(['No data', 'No data', 'No data', 'No data', 'No data']);
+  const bare = table.locator('tr', { hasText: noVitals });
+  await expect(bare.locator('td').nth(0)).toHaveText('No data');
+  await expect(bare.locator('td').nth(2)).toHaveText('No data');
+  await expect(bare.locator('td').nth(3)).toHaveText(/^\d+$/);
+  await expect(table.getByTestId('csv-download')).toBeVisible();
+  const box = await table.getByTestId('csv-download').boundingBox();
+  expect(box && box.height >= 43.5 && box.width >= 43.5, 'the CSV button is a 44 px target').toBeTruthy();
+  await shoot(win, 'stats-page-speed');
+
+  // Week: the gap day is the first of the 7 days
+  await range.getByRole('button', { name: /^Week/ }).click();
+  await expect(view.getByTestId('speed-visits-coverage')).toHaveText('Last 7 days: 6 of 7 days, one day has no data.', { timeout: 30_000 });
+  await expect(view.getByTestId('speed-gap')).toContainText('1 day has no figures yet and is left out.');
+  await expect(view.getByTestId('speed-range-label')).toContainText('Showing: Last 7 days.');
+
+  // Today: Cloudflare's day is saved after it ends, so it shows yesterday and says so
+  await range.getByRole('button', { name: /^Today/ }).click();
+  await expect(view.getByTestId('speed-range-label')).toContainText('Showing: Yesterday (the newest day saved).', { timeout: 30_000 });
+  await expect(view.getByTestId('speed-note-today')).toContainText('This shows yesterday (UTC)');
+  await expect(view.getByTestId('speed-visits-coverage')).toHaveText('Yesterday (the newest day saved): 1 of 1 day.');
+
+  // the Overview: the Cloudflare group is apart from the counter's cards, with its own source and its own sum
+  await range.getByRole('button', { name: /^Month/ }).click();
+  await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+  const group = win.getByTestId('cloudflare-visits');
+  await expect(group.getByTestId('cf-visits')).toContainText(SOURCE, { timeout: 30_000 });
+  await expect(group.getByTestId('cf-visits').locator('.value')).toHaveText(cfVisitsText);
+  await expect(group.getByTestId('cf-pageviews')).toContainText(SOURCE);
+  await expect(group.getByTestId('cf-visits')).toContainText(/Last 30 days: \d+ of 30 days, one day has no data\./);
+  await expect(group.getByTestId('cloudflare-intro')).toContainText('never added to them');
+  await expect(group.getByTestId('cloudflare-note-sampled')).toContainText('Visits and page views are estimates');
+  await expect(win.getByTestId('stats-cards')).not.toContainText('Cloudflare');
+  await expect(win.getByTestId('chart-views')).not.toContainText('Cloudflare');
+  await expect(win.getByTestId('card-views')).toContainText('Source: our counter');
+  expect(await win.getByTestId('stats-cards').locator('section.card').count(), 'the counter keeps its four cards').toBe(4);
+  await shoot(win, 'stats-overview-cloudflare');
+});
+
+test('owner: Page speed not connected, connected with nothing saved, failing: plain sentences, no figure, never 0; Retry works', async () => {
+  test.setTimeout(300_000);
+  const win = await apps[0].firstWindow();
+  const tabs = win.getByTestId('stats-tabs');
+  const range = win.getByTestId('stats-range');
+  try {
+    await range.getByRole('button', { name: /^Month/ }).click();
+    // not connected
+    await cwa({ connected: false });
+    await tabs.getByRole('tab', { name: 'Page speed', exact: true }).click();
+    const nc = win.getByTestId('speed-not-connected');
+    await expect(nc).toBeVisible({ timeout: 30_000 });
+    await expect(nc).toContainText('Page speed is not connected yet.');
+    await expect(nc).toContainText('The owner connects Cloudflare Web Analytics on the server');
+    await expect(nc).toContainText('site tag');
+    expect(await win.getByTestId('speed-view').innerText(), 'no digit in the not-connected panel').not.toMatch(/\d/);
+    await expect(win.getByTestId('speed-view').locator('figure.chart-frame')).toHaveCount(0);
+    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await expect(win.getByTestId('cloudflare-quiet')).toContainText('The owner sets it up on the server', { timeout: 30_000 });
+    await expect(win.getByTestId('cf-visits')).toHaveCount(0);
+    expect(await win.getByTestId('cloudflare-visits').innerText(), 'no digit in the Overview line').not.toMatch(/\d/);
+
+    // connected, nothing saved yet
+    await cwa({ connected: true, data: 'empty' });
+    await tabs.getByRole('tab', { name: 'Page speed', exact: true }).click();
+    const empty = win.getByTestId('speed-empty');
+    await expect(empty).toContainText('Connected. No day has been saved yet; the first one arrives within a day or two.', { timeout: 30_000 });
+    expect(await win.getByTestId('speed-view').innerText(), 'no digit, so no 0, in the empty panel').not.toMatch(/\d/);
+    await expect(win.getByTestId('speed-view').locator('figure.chart-frame')).toHaveCount(0);
+    await expect(win.getByTestId('speed-cards')).toHaveCount(0);
+    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await expect(win.getByTestId('cloudflare-quiet')).toContainText('Connected. No day has been saved yet', { timeout: 30_000 });
+    expect(await win.getByTestId('cloudflare-visits').innerText()).not.toMatch(/\d/);
+
+    // failing, with nothing saved
+    await cwa({ connected: true, data: 'empty', failing: true });
+    await tabs.getByRole('tab', { name: 'Page speed', exact: true }).click();
+    const none = win.getByTestId('speed-failing');
+    await expect(none).toBeVisible({ timeout: 30_000 });
+    await expect(none.getByTestId('speed-failing-text')).toHaveText('Cloudflare refused the token for Web Analytics');
+    await expect(none).toContainText('No day has been saved, so there are no figures to show.');
+    await expect(win.getByTestId('speed-cards')).toHaveCount(0);
+    await expect(win.getByTestId('speed-empty')).toHaveCount(0);
+    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await expect(win.getByTestId('cloudflare-quiet')).toContainText('Cloudflare refused the token for Web Analytics', { timeout: 30_000 });
+    await expect(win.getByTestId('cf-visits')).toHaveCount(0);
+
+    // failing, with older numbers: the sentence, and the numbers labelled with their last-saved day
+    await cwa({ connected: true, data: 'full' });
+    await cwa({ failing: true });
+    await tabs.getByRole('tab', { name: 'Page speed', exact: true }).click();
+    const failing = win.getByTestId('speed-failing');
+    await expect(failing).toBeVisible({ timeout: 30_000 });
+    await expect(win.getByTestId('speed-last-saved')).toHaveText(`The figures below were saved up to ${longDay(cwaNewest())}. They are not the newest.`);
+    await expect(win.getByTestId('speed-card-lcp')).toBeVisible();
+    await failing.getByRole('button', { name: 'Retry' }).click();
+    await expect(failing).toBeVisible(); // still failing: the server's answer has not changed
+    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await expect(win.getByTestId('cloudflare-failure')).toContainText(`The figures below were saved up to ${longDay(cwaNewest())}.`, { timeout: 30_000 });
+    await expect(win.getByTestId('cf-visits')).toBeVisible();
+
+    // the sync works again: Retry brings the normal view back
+    await tabs.getByRole('tab', { name: 'Page speed', exact: true }).click();
+    await expect(failing).toBeVisible({ timeout: 30_000 });
+    await cwa({ failing: false });
+    await failing.getByRole('button', { name: 'Retry' }).click();
+    await expect(win.getByTestId('speed-failing')).toHaveCount(0, { timeout: 30_000 });
+    await expect(win.getByTestId('speed-card-lcp')).toBeVisible();
+  } finally {
+    await cwa({ connected: true, data: 'full', failing: false });
+    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+  }
+});
+
+test('owner: a refusal on the speed route says so without Retry, a 503 says so with Retry', async () => {
+  test.setTimeout(180_000);
+  const win = await apps[0].firstWindow();
+  const tabs = win.getByTestId('stats-tabs');
+  const range = win.getByTestId('stats-range');
+  await range.getByRole('button', { name: /^Month/ }).click();
+  await tabs.getByRole('tab', { name: 'Page speed', exact: true }).click();
+  await expect(win.getByTestId('speed-card-lcp')).toBeVisible({ timeout: 30_000 });
+  await failNext('/v1/stats/speed', 1, 403);
+  await range.getByRole('button', { name: /^Week/ }).click();
+  const refused = win.getByTestId('speed-fail');
+  await expect(refused).toContainText('Your role cannot see these figures.', { timeout: 20_000 });
+  await expect(refused.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+  await expect(win.getByTestId('speed-cards')).toHaveCount(0);
+  await failNext('/v1/stats/speed', 1, 503);
+  await range.getByRole('button', { name: /^Month/ }).click();
+  await expect(win.getByTestId('speed-fail')).toContainText('Could not load this.', { timeout: 20_000 });
+  await win.getByTestId('speed-fail').getByRole('button', { name: 'Retry' }).click();
+  await expect(win.getByTestId('speed-card-lcp')).toBeVisible({ timeout: 20_000 });
+  await expect(win.getByTestId('speed-fail')).toHaveCount(0);
+  await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+});
+
 test('owner: a 404 link opens through the allow-list; a refusal shows no figure; a 503 says so and Retry works', async () => {
   test.setTimeout(120_000);
   const app = apps[0];
@@ -734,6 +939,11 @@ test('publisher: only the Posts tab (no Overview, no Real time, no Now)', async 
   // the server refuses a publisher the Google routes too (no figure, whatever the screen shows)
   const refused = await win.evaluate(async () => [await (window as any).cms.call('stats.search', { range: 'week', by: 'query' }), await (window as any).cms.call('stats.indexing')]);
   for (const r of refused) { expect(r.ok).toBe(false); expect(r.status).toBe(403); }
+  // ... and the Page speed route (Cloudflare Web Analytics): no tab, and the server says 403
+  await expect(win.getByTestId('stats-tabs').getByRole('tab', { name: 'Page speed' })).toHaveCount(0);
+  const speedRefused = await win.evaluate(async () => (window as any).cms.call('stats.speed', { range: 'week' }));
+  expect(speedRefused.ok).toBe(false);
+  expect(speedRefused.status).toBe(403);
   await expect(win.getByTestId('stats-overview')).toHaveCount(0);
   await expect(win.getByTestId('stats-posts')).toBeVisible();
 });

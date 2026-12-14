@@ -3,7 +3,7 @@ import { postBars } from '../src/renderer/lib/statsPanels';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  formatNumber, formatTick, countText, countCell, wholePercent, formatPercent, plural, hourLabel, clock24, formatTsh, formatRate, FEW,
+  formatNumber, formatTick, countText, countCell, wholePercent, formatPercent, plural, hourLabel, clock24, formatTsh, formatRate, formatVital, FEW,
 } from '../src/renderer/lib/format';
 
 describe('format: grouping', () => {
@@ -87,6 +87,16 @@ describe('format: TSh', () => {
     expect(formatTsh(0.4)).toBe('TSh 0');
     expect(formatTsh(0.5)).toBe('TSh 1');
     expect(formatTsh(Number.NaN)).toBe('');
+  });
+});
+
+describe('formatVital: a page speed value in its own unit', () => {
+  it('LCP in seconds with two decimals, INP in whole ms, CLS with three decimals', () => {
+    expect(formatVital('lcp', 2487)).toBe('2.49 s');
+    expect(formatVital('inp', 180.4)).toBe('180 ms');
+    expect(formatVital('cls', 0.0823)).toBe('0.082');
+    expect(formatVital('cls', 0)).toBe('0.000');
+    expect(formatVital('lcp', Number.NaN)).toBe('');
   });
 });
 

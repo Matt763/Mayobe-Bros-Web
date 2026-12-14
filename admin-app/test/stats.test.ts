@@ -421,3 +421,44 @@ describe('Minor 5: rewriteUnchecked counts the rows that could not be judged', (
     expect(rewriteUnchecked([])).toBe(0);
   });
 });
+
+
+// ---------- C3: the status words of the page speed numbers ----------
+import { vitalStatus, VITAL_WORDS } from '../src/renderer/lib/stats';
+
+describe('C3 vitalStatus: good up to and including the first threshold, poor above the second (the server\'s rule)', () => {
+  it('LCP: 2500 ms is good, 2501 needs work, 4000 needs work, 4001 poor', () => {
+    expect(vitalStatus('lcp', 2500)).toBe('good');
+    expect(vitalStatus('lcp', 2501)).toBe('needs-work');
+    expect(vitalStatus('lcp', 4000)).toBe('needs-work');
+    expect(vitalStatus('lcp', 4001)).toBe('poor');
+    expect(vitalStatus('lcp', 2400)).toBe('good');
+  });
+  it('INP: 200 ms is good, 201 needs work, 500 needs work, 501 poor', () => {
+    expect(vitalStatus('inp', 200)).toBe('good');
+    expect(vitalStatus('inp', 201)).toBe('needs-work');
+    expect(vitalStatus('inp', 500)).toBe('needs-work');
+    expect(vitalStatus('inp', 501)).toBe('poor');
+    expect(vitalStatus('inp', 600)).toBe('poor');
+  });
+  it('CLS: 0.1 is good, 0.1001 needs work, 0.25 needs work, 0.2501 poor', () => {
+    expect(vitalStatus('cls', 0.1)).toBe('good');
+    expect(vitalStatus('cls', 0.1001)).toBe('needs-work');
+    expect(vitalStatus('cls', 0.25)).toBe('needs-work');
+    expect(vitalStatus('cls', 0.2501)).toBe('poor');
+    expect(vitalStatus('cls', 0)).toBe('good'); // a real 0 is a good score
+  });
+  it('null, a missing, a negative or a non-finite value gives null (never "good" for no data); an unknown metric gives null', () => {
+    for (const m of ['lcp', 'inp', 'cls'] as const) {
+      expect(vitalStatus(m, null)).toBeNull();
+      expect(vitalStatus(m, undefined)).toBeNull();
+      expect(vitalStatus(m, -1)).toBeNull();
+      expect(vitalStatus(m, Number.NaN)).toBeNull();
+      expect(vitalStatus(m, '100' as unknown as number)).toBeNull();
+    }
+    expect(vitalStatus('ttfb', 10)).toBeNull();
+  });
+  it('the words are Good, Needs work and Poor', () => {
+    expect(VITAL_WORDS).toEqual({ good: 'Good', 'needs-work': 'Needs work', poor: 'Poor' });
+  });
+});

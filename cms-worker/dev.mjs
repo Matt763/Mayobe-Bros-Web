@@ -32,7 +32,7 @@
 //   POST /__dev/gsc {connected?: bool, data?: "empty"|"full", indexing?: "good"|"low"|"stale"|"none"}  with --seed-stats: Search Console as
 //        connected or not (the property is taken out and put back), data "empty" (connected, not one day saved) or "full" (the seeded days), and the saved inspections as 93% indexed and fresh
 //        (good), 80% indexed (low), the same but 20 days old (stale) or none (e2e/stats.spec.ts). No Google call is ever made.
-//   POST /__dev/cwa {connected?: bool, data?: "empty"|"full"}  with --seed-stats: Cloudflare Web Analytics as connected or not (the site tag is
+//   POST /__dev/cwa {connected?: bool, data?: "empty"|"full", failing?: bool}  with --seed-stats: Cloudflare Web Analytics as connected or not (the site tag is
 //        taken out and put back), data "empty" (connected, no day saved) or "full" (45 made-up UTC days, one gap, one day without speed). No Cloudflare call is made.
 //   GET  /__dev/stats/calls  with --seed-stats: { realtime, ae }, the real-time questions (the ones by minute) and all
 //        Analytics Engine questions asked so far (e2e/stats.spec.ts proves Real time stops asking without focus)
@@ -270,8 +270,10 @@ export async function devControl(fake, method, url, body = {}, failing = null, s
   if (method === 'POST' && path === '/__dev/cwa' && cwa) {
     if (input.connected !== undefined && typeof input.connected !== 'boolean') return bad('connected');
     if (input.data !== undefined && !['empty', 'full'].includes(input.data)) return bad('data');
+    if (input.failing !== undefined && typeof input.failing !== 'boolean') return bad('failing');
     if (input.connected !== undefined) cwa.setConnected(input.connected);
     if (input.data !== undefined) cwa.setData(input.data);
+    if (input.failing !== undefined) cwa.setFailing(input.failing);
     return { status: 200, json: { connected: cwa.connected() } };
   }
   if (method === 'GET' && path === '/__dev/stats/calls' && stats) {
@@ -614,6 +616,15 @@ export function cwaControls(db, env, now = () => Date.now()) {
       }
       db.exec('DELETE FROM st_cwa_day');
       db.exec("DELETE FROM st_jobs WHERE job = 'cwa'");
+    },
+    // A failed sync newer than the last saved day: the speed answer says state "failing" with the server's fixed sentence (the
+    // numbers already saved stay). Dev only: nothing here calls Cloudflare. Seeding or emptying the data clears it.
+    setFailing(on) {
+      const tomorrow = gscAddDay(cwaLatestDay(now()), 1);
+      db.prepare("DELETE FROM st_jobs WHERE job = 'cwa' AND status = 'failed'").run();
+      if (on) {
+        db.prepare("INSERT OR REPLACE INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('cwa', ?, 'failed', 1, 0, ?, ?)").run(tomorrow, now() + 60_000, 'Cloudflare refused the token for Web Analytics');
+      }
     },
   };
 }

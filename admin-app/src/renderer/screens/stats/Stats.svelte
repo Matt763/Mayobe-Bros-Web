@@ -19,6 +19,7 @@
   import Engagement from './Engagement.svelte';
   import SearchTerms from './SearchTerms.svelte';
   import Search from './Search.svelte';
+  import Speed from './Speed.svelte';
   import NotFound from './NotFound.svelte';
   import DataQuality from './DataQuality.svelte';
 
@@ -116,6 +117,8 @@
           <Engagement range={view.range} />
         {:else if view.tab === 'google'}
           <Search range={view.range} />
+        {:else if view.tab === 'speed'}
+          <Speed range={view.range} />
         {:else if view.tab === 'search'}
           <SearchTerms range={view.range} />
         {:else if view.tab === 'notfound'}

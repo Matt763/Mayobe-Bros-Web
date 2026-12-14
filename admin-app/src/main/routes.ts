@@ -184,6 +184,8 @@ export const ROUTES = Object.freeze({
   // Google Search Console, saved by the server (owner and admin; a publisher is refused)
   'stats.search': r('GET', '/v1/stats/search', S.search),
   'stats.indexing': r('GET', '/v1/stats/indexing', P.none),
+  // Cloudflare Web Analytics (page speed and sampled visits), saved by the server (owner and admin; a publisher is refused)
+  'stats.speed': r('GET', '/v1/stats/speed', S.range),
 } satisfies Record<string, RouteDef>);
 
 export type RouteName = keyof typeof ROUTES;

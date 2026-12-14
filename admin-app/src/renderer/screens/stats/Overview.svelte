@@ -34,6 +34,7 @@
   import ComparisonChip from './ComparisonChip.svelte';
   import GranSwitch from './GranSwitch.svelte';
   import GoogleCards from './GoogleCards.svelte';
+  import CloudflareCard from './CloudflareCard.svelte';
   import ChartFrame from '../../charts/ChartFrame.svelte';
   import LineChart from '../../charts/LineChart.svelte';
   import Sparkline from '../../charts/Sparkline.svelte';
@@ -290,6 +291,7 @@
       {/if}
 
       <GoogleCards {range} />
+      <CloudflareCard {range} />
     </div>
   {/if}
 </div>

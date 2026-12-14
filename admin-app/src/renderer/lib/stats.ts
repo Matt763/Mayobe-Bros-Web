@@ -404,6 +404,21 @@ export function gapNote(gaps: unknown): string | null {
   return `${n === 1 ? '1 day has' : `${n} days have`} no figures yet and ${n === 1 ? 'is' : 'are'} left out.`;
 }
 
+// ---------- page speed words (C3) ----------
+
+export type VitalMetric = 'lcp' | 'inp' | 'cls';
+export type VitalStatus = 'good' | 'needs-work' | 'poor';
+/** Google's Core Web Vitals thresholds (LCP and INP in ms, CLS a score): good up to and including the first number, poor above the second. */
+export const VITAL_THRESHOLDS: Readonly<Record<VitalMetric, readonly [number, number]>> = Object.freeze({ lcp: [2500, 4000], inp: [200, 500], cls: [0.1, 0.25] });
+export const VITAL_WORDS: Readonly<Record<VitalStatus, string>> = Object.freeze({ good: 'Good', 'needs-work': 'Needs work', poor: 'Poor' });
+
+/** The word of a value (the same rule as the server's vitalStatus in cms-worker/src/stats/cwa.js); no value gives null, never "good". */
+export function vitalStatus(metric: string, value: unknown): VitalStatus | null {
+  const t = Object.hasOwn(VITAL_THRESHOLDS, metric) ? VITAL_THRESHOLDS[metric as VitalMetric] : null;
+  if (!t || typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return value <= t[0] ? 'good' : value <= t[1] ? 'needs-work' : 'poor';
+}
+
 /** Milliseconds from `ms` to the next Dar es Salaam midnight (at least 1). */
 export function msToNextDay(ms: number): number {
   const into = (((ms + 3 * 3600e3) % 86_400_000) + 86_400_000) % 86_400_000;

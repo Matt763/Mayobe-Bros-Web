@@ -57,6 +57,14 @@ export function formatRate(rate: number): string {
   return Number.isFinite(rate) ? `${(rate * 100).toFixed(1)}%` : '';
 }
 
+/** A page speed value in its own unit: LCP in ms as "2.40 s", INP in ms as "180 ms", a layout shift score as "0.080". */
+export function formatVital(metric: 'lcp' | 'inp' | 'cls', value: number): string {
+  if (!Number.isFinite(value)) return '';
+  if (metric === 'lcp') return `${(value / 1000).toFixed(2)} s`;
+  if (metric === 'inp') return `${Math.round(value)} ms`;
+  return value.toFixed(3);
+}
+
 /** '3 views' / '1 view' with the number grouped. */
 export function plural(n: number, one: string, many: string): string {
   return `${formatNumber(n)} ${n === 1 ? one : many}`;

@@ -6,7 +6,7 @@
 // with 403 stats_forbidden). Hidden, not disabled; the server refuses the rest anyway.
 
 export type StatsRange = 'today' | 'week' | 'month' | 'year' | 'all';
-export type StatsTab = 'overview' | 'realtime' | 'posts' | 'pages' | 'sources' | 'audience' | 'engagement' | 'google' | 'search' | 'notfound' | 'quality';
+export type StatsTab = 'overview' | 'realtime' | 'posts' | 'pages' | 'sources' | 'audience' | 'engagement' | 'google' | 'speed' | 'search' | 'notfound' | 'quality';
 export type StatsView = { range: StatsRange; tab: StatsTab | null };
 export type TabDef = { id: StatsTab; label: string; roles: readonly string[] };
 
@@ -37,13 +37,14 @@ export const STATS_TABS: readonly TabDef[] = [
   { id: 'audience', label: 'Audience', roles: STAFF },
   { id: 'engagement', label: 'Engagement', roles: STAFF },
   { id: 'google', label: 'Google Search', roles: STAFF },
+  { id: 'speed', label: 'Page speed', roles: STAFF },
   { id: 'search', label: 'On-site search', roles: STAFF },
   { id: 'notfound', label: '404 pages', roles: STAFF },
   { id: 'quality', label: 'Data quality', roles: STAFF },
 ];
 
-/** The panels that exist. Each panel task (B4 to B7; B6 built pages, sources, audience, engagement, search and notfound; B7 built quality; C2 built google) adds its tab here when it builds the panel. */
-export const PANELS: ReadonlySet<StatsTab> = new Set<StatsTab>(['overview', 'realtime', 'posts', 'pages', 'sources', 'audience', 'engagement', 'google', 'search', 'notfound', 'quality']);
+/** The panels that exist. Each panel task (B4 to B7; B6 built pages, sources, audience, engagement, search and notfound; B7 built quality; C2 built google; C3 built speed) adds its tab here when it builds the panel. */
+export const PANELS: ReadonlySet<StatsTab> = new Set<StatsTab>(['overview', 'realtime', 'posts', 'pages', 'sources', 'audience', 'engagement', 'google', 'speed', 'search', 'notfound', 'quality']);
 
 /** The tabs this role sees: built and allowed. */
 export function tabsFor(role: string | null | undefined, built: ReadonlySet<StatsTab> = PANELS): TabDef[] {

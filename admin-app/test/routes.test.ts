@@ -147,6 +147,10 @@ describe('call', () => {
       ['stats.search', { range: 'since-publish' }],
       ['stats.search', { range: 'week', by: 'page', extra: '1' }],
       ['stats.indexing', { range: 'week' }],
+      ['stats.speed', { range: 'forever' }],
+      ['stats.speed', { range: 'week', by: 'page' }],
+      ['stats.speed', { range: 'week&x=1' }],
+      ['stats.speed', { range: 'week', extra: '1' }],
     ];
     for (const [n, p] of bad) {
       expect(ROUTES[n], n).toBeTruthy(); // refused for its value, not as an unknown route
@@ -171,6 +175,8 @@ describe('call', () => {
     await api.call('stats.search', { range: 'month', by: 'query' });
     await api.call('stats.search', { by: 'page' });
     await api.call('stats.indexing');
+    await api.call('stats.speed', { range: 'year' });
+    await api.call('stats.speed');
     expect(calls.map((c) => c.url.slice(BASE.length))).toEqual([
       '/v1/stats/overview?range=today',
       '/v1/stats/overview',
@@ -186,6 +192,8 @@ describe('call', () => {
       '/v1/stats/search?range=month&by=query',
       '/v1/stats/search?by=page',
       '/v1/stats/indexing',
+      '/v1/stats/speed?range=year',
+      '/v1/stats/speed',
     ]);
     for (const c of calls) expect(c.init.method).toBe('GET');
   });
