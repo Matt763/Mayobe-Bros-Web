@@ -8,11 +8,10 @@ import { open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CHANNELS, type AppState, type CallResult, type PickResult, type PhotoPick, type SaveResult, type ThemePref } from '../shared/ipc';
+import { CHANNELS, type AppState, type CallResult, type PhotoPick, type SaveResult, type ThemePref } from '../shared/ipc';
 import { MAX_PHOTO_PICK, PHOTO_EXT, isWebp, checkPhoto } from '../shared/photo';
 export { MAX_PHOTO_PICK, MAX_PHOTO_SIDE, MAX_PHOTO_PIXELS, imageSize } from '../shared/photo';
 
-export const MAX_PICK = 300 * 1024;
 export const MAX_SAVE_TEXT = 4096;
 /** The most the renderer may put on the clipboard at once (an invitation key is 10 characters; a share pack text,
  * title + 93-character excerpt + tracked link, stays well under this). */
@@ -60,11 +59,11 @@ type Handler = (event: IpcMainInvokeEvent | EventLike, ...args: unknown[]) => un
 export interface IpcDeps {
   ipcMain: { handle(channel: string, fn: Handler): void; on(channel: string, fn: (event: SyncEventLike) => void): void };
   api: IpcApi;
-  pickImage: (event: IpcMainInvokeEvent | EventLike) => Promise<PickResult>;
   pickPhoto: (event: IpcMainInvokeEvent | EventLike) => Promise<PhotoPick>;
   saveText: (event: IpcMainInvokeEvent | EventLike, name: string, text: string) => Promise<SaveResult>;
-  /** Puts text on the system clipboard (the sandboxed renderer has no clipboard access of its own). */
-  copyText: (text: string) => void;
+  /** Puts text on the system clipboard (the sandboxed renderer has no clipboard access of its own). A secret (a temporary
+   * password, an invitation key, the authenticator seed) is cleared again after 60 seconds if it is still there. */
+  copyText: (text: string, secret: boolean) => void;
   /** Keeps the Light / Dark / System choice (userData/theme.json) and applies it to nativeTheme. */
   setThemePref: (pref: ThemePref) => void;
   /** Main's current choice (null when it has none yet), answered to the preload on every load of the page. */
@@ -84,10 +83,9 @@ const ARGS = {
   unlock: z.union([z.tuple([s(CAPS.password)]), z.tuple([s(CAPS.password), opt(254)])]),
   password: z.tuple([s(CAPS.password), s(CAPS.password), opt(CAPS.otp), opt(CAPS.backupOtp)]),
   createPassword: z.tuple([s(254), s(CAPS.tempPassword), s(CAPS.password)]),
-  pickImage: z.tuple([]),
   pickPhoto: z.tuple([]),
   saveText: z.tuple([s(100), z.string().refine((t) => Buffer.byteLength(t, 'utf8') <= MAX_SAVE_TEXT, 'too long')]),
-  copyText: z.tuple([s(MAX_COPY_TEXT)]),
+  copyText: z.tuple([s(MAX_COPY_TEXT), z.boolean().optional()]),
   setTheme: z.tuple([z.enum(['light', 'dark', 'system'])]),
   state: z.tuple([]),
 };
@@ -98,7 +96,7 @@ function args<T>(schema: z.ZodType<T>, a: unknown[]): T {
   return r.data;
 }
 
-export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copyText, setThemePref, themeNow, isTrusted }: IpcDeps): void {
+export function registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setThemePref, themeNow, isTrusted }: IpcDeps): void {
   const guard = (fn: (event: IpcMainInvokeEvent | EventLike, a: unknown[]) => unknown): Handler => (event, ...a) => {
     if (!isTrusted(event as EventLike)) throw new Error('forbidden');
     return fn(event, a);
@@ -145,10 +143,6 @@ export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copy
     const { signedIn, locked, canRemember } = api.state();
     return { signedIn, locked, canRemember };
   }));
-  ipcMain.handle(CHANNELS.pickImage, guard((e, a) => {
-    args(ARGS.pickImage, a);
-    return pickImage(e);
-  }));
   ipcMain.handle(CHANNELS.pickPhoto, guard((e, a) => {
     args(ARGS.pickPhoto, a);
     return pickPhoto(e);
@@ -158,8 +152,8 @@ export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copy
     return saveText(e, name, text);
   }));
   ipcMain.handle(CHANNELS.copyText, guard((_e, a) => {
-    const [text] = args(ARGS.copyText, a);
-    copyText(text);
+    const [text, secret] = args(ARGS.copyText, a);
+    copyText(text, secret === true);
     return undefined;
   }));
   ipcMain.handle(CHANNELS.setTheme, guard((_e, a) => {
@@ -173,36 +167,7 @@ export function registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copy
   });
 }
 
-/** Asks for one .webp file and reads it (at most MAX_PICK bytes). Null when the reader cancels. */
 export type DialogLike = { showOpenDialog: Dialog['showOpenDialog'] } | { showOpenDialog: (...a: never[]) => Promise<{ canceled: boolean; filePaths: string[] }> };
-
-export async function pickWebp(dialog: DialogLike, win: BrowserWindow | undefined): Promise<PickResult> {
-  const options = { title: 'Choose a picture', properties: ['openFile' as const], filters: [{ name: 'WebP pictures', extensions: ['webp'] }] };
-  const show = dialog.showOpenDialog as (...a: unknown[]) => Promise<{ canceled: boolean; filePaths: string[] }>;
-  const res = await (win ? show(win, options) : show(options));
-  if (res.canceled || res.filePaths.length !== 1) return null;
-  const path = res.filePaths[0];
-  if (extname(path).toLowerCase() !== '.webp') return { error: 'not_webp' };
-  const fh = await open(path, 'r');
-  try {
-    const st = await fh.stat();
-    if (!st.isFile()) return { error: 'not_webp' };
-    if (st.size > MAX_PICK) return { error: 'too_big' };
-    const buf = Buffer.alloc(MAX_PICK + 1);
-    let size = 0;
-    for (;;) {
-      const { bytesRead } = await fh.read(buf, size, buf.length - size, size);
-      if (bytesRead === 0) break;
-      size += bytesRead;
-      if (size > MAX_PICK) return { error: 'too_big' }; // grew while reading
-    }
-    const bytes = new Uint8Array(buf.subarray(0, size));
-    if (!isWebp(bytes)) return { error: 'not_webp' };
-    return { name: basename(path), bytes };
-  } finally {
-    await fh.close();
-  }
-}
 
 type OpenDialogLike = { showOpenDialog: (...a: never[]) => Promise<{ canceled: boolean; filePaths: string[] }> } | { showOpenDialog: Dialog['showOpenDialog'] };
 type SaveDialogLike = { showSaveDialog: (...a: never[]) => Promise<{ canceled: boolean; filePath?: string }> } | { showSaveDialog: Dialog['showSaveDialog'] };

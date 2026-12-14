@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { windowOptions, hardenApp, allowExternal, externalHosts, rendererDevUrl } from '../src/main/window';
 
 // media-src: a ::video in the editor's preview plays from the live site (the srcdoc frame inherits this policy)
-const CSP = "default-src 'self'; img-src 'self' data: https://mayobebros.com; media-src https://mayobebros.com; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'none'";
+const CSP = "default-src 'self'; img-src 'self' data: https://mayobebros.com; media-src https://mayobebros.com; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'none'";
 
 describe('windowOptions', () => {
   const o = windowOptions();

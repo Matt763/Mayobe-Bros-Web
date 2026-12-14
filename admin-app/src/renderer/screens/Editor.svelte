@@ -11,6 +11,8 @@
   import { onMount, onDestroy, tick } from 'svelte';
   import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
   import { EditorState } from '@codemirror/state';
+  import { BODY_MAX } from '../../shared/caps';
+  import { MESSAGES } from '../lib/forms';
   import { basicSetup } from 'codemirror';
   import { markdown as mdLang } from '@codemirror/lang-markdown';
   import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
@@ -343,6 +345,12 @@
           // Esc in the text leaves focus mode (CodeMirror would keep the key for itself)
           keymap.of([{ key: 'Escape', run: () => (focusMode ? ((focusMode = false), true) : false) }]),
           basicSetup,
+          // the text may not grow past 1 MB (main checks it again): a longer paste is refused and the notice says so
+          EditorState.changeFilter.of((tr) => {
+            if (!tr.docChanged || tr.newDoc.length <= BODY_MAX) return true;
+            notice = MESSAGES.bodyTooLong;
+            return false;
+          }),
           mdLang(),
           syntaxHighlighting(mdStyle),
           EditorView.lineWrapping,

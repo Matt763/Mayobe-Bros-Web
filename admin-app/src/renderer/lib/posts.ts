@@ -1,5 +1,6 @@
 // The Posts list and the editor's data: the server's answers read into types (cms-worker/src/drafts.js), the list
 // filters, and the front matter cleaned before it is saved. Pure (no bridge calls), so it is unit tested.
+import { isReservedName } from '../../shared/reserved';
 import { slugify } from '@site/markdown.mjs';
 
 export type Label = { name: string; slug: string; short?: string; sections?: { name: string; slug: string; short?: string }[] };
@@ -225,7 +226,8 @@ export function savePanelOpen(s: KeyStore | undefined, open: boolean): void {
 export function slugFromTitle(title: string): string {
   let s = slugify(title) as string;
   if (s.length > 80) s = s.slice(0, 80).replace(/-[^-]*$/, '');
-  return s.replace(/^-+|-+$/g, '');
+  s = s.replace(/^-+|-+$/g, '');
+  return isReservedName(s) ? `${s}-post` : s; // con, nul, com1 ...: Windows keeps them for itself
 }
 
 const LIST_KEYS = new Set(['tags', 'aliases', 'section']);

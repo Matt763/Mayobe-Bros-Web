@@ -1,6 +1,6 @@
 // The typed view of the preload's window.cms bridge (src/preload/index.ts).
 import { writable } from 'svelte/store';
-import type { AppState, CallResult, OtpInput, PhotoPick, PickResult, SaveResult, ThemePref } from '../../shared/ipc';
+import type { AppState, CallResult, OtpInput, PhotoPick, SaveResult, ThemePref } from '../../shared/ipc';
 
 export type Fail = Extract<CallResult, { ok: false }>;
 
@@ -17,10 +17,9 @@ export interface CmsBridge {
   createPassword(identifier: string, temp: string, next: string): Promise<CallResult>;
   state(): Promise<AppState>;
   on(event: 'app:signed-out' | 'app:account-off' | 'app:device-removed' | 'app:session-daily' | 'app:session-unlock' | 'app:locked', cb: () => void): () => void;
-  pickImage(): Promise<PickResult>;
   pickPhoto(): Promise<PhotoPick>;
   saveText(suggestedName: string, text: string): Promise<SaveResult>;
-  copyText(text: string): Promise<void>;
+  copyText(text: string, secret?: boolean): Promise<void>;
   /** Main keeps the choice too, so the window and the splash wear it on the next launch's first frame. */
   setThemePref(pref: ThemePref): Promise<void>;
 }

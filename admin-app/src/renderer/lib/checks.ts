@@ -3,6 +3,7 @@
 // guide's extras (docs/writing-guide.md: the three required sections, excerpt 120 to 160 characters, 3 to 5 tags,
 // 1,200 to 2,200 words). Errors would stop the build; warnings must be fixed or justified. Saving is never blocked:
 // a draft may be unfinished.
+import { isReservedName } from '../../shared/reserved';
 import { checkPost, lintable } from '@site/validate.mjs';
 import { lintPost } from '@site/lint.mjs';
 
@@ -21,6 +22,8 @@ export const RULES: readonly { id: string; match: RegExp; counted?: false }[] = 
   { id: 'flags', match: /^"(?:draft|featured)" must be true or false/ },
   { id: 'slug-form', match: /^slug ".*" must be lowercase/ },
   { id: 'slug-unique', match: /^slug ".*" is already used by / },
+  // the app's own check (not the build's): a name Windows keeps for itself would break every Windows checkout of the repository
+  { id: 'slug-reserved', match: /^slug ".*" is a name Windows keeps for itself/ },
   { id: 'title', match: /^missing "title"/ },
   { id: 'date', match: /^missing "date"/ },
   { id: 'category', match: /^missing "category"/ },
@@ -130,6 +133,7 @@ export function runChecks(data: Record<string, unknown>, body: string, site: Che
     config: { resultsData: { datasets: {}, unavailable: [] } },
   }) as CheckResult;
   const errors = [...checked.errors];
+  if (isReservedName(site.slug)) errors.push(`slug "${site.slug}" is a name Windows keeps for itself (con, prn, aux, nul, com1 to com9, lpt1 to lpt9); choose another`);
   const warnings = [...checked.warnings];
   const post = lintable(data, body);
   for (const w of lintPost(post) as string[]) warnings.push(w);

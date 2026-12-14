@@ -6,8 +6,10 @@ import { hostname } from 'node:os';
 import { windowOptions, hardenApp, externalHosts, rendererDevUrl, cancelSignInWith } from './window';
 import { readBounds, writeBounds, clampToDisplays, type Rect } from './windowState';
 import { createVault } from './vault';
+import { appMenuTemplate } from './menu';
+import { createClipboardGuard } from './clipboardGuard';
 import { createApi, cmsBaseUrl } from './api';
-import { registerIpc, senderCheck, pickWebp, pickPhotoFile, saveTextFile } from './ipc';
+import { registerIpc, senderCheck, pickPhotoFile, saveTextFile } from './ipc';
 import { startIdleLock } from './idle';
 import { deviceIdStore, deviceName } from './device';
 import { readThemeChoice, rendererQuery, saveThemeChoice, windowBackground, type ThemePref } from './theme';
@@ -54,7 +56,7 @@ function createWindow(): void {
   const backgroundColor = windowBackground(nativeTheme.shouldUseDarkColors);
   // the circle logo as the window and taskbar icon (admin-app/build/icon.png, made by scripts/tools/make-admin-icon.mjs)
   const iconFile = join(app.getAppPath(), 'build', 'icon.png');
-  const win = new BrowserWindow({ ...windowOptions(), backgroundColor, ...(existsSync(iconFile) ? { icon: iconFile } : {}), ...(b ? { x: b.x, y: b.y, width: b.width, height: b.height } : {}) });
+  const win = new BrowserWindow({ ...windowOptions(app.isPackaged), backgroundColor, ...(existsSync(iconFile) ? { icon: iconFile } : {}), ...(b ? { x: b.x, y: b.y, width: b.width, height: b.height } : {}) });
   win.once('ready-to-show', () => {
     if (b?.maximized) win.maximize();
     win.show();
@@ -76,6 +78,8 @@ const windowOf = (event: unknown): BrowserWindow | undefined =>
   BrowserWindow.fromWebContents((event as Electron.IpcMainInvokeEvent).sender) ?? undefined;
 
 async function start(): Promise<void> {
+  const clipboardGuard = createClipboardGuard(clipboard);
+  app.on('before-quit', () => clipboardGuard.flush());
   const vault = createVault({ safeStorage, file: join(app.getPath('userData'), 'session.bin'), platform: process.platform });
   await vault.init();
   const api = createApi({
@@ -90,10 +94,9 @@ async function start(): Promise<void> {
   registerIpc({
     ipcMain,
     api,
-    pickImage: (event) => pickWebp(dialog, windowOf(event)),
     pickPhoto: (event) => pickPhotoFile(dialog, windowOf(event)),
     saveText: (event, name, text) => saveTextFile(dialog, windowOf(event), name, text),
-    copyText: (text) => clipboard.writeText(text),
+    copyText: (text, secret) => clipboardGuard.copy(text, secret),
     setThemePref: (pref) => {
       themeNow = pref;
       saveThemeChoice(themeFile(), pref, (msg) => console.error(msg));
@@ -108,12 +111,16 @@ async function start(): Promise<void> {
   });
   cancelSignIn = () => api.cancelSignIn();
   // a sign-in waiting for its codes is given up when the computer locks (its key leaves memory)
-  powerMonitor.on('lock-screen', () => api.cancelSignIn());
+  powerMonitor.on('lock-screen', () => {
+    api.cancelSignIn();
+    clipboardGuard.flush();
+  });
   startIdleLock({
     powerMonitor,
     isLocked: api.isLocked,
     isSignedIn: api.signedIn,
     onLock: () => {
+      clipboardGuard.flush();
       if (api.lock()) emit(EVENTS.locked);
     },
   });
@@ -131,9 +138,10 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   app.whenReady().then(async () => {
-    // no default menu on Windows and Linux (the app has its own): it held Reload and the developer tools' shortcuts.
-    // macOS keeps it, because Cut, Copy and Paste in text fields need its Edit menu there.
-    if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+    // no default menu anywhere: it held Reload and the developer tools' shortcuts. Windows and Linux have none; macOS gets a
+    // minimal explicit one (Edit and Quit only: Cut, Copy and Paste in text fields need it).
+    const template = appMenuTemplate(process.platform);
+    Menu.setApplicationMenu(template ? Menu.buildFromTemplate(template) : null);
     await start();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

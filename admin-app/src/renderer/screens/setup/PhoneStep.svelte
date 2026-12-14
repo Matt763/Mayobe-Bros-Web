@@ -59,8 +59,8 @@
   async function copy() {
     copied = '';
     try {
-      await navigator.clipboard.writeText(secret);
-      copied = MESSAGES.copied;
+      await cms.copyText(secret, true);
+      copied = MESSAGES.copiedSecret;
     } catch {
       // no clipboard permission: select the text so Ctrl+C works
       const el = document.getElementById('totp-secret');

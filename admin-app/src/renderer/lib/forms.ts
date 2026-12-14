@@ -2,6 +2,7 @@
 // The server checks everything again; these checks only spare a round trip and say what is wrong at once.
 import type { CallResult } from '../../shared/ipc';
 import { checkPassword, firstMissing } from './passwordPolicy';
+import { isReservedName, RESERVED_SLUG_MESSAGE } from '../../shared/reserved';
 
 export type Setup = { password: boolean; totp: boolean; totpRequired: boolean; recoveryAcked?: boolean; profile: boolean };
 export type Social = Partial<Record<'facebook' | 'twitter' | 'instagram' | 'linkedin', string>>;
@@ -45,6 +46,10 @@ export const MESSAGES = {
   saved: 'Saved.',
   notSaved: 'The file was not saved.',
   copied: 'Copied.',
+  /** The editor text may hold at most 1 MB. */
+  bodyTooLong: 'The post text is at its limit of 1 MB. Shorten it before adding more.',
+  /** After copying a secret: main clears the clipboard again after 60 seconds if it still holds it. */
+  copiedSecret: 'Copied. Clipboard clears in 60 seconds.',
   photoBig: 'Photo must be 10 MB or smaller.',
   photoPx: 'Photo is too large. Use one of at most 8000 pixels a side and 40 megapixels.',
   photoType: 'Photo must be a JPEG, PNG or WebP picture.',
@@ -171,7 +176,8 @@ export function slugify(name: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  return s.slice(0, LIMITS.slug[1]).replace(/-+$/, '');
+  const out = s.slice(0, LIMITS.slug[1]).replace(/-+$/, '');
+  return isReservedName(out) ? `${out}-page` : out; // con, nul, com1 ...: Windows keeps them for itself
 }
 
 const chars = (s: string) => [...s].length;
@@ -211,6 +217,7 @@ export function profileProblems(p: Profile, hasPhoto: boolean): Record<string, s
   const slug = p.slug.trim();
   if (!slug) f.slug = 'Slug is required.';
   else if (!SLUG_RE.test(slug)) f.slug = 'Slug can use only a to z, 0 to 9 and hyphens.';
+  else if (isReservedName(slug)) f.slug = RESERVED_SLUG_MESSAGE;
   else if (slug.length < LIMITS.slug[0] || slug.length > LIMITS.slug[1]) f.slug = `Slug needs ${LIMITS.slug[0]} to ${LIMITS.slug[1]} characters.`;
   range('roleLine', 'Role line', tidy(p.roleLine));
   range('bio', 'Bio', p.bio.trim());

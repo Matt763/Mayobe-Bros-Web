@@ -24,7 +24,7 @@ describe('preload', () => {
   it('exposes only window.cms (and the app version) and nothing else', () => {
     expect([...exposed.keys()].sort()).toEqual(['cms', 'mayobe']);
     const cms = exposed.get('cms');
-    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'cancelSignIn', 'changePassword', 'copyText', 'createPassword', 'deriveAndLogin', 'on', 'pickImage', 'pickPhoto', 'resendCode', 'saveText', 'setThemePref', 'state', 'submitCodes', 'unlock']);
+    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'cancelSignIn', 'changePassword', 'copyText', 'createPassword', 'deriveAndLogin', 'on', 'pickPhoto', 'resendCode', 'saveText', 'setThemePref', 'state', 'submitCodes', 'unlock']);
     expect(Object.isFrozen(cms)).toBe(true);
     expect(Object.keys(exposed.get('mayobe'))).toEqual(['version', 'theme']);
     expect(Object.isFrozen(exposed.get('mayobe'))).toBe(true);
@@ -55,8 +55,6 @@ describe('preload', () => {
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.password, 'a', 'b', undefined, 'R');
     await cms.state();
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.state);
-    await cms.pickImage();
-    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.pickImage);
     await cms.pickPhoto();
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.pickPhoto);
     await cms.saveText('codes.txt', 'ABCD-EFGH');

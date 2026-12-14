@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { ROUTES, isRouteName, buildPath, type RouteName, type RouteDef } from './routes';
 import { deriveKey, checkKdf } from './kdf';
 import { checkPassword } from '../renderer/lib/passwordPolicy';
+import { plainText } from '../renderer/lib/format';
 import type { Vault } from './vault';
 import { EVENTS, type AppEvent, type AppState, type CallResult, type OtpInput, type OtpStep, type TempStep } from '../shared/ipc';
 
@@ -22,6 +23,9 @@ export const TIMEOUT_MS = 20_000;
 /** How long main keeps a sign-in flow's key and challenge (the server keeps a challenge at most 20 minutes). */
 export const FLOW_MS = 20 * 60 * 1000;
 const MAX_PASSWORD = CAPS.password;
+/** The longest piece of server text that reaches the renderer. */
+export const ERROR_TEXT_MAX = 300;
+const cleanText = (s: string): string => plainText(s).slice(0, ERROR_TEXT_MAX);
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 /** 401 answers that mean "a wrong password or OTP", not "this session is gone". */
 const NOT_SIGNED_OUT = new Set([
@@ -305,8 +309,15 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       }
     }
     const { ok: _ok, status: _status, error: _error, fields, ...rest } = answer;
-    const out: CallResult = { ...rest, ok: false, status: res.status, error };
-    if (fields && typeof fields === 'object' && !Array.isArray(fields)) out.fields = fields as Record<string, string>;
+    // what the server says is shown as text: control and bidi characters out, at most ERROR_TEXT_MAX characters each (Electron review M6)
+    const cleanRest: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rest)) cleanRest[k] = typeof v === 'string' ? cleanText(v) : v;
+    const out: CallResult = { ...cleanRest, ok: false, status: res.status, error: cleanText(error) };
+    if (fields && typeof fields === 'object' && !Array.isArray(fields)) {
+      const f: Record<string, string> = {};
+      for (const [k, v] of Object.entries(fields)) if (typeof v === 'string') f[cleanText(k).slice(0, 60)] = cleanText(v);
+      out.fields = f;
+    }
     return out;
   }
 

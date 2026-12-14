@@ -3,6 +3,7 @@
 // native module to ship on two systems. Also the pure helpers of the picker: file names, the Markdown of an inline
 // picture with its credit line, and the words shown.
 // Only type imports: e2e/picture.spec.ts bundles this file alone and runs toWebp in Electron.
+import { isReservedName } from '../../shared/reserved';
 import type { CallResult } from '../../shared/ipc';
 
 export const MAX_SIDE = 1400;
@@ -116,7 +117,7 @@ const NAME_MAX = 80;
  * replacing a draft picture overwrites it. Null without a usable slug. */
 export function pictureName(kind: PictureKind, slug: string, taken: Set<string>, own?: string | null): string | null {
   if (own && NAME_RE.test(own)) return own;
-  if (!SLUG_RE.test(slug)) return null;
+  if (!SLUG_RE.test(slug) || isReservedName(slug)) return null;
   const stem = kind === 'hero' ? `${slug}-hero` : kind === 'email' ? `${slug}-email` : slug;
   const ok = (n: string) => n.length <= NAME_MAX && !taken.has(n);
   if (kind !== 'inline' && ok(`${stem}.webp`)) return `${stem}.webp`;

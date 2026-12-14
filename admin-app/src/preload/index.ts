@@ -20,13 +20,13 @@ const cms = Object.freeze({
     ipcRenderer.invoke(CHANNELS.password, current, next, totp, backup),
   /** "Create your new password": username (or email), the temporary password, the new password. Main checks the policy, derives the key and asks the server; answers {username} or a failure. */
   createPassword: (who: string, temp: string, next: string) => ipcRenderer.invoke(CHANNELS.createPassword, who, temp, next),
-  pickImage: () => ipcRenderer.invoke(CHANNELS.pickImage),
   /** A JPEG, PNG or WebP of at most 10 MB for the author photo (cropped and made WebP in the renderer). */
   pickPhoto: () => ipcRenderer.invoke(CHANNELS.pickPhoto),
   /** Asks where to save `text` (at most 4 KB) as a .txt file readable by this user only. Answers {saved}. */
   saveText: (suggestedName: string, text: string) => ipcRenderer.invoke(CHANNELS.saveText, suggestedName, text),
-  /** Puts `text` (at most 1000 characters: an invitation key, a share pack text) on the clipboard. Answers nothing. */
-  copyText: (text: string) => ipcRenderer.invoke(CHANNELS.copyText, text),
+  /** Puts `text` (at most 1000 characters: an invitation key, a share pack text) on the clipboard. `secret` (a temporary
+   * password, an invitation key, the authenticator seed) is cleared again after 60 seconds if still there. Answers nothing. */
+  copyText: (text: string, secret?: boolean) => (secret ? ipcRenderer.invoke(CHANNELS.copyText, text, true) : ipcRenderer.invoke(CHANNELS.copyText, text)),
   /** Tells main the Light / Dark / System choice ('light' | 'dark' | 'system'), kept for the window's first paint. Answers nothing. */
   setThemePref: (pref: string) => ipcRenderer.invoke(CHANNELS.setTheme, pref),
   state: () => ipcRenderer.invoke(CHANNELS.state),

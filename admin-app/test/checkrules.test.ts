@@ -27,6 +27,7 @@ const BATTERY: { data: Record<string, unknown>; body: string; site: CheckSite }[
     site: site('Bad Slug'),
   },
   { data: { ...ok, label: 'nope' }, body: '## A', site: site('taken', { otherSlugs: ['taken'] }) },
+  { data: { ...ok }, body: '## A', site: site('con') }, // a name Windows keeps for itself (the app's own check)
   { data: { ...ok, section: ['x'] }, body: '## A', site: site('a') },
   { data: { ...ok, label: 'results', section: ['nope'] }, body: '## A', site: site('b') },
   {
@@ -83,7 +84,7 @@ describe('RULES: one entry per check', () => {
     const checks = readFileSync(fileURLToPath(new URL('../src/renderer/lib/checks.ts', import.meta.url)), 'utf8');
     const run = checks.slice(checks.indexOf('export function runChecks'), checks.indexOf('const FIELD_WORDS'));
     expect((run.match(/\badd\(`/g) ?? []).length).toBe(5);
-    expect(RULES.length).toBe(24 + 6 + 18 + 5); // checkPost ordinary + checkPost app + lintPost + writing guide (its sources check is lintPost's)
+    expect(RULES.length).toBe(24 + 6 + 18 + 5 + 1); // checkPost ordinary + checkPost app + lintPost + writing guide (its sources check is lintPost's) + the app's reserved-slug check
   });
 });
 

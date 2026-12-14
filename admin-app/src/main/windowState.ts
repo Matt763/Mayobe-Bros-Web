@@ -1,6 +1,7 @@
 // The window's size and place, remembered between runs in userData/window.json. Plain Node (no electron import), so
 // the tests run without Electron. A window saved on a monitor that is gone comes back onto the primary display.
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 
 export const MIN_W = 960;
 export const MIN_H = 640;
@@ -39,10 +40,16 @@ export function readBounds(file: string): Bounds | null {
 export function writeBounds(file: string, b: Bounds): void {
   const out: Bounds = { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) };
   if (b.maximized) out.maximized = true;
+  const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    writeFileSync(`${file}.tmp`, JSON.stringify(out));
-    renameSync(`${file}.tmp`, file);
+    writeFileSync(tmp, JSON.stringify(out), { mode: 0o600, flag: 'wx' }); // a new file only, then renamed (Electron review M11)
+    renameSync(tmp, file);
   } catch {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      /* it was never written */
+    }
     /* read-only folder or full disk: nothing to do */
   }
 }

@@ -2,16 +2,19 @@
 // `params` are the path's :names plus any query keys (a param that is not in the path goes into the query string);
 // both params and body are checked with zod BEFORE any request. The server checks every value again.
 // internal: only main may call it (it carries a password key or returns a token); the renderer's call() refuses it.
-import { CAPS } from '../shared/caps';
+import { CAPS, BODY_MAX, FIELD_MAX, REQUEST_MAX } from '../shared/caps';
+import { isReservedName } from '../shared/reserved';
 import { z } from 'zod';
 
 const MEDIA_MAX = 250 * 1024; // the server's picture limit (drafts.js PICTURE_MAX)
 const PHOTO_MAX = 120 * 1024; // the server's photo limit (profile.js PHOTO_MAX)
 
 const str = (max: number) => z.string().max(max);
-const pid = (re: RegExp) => z.coerce.string().regex(re);
+// An id is a string, or a whole number (a user id may arrive as one). null, true, arrays and objects are refused: z.coerce
+// turned them into "null", "true" and "abc" and let them through (Electron review M4).
+const pid = (re: RegExp) => z.union([z.string(), z.number().int().nonnegative().safe().transform(String)]).pipe(z.string().regex(re));
 // The site's slug shape (scripts/lib/validate.mjs SLUG_RE): also keeps '.', '..' and '/' out of every path.
-const SLUG = z.string().max(200).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+const SLUG = z.string().max(200).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).refine((v) => !isReservedName(v), 'reserved_name');
 
 // Stats (cms-worker/src/stats/routes.js): the server's whitelists, copied (test/routes.test.ts reads the server files
 // and fails when they differ). The renderer can send only these values; an unknown key is refused (strictObject).
@@ -41,7 +44,7 @@ const P = {
   slug: z.strictObject({ slug: SLUG }),
   draftId: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/) }),
   restore: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/), n: pid(/^[0-9]{1,9}$/) }),
-  media: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/), name: z.string().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/) }),
+  media: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/), name: z.string().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/).refine((v) => !isReservedName(v), 'reserved_name') }),
   audit: z.strictObject({ before: pid(/^[1-9][0-9]{0,15}$/).optional(), limit: pid(/^[1-9][0-9]{0,2}$/).optional() }),
   status: z.strictObject({ oid: pid(/^[0-9a-f]{40}$/), slug: SLUG.optional() }),
 };
@@ -59,13 +62,36 @@ const signInStep = {
 const email = str(254);
 const reason = z.strictObject({ reason: str(2000).nullable().optional() }).optional();
 const role = z.enum(['admin', 'publisher']);
-const data = z.record(z.string(), z.unknown());
+// Sizes (Electron review M3): the editor body is at most 1 MB, a front-matter value at most 20,000 characters, a whole
+// request at most 1.2 MB, all checked in main before anything is sent.
+export { BODY_MAX, FIELD_MAX, REQUEST_MAX };
+const wholeRequest = (v: unknown) => {
+  try {
+    return JSON.stringify(v).length <= REQUEST_MAX;
+  } catch {
+    return false;
+  }
+};
+const fieldValue = z.unknown().refine((v) => (typeof v === 'string' ? v.length <= FIELD_MAX : JSON.stringify(v ?? null).length <= FIELD_MAX), 'field too long');
+const data = z.record(z.string().max(100), fieldValue);
 const webp = (max: number) => z.instanceof(Uint8Array).refine((b) => b.byteLength > 0 && b.byteLength <= max, 'picture too big');
+// A social link: https only, no user name, no port, and the service's own host (the same list the server and the profile form use).
+const socialLink = (hosts: string[]) =>
+  str(300).refine((v) => {
+    if (v.trim() === '') return true;
+    try {
+      const u = new URL(v);
+      const host = u.hostname.toLowerCase().replace(/^www\./, '');
+      return u.protocol === 'https:' && !u.username && !u.password && u.port === '' && hosts.includes(host);
+    } catch {
+      return false;
+    }
+  }, 'bad_link').nullable().optional();
 const social = z.strictObject({
-  facebook: str(300).nullable().optional(),
-  twitter: str(300).nullable().optional(),
-  instagram: str(300).nullable().optional(),
-  linkedin: str(300).nullable().optional(),
+  facebook: socialLink(['facebook.com']),
+  twitter: socialLink(['x.com', 'twitter.com']),
+  instagram: socialLink(['instagram.com']),
+  linkedin: socialLink(['linkedin.com']),
 });
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -156,12 +182,12 @@ export const ROUTES = Object.freeze({
     body: z.union([
       z.strictObject({ fromLive: str(200) }),
       // clientKey: a new post's request key (the server answers the same draft when a create is sent again)
-      z.strictObject({ slug: str(200).optional(), data: data.optional(), body: z.string().optional(), clientKey: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/).optional() }),
+      z.strictObject({ slug: str(200).optional(), data: data.optional(), body: str(BODY_MAX).optional(), clientKey: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/).optional() }).refine(wholeRequest, 'request too big'),
     ]),
   }),
   'drafts.get': r('GET', '/v1/drafts/:draftId', P.draftId),
   'drafts.save': r('PUT', '/v1/drafts/:draftId', P.draftId, {
-    body: z.strictObject({ data, body: z.string(), rev: z.number().int().min(1), slug: str(200).optional() }),
+    body: z.strictObject({ data, body: str(BODY_MAX), rev: z.number().int().min(1), slug: str(200).optional() }).refine(wholeRequest, 'request too big'),
   }),
   'drafts.versions': r('GET', '/v1/drafts/:draftId/versions', P.draftId),
   'drafts.restore': r('POST', '/v1/drafts/:draftId/restore/:n', P.restore),

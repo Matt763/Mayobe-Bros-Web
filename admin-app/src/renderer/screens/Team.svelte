@@ -170,7 +170,7 @@
   async function copy() {
     if (!shown) return;
     try {
-      await cms.copyText(shown.code);
+      await cms.copyText(shown.code, true);
       copyStatus = TEAM_TEXT.copied;
     } catch {
       copyStatus = TEAM_TEXT.notCopied;

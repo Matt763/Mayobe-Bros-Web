@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, readFileSync, statSync, chmodSync, symlinkS
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { registerIpc, senderCheck, pickWebp, MAX_PICK, pickPhotoFile, MAX_PHOTO_PICK, saveTextFile, imageSize, textFileName } from '../src/main/ipc';
+import { registerIpc, senderCheck, pickPhotoFile, MAX_PHOTO_PICK, saveTextFile, imageSize, textFileName } from '../src/main/ipc';
 import { CHANNELS } from '../src/shared/ipc';
 
 const RENDERER = join(tmpdir(), 'out', 'renderer', 'index.html');
@@ -49,7 +49,6 @@ describe('registerIpc', () => {
     changePassword: vi.fn(async () => ({ ok: true as const, data: null })),
     state: vi.fn(() => ({ signedIn: false, locked: false, canRemember: true })),
   };
-  const pickImage = vi.fn(async () => null);
   const pickPhoto = vi.fn(async () => null);
   const saveText = vi.fn(async () => ({ saved: true }));
   const copyText = vi.fn(() => undefined);
@@ -62,7 +61,7 @@ describe('registerIpc', () => {
     handlers.clear();
     syncs.clear();
     vi.clearAllMocks();
-    registerIpc({ ipcMain, api, pickImage, pickPhoto, saveText, copyText, setThemePref, themeNow, isTrusted: (e) => (e as typeof own).senderFrame?.url === 'app://own' });
+    registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setThemePref, themeNow, isTrusted: (e) => (e as typeof own).senderFrame?.url === 'app://own' });
   });
 
   it('registers exactly the agreed channels, all with the fixed prefix', () => {
@@ -93,7 +92,6 @@ describe('registerIpc', () => {
     expect(api.call).not.toHaveBeenCalled();
     expect(api.login).not.toHaveBeenCalled();
     expect(api.state).not.toHaveBeenCalled();
-    expect(pickImage).not.toHaveBeenCalled();
     expect(pickPhoto).not.toHaveBeenCalled();
     expect(saveText).not.toHaveBeenCalled();
     expect(copyText).not.toHaveBeenCalled();
@@ -111,7 +109,7 @@ describe('registerIpc', () => {
 
   it('copyText takes one string of at most 1000 characters (a share text) and answers nothing', async () => {
     expect(await handlers.get(CHANNELS.copyText)!(own, 'ABCDE23456')).toBeUndefined();
-    expect(copyText).toHaveBeenCalledWith('ABCDE23456');
+    expect(copyText).toHaveBeenCalledWith('ABCDE23456', false);
     expect(await handlers.get(CHANNELS.copyText)!(own, 'x'.repeat(1000))).toBeUndefined();
     for (const bad of [['x'.repeat(1001)], [42], [], ['a', 'b']]) {
       await expect(Promise.resolve().then(() => handlers.get(CHANNELS.copyText)!(own, ...bad))).rejects.toThrow();
@@ -200,37 +198,6 @@ describe('registerIpc', () => {
     expect(api.call).not.toHaveBeenCalled();
     expect(api.login).not.toHaveBeenCalled();
     expect(api.unlock).not.toHaveBeenCalled();
-  });
-});
-
-describe('pickWebp', () => {
-  const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'pick-'));
-  const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 '), Buffer.alloc(20)]);
-  const dialog = (paths: string[], canceled = false) => ({ showOpenDialog: vi.fn(async () => ({ canceled, filePaths: paths })) });
-
-  it('reads a small WebP and offers only .webp files', async () => {
-    const f = join(dir, 'cover.webp');
-    writeFileSync(f, webp);
-    const d = dialog([f]);
-    const r = await pickWebp(d, undefined);
-    expect(r).toEqual({ name: 'cover.webp', bytes: new Uint8Array(webp) });
-    expect(r && 'bytes' in r && r.bytes).toBeInstanceOf(Uint8Array);
-    const opts = (d.showOpenDialog.mock.calls[0] as unknown[]).at(-1) as { filters: { extensions: string[] }[] };
-    expect(opts.filters).toEqual([{ name: 'WebP pictures', extensions: ['webp'] }]);
-  });
-  it('returns null when cancelled', async () => {
-    expect(await pickWebp(dialog([], true), undefined)).toBeNull();
-  });
-  it('refuses big files and files that are not WebP', async () => {
-    const big = join(dir, 'big.webp');
-    writeFileSync(big, Buffer.concat([webp, Buffer.alloc(MAX_PICK)]));
-    expect(await pickWebp(dialog([big]), undefined)).toEqual({ error: 'too_big' });
-    const png = join(dir, 'fake.webp');
-    writeFileSync(png, Buffer.from('\x89PNG\r\n\x1a\n0000000000000000'));
-    expect(await pickWebp(dialog([png]), undefined)).toEqual({ error: 'not_webp' });
-    const other = join(dir, 'a.png');
-    writeFileSync(other, webp);
-    expect(await pickWebp(dialog([other]), undefined)).toEqual({ error: 'not_webp' });
   });
 });
 

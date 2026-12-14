@@ -1,0 +1,12 @@
+{
+  "_about": "Electron fuses to flip when the app is packaged (Electron review 2026-12-14, I4). There is no packaging step yet (no electron-builder or forge config): this file is the one place the values live, and test/hardening.test.ts pins them. When packaging is added (Phase 6), install @electron/fuses and call flipFuses(<path to the app's electron binary>, { version: FuseVersion.V1, [FuseV1Options.RunAsNode]: false, ... }) from this file's values in an electron-builder afterPack hook (or forge's FusesPlugin), then check with `npx @electron/fuses read --app <binary>`. EnableEmbeddedAsarIntegrityValidation needs the asar integrity data electron-builder or forge writes; OnlyLoadAppFromAsar needs the app packed as app.asar. Nothing here changes the development run (electron-vite dev), which has no fuses. GrantFileProtocolExtraPrivileges is left at its default (on) on purpose: the window loads the built page from file:// and the review's suggestion to turn it off was not tested with this build, so it is a Phase 6 check, not a silent change.",
+  "version": 1,
+  "fuses": {
+    "RunAsNode": false,
+    "EnableCookieEncryption": true,
+    "EnableNodeOptionsEnvironmentVariable": false,
+    "EnableNodeCliInspectArguments": false,
+    "EnableEmbeddedAsarIntegrityValidation": true,
+    "OnlyLoadAppFromAsar": true
+  }
+}

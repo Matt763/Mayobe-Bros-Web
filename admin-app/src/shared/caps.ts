@@ -9,3 +9,8 @@ export const CAPS = {
   invitationKey: 32,
   username: 30,
 } as const;
+
+// Sizes of what an editor draft may hold (Electron review M3). The body is at most 1 MB; main checks all of it again.
+export const BODY_MAX = 1_000_000;
+export const FIELD_MAX = 20_000;
+export const REQUEST_MAX = 1_200_000;

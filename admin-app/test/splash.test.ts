@@ -47,7 +47,7 @@ describe('index.html', () => {
   });
   it('keeps the Content-Security-Policy exactly as it was', () => {
     expect(html).toContain(
-      `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://mayobebros.com; media-src https://mayobebros.com; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'none'" />`,
+      `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://mayobebros.com; media-src https://mayobebros.com; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'none'" />`,
     );
   });
 });

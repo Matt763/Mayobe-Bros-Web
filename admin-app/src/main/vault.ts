@@ -4,6 +4,7 @@
 // Only type imports from 'electron', so the tests run in plain Node.
 import type { SafeStorage } from 'electron';
 import { readFile, writeFile, rename, rm, chmod } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 
 export type SafeStorageLike = Pick<SafeStorage, 'isAsyncEncryptionAvailable' | 'getSelectedStorageBackend' | 'encryptStringAsync' | 'decryptStringAsync'>;
 
@@ -44,10 +45,17 @@ export function createVault({ safeStorage, file, platform }: { safeStorage: Safe
       if (!TOKEN_RE.test(token)) throw new Error('bad_token');
       if (!usable) return;
       const enc = await safeStorage.encryptStringAsync(token);
-      const tmp = `${file}.tmp`;
-      await writeFile(tmp, enc, { mode: 0o600 });
-      await chmod(tmp, 0o600).catch(() => {});
-      await rename(tmp, file);
+      // a new file with a random name that must not exist ('wx', mode 0600), then renamed over the real one: a link or file
+      // placed at a fixed name in the folder is never followed (Electron review M11)
+      const tmp = `${file}.${randomBytes(8).toString('hex')}.tmp`;
+      try {
+        await writeFile(tmp, enc, { mode: 0o600, flag: 'wx' });
+        await chmod(tmp, 0o600).catch(() => {});
+        await rename(tmp, file);
+      } catch (e) {
+        await rm(tmp, { force: true }).catch(() => {});
+        throw e;
+      }
     },
 
     async load() {

@@ -33,7 +33,7 @@ export type Device = { id: number; name: string; firstAt: number; lastAt: number
 export const TEAM_TEXT = {
   codeOnce: 'Send this invitation key privately. It works for 7 days.',
   verifyAddress: 'The email OTP goes to this address when they sign in on a new device.',
-  copied: 'Copied.',
+  copied: 'Copied. Clipboard clears in 60 seconds.',
   notCopied: 'The key could not be copied. Select it and copy it by hand.',
   userExists: 'That email already has an account.',
   catalog: 'The site\'s author list cannot be read. Try again.',

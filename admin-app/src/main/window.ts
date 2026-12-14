@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 /** How long after a click or key press a link may still open in the system browser. */
 export const GESTURE_MS = 1000;
 
-export function windowOptions(): BrowserWindowConstructorOptions {
+export function windowOptions(packaged = false): BrowserWindowConstructorOptions {
   return {
     width: 1280,
     height: 820,
@@ -25,6 +25,8 @@ export function windowOptions(): BrowserWindowConstructorOptions {
       allowRunningInsecureContent: false,
       webviewTag: false,
       spellcheck: true,
+      // no developer tools in the installed app (an unpackaged run keeps them for development)
+      devTools: !packaged,
     },
   };
 }
@@ -57,7 +59,7 @@ export function allowExternal(url: string, msSinceInput: number, hosts: readonly
   } catch {
     return null;
   }
-  if (u.protocol !== 'https:' || u.username || u.password) return null;
+  if (u.protocol !== 'https:' || u.username || u.password || u.port !== '') return null; // the default port only
   if (!hosts.includes(u.hostname)) return null;
   return u.href;
 }
