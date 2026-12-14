@@ -123,16 +123,21 @@ export NODE_OPTIONS=--dns-result-order=ipv4first
 
 ### Steps
 
-1. **Create the GitHub App** (GitHub, Settings > Developer settings > GitHub Apps > New). Permissions, on **this
-   repository only**: Contents read and write, Actions read, Pages read, Metadata read. No webhook. Install it on the
-   site repository only and note the **App ID** and the **installation id** (the number at the end of the installation's
-   settings address).
-2. **Make its private key PKCS#8.** GitHub downloads a PKCS#1 key (`BEGIN RSA PRIVATE KEY`); the Worker needs
-   `BEGIN PRIVATE KEY`:
+1. **Create the GitHub App with the helper** (run from `cms-worker/`; no dependencies, owner only):
    ```
-   openssl pkcs8 -topk8 -nocrypt -in key.pem -out key-pkcs8.pem
+   node scripts/github-app-setup.mjs
    ```
-   Keep both files out of every repository; delete them once the secret is set.
+   It uses GitHub's App manifest flow: a local page (127.0.0.1) sends the manifest to GitHub, you press **Create GitHub App** once, and
+   GitHub returns a one-time code that the script exchanges (`POST /app-manifests/{code}/conversions`). The App is private, has no webhook and
+   only these permissions: Contents read and write, Actions read, Pages read, Metadata read. The files go to
+   `~/mayobe-cms-secrets/` (`--dir` changes it; the script refuses a folder inside a git work tree; mode 0700 / 0600; `--force` overwrites):
+   `app-id.txt`, `key.pem` (as GitHub made it), `key-pkcs8.pem` and `slug.txt`. The client secret and webhook secret are thrown away unseen.
+   Nothing secret is printed. Then open the Install link it prints, choose **Only select repositories** and the site repository only, and run
+   `node scripts/github-app-setup.mjs --installation`: it signs in as the App, refuses an installation on all repositories, on several, or on any
+   repository other than `GH_OWNER/GH_REPO` from `wrangler.jsonc`, saves `installation-id.txt` and prints the three secret commands (step 6).
+   `--check` (offline) and `--check --online` (asks GitHub for the App's permissions and fails on anything beyond the four) can be run any time.
+2. **The key is already PKCS#8** (`BEGIN PRIVATE KEY`: the helper converts GitHub's PKCS#1 key and proves it signs). By hand instead:
+   `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key-pkcs8.pem`. Keep the files out of every repository; delete them once the secrets are set.
 3. `npx wrangler d1 create mayobe-cms`, then put the printed `database_id` into `wrangler.jsonc`.
 4. `npx wrangler r2 bucket create cms-media`
 5. `npx wrangler d1 migrations apply mayobe-cms --remote`
@@ -158,7 +163,7 @@ export NODE_OPTIONS=--dns-result-order=ipv4first
    npx wrangler secret put PEPPER
    npx wrangler secret put TOTP_KEY
    npx wrangler secret put GH_APP_ID
-   npx wrangler secret put GH_APP_KEY < key-pkcs8.pem
+   npx wrangler secret put GH_APP_KEY < ~/mayobe-cms-secrets/key-pkcs8.pem
    npx wrangler secret put GH_INSTALLATION_ID
    ```
 7. `npx wrangler deploy`

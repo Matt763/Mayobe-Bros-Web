@@ -22,13 +22,20 @@ Full details for every step: `cms-worker/README.md` ("Deploy checklist" and "Los
 
 ## B. GitHub App
 
-5. **Owner only.** Create the GitHub App (GitHub > Settings > Developer settings > GitHub Apps > New): no webhook;
-   permissions Contents read and write, Actions read, Pages read, Metadata read.
-   Check after: the app page shows these four permissions and nothing else.
-6. **Owner only.** Install it on the site repository only. Write down the **App ID** and the **installation id**
-   (the number at the end of the installation's settings address).
-7. **Owner only.** Download its private key and convert it: `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key-pkcs8.pem`.
-   Check after: the new file starts with `BEGIN PRIVATE KEY`. Keep both files outside every repository.
+Steps 5 to 7 use one helper, `cms-worker/scripts/github-app-setup.mjs` (run from `cms-worker/`). It makes the App with ONE click through
+GitHub's "App manifest flow", writes the secrets to a new folder OUTSIDE every repository (`~/mayobe-cms-secrets/`, owner-only permissions),
+prints nothing secret, and never runs wrangler or sets a secret itself. Nothing is created until you press the buttons on GitHub.
+
+5. **Owner only.** `node scripts/github-app-setup.mjs`. A page opens (or open the address it prints); press **Continue to GitHub**, then
+   **Create GitHub App**. The App has no webhook and only these permissions: Contents read and write, Actions read, Pages read, Metadata read.
+   Check after: the folder holds `app-id.txt`, `key.pem`, `key-pkcs8.pem` and `slug.txt`; `node scripts/github-app-setup.mjs --check --online`
+   lists exactly those four permissions.
+6. **Owner only.** Open the Install link the script printed, choose **Only select repositories**, pick the site repository only, press Install.
+   Check after: `node scripts/github-app-setup.mjs --installation` says the installation covers only the site repository
+   (it refuses "All repositories" and a wrong repository) and saves `installation-id.txt`.
+7. **Owner only.** Save the files of `~/mayobe-cms-secrets/` in your password manager. The key is already PKCS#8 (`BEGIN PRIVATE KEY`): no
+   `openssl` conversion is needed. The three `wrangler secret put` commands are steps 18 to 20 below (the script prints them with the exact file
+   names); delete the folder after step 20.
 
 ## C. Database and storage
 
@@ -54,9 +61,9 @@ Full details for every step: `cms-worker/README.md` ("Deploy checklist" and "Los
 15. **Owner only.** Make `PEPPER` (`openssl rand -base64 48`) and **save it in your password manager first**.
 16. **Owner only.** `npx wrangler secret put PEPPER` and paste it.
 17. **Owner only.** Make and set `TOTP_KEY` (`openssl rand -base64 32`, then `npx wrangler secret put TOTP_KEY`). Never change it later.
-18. **Owner only.** `npx wrangler secret put GH_APP_ID` (the App ID from step 6).
-19. **Owner only.** `npx wrangler secret put GH_APP_KEY < key-pkcs8.pem`, then delete both key files.
-20. **Owner only.** `npx wrangler secret put GH_INSTALLATION_ID` (from step 6).
+18. **Owner only.** `npx wrangler secret put GH_APP_ID` (the number in `app-id.txt`, step 5).
+19. **Owner only.** `npx wrangler secret put GH_APP_KEY < ~/mayobe-cms-secrets/key-pkcs8.pem` (the folder stays until step 20).
+20. **Owner only.** `npx wrangler secret put GH_INSTALLATION_ID` (the number in `installation-id.txt`, step 6), then delete `~/mayobe-cms-secrets/` after saving it in the password manager.
     Check after: `npx wrangler secret list` shows exactly these five names.
     There are no session or JWT secrets (sessions are random tokens stored as SHA-256) and no mail provider key
     (Cloudflare Email Service is the `EMAIL` binding in `wrangler.jsonc`).
