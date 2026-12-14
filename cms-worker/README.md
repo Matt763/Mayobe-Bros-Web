@@ -86,40 +86,73 @@ value is never written in the repository, a test, a document or a log.
 2. Deploy the Worker (`npx wrangler deploy`) and have `PEPPER` set (steps 6 and 7 of the deploy checklist).
 3. From `cms-worker/`, with the same `PEPPER` as the Worker's secret:
    ```
-   read -rs CMS_PEPPER; read -rs CMS_FIRST_PASSWORD; export CMS_PEPPER CMS_FIRST_PASSWORD
-   node scripts/owner-invite.mjs --first-run --email <your email> --name "<your name as on the site>" --username <your username>
+   bash
+   IFS= read -rs CMS_PEPPER; IFS= read -rs CMS_FIRST_PASSWORD
+   CMS_PEPPER="$CMS_PEPPER" CMS_FIRST_PASSWORD="$CMS_FIRST_PASSWORD" node scripts/owner-invite.mjs --first-run --email <your email> --name "<your name as on the site>" --username <your username>
+   unset CMS_PEPPER CMS_FIRST_PASSWORD
    ```
-   `read -rs` shows nothing as you type; paste or type the initial password (8 characters or more) at the second prompt.
+   Use `bash` (`read -rs` is a bash feature; the login shell may be `sh`). The two variables are set WITHOUT `export`, so only that one
+   command sees them, and they are unset at once, before the wrangler commands (which need neither). `read -rs` shows nothing as you
+   type; paste or type the initial password (8 characters or more) at the second prompt. **The initial password may be your phone
+   number or another short value: the script then prints a plain warning and goes on.** Anyone who knows your username and that value
+   can make the server email YOU a temporary password; they cannot read it, and it is valid 24 hours. A longer password with letters is safer.
+   The script also prints **the email address the temporary password will be sent to**: check it is YOUR address before you run the commands.
    The script derives the Argon2id key the app derives from that password (Node 24.7 or newer, nothing to install; on an older
    Node it uses the app's own `hash-wasm` from `admin-app/node_modules`, so run `npm ci` in `admin-app/` first), stores only
    `HMAC-SHA-256(PEPPER, "boot:" + key)` with a 24-hour expiry, and prints two `wrangler d1 execute` commands. It never
    prints the password, the key, the hash input or the PEPPER, and it refuses any argument that looks like a secret or
    contains the value of either variable.
-4. Run the two printed `npx wrangler d1 execute mayobe-cms --remote --command "..."` commands, in order.
-5. `unset CMS_PEPPER CMS_FIRST_PASSWORD`.
-6. In the app, within 24 hours: type your username and the initial password. The Worker emails a **temporary password**
+4. Run the two printed `npx wrangler d1 execute mayobe-cms --remote --command "..."` commands, in order, then the printed check
+   (a `SELECT`): it must show your email, your username and an end time about 24 hours away. **No row means the email did not
+   match and nothing was changed.** A wrong email on the row is corrected with `--renew-first-run --email <that email> --new-email <yours>` (step 7).
+5. `unset CMS_PEPPER CMS_FIRST_PASSWORD` (already done in step 3 if you used the command above).
+6. In the app, within 24 hours: type your **username** (the field is labelled "Username"; an email never works for an account that has a
+   username, and typing it counts as a wrong try for your network) and the initial password. The Worker emails a **temporary password**
    (12 characters, valid 15 minutes, to your own address only) and the app asks for it with the **new password** you want.
    `POST /v1/temp-password/accept` stores it, deletes the first run (`bootstrap_hash` becomes NULL for good) and every session; then you
    sign in as usual (password, email OTP on this new device, then setup: authenticator, backup OTPs, profile).
-7. If the 24 hours pass, or the temporary password is not used in time: run `--renew-first-run` (same two variables, same steps 3 to 5):
-   `node scripts/owner-invite.mjs --renew-first-run --email <your email>`. It gives a **new salt and a new 24 hours** to an owner who
-   still has no password, clears the owner's lockout and any temporary password, and does nothing to an owner who has one (then
-   `--reset`, below). The initial password may be the same or a new one.
+7. If the 24 hours pass, the first-run emails are used up (5 a day) or the email address was wrong: run `--renew-first-run` (same two
+   variables, same steps 3 to 5): `node scripts/owner-invite.mjs --renew-first-run --email <the email on the row> [--new-email <your real email>]`.
+   It gives a **new salt and a new 24 hours** to an owner who still has no password, clears the owner's lockout, any temporary password,
+   a running cooldown and the day's first-run email count, and does nothing to an owner who has a password (then `--reset`, below).
+   `--new-email` corrects a mistyped address (only while there is no password; an address someone else holds is refused). Read the
+   printed check: **if the result shows 0 changes the email did not match.** The initial password may be the same or a new one.
 
 The old way (`--email <email> --name "<name>"`, an invitation key valid 7 days) still works and is unchanged, and so is
 `--reset` (break-glass; it also closes a first run that was never finished). The app's own accept screen for invitation keys
 still serves everyone invited by the owner.
 
+**Rolling back migration 0018** (only while nothing uses it; wrangler applies migrations once and has no down step, so run this by hand with
+`npx wrangler d1 execute mayobe-cms --remote --file <file>`; needs SQLite 3.35 for `DROP COLUMN`, which D1 has; tested on a copy of the schema):
+```
+DROP TABLE temp_mail_log;
+DROP INDEX users_username;
+ALTER TABLE users DROP COLUMN username;
+ALTER TABLE users DROP COLUMN bootstrap_hash;
+ALTER TABLE users DROP COLUMN bootstrap_expires_at;
+ALTER TABLE invites DROP COLUMN kind;
+ALTER TABLE invites DROP COLUMN tries;
+ALTER TABLE invites DROP COLUMN created_at;
+ALTER TABLE invites DROP COLUMN locked_until;
+DELETE FROM d1_migrations WHERE name = '0018_username_first_run.sql';
+```
+Roll back the Worker first (the old code does not read these columns); a username set on an account is lost.
+
 **Temporary passwords** (12 characters from an alphabet without `0 O 1 l I`, at least 2 capitals, 2 lower-case letters, 3 digits and
 1 symbol, drawn by rejection sampling so no value is more likely than another; `src/temp-password.js`). Only
 `HMAC-SHA-256(PEPPER, "tmp:" + text)` is stored, in the `invites` table with `kind = 'temp'` (one credential per person: a temporary
 password replaces an invitation key and the reverse). It is a way to **create a password**, never a way to sign in. It is used once,
-dies after 5 wrong tries and at its expiry (15 minutes for the first run, 24 hours for a reset), is never in a subject, a log,
+is never killed by wrong tries (a stranger who knows the public username could do that): the 5th wrong try starts a **5-minute
+cooldown** in which every try is refused with the same generic answer, then 5 more are allowed, so at most 60 wrong tries an hour per
+password, each one also counted by the network lockout. It dies at its expiry (15 minutes for the first run, 24 hours for a reset), is never in a subject, a log,
 the audit trail or an error, and is emailed to the account's own address only (never an address the request named). The first-run email is limited to
 **1 every 5 minutes and 5 every 24 hours per person**, and counts against the CMS's 200 a day; when a limit holds an email back or the send
 fails, the answer is the same `200 {stage: "temp_password"}` and nothing is sent (a failed send is audited `mail.fail` with the error
-code only, and does not use up the slot, so a retry can go at once). The **password policy** (at least 10 characters, 2 capitals,
-2 lower-case letters, 3 digits, 1 symbol; no spaces) lives in the app, which refuses a weaker new password before it derives a key;
+code only, and does not use up the slot, so a retry can go at once). **A still-valid temporary password is never replaced** by a new
+sign-in and costs no email slot (the same generic answer), so a stranger who knows the initial password cannot churn it or spend your 5 a day;
+it is replaced only once it has expired or is cooling down. Resend keeps the body of sent mail for its retention period; the temporary
+password is short-lived and single-use. The **password policy** (at least 10 characters, 2 capitals,
+2 lower-case letters, 3 digits, 1 symbol; a space counts as a symbol) lives in the app, which refuses a weaker new password before it derives a key;
 the server only ever sees the 43-character Argon2id key and cannot check it. The server refuses one thing it can: the new password cannot be the
 initial password (`400 password_not_new`, found by comparing keys, and it does not use a try).
 
@@ -250,12 +283,14 @@ export NODE_OPTIONS=--dns-result-order=ipv4first
 8. Check it answers: `curl -s https://mayobe-cms.mattmclean763.workers.dev/v1/nothing` prints `{"error":"not_found"}`.
 9. Make the owner's first run (still in `cms-worker/`). Nothing secret goes in an argument or in your shell history:
    ```
-   read -rs CMS_PEPPER; read -rs CMS_FIRST_PASSWORD; export CMS_PEPPER CMS_FIRST_PASSWORD
-   node scripts/owner-invite.mjs --first-run --email <your email> --name "<your name as on the site>" --username <your username>
+   bash
+   IFS= read -rs CMS_PEPPER; IFS= read -rs CMS_FIRST_PASSWORD
+   CMS_PEPPER="$CMS_PEPPER" CMS_FIRST_PASSWORD="$CMS_FIRST_PASSWORD" node scripts/owner-invite.mjs --first-run --email <your email> --name "<your name as on the site>" --username <your username>
    unset CMS_PEPPER CMS_FIRST_PASSWORD
    ```
-   (`CMS_FIRST_PASSWORD` is the initial password you choose; run `unset` after the two commands it prints.) It prints
-   two `wrangler d1 execute` commands: run them in order, then sign in to the app with your username and the initial password
+   (`CMS_FIRST_PASSWORD` is the initial password you choose; nothing is exported, and `unset` comes before the wrangler commands.)
+   It prints the address the temporary password will go to (check it is yours), two `wrangler d1 execute` commands and a check:
+   run them in order, then sign in to the app with your username and the initial password
    within 24 hours; see "Usernames, first run and temporary passwords" above for the rest. The older invitation key
    (`--email <your email> --name "<name>"`, valid 7 days, accepted in the app with the email OTP) still works.
 
@@ -271,8 +306,8 @@ run them, nothing is sent by the script):
   (`POST /v1/team/:id/unlock`, audited as `team.lock_cleared`).
 - **Password, authenticator and backup OTPs all lost:** a fresh start for the owner account (the profile stays):
   ```
-  read -s CMS_PEPPER; export CMS_PEPPER
-  node scripts/owner-invite.mjs --email <your email> --reset
+  IFS= read -rs CMS_PEPPER
+  CMS_PEPPER="$CMS_PEPPER" node scripts/owner-invite.mjs --email <your email> --reset
   unset CMS_PEPPER
   ```
   It prints a new 16-character invitation key (valid 7 days) and the commands; they clear the password and
@@ -290,9 +325,8 @@ Authenticators (`TOTP_KEY`), drafts, profiles and the activity log are not affec
 
 1. Make and save a new value: `openssl rand -base64 48`, store it in the password manager, then (in `cms-worker/`)
    `npx wrangler secret put PEPPER` and paste it.
-2. Reset the owner with the NEW value: `read -s CMS_PEPPER; export CMS_PEPPER`, then
-   `node scripts/owner-invite.mjs --email <your email> --reset`, run the commands it prints in order,
-   `unset CMS_PEPPER`, and accept the invite in the app (password, email OTP, authenticator, backup OTPs again).
+2. Reset the owner with the NEW value: `IFS= read -rs CMS_PEPPER`, then
+   `CMS_PEPPER="$CMS_PEPPER" node scripts/owner-invite.mjs --email <your email> --reset`, `unset CMS_PEPPER`, run the commands it prints in order, and accept the invite in the app (password, email OTP, authenticator, backup OTPs again).
 3. Reset each member from the app's team page (`POST /v1/team/:id/reset`) and give each one their new invitation
    key; pending invites made before step 1 no longer work and must be made again.
 

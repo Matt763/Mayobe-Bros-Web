@@ -5,6 +5,7 @@
 import { route, error } from './http.js';
 import { saltRoute, acceptRoute } from './auth.js';
 import { tempAcceptRoute } from './first-run.js';
+import { purgeLoginFails } from './lockout.js';
 import { loginRoute, unlockRoute, logoutRoute, passwordRoute } from './login.js';
 import { meRoute, sessionsRoute, endSessionRoute } from './session.js';
 import { teamListRoute, inviteRoute, patchRoute, resetRoute, unlockMemberRoute, teamSessionsRoute, teamEndSessionsRoute, auditRoute } from './team.js';
@@ -106,6 +107,10 @@ export default {
   scheduled(event, env, ctx) {
     const p = runCron(env, ctx, event?.scheduledTime ?? Date.now(), withCwaJobs(withGscJobs(withRollupJobs(JOBS))));
     ctx.waitUntil(p);
+    // Housekeeping, once a day (the first run after 03:00 UTC): old sign-in lockout rows. One D1 statement, so it fits the
+    // run's spare subrequests (the stats budget keeps SUBREQUEST_MAX 40 of the Free plan's 50); a failure changes nothing.
+    const at = new Date(event?.scheduledTime ?? Date.now());
+    if (at.getUTCHours() === 3 && at.getUTCMinutes() < 15) ctx.waitUntil(purgeLoginFails(env, at.getTime()).catch(() => {}));
     return p;
   },
 };

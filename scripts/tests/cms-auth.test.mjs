@@ -7,6 +7,7 @@ import { makeEnv, call, acceptInvite, signIn, codeOf, DEVICE_ID, ageMail } from 
 import { createInvite } from '../../cms-worker/src/auth.js';
 import { sha256Hex, hmacHex, seal, totpCode, newTotpSecret } from '../../cms-worker/src/crypto.js';
 import { netKey } from '../../cms-worker/src/login.js';
+import { anonKey } from '../../cms-worker/src/lockout.js';
 import { ownerInviteSql, ownerResetSql, ownerUnlockSql } from '../../cms-worker/scripts/owner-invite.mjs';
 
 const KEY = Buffer.alloc(32, 7).toString('base64url'); // what the app derives with Argon2id (43 characters)
@@ -443,7 +444,7 @@ test('cms login: unknown email and wrong key get the same answer', async () => {
   const b = await login(env, { email: 'ana@example.com', key: KEY2 }, '192.0.2.2');
   assert.deepEqual([a.status, a.json], [b.status, b.json]);
   assert.deepEqual(a.json, { error: 'sign_in_failed' });
-  assert.equal((await fails(env, 'anon:nobody@example.com')).n, 1); // unknown names lock too (keyed as typed)
+  assert.equal((await fails(env, await anonKey(env, 'nobody@example.com'))).n, 1); // unknown names lock too (keyed by a hash of the name as typed)
   // inactive user and a user with no password yet fail the same way
   await env.DB.prepare(`UPDATE users SET active = 0 WHERE email = 'ana@example.com'`).run();
   assert.deepEqual((await login(env, { email: 'ana@example.com', key: KEY }, '192.0.2.3')).json, { error: 'sign_in_failed' });

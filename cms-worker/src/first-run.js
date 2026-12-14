@@ -9,7 +9,8 @@
 // or whether a first run exists.
 //
 // A temporary password is a row of `invites` with kind 'temp' (one credential per person): code_hash =
-// HMAC(PEPPER, "tmp:" + text), 15 minutes (first run) or 24 hours (reset by the owner), 5 wrong tries end it, one use.
+// HMAC(PEPPER, "tmp:" + text), 15 minutes (first run) or 24 hours (reset by the owner), one use. Wrong tries never kill it:
+// the 5th starts a 5-minute cooldown in which every try is refused (the same generic answer), then it works again.
 // POST /v1/temp-password/accept {identifier, tempPassword, key} checks it and stores the NEW password (the app derived its key
 // with the account's salt, POST /v1/auth/salt), clears the temporary password and the first-run hash for good, ends every
 // session and answers {ok: true, username}; the person then signs in as usual.
@@ -23,7 +24,7 @@ import { sendMail, tempPasswordEmail } from './mail.js';
 import { countDaily, maskEmail } from './challenge.js';
 import { recordEnds } from './session.js';
 import { audit } from './audit.js';
-import { newTempPassword, TEMP_FIRST_RUN_MS, TEMP_MAX_TRIES } from './temp-password.js';
+import { newTempPassword, TEMP_FIRST_RUN_MS, TEMP_MAX_TRIES, TEMP_COOLDOWN_MS } from './temp-password.js';
 
 const JSON_LIMIT = 64 * 1024; // same as JSON_LIMIT in index.js (not imported: index.js imports this file)
 const NO_HASH = '0'.repeat(64); // compared against when there is nothing to compare, so every refusal does the same work
@@ -35,7 +36,13 @@ const INPUT_MAX = 64; // a longer "temporary password" cannot be one
 
 // The statement that makes (or replaces) a person's temporary password: one credential per person.
 export const TEMP_UPSERT = `INSERT INTO invites (user_id, code_hash, expires_at, kind, tries, created_at) VALUES (?1, ?2, ?3, 'temp', 0, ?4)
-  ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, kind = 'temp', tries = 0, created_at = excluded.created_at`;
+  ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, kind = 'temp', tries = 0, locked_until = NULL, created_at = excluded.created_at`;
+
+// The first run's version: it never replaces a temporary password that is still valid and not cooling down (a stranger who
+// knows the initial password could otherwise churn the owner's pending password). Returns a row when it wrote one.
+const FIRST_RUN_UPSERT = `${TEMP_UPSERT}
+  WHERE invites.kind = 'invite' OR invites.expires_at <= ?4 OR (invites.locked_until IS NOT NULL AND invites.locked_until > ?4)
+  RETURNING user_id`;
 
 // The answer to a first-run request whose key matched: the same body whether an email went out, was held back by the
 // limits or failed, so the answer holds no news beyond "check your email".
@@ -63,6 +70,11 @@ const giveSlotBack = (env, id) => env.DB.prepare('DELETE FROM temp_mail_log WHER
 // audited with the error code only.
 export async function startFirstRun(env, u, slots, now) {
   await refundAll(env, slots);
+  // A temporary password that is still valid and not cooling down is not replaced and costs no email slot: the same answer.
+  const pending = await env.DB.prepare(
+    "SELECT 1 AS x FROM invites WHERE user_id = ?1 AND kind = 'temp' AND expires_at > ?2 AND (locked_until IS NULL OR locked_until <= ?2)",
+  ).bind(u.id, now).first();
+  if (pending) return waitForMail(u);
   const slot = await takeSlot(env, u.id, now);
   if (slot == null) return waitForMail(u);
   if (!(await countDaily(env, now))) {
@@ -72,7 +84,11 @@ export async function startFirstRun(env, u, slots, now) {
   }
   const text = newTempPassword();
   const hash = await tempHash(env.PEPPER, text);
-  await env.DB.prepare(TEMP_UPSERT).bind(u.id, hash, now + TEMP_FIRST_RUN_MS, now).run();
+  const wrote = await env.DB.prepare(FIRST_RUN_UPSERT).bind(u.id, hash, now + TEMP_FIRST_RUN_MS, now).first();
+  if (!wrote) { // another request made one a moment ago
+    await giveSlotBack(env, slot);
+    return waitForMail(u);
+  }
   const sent = await sendMail(env, { to: u.email, ...tempPasswordEmail({ password: text, purpose: 'first_run', at: now }) });
   if (!sent.ok) {
     await env.DB.batch([
@@ -92,7 +108,8 @@ export async function startFirstRun(env, u, slots, now) {
 //   owner's initial password's: checked only after the temporary password was right, and it does not use the try up);
 //   401 temp_password_invalid for a wrong, expired, used or unknown temporary password, or an unknown person (one answer,
 //   the same work for each); 429 locked (the network's lockout: 5 wrong tries per window per network).
-// Each try is taken on the temporary password BEFORE it is compared, in one statement (a 6th is refused, whatever it holds).
+// Each try is taken on the temporary password BEFORE it is compared, in one statement; the 5th wrong one starts a cooldown (5
+// minutes) in which every try is refused, whatever it holds; then 5 more are allowed. At most 60 wrong tries an hour per password.
 // A person who already has a password cannot be reached this way. On success: the new password is stored; the temporary
 // password, the first-run hash and every session of the person are gone (all in one batch); audited auth.password_created
 // (source first_run or reset, nothing secret).
@@ -111,8 +128,11 @@ export async function tempAcceptRoute(request, _m, env, ctx) {
   const given = await tempHash(env.PEPPER, tempPassword.trim());
   // The try is counted before the comparison; an unknown person takes the same statement (user id 0 has no row).
   const row = await env.DB.prepare(
-    "UPDATE invites SET tries = tries + 1 WHERE user_id = ?1 AND kind = 'temp' AND expires_at > ?2 AND tries < ?3 RETURNING code_hash",
-  ).bind(u?.id ?? 0, now, TEMP_MAX_TRIES).first();
+    `UPDATE invites SET
+       tries = CASE WHEN locked_until IS NOT NULL THEN 1 ELSE tries + 1 END,
+       locked_until = CASE WHEN locked_until IS NOT NULL THEN NULL WHEN tries + 1 >= ?3 THEN ?2 + ?4 ELSE NULL END
+     WHERE user_id = ?1 AND kind = 'temp' AND expires_at > ?2 AND (locked_until IS NULL OR locked_until <= ?2) RETURNING code_hash`,
+  ).bind(u?.id ?? 0, now, TEMP_MAX_TRIES, TEMP_COOLDOWN_MS).first();
   const match = safeEqual(given, row?.code_hash ?? NO_HASH);
   if (!(match && row && u && u.active === 1 && u.pw_hash == null)) {
     return (await fail(env, net.slots, now, u?.id, 'temp_password', 'temp_password_invalid', ctx)).res;
@@ -121,7 +141,7 @@ export async function tempAcceptRoute(request, _m, env, ctx) {
   // The initial password must not stay as the password: its key is known to whoever typed it for the owner. The
   // temporary password stays valid for the next, better attempt.
   if (u.bootstrap_hash && safeEqual(await bootHash(env.PEPPER, key), u.bootstrap_hash)) {
-    await env.DB.prepare('UPDATE invites SET tries = MAX(tries - 1, 0) WHERE user_id = ? AND code_hash = ?').bind(u.id, given).run();
+    await env.DB.prepare('UPDATE invites SET tries = MAX(tries - 1, 0), locked_until = NULL WHERE user_id = ? AND code_hash = ?').bind(u.id, given).run();
     await refundAll(env, net.slots);
     return error(400, 'password_not_new');
   }

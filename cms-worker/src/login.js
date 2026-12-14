@@ -10,7 +10,7 @@ import { startFirstRun } from './first-run.js';
 import { startSession, requireSession, SESSION_MS } from './session.js';
 import { audit } from './audit.js';
 import { oneLine } from './mail.js';
-import { reserve, fail, succeeded, refundAll, lockKeys, lockKeysFor, lockedAnswer, netKey } from './lockout.js';
+import { reserve, fail, succeeded, refundAll, lockKeys, lockKeysFor, anonKey, lockedAnswer, netKey } from './lockout.js';
 import {
   openChallenge, openRow, bumpTry, toEmailStage, claimAt, issueEmail, takeTry, codeMatches, claim, isDeviceId, isChallengeId,
   mailFailedRecently,
@@ -129,7 +129,8 @@ export async function loginRoute(request, _m, env, ctx) {
   // the account the name reaches (an account with a username is reached only by it, see REACH in auth.js); a name that
   // reaches nobody, including the email of a username account, is keyed `anon:<name as typed>`, so the two forms of one
   // account never share a budget and nothing here shows which names are real.
-  const { wait, slots } = await reserve(env, lockKeysFor(request, u, ident), now);
+  const anon = await anonKey(env, ident); // always made, so a found and an unknown name do the same work
+  const { wait, slots } = await reserve(env, lockKeysFor(request, u, anon), now);
   if (wait) return lockedAnswer(wait);
 
   // Unknown account, no password yet, wrong key, inactive user: one path, the same two HMACs and compares (the password's

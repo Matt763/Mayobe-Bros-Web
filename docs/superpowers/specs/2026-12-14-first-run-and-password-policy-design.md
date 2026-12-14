@@ -22,7 +22,8 @@ This builds on `2026-12-08-admin-cms-app-design.md` (login and roles) and `2026-
 ## Decisions
 
 1. **Username.** New column `users.username` (lowercase letters, digits, dot, underscore, hyphen; 3 to 30 characters; unique; migration `0018`).
-   The sign-in window has one field, "Username or email". **An account that has a username is reached ONLY by that username** (changed 2026-12-14 after a
+   The sign-in window has one field, labelled **"Username"** (round 1, 2026-12-14: an email never works for an account that has a username, and typing it
+   burns one try of the network's budget, so the label must not invite it; a person with no username still types their email there). **An account that has a username is reached ONLY by that username** (changed 2026-12-14 after a
    security review; the first draft said "accepts either"): its email, typed in the same field, is an unknown name (the same made-up salt, the same
    `401 sign_in_failed`, the same counted try, the same statements and HMAC work). An account WITHOUT a username (rows made before 0018) is reached by its email as
    before, so nothing existing breaks. The owner's username is `mclean.mbaga`. Team invitations ask the CEO for the member's username.
@@ -189,3 +190,42 @@ second factors, device rules, lockouts and session lengths are unchanged. `POST 
    `emailed` is `false`.
 4. Tests: `admin-app/test/routes.test.ts` fails until the app's `ROUTES` table has an entry for `POST /v1/temp-password/accept` (it checks that every server route has
    exactly one). `Team.svelte` reads `.code` from the reset answer and must read `.temp` instead.
+
+
+## App side built (2026-12-14)
+
+Where things are: policy `admin-app/src/renderer/lib/passwordPolicy.ts` (pure; main imports it), checklist rows and announcer `lib/passwordChecklist.ts`, components
+`ui/PasswordChecklist.svelte`, `ui/GatedButton.svelte`, `ui/NewPasswordForm.svelte`, screens `screens/SignIn.svelte` (modes signin, check, temp, create, invite),
+`Team.svelte`, `Account.svelte`, `Unlock.svelte`; main `src/main/api.ts` (`createPassword`, policy re-check `weak()` BEFORE any key is derived, answers `password_weak`).
+Things learned: (1) the window cannot be narrower than 960 px (`minWidth` in `window.ts`), so the narrow screenshots are 960 x 700; (2) the sign-in button is gated
+only on "both fields have text" (a format gate would tell a stranger what a password looks like, and the CEO's first password is a phone number); (3) the temporary
+password box is a password-type field (hidden, with Show), not plain text; (4) `cms-worker/dev.mjs --first-run` (dev only) makes the owner with username `dev.owner` and
+the made-up initial password `0700000000`; (5) the invitation screen's field is also "Username" (an account with no username is accepted with its email); (6) a reset's
+button and dialog are "Reset password" and the answer is read from `temp`, an answer with only `code` is refused. Tests: `test/passwordPolicy.test.ts`,
+`passwordChecklist.test.ts`, `passwordComponents.test.ts`, `firstRun.test.ts`, `e2e/first-run.spec.ts`, `e2e/password-look.spec.ts`.
+
+## Fix round 1 (2026-12-14): changes to the behaviour above (the request and answer shapes are UNCHANGED)
+
+- **Temporary password: cooldown, not death (I1).** Five wrong tries no longer end a temporary password (a stranger knows the public username and could kill the owner's
+  password in five requests). The 5th wrong try sets `locked_until` (5 minutes ahead); while it holds every try, right or wrong, is refused with the same
+  `401 temp_password_invalid` and counts nothing more on the password (still one try of the network lockout); when it ends, 5 more wrong tries are allowed, then another
+  cooldown. **Bound: 5 wrong tries per 5 minutes, at most 60 an hour, per password**, and the network lockout (5 tries, then 15 minutes and doubling) limits each network
+  further. A cooldown never outlasts the password's expiry (15 minutes first run, 24 hours reset). The owner can always start over by signing in again with the initial
+  password (a cooling password is replaced; see I2). New column `invites.locked_until` (migration 0018).
+- **A pending temporary password is not churned (I2).** A sign-in that matches the first run while a temporary password is still valid and not cooling down answers
+  the same generic `200 {stage: "temp_password"}` and sends nothing, replaces nothing and spends no slot of the 5 a day. An expired or cooling one is replaced.
+  The owner's initial password may be all digits (a phone number); the script warns in plain words and goes on.
+- **Owner script (I3).** `--first-run` and `--renew-first-run` print the address the temporary password goes to ("check this is YOUR address"), and a check `SELECT`
+  to run after the commands (no row = the email did not match, nothing was changed). `--renew-first-run` also clears the day's first-run email count
+  (`temp_mail_log`) and a cooldown, and takes `--new-email` to correct a mistyped address while the owner still has no password. Secrets are never `export`ed in any
+  text (`IFS= read -rs VAR` in `bash`, then the variables are given to the one command and unset).
+- **Sign-in field label (I3d):** "Username". The app agent uses this wording; the contract is unchanged.
+- **Password policy (I3e):** a space counts as a symbol (the app's rule; the server never sees the password).
+- **`anon:` lockout keys** are `anon:` + HMAC-SHA-256(PEPPER, name as typed): fixed size, and what a stranger typed is never stored or used as an audit target.
+  The network key is reserved FIRST, so a network that is already locked is refused before a row for the name is made. `login_fails` rows older than 2 days (and not
+  under a running lock) are deleted once a day by the scheduled handler (first run after 03:00 UTC, one D1 statement).
+- **Known limits added.** (1) A distributed attacker who knows the username and tries the initial password from many networks can lock the owner's ACCOUNT
+  (10 wrong tries in 15 minutes) for up to an hour at a time; the owner's own Unlock (`--unlock`) clears it. (2) Anyone who knows the username can burn the 5 tries of a
+  pending temporary password for 5 minutes at a time (a delay, never a loss: sign in again with the initial password, or wait). (3) Resend keeps sent mail for its
+  retention period; the temporary password in it is short-lived and single-use.
+- **Rollback of migration 0018** (only before the app uses the new columns; SQLite 3.35+ `DROP COLUMN`, tested on a copy in `scripts/tests/cms-first-run.test.mjs`): see the README, "Rolling back migration 0018".

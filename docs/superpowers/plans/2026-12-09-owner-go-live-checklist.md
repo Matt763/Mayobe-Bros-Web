@@ -85,13 +85,16 @@ without echo, used once by the script, and never written in a file, an argument,
 (3 to 30 of `a-z 0-9 . _ -`, not a reserved word such as `admin`, `owner` or `ceo`).
 
 23. **Owner only.** In `cms-worker/` (use the same PEPPER value as the Worker's secret; Node 24.7 or newer, or run `npm ci` in `admin-app/` first):
-    `read -rs CMS_PEPPER; read -rs CMS_FIRST_PASSWORD; export CMS_PEPPER CMS_FIRST_PASSWORD`
-    (nothing shows as you type; paste the PEPPER, press Enter, then type the initial password and press Enter).
-24. **Owner only.** `node scripts/owner-invite.mjs --first-run --email <your email> --name "<your name as on the site>" --username <your username>`.
-    It prints two `npx wrangler d1 execute mayobe-cms --remote ...` commands (and no secret). It refuses a secret given as an argument.
-25. **Owner only.** Run the two printed commands in the order shown, then `unset CMS_PEPPER CMS_FIRST_PASSWORD`.
-    Check after: the second command ends with `success`; the first fails with a UNIQUE error if run twice (a first run happens once).
-    If the 24 hours pass before step 28, run steps 23 to 25 again with `--renew-first-run --email <your email>` instead of step 24 (a new 24 hours, a new salt).
+    open `bash`, then `IFS= read -rs CMS_PEPPER; IFS= read -rs CMS_FIRST_PASSWORD` (nothing shows as you type; paste the PEPPER, press Enter,
+    then type the initial password and press Enter). Do NOT `export` them. A short or all-digit initial password (your phone number) is allowed:
+    the script prints a plain warning, because anyone who knows your username and that value can make the server email you a temporary password
+    (they cannot read it; it is valid 24 hours).
+24. **Owner only.** `CMS_PEPPER="$CMS_PEPPER" CMS_FIRST_PASSWORD="$CMS_FIRST_PASSWORD" node scripts/owner-invite.mjs --first-run --email <your email> --name "<your name as on the site>" --username <your username>`,
+    then at once `unset CMS_PEPPER CMS_FIRST_PASSWORD`.
+    It prints **the address the temporary password will be sent to: check it is YOUR address**, two `npx wrangler d1 execute mayobe-cms --remote ...` commands and a check (and no secret). It refuses a secret given as an argument.
+25. **Owner only.** Run the two printed commands in the order shown, then the printed check.
+    Check after: the second command ends with `success`; the first fails with a UNIQUE error if run twice (a first run happens once); the check shows your email, username and an end time about 24 hours away (**no row means the email did not match**).
+    If the 24 hours pass before step 28, or the email was wrong, run steps 23 to 25 again with `--renew-first-run --email <your email> [--new-email <right email>]` instead of step 24 (a new 24 hours, a new salt, a fresh count of first-run emails).
 
 ## H. The app on your Ubuntu computer
 
@@ -100,7 +103,14 @@ without echo, used once by the script, and never written in a file, an argument,
     Check after: the sign-in window opens and shows the Mayobe Bros Admin screen.
 28. **Owner only.** Sign in for the first time: your **username** (not your email: a person who has a username is reached only by it) and the initial password. The server emails a **temporary password** (12 characters,
     valid 15 minutes, only to your own address). Type it with the new password you want (10 characters or more, 2 capitals, 2 lower-case letters, 3 digits,
-    1 symbol, no spaces: the app checks this), then sign in with the new password and the email OTP sent to you.
+    1 symbol, a space counts as a symbol: the app checks this), then sign in with the new password and the email OTP sent to you.
+    Step by step in the app, with what you should see:
+    a. The **Sign in** window: type your username and the initial password, press Sign in. *You should see* "Check your email" and the line "We sent a temporary password to the email on this account." with your address partly hidden. (A wrong username or password only says "Username or password is incorrect." and sends nothing.)
+    b. Open the email "Your Mayobe Bros Admin temporary password", copy the 12 characters, paste them in the "Temporary password" box, press Continue. *You should see* "Create your new password".
+    c. Type the new password twice. *You should see* five rows (2 uppercase letters, 2 lowercase letters, 3 numbers, 1 symbol, 10 characters) that each fill with a tick when met, a short bar under them and a "Passwords match" row. The **Create password** button stays dim and cannot be pressed until every row is ticked and the two passwords match; then it lifts into full colour. (If the temporary password was wrong or ran out: "Temporary password is incorrect or has expired." and you are back at its box; sign in again with the initial password to get a new one.)
+    d. Press Create password. *You should see* the **Sign in** window again, your username already filled in, the password empty and the line "Password created. Sign in with your new password."
+    e. Sign in with the new password. *You should see* the email OTP step (a one-time password sent to you), then setup (step 29).
+    A member whose password you reset (Team > Manage > Reset password) sees the temporary password ONCE, with a Copy button and "Emailed to <name>." (or "The email did not go out. Give it to them yourself."); they press "I have a temporary password" on the Sign in window, type their username and it, and follow c to e.
     (The older way still works: `--email <your email> --name "<name>"` makes a 7-day invitation key; the account has no username then, so it is accepted with your email and the key.)
 29. **Owner only.** Finish setup: profile, the authenticator OTP (scan the QR code with your phone's app), and save the
     backup OTPs somewhere safe (the app offers a text file), then confirm they are saved.
@@ -121,11 +131,12 @@ without echo, used once by the script, and never written in a file, an argument,
   (that lock does not lift by itself): in `cms-worker/`, `node scripts/owner-invite.mjs --email <your email> --unlock`,
   then run the two commands it prints (no `CMS_PEPPER` needed).
 - **The first run lapsed** (24 hours passed, or the temporary password expired before you used it) and you have no password yet:
-  `read -rs CMS_PEPPER; read -rs CMS_FIRST_PASSWORD; export CMS_PEPPER CMS_FIRST_PASSWORD`, then
-  `node scripts/owner-invite.mjs --renew-first-run --email <your email>`, run the three commands it prints, `unset CMS_PEPPER CMS_FIRST_PASSWORD`.
+  in `bash`: `IFS= read -rs CMS_PEPPER; IFS= read -rs CMS_FIRST_PASSWORD`, then
+  `CMS_PEPPER="$CMS_PEPPER" CMS_FIRST_PASSWORD="$CMS_FIRST_PASSWORD" node scripts/owner-invite.mjs --renew-first-run --email <your email> [--new-email <right email>]`,
+  `unset CMS_PEPPER CMS_FIRST_PASSWORD`, run the commands it prints and the check (0 rows = the email did not match).
 - **Wrong OTPs but the right password** (someone may know your password), **or password, authenticator and backup OTPs
-  all lost:** `read -s CMS_PEPPER; export CMS_PEPPER`, then
-  `node scripts/owner-invite.mjs --email <your email> --reset`, run the printed commands in order, `unset CMS_PEPPER`,
+  all lost:** `IFS= read -rs CMS_PEPPER`, then
+  `CMS_PEPPER="$CMS_PEPPER" node scripts/owner-invite.mjs --email <your email> --reset`, `unset CMS_PEPPER`, run the printed commands in order,
   and accept the new invitation in the app (password, email OTP, authenticator, backup OTPs again).
 - **PEPPER lost or replaced:** follow "If PEPPER is lost" in `cms-worker/README.md`.
 

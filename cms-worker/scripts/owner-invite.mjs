@@ -11,9 +11,10 @@
 // THE OWNER'S FIRST RUN (owner's decision 2026-12-14): no invitation key. The owner chooses an initial password, puts it
 // and the PEPPER in the environment ONLY (never as an argument: the shell would keep it in its history and the process
 // list), and runs
-//   read -rs CMS_PEPPER; read -rs CMS_FIRST_PASSWORD; export CMS_PEPPER CMS_FIRST_PASSWORD
-//   node cms-worker/scripts/owner-invite.mjs --first-run --email you@example.com --name "Your Name" --username your.name
-//   ...run the two printed wrangler commands...; unset CMS_PEPPER CMS_FIRST_PASSWORD
+//   bash                                   (read -rs is bash; the login shell may be sh)
+//   IFS= read -rs CMS_PEPPER; IFS= read -rs CMS_FIRST_PASSWORD        (no export: they stay out of later commands)
+//   CMS_PEPPER="$CMS_PEPPER" CMS_FIRST_PASSWORD="$CMS_FIRST_PASSWORD" node cms-worker/scripts/owner-invite.mjs --first-run --email you@example.com --name "Your Name" --username your.name
+//   unset CMS_PEPPER CMS_FIRST_PASSWORD     (at once, BEFORE the printed wrangler commands, which need neither)
 // The script derives the KEY the admin app derives from that password (Argon2id over the owner's salt) and stores only
 // HMAC-SHA-256(PEPPER, "boot:" + key) with 24 hours (users.bootstrap_hash). The password is never printed or stored.
 // In the app the owner signs in with the username and that password; the Worker emails a temporary password to the
@@ -104,7 +105,7 @@ export function ownerResetSql({ email, pepper, now = Date.now(), rand = randomBy
     `DELETE FROM sessions WHERE user_id = ${owner};`,
     `UPDATE devices SET removed_at = ${t} WHERE user_id = ${owner} AND removed_at IS NULL;`,
     ...ownerUnlockSql({ email: e }).sql,
-    `INSERT INTO invites (user_id, code_hash, expires_at, kind, tries, created_at) SELECT id, ${sqlText(hash)}, ${t + INVITE_MS}, 'invite', 0, ${t} FROM users WHERE id = ${owner} ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, kind = 'invite', tries = 0, created_at = excluded.created_at;`,
+    `INSERT INTO invites (user_id, code_hash, expires_at, kind, tries, created_at) SELECT id, ${sqlText(hash)}, ${t + INVITE_MS}, 'invite', 0, ${t} FROM users WHERE id = ${owner} ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, kind = 'invite', tries = 0, locked_until = NULL, created_at = excluded.created_at;`,
   ];
   return { code, salt, sql, commands: sql.map(command) };
 }
@@ -184,14 +185,33 @@ export async function ownerFirstRunSql({ email, name, username, pepper, password
     `INSERT INTO users (email, name, username, role, salt, created_at, bootstrap_hash, bootstrap_expires_at) VALUES (${sqlText(e)}, ${sqlText(n)}, ${sqlText(u)}, 'owner', ${sqlText(salt)}, ${t}, ${sqlText(bootHash(pepper, key))}, ${t + FIRST_RUN_MS});`,
     `INSERT INTO audit (at, actor_id, action, target, detail_json) SELECT ${t}, NULL, 'owner.first_run_prepared', 'user:' || id, '{}' FROM users WHERE email = ${sqlText(e)};`,
   ];
-  return { salt, sql, commands: sql.map(command) };
+  return { salt, sql, commands: sql.map(command), email: e, check: ownerCheckSql(e), checkCommand: command(ownerCheckSql(e)) };
+}
+
+// The row the owner reads after the commands: which email the temporary password will go to, the username and when the first run
+// ends. No row = nothing matched (a typo in the email).
+export const ownerCheckSql = (email) => `SELECT email, username, bootstrap_expires_at FROM users WHERE role = 'owner' AND pw_hash IS NULL AND email = ${sqlText(email)};`;
+
+// A plain warning for an initial password that others could know or guess (owner's decision 2026-12-14: the script goes on).
+// Never includes the password. null when it is long enough and not all digits.
+export function weakPasswordWarning(password) {
+  if (typeof password !== 'string') return null;
+  if (!/^[0-9]+$/.test(password) && password.length >= 12) return null;
+  return 'Warning: the initial password is '
+    + (/^[0-9]+$/.test(password) ? 'all digits' : 'short')
+    + (password.length < 12 && /^[0-9]+$/.test(password) ? ' and shorter than 12 characters' : '')
+    + '. Anyone who knows the username and this value can make the server email you a temporary password; they cannot read it. Valid 24 hours. A longer password with letters is safer; go on only if you accept this.';
 }
 
 // A new 24 hours for the owner who still has NO password (the first run lapsed, or the initial password was changed):
 // a new salt, a new first-run hash, the owner's lockout and any temporary password cleared. Does nothing for an owner who
-// already has a password (every statement applies only while pw_hash IS NULL; that case is --reset). 3 statements.
-export async function ownerRenewFirstRunSql({ email, pepper, password, now = Date.now(), rand = randomBytes, derive = deriveFirstKey }) {
+// already has a password (every statement applies only while pw_hash IS NULL; that case is --reset). Also clears the burned
+// first-run emails (temp_mail_log) and, with `newEmail`, corrects an email that was typed wrongly at --first-run (only while the
+// owner has no password; the UNIQUE email index refuses an address someone else holds). 4 statements; the owner then reads
+// `check` (no row = the email did not match: nothing was changed).
+export async function ownerRenewFirstRunSql({ email, newEmail, pepper, password, now = Date.now(), rand = randomBytes, derive = deriveFirstKey }) {
   const e = checkEmail(email);
+  const ne = newEmail === undefined ? e : checkEmail(newEmail);
   checkFirstSecrets(pepper, password);
   const salt = Buffer.from(rand(16)).toString('base64url');
   const key = await derive(password, salt);
@@ -199,10 +219,11 @@ export async function ownerRenewFirstRunSql({ email, pepper, password, now = Dat
   const pending = `SELECT id FROM users WHERE email = ${sqlText(e)} AND role = 'owner' AND active = 1 AND pw_hash IS NULL`;
   const sql = [
     `DELETE FROM invites WHERE kind = 'temp' AND user_id IN (${pending});`,
-    `DELETE FROM login_fails WHERE key = ${sqlText(`acct:${e}`)} AND EXISTS (${pending});`,
-    `UPDATE users SET salt = ${sqlText(salt)}, bootstrap_hash = ${sqlText(bootHash(pepper, key))}, bootstrap_expires_at = ${t + FIRST_RUN_MS}, otp_fails = 0, otp_locked_at = NULL WHERE id IN (${pending});`,
+    `DELETE FROM temp_mail_log WHERE user_id IN (${pending});`,
+    `DELETE FROM login_fails WHERE key IN (${sqlText(`acct:${e}`)}, ${sqlText(`acct:${ne}`)}) AND EXISTS (${pending});`,
+    `UPDATE users SET email = ${sqlText(ne)}, salt = ${sqlText(salt)}, bootstrap_hash = ${sqlText(bootHash(pepper, key))}, bootstrap_expires_at = ${t + FIRST_RUN_MS}, otp_fails = 0, otp_locked_at = NULL WHERE id IN (${pending});`,
   ];
-  return { salt, sql, commands: sql.map(command) };
+  return { salt, sql, commands: sql.map(command), email: ne, check: ownerCheckSql(ne), checkCommand: command(ownerCheckSql(ne)) };
 }
 
 // True when a command-line argument carries a secret: the NAME of an option that would hold one, or the VALUE of
@@ -215,18 +236,23 @@ export function refuseSecretArgs(argv, secrets = []) {
 const USAGE = `Usage:
   node cms-worker/scripts/owner-invite.mjs --first-run --email <email> --name "<name>" --username <username>
                                                               the first owner, with a first run (no invitation key)
-  node cms-worker/scripts/owner-invite.mjs --renew-first-run --email <email>   the owner's first run lapsed: a new 24 hours
+  node cms-worker/scripts/owner-invite.mjs --renew-first-run --email <email> [--new-email <email>]
+                                                              the owner's first run lapsed or its emails were used up: a new 24 hours
+                                                              (--new-email corrects an email typed wrongly, while there is no password)
   node cms-worker/scripts/owner-invite.mjs --email <email> --name "<name>"   the first owner, with an invitation key (older way)
   node cms-worker/scripts/owner-invite.mjs --email <email> --reset           the owner lost access: new invitation
   node cms-worker/scripts/owner-invite.mjs --email <email> --unlock          clear the owner's sign-in locks only
 Secrets are read from environment variables ONLY, never from arguments (an argument stays in the shell history and the
 process list): CMS_PEPPER (the Worker's PEPPER secret) for everything but --unlock, and CMS_FIRST_PASSWORD (the owner's
-initial password, 8 or more characters) for --first-run and --renew-first-run. Set them without echo:
-  read -rs CMS_PEPPER; read -rs CMS_FIRST_PASSWORD; export CMS_PEPPER CMS_FIRST_PASSWORD
-and unset them afterwards. It prints SQL and wrangler commands; it never runs wrangler or prints a secret.
+initial password, 8 or more characters) for --first-run and --renew-first-run. In bash, set them without echo and WITHOUT export,
+so they are in the environment of this one command only:
+  IFS= read -rs CMS_PEPPER; IFS= read -rs CMS_FIRST_PASSWORD
+  CMS_PEPPER="$CMS_PEPPER" CMS_FIRST_PASSWORD="$CMS_FIRST_PASSWORD" node cms-worker/scripts/owner-invite.mjs ...
+  unset CMS_PEPPER CMS_FIRST_PASSWORD
+It prints SQL and wrangler commands; it never runs wrangler or prints a secret.
 Invite other people from the admin app.`;
 
-const SECRET_ARGS = 'A password or key is never given as an argument. Set CMS_PEPPER and CMS_FIRST_PASSWORD as environment variables (read -rs CMS_FIRST_PASSWORD; export CMS_FIRST_PASSWORD) and run the script again with no secret on the command line.';
+const SECRET_ARGS = 'A password or key is never given as an argument. Set CMS_PEPPER and CMS_FIRST_PASSWORD as environment variables (IFS= read -rs CMS_FIRST_PASSWORD, then CMS_FIRST_PASSWORD="$CMS_FIRST_PASSWORD" node ...) and run the script again with no secret on the command line.';
 
 async function main() {
   const argv = process.argv.slice(2);
@@ -240,7 +266,7 @@ async function main() {
     ({ values } = parseArgs({
       args: argv,
       options: {
-        email: { type: 'string' }, name: { type: 'string' }, username: { type: 'string' }, role: { type: 'string' },
+        email: { type: 'string' }, 'new-email': { type: 'string' }, name: { type: 'string' }, username: { type: 'string' }, role: { type: 'string' },
         'first-run': { type: 'boolean' }, 'renew-first-run': { type: 'boolean' },
         reset: { type: 'boolean' }, unlock: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
       },
@@ -267,6 +293,10 @@ async function main() {
     console.error('--username is for --first-run only. Give people their username when you invite them in the app.');
     process.exit(1);
   }
+  if (values['new-email'] !== undefined && !values['renew-first-run']) {
+    console.error('--new-email is for --renew-first-run only.');
+    process.exit(1);
+  }
   let out;
   try {
     if (values.unlock) out = ownerUnlockSql({ email: values.email });
@@ -274,11 +304,17 @@ async function main() {
     else if (values['first-run']) {
       out = await ownerFirstRunSql({ email: values.email, name: values.name, username: values.username, pepper: process.env.CMS_PEPPER, password: process.env.CMS_FIRST_PASSWORD });
     } else if (values['renew-first-run']) {
-      out = await ownerRenewFirstRunSql({ email: values.email, pepper: process.env.CMS_PEPPER, password: process.env.CMS_FIRST_PASSWORD });
+      out = await ownerRenewFirstRunSql({ email: values.email, newEmail: values['new-email'], pepper: process.env.CMS_PEPPER, password: process.env.CMS_FIRST_PASSWORD });
     } else out = ownerInviteSql({ email: values.email, name: values.name, pepper: process.env.CMS_PEPPER });
   } catch (err) {
     console.error(err.message);
     process.exit(1);
+  }
+  if (values['first-run'] || values['renew-first-run']) {
+    const warn = weakPasswordWarning(process.env.CMS_FIRST_PASSWORD);
+    if (warn) console.error(`${warn}\n`);
+    console.log(`The temporary password will be emailed to: ${out.email}`);
+    console.log('Check this is YOUR address before you run the commands: a wrong address sends it to a stranger.\n');
   }
   if (out.code) console.log(`Invitation key (shown once, valid 7 days): ${out.code}\n`);
   console.log('SQL:');
@@ -287,7 +323,10 @@ async function main() {
   for (const c of out.commands) console.log(c);
   if (out.code) console.log('\nThen accept the invitation in the admin app with this invitation key and your username (your email only if you have no username).');
   else if (values['first-run'] || values['renew-first-run']) {
-    console.log('\nThen: unset CMS_PEPPER CMS_FIRST_PASSWORD');
+    console.log('\nThen read the row back:');
+    console.log(out.checkCommand);
+    console.log(`It must show your email and username and an end time about 24 hours away. If it shows no row, the email did not match and nothing was changed${values['renew-first-run'] ? '' : '; if the row shows a wrong email, correct it with --renew-first-run --email <that wrong email> --new-email <yours> before you sign in'}.`);
+    console.log('\nIf you have not yet: unset CMS_PEPPER CMS_FIRST_PASSWORD');
     console.log('Open the admin app, sign in with your username and your initial password within 24 hours, and create your password with the temporary password emailed to you.');
   } else console.log('\nThen sign in again in the admin app.');
 }

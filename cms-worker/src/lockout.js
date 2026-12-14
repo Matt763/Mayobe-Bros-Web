@@ -17,6 +17,7 @@
 // password lock the account until the owner clears it (NIST SP 800-63B-4 3.2.2; users.otp_fails, otp_locked_at).
 import { json, error } from './http.js';
 import { audit } from './audit.js';
+import { hmacHex } from './crypto.js';
 import { securityNotice } from './devices.js';
 
 const WINDOW_MS = 15 * 60 * 1000;
@@ -60,10 +61,12 @@ export function netKey(ip) {
 export const accountKey = (email) => `acct:${email.trim().toLowerCase()}`;
 export const requestNet = (request) => netKey(request.headers.get('cf-connecting-ip'));
 export const lockKeys = (request, email) => [accountKey(email), requestNet(request)];
-export const anonKey = (ident) => `anon:${String(ident).trim().toLowerCase()}`;
-// The account key of a sign-in or accept request: the real account's when the name found one (`u`), else the name as typed.
-export const whoKey = (u, ident) => (u ? accountKey(u.email) : anonKey(ident));
-export const lockKeysFor = (request, u, ident) => [whoKey(u, ident), requestNet(request)];
+// The key of a name that reaches nobody: `anon:` + HMAC(PEPPER, name as typed), so a fixed size, and what a stranger typed
+// (maybe a password) is never stored or audited. Always computed (also for a found account) so every request does the same work.
+export const anonKey = async (env, ident) => `anon:${await hmacHex(env.PEPPER, `anon:${String(ident).trim().toLowerCase()}`)}`;
+// The keys of a sign-in or accept request: the NETWORK first (a network that is already locked is refused before a row for
+// what it typed is made), then the real account's key when the name found one (`u`), else the `anon:` key.
+export const lockKeysFor = (request, u, anon) => [requestNet(request), u ? accountKey(u.email) : anon];
 export const lockedAnswer = (seconds) => json({ error: 'locked', retryAfter: seconds }, 429);
 
 const lockMs = (key, locks) => Math.min(LOCK_BASE_MS * 2 ** Math.min(locks, 7), ruleOf(key).cap);
@@ -200,4 +203,8 @@ export async function throttle(env, key, max, windowMs, now) {
   ).bind(key, now, windowMs).first();
   return row.n <= max ? { ok: true, wait: 0 } : { ok: false, wait: Math.max(1, Math.ceil((row.first_at + windowMs - now) / 1000)) };
 }
+// Old rows: nothing needs them after two days without a try (a lock that is still running is kept). Run daily by the cron.
+export const purgeLoginFails = (env, now) => env.DB.prepare(
+  'DELETE FROM login_fails WHERE first_at < ?1 AND (until IS NULL OR until < ?2)',
+).bind(now - 2 * 24 * 3600 * 1000, now).run();
 export const saltKey = (request) => `salt:${requestNet(request)}`;

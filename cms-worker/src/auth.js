@@ -145,7 +145,7 @@ export async function createInvite(env, { email, name, role }, { nameKey = null,
   const code = newInviteCode();
   await env.DB.prepare(
     `INSERT INTO invites (user_id, code_hash, expires_at, kind, tries, created_at) VALUES (?1, ?2, ?3, 'invite', 0, ?4)
-     ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, kind = 'invite', tries = 0, created_at = excluded.created_at`,
+     ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, kind = 'invite', tries = 0, locked_until = NULL, created_at = excluded.created_at`,
   ).bind(u.id, await inviteHash(env.PEPPER, code), now + INVITE_DAYS * DAY, now).run();
   return code;
 }

@@ -21,10 +21,13 @@ ALTER TABLE users ADD COLUMN bootstrap_expires_at INTEGER;
 
 -- One credential per person stays true: a temporary password is a row of `invites` (the one-credential table) with
 -- kind 'temp'. code_hash is HMAC-SHA-256(PEPPER, "tmp:" + text) (an invitation key is "inv:" + key, so one can never
--- pass for the other), expires_at 15 minutes (first run) or 24 hours (owner reset), tries the wrong tries so far (5 end it).
+-- pass for the other), expires_at 15 minutes (first run) or 24 hours (owner reset), tries the wrong tries so far (the 5th starts a cooldown, see locked_until).
 ALTER TABLE invites ADD COLUMN kind TEXT NOT NULL DEFAULT 'invite' CHECK (kind IN ('invite', 'temp'));
 ALTER TABLE invites ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE invites ADD COLUMN created_at INTEGER;
+-- A temporary password is never killed by wrong tries (a stranger who knows the public username could do that): after 5 wrong
+-- tries it is refused until this time (5 minutes later), then it works again if it has not expired. NULL = not cooling down.
+ALTER TABLE invites ADD COLUMN locked_until INTEGER;
 
 -- First-run emails sent per person, counted BEFORE sending: at most 1 in 5 minutes and 5 in 24 hours. Rows older than a
 -- day are deleted by the next first-run request.

@@ -13,6 +13,7 @@ import { FakeGitHub } from '../../cms-worker/test/fake-github.mjs';
 import { resetCatalogCache } from '../../cms-worker/src/catalog.js';
 import { resetTokenCache, setClock } from '../../cms-worker/src/github.js';
 import { createInvite } from '../../cms-worker/src/auth.js';
+import { anonKey, purgeLoginFails } from '../../cms-worker/src/lockout.js';
 import { hmacHex } from '../../cms-worker/src/crypto.js';
 import { checkUsername, RESERVED } from '../../cms-worker/src/username.js';
 import { newTempPassword, meetsPolicy, TEMP_LEN } from '../../cms-worker/src/temp-password.js';
@@ -78,7 +79,13 @@ async function usernameAccount(env, { email = 'ana@example.com', username = 'ana
 }
 
 // Frees the first-run mail slots (so a test can ask again at once) without touching anything else.
-const ageTempMail = (env, ms = 6 * MIN) => env.DB.prepare('UPDATE temp_mail_log SET at = at - ?').bind(ms).run();
+const ageTempMail = async (env, ms = 6 * MIN) => {
+  await env.DB.prepare('UPDATE temp_mail_log SET at = at - ?').bind(ms).run();
+  await env.DB.prepare("UPDATE invites SET expires_at = ? WHERE kind = 'temp'").bind(Date.now() - 1).run(); // a valid pending one is not replaced
+};
+// Only the mail slots (the temporary password stays valid and pending).
+const ageMailSlots = (env, ms = 6 * MIN) => env.DB.prepare('UPDATE temp_mail_log SET at = at - ?').bind(ms).run();
+const anonRow = async (env, name) => failRow(env, await anonKey(env, name));
 
 // Every table of the database as one text, for "this secret is stored nowhere".
 function dumpDb(env) {
@@ -300,8 +307,8 @@ test('lockout: the username counts on the account; its email counts as an unknow
   }
   assert.equal(await fails(env, 'acct:ana@example.com'), 10);
   assert.equal(await failRow(env, 'acct:ana.writer'), null);
-  assert.equal(await failRow(env, 'anon:ana.writer'), null);
-  assert.equal(await failRow(env, 'anon:ana@example.com'), null);
+  assert.equal(await anonRow(env, 'ana.writer'), null);
+  assert.equal(await anonRow(env, 'ana@example.com'), null);
   // the username is locked: refused even with the right key
   const locked = await login(env, { identifier: 'ana.writer', key: KEY }, ip(50));
   assert.equal(locked.status, 429);
@@ -309,7 +316,7 @@ test('lockout: the username counts on the account; its email counts as an unknow
   // her email is NOT locked by that (nothing links the two): an ordinary refusal, on its own budget
   const viaEmail = await login(env, { identifier: 'ana@example.com', key: KEY }, ip(51));
   assert.deepEqual([viaEmail.status, viaEmail.json], [401, { error: 'sign_in_failed' }]);
-  assert.equal(await fails(env, 'anon:ana@example.com'), 1);
+  assert.equal((await anonRow(env, 'ana@example.com')).n, 1);
   assert.equal(await fails(env, 'acct:ana@example.com'), 10, 'the email form never counts on the account');
   // the owner's Unlock (keyed by the account's email) frees the username
   await env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind('acct:ana@example.com').run();
@@ -333,7 +340,7 @@ test('lockout: the email of a username account and an unknown email get the same
   assert.deepEqual(real.slice(0, 10).map((x) => x[0]), Array(10).fill(401));
   assert.deepEqual(real.slice(10).map((x) => x[1]), ['locked', 'locked']);
   const row = (k) => failRow(env, k).then((r) => r && { n: r.n, locks: r.locks, locked: r.until != null });
-  assert.deepEqual(await row('anon:ana@example.com'), await row('anon:zed@example.com'));
+  assert.deepEqual(await row(await anonKey(env, 'ana@example.com')), await row(await anonKey(env, 'zed@example.com')));
   assert.equal(await fails(env, 'acct:ana@example.com'), 0, 'not a try on the account');
   // and the account itself, reached by its username, is untouched by all of it
   assert.equal((await signIn(env, { identifier: 'ana.writer', key: KEY, mailTo: 'ana@example.com' }, { ip: '192.0.2.200' })).status, 200);
@@ -750,23 +757,77 @@ test('temporary password: wrong, expired, used and unknown all answer the same 4
   assert.equal((await inviteRow(env, o.id)).tries, 1);
 });
 
-test('temporary password: five wrong tries end it, even for the right text afterwards; the first four do not', async () => {
+test('temporary password: five wrong tries start a 5-minute cooldown (never a death); the right text works after it; same answers throughout', async () => {
   const env = makeEnv();
   const o = await firstRunOwner(env);
   await trigger(env);
   const temp = tempOf(tempMails(env)[0]);
-  for (let i = 1; i <= 4; i++) assert.equal((await accept(env, { tempPassword: 'Zz9!Zz9!Zz9!' }, ip(i))).status, 401);
+  const wrong = 'Zz9!Zz9!Zz9!';
+  const answers = [];
+  for (let i = 1; i <= 4; i++) answers.push(await accept(env, { tempPassword: wrong }, ip(i)));
   assert.equal((await inviteRow(env, o.id)).tries, 4);
-  const fifth = await accept(env, { tempPassword: 'Zz9!Zz9!Zz9!' }, ip(5));
-  assert.equal(fifth.status, 401);
-  assert.equal((await inviteRow(env, o.id)).tries, 5);
-  const right = await accept(env, { tempPassword: temp }, ip(6));
-  assert.deepEqual([right.status, right.json], [401, { error: 'temp_password_invalid' }]);
+  assert.equal((await inviteRow(env, o.id)).locked_until, null);
+  const t0 = Date.now();
+  answers.push(await accept(env, { tempPassword: wrong }, ip(5))); // the 5th wrong one starts the cooldown
+  let row = await inviteRow(env, o.id);
+  assert.equal(row.tries, 5);
+  assert.ok(Math.abs(row.locked_until - (t0 + 5 * MIN)) < 5000, 'cooldown of 5 minutes');
+  // in the cooldown even the RIGHT text is refused, with the very same answer; the password is still there and still counts nothing more
+  answers.push(await accept(env, { tempPassword: temp }, ip(6)));
+  answers.push(await accept(env, { tempPassword: wrong }, ip(7)));
+  for (const r of answers) assert.deepEqual([r.status, r.json], [401, { error: 'temp_password_invalid' }]);
+  row = await inviteRow(env, o.id);
+  assert.equal(row.tries, 5, 'a try in the cooldown is not a new try');
+  assert.equal(row.code_hash, await hmacHex(env.PEPPER, `tmp:${temp}`), 'the password was not killed');
   assert.equal((await userRow(env, 'owner@example.com')).pw_hash, null);
-  // the way back: the initial password still works for a new email (the first run lasts 24 hours)
-  await ageTempMail(env);
-  assert.equal((await trigger(env, {}, ip(7))).status, 200);
-  assert.equal((await accept(env, { tempPassword: tempOf(tempMails(env).at(-1)) }, ip(8))).status, 200);
+  // the cooldown ends: the right text works (the password is valid for 15 minutes)
+  await env.DB.prepare('UPDATE invites SET locked_until = ? WHERE user_id = ?').bind(Date.now() - 1, o.id).run();
+  const right = await accept(env, { tempPassword: temp }, ip(8));
+  assert.deepEqual([right.status, right.json.ok], [200, true]);
+});
+
+test('temporary password: after a cooldown 5 more wrong tries are allowed, then another cooldown (at most 60 an hour)', async () => {
+  const env = makeEnv();
+  const o = await firstRunOwner(env);
+  await trigger(env);
+  for (let i = 1; i <= 5; i++) await accept(env, { tempPassword: 'Zz9!Zz9!Zz9!' }, ip(i));
+  assert.ok((await inviteRow(env, o.id)).locked_until > Date.now());
+  await env.DB.prepare('UPDATE invites SET locked_until = ? WHERE user_id = ?').bind(Date.now() - 1, o.id).run(); // the cooldown has ended
+  await accept(env, { tempPassword: 'Zz9!Zz9!Zz9!' }, ip(10));
+  let row = await inviteRow(env, o.id);
+  assert.deepEqual([row.tries, row.locked_until], [1, null], 'a fresh set of tries');
+  for (let i = 11; i <= 14; i++) await accept(env, { tempPassword: 'Zz9!Zz9!Zz9!' }, ip(i));
+  row = await inviteRow(env, o.id);
+  assert.equal(row.tries, 5);
+  assert.ok(row.locked_until > Date.now(), 'the next cooldown');
+});
+
+test('temporary password: a cooldown does not outlast the password, and parallel wrong tries are held to 5', async () => {
+  const env = makeEnv();
+  const o = await firstRunOwner(env);
+  await trigger(env);
+  const rs = await Promise.all(Array.from({ length: 12 }, (_, i) => accept(env, { tempPassword: 'Zz9!Zz9!Zz9!' }, `203.0.113.${100 + i}`)));
+  for (const r of rs) assert.deepEqual([r.status, r.json], [401, { error: 'temp_password_invalid' }]);
+  assert.equal((await inviteRow(env, o.id)).tries, 5, 'no race beyond the limit');
+  // the password expires while it cools down: the same refusal, and nothing works after the expiry
+  await env.DB.prepare('UPDATE invites SET locked_until = ?, expires_at = ? WHERE user_id = ?').bind(Date.now() - 1, Date.now() - 1, o.id).run();
+  assert.equal((await accept(env, { tempPassword: tempOf(tempMails(env)[0]) }, ip(40))).status, 401);
+});
+
+test('temporary password: a stranger who burns the tries is answered by a new sign-in (the cooling one is replaced), not locked out', async () => {
+  const env = makeEnv();
+  const o = await firstRunOwner(env);
+  await trigger(env);
+  const first = tempOf(tempMails(env)[0]);
+  for (let i = 1; i <= 5; i++) await accept(env, { tempPassword: 'Zz9!Zz9!Zz9!' }, ip(i));
+  await ageMailSlots(env); // 6 minutes pass: the mail gap is over, the cooldown (5 minutes, kept in the future here) is not
+  await env.DB.prepare('UPDATE invites SET locked_until = ? WHERE user_id = ?').bind(Date.now() + 2 * MIN, o.id).run();
+  assert.equal((await trigger(env, {}, ip(20))).status, 200);
+  assert.equal(tempMails(env).length, 2);
+  const second = tempOf(tempMails(env)[1]);
+  assert.notEqual(first, second);
+  assert.deepEqual([(await inviteRow(env, o.id)).tries, (await inviteRow(env, o.id)).locked_until], [0, null]);
+  assert.equal((await accept(env, { tempPassword: second }, ip(21))).status, 200);
 });
 
 test('temporary password: the right one within four wrong tries works', async () => {
@@ -1041,10 +1102,10 @@ test('owner script --first-run: prints SQL with the first-run hash, 24 hours, an
   assert.equal(r.status, 0, r.stderr);
   const out = r.stdout + r.stderr;
   for (const secret of [FIRST_PASSWORD, 'test-pepper-0123456789abcdef0123456789abcdef']) assert.ok(!out.includes(secret), `printed ${secret.slice(0, 6)}...`);
-  assert.equal(r.stderr, '');
+  assert.ok(!r.stderr.includes(FIRST_PASSWORD) && /^Warning:/.test(r.stderr), 'only the weak-password warning');
   assert.match(out, /INSERT INTO users \(email, name, username, role, salt, created_at, bootstrap_hash, bootstrap_expires_at\)/);
   assert.match(out, /npx wrangler d1 execute mayobe-cms --remote --command "INSERT INTO users/);
-  assert.equal((out.match(/npx wrangler d1 execute/g) || []).length, 2, 'two commands');
+  assert.equal((out.match(/npx wrangler d1 execute/g) || []).length, 3, 'two commands and the check');
   assert.doesNotMatch(out, /Invitation key/);
   // the SQL runs on the real schema; the row is a pending owner with a hash and a 24-hour first run
   const db = dbUpTo('0018');
@@ -1174,7 +1235,7 @@ test('owner script --renew-first-run: a new 24 hours for the owner who still has
   const oldSalt = (await userRow(env, 'owner@example.com')).salt;
   const now = Date.now();
   const r = await script.ownerRenewFirstRunSql({ email: 'OWNER@example.com', pepper: env.PEPPER, password: FIRST_PASSWORD, now, derive: async () => FIRST_KEY });
-  assert.equal(r.sql.length, 3);
+  assert.equal(r.sql.length, 4);
   assert.ok(r.commands.every((c) => c.startsWith('npx wrangler d1 execute mayobe-cms --remote --command "')));
   for (const s of r.sql) env.DB.raw.exec(s);
   const u = await userRow(env, 'owner@example.com');
@@ -1194,8 +1255,261 @@ test('owner script --renew-first-run: a new 24 hours for the owner who still has
   const cli = run(['--renew-first-run', '--email', 'owner@example.com']);
   assert.equal(cli.status, 0, cli.stderr);
   assert.ok(!(cli.stdout + cli.stderr).includes(FIRST_PASSWORD));
-  assert.match(cli.stdout, /UPDATE users SET salt = /);
+  assert.match(cli.stdout, /UPDATE users SET email = 'owner@example\.com', salt = /);
   assert.equal(run(['--renew-first-run', '--email', 'owner@example.com', '--password', FIRST_PASSWORD]).status, 1);
+});
+
+// ---------- a pending temporary password is not churned (I2) ----------
+
+test('first run: a still-valid temporary password is never replaced and costs no email slot, whoever asks and however often', async () => {
+  const env = makeEnv();
+  const o = await firstRunOwner(env);
+  const ok = await trigger(env, {}, ip(1));
+  const before = await inviteRow(env, o.id);
+  const temp = tempOf(tempMails(env)[0]);
+  for (let i = 2; i <= 12; i++) { // a stranger who knows the initial password asks again and again, the mail gap long over
+    await ageMailSlots(env);
+    const r = await trigger(env, {}, ip(i));
+    assert.deepEqual([r.status, r.json], [ok.status, ok.json], `ask ${i}`);
+  }
+  assert.equal(tempMails(env).length, 1, 'no further email');
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM temp_mail_log').first()).n, 1, 'no further slot of the day spent');
+  const after = await inviteRow(env, o.id);
+  assert.equal(after.code_hash, before.code_hash);
+  assert.equal(after.created_at, before.created_at);
+  assert.equal((await accept(env, { tempPassword: temp }, ip(30))).status, 200, 'the owner\'s own password still works');
+});
+
+test('first run: an expired or cooling temporary password is replaced (and takes a slot); an invitation key row is replaced too', async () => {
+  const env = makeEnv();
+  const o = await firstRunOwner(env);
+  await trigger(env);
+  await ageMailSlots(env);
+  await env.DB.prepare('UPDATE invites SET expires_at = ? WHERE user_id = ?').bind(Date.now() - 1, o.id).run();
+  assert.equal((await trigger(env, {}, ip(2))).status, 200);
+  assert.equal(tempMails(env).length, 2, 'expired: replaced');
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM temp_mail_log').first()).n, 2);
+});
+
+test('first run mail: the 5-minute gap holds even when the earlier temporary password has lapsed', async () => {
+  const env = makeEnv();
+  const o = await firstRunOwner(env);
+  await trigger(env, {}, ip(1));
+  await env.DB.prepare("UPDATE invites SET expires_at = ? WHERE user_id = ?").bind(Date.now() - 1, o.id).run(); // lapsed, not pending
+  const again = await trigger(env, {}, ip(2));
+  assert.equal(again.status, 200);
+  assert.equal(tempMails(env).length, 1, 'the gap of 5 minutes still holds');
+});
+
+test('owner script: a weak initial password (all digits or under 12) prints a plain warning and goes on; a strong one prints none', () => {
+  const weak = run(FIRST);
+  assert.equal(weak.status, 0, weak.stderr);
+  assert.match(weak.stderr, /Warning: the initial password is all digits and shorter than 12 characters\./);
+  assert.match(weak.stderr, /Anyone who knows the username and this value can make the server email you a temporary password; they cannot read it\. Valid 24 hours\./);
+  assert.ok(!(weak.stdout + weak.stderr).includes(FIRST_PASSWORD));
+  assert.match(weak.stdout, /INSERT INTO users/, 'it goes on');
+  const digits12 = run(FIRST, { CMS_FIRST_PASSWORD: '123456789012' });
+  assert.match(digits12.stderr, /all digits/);
+  const short = run(FIRST, { CMS_FIRST_PASSWORD: 'abcdefgh' });
+  assert.match(short.stderr, /is short\./);
+  assert.equal(short.status, 0);
+  const strong = run(FIRST, { CMS_FIRST_PASSWORD: 'a long Pass phrase 99' });
+  assert.equal(strong.stderr, '');
+  assert.equal(script.weakPasswordWarning('Longer-than-12-with-letters'), null);
+  assert.ok(script.weakPasswordWarning('0700000000'));
+});
+
+// ---------- recovery from the owner's own mistakes (I3) ----------
+
+test('owner script --first-run: says which address the temporary password goes to, and prints the check that reads the row back', () => {
+  const r = run(FIRST);
+  assert.match(r.stdout, /The temporary password will be emailed to: owner@example\.com/);
+  assert.match(r.stdout, /Check this is YOUR address before you run the commands/);
+  assert.match(r.stdout, /--command "SELECT email, username, bootstrap_expires_at FROM users WHERE role = 'owner' AND pw_hash IS NULL AND email = 'owner@example\.com';"/);
+  assert.match(r.stdout, /If it shows no row, the email did not match and nothing was changed/);
+  assert.doesNotMatch(r.stdout + r.stderr, /\bexport\b/);
+});
+
+test('owner script --renew-first-run: clears the burned first-run emails, says if the email matched, and --new-email corrects a typo', async () => {
+  const env = makeEnv();
+  const o = await firstRunOwner(env, { email: 'typo@example.com' });
+  await trigger(env, {}, ip(1));
+  for (let i = 0; i < 4; i++) await env.DB.prepare('INSERT INTO temp_mail_log (user_id, at) VALUES (?, ?)').bind(o.id, Date.now()).run();
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM temp_mail_log').first()).n, 5, 'all five of the day burned');
+  const mk = (extra) => script.ownerRenewFirstRunSql({ pepper: env.PEPPER, password: FIRST_PASSWORD, now: Date.now(), derive: async () => FIRST_KEY, ...extra });
+  // an email that matches nobody: nothing changes, and the check shows no row
+  const none = await mk({ email: 'nobody@example.com' });
+  for (const q of none.sql) env.DB.raw.exec(q);
+  assert.equal(env.DB.raw.prepare(none.check).all().length, 0, 'the check shows no row: the email did not match');
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM temp_mail_log').first()).n, 5, 'nothing was changed');
+  assert.ok(await inviteRow(env, o.id));
+  // the typo is corrected, the mail log and the temporary password are cleared
+  const fix = await mk({ email: 'typo@example.com', newEmail: 'Right@Example.com' });
+  for (const q of fix.sql) env.DB.raw.exec(q);
+  assert.deepEqual(env.DB.raw.prepare(fix.check).all().map((r) => ({ ...r }).email), ['right@example.com']);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM temp_mail_log').first()).n, 0, 'burned mails are not burned any more');
+  assert.equal(await inviteRow(env, o.id), null);
+  assert.equal((await userRow(env, 'right@example.com')).id, o.id);
+  assert.equal(await userRow(env, 'typo@example.com'), null);
+  // and the owner can ask for a new temporary password at once, at the right address
+  env.MAILBOX.sent.length = 0;
+  assert.equal((await trigger(env, {}, ip(2))).status, 200);
+  assert.equal(tempMails(env)[0].to, 'right@example.com');
+  // an owner who has a password is not touched
+  const done = await accept(env, { tempPassword: tempOf(tempMails(env)[0]) }, ip(3));
+  assert.equal(done.status, 200);
+  const keep = await mk({ email: 'right@example.com', newEmail: 'other@example.com' });
+  for (const q of keep.sql) env.DB.raw.exec(q);
+  assert.equal((await userRow(env, 'right@example.com')).id, o.id);
+  assert.equal(env.DB.raw.prepare(keep.check).all().length, 0);
+  // the command line
+  const cli = run(['--renew-first-run', '--email', 'typo@example.com', '--new-email', 'right@example.com']);
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stdout, /emailed to: right@example\.com/);
+  assert.match(cli.stdout, /If it shows no row, the email did not match and nothing was changed\./);
+  assert.equal(run(['--first-run', '--email', 'a@example.com', '--name', 'Test Owner', '--username', 'mclean.mbaga', '--new-email', 'b@example.com']).status, 1);
+  assert.equal(run(['--renew-first-run', '--email', 'a@example.com', '--new-email', 'not-an-email']).status, 1);
+});
+
+test('owner-facing text never says "export" for the first-run secrets, and says unset', () => {
+  const read = (p) => fs.readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
+  for (const p of ['cms-worker/README.md', 'docs/superpowers/plans/2026-12-09-owner-go-live-checklist.md', 'cms-worker/scripts/owner-invite.mjs', 'docs/superpowers/specs/2026-12-14-first-run-and-password-policy-design.md', 'CLAUDE.md']) {
+    assert.doesNotMatch(read(p), /export\s+CMS_(PEPPER|FIRST_PASSWORD)/, p);
+    assert.doesNotMatch(read(p), /(?<!IFS= )read -rs? CMS_/, `${p}: read needs IFS= and bash`);
+  }
+  const help = run(['--help']).stdout;
+  assert.match(help, /IFS= read -rs CMS_PEPPER; IFS= read -rs CMS_FIRST_PASSWORD/);
+  assert.match(help, /unset CMS_PEPPER CMS_FIRST_PASSWORD/);
+  assert.doesNotMatch(help, /export\s+CMS_/);
+  const readme = read('cms-worker/README.md');
+  assert.match(readme, /bash/);
+  assert.match(readme, /unset CMS_PEPPER CMS_FIRST_PASSWORD/);
+  assert.doesNotMatch(read('docs/superpowers/plans/2026-12-09-owner-go-live-checklist.md'), /no spaces/i, 'a space counts as a symbol');
+  assert.doesNotMatch(readme, /no spaces/i);
+});
+
+// ---------- what a stranger types, and old rows (minor items) ----------
+
+test('lockout: what a stranger typed is never stored or audited; the key is a fixed-size hash', async () => {
+  const env = makeEnv();
+  await firstRunOwner(env);
+  const typed = 'My-Real-Passw0rd!-typed-in-the-wrong-box';
+  for (let i = 0; i < 12; i++) await login(env, { identifier: `${typed}${i}`, key: WRONG_KEY }, '198.51.100.9'); // one network: it locks
+  const rows = (await env.DB.prepare("SELECT key FROM login_fails WHERE key LIKE 'anon:%'").all()).results;
+  assert.ok(rows.length >= 1);
+  for (const r of rows) assert.match(r.key, /^anon:[0-9a-f]{64}$/);
+  assert.ok(!dumpDb(env).toLowerCase().includes('passw0rd'), 'what was typed is nowhere in the database');
+  // the same name always gives the same key, a different name another one, and it needs the PEPPER
+  assert.equal(await anonKey(env, ' Ana.Writer '), await anonKey(env, 'ana.writer'));
+  assert.notEqual(await anonKey(env, 'ana.writer'), await anonKey(env, 'ana.writer2'));
+  assert.notEqual(await anonKey(env, 'x'), await anonKey({ PEPPER: 'another-pepper-0123456789abcdef' }, 'x'));
+});
+
+test('lockout: a network that is already locked makes no row for what it types', async () => {
+  const env = makeEnv();
+  await firstRunOwner(env);
+  const at = '198.51.100.9';
+  for (let i = 0; i < 5; i++) await login(env, { identifier: `name${i}.x`, key: WRONG_KEY }, at);
+  const count = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM login_fails WHERE key LIKE 'anon:%'").first()).n;
+  const before = await count();
+  assert.equal(before, 5);
+  for (let i = 5; i < 25; i++) assert.equal((await login(env, { identifier: `name${i}.x`, key: WRONG_KEY }, at)).status, 429);
+  assert.equal(await count(), before, 'refused at the network, before any row for the name');
+});
+
+test('housekeeping: old lockout rows are purged daily, a running lock and recent rows are kept; the cron calls it once a day', async () => {
+  const env = makeEnv();
+  const now = Date.now();
+  const add = (key, firstAt, until) => env.DB.prepare('INSERT INTO login_fails (key, n, first_at, until, locks) VALUES (?, 1, ?, ?, 0)').bind(key, firstAt, until).run();
+  await add('anon:old', now - 3 * DAY, null);
+  await add('salt:old', now - 3 * DAY, null);
+  await add('acct:oldlocked@example.com', now - 3 * DAY, now + HOUR);
+  await add('acct:oldexpiredlock@example.com', now - 3 * DAY, now - HOUR);
+  await add('anon:recent', now - HOUR, null);
+  await purgeLoginFails(env, now);
+  const keys = (await env.DB.prepare('SELECT key FROM login_fails ORDER BY key').all()).results.map((r) => r.key);
+  assert.deepEqual(keys, ['acct:oldlocked@example.com', 'anon:recent']);
+  // the scheduled handler runs it in its first 15 minutes after 03:00 UTC and not at other times
+  const worker = (await import('../../cms-worker/src/index.js')).default;
+  const run1 = async (t) => {
+    await env.DB.prepare("DELETE FROM login_fails WHERE key = 'anon:old2'").run();
+    await add('anon:old2', now - 4 * DAY, null);
+    const pending = [];
+    await withConsole(async () => { await worker.scheduled({ scheduledTime: t }, env, { waitUntil: (p) => pending.push(p) }); await Promise.allSettled(pending); });
+    return (await env.DB.prepare("SELECT COUNT(*) AS n FROM login_fails WHERE key = 'anon:old2'").first()).n;
+  };
+  assert.equal(await run1(Date.UTC(2026, 11, 15, 12, 0)), 1, 'not at noon');
+  assert.equal(await run1(Date.UTC(2026, 11, 15, 3, 20)), 1, 'not after the first quarter hour');
+  assert.equal(await run1(Date.UTC(2026, 11, 15, 3, 5)), 0, 'at 03:05 UTC');
+});
+
+test('migration 0018 rollback: the README block applies on a copy and leaves the 0017 schema', async () => {
+  const readme = fs.readFileSync(new URL('../../cms-worker/README.md', import.meta.url), 'utf8');
+  const block = readme.split('**Rolling back migration 0018**')[1].split('```')[1];
+  const env = makeEnv();
+  const sql = block.replace(/DELETE FROM d1_migrations[^;]*;/, ''); // wrangler's own table is not in the test database
+  env.DB.raw.exec(sql);
+  const cols = (t) => env.DB.raw.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+  for (const c of ['username', 'bootstrap_hash', 'bootstrap_expires_at']) assert.ok(!cols('users').includes(c), c);
+  for (const c of ['kind', 'tries', 'created_at', 'locked_until']) assert.ok(!cols('invites').includes(c), c);
+  assert.equal(env.DB.raw.prepare("SELECT name FROM sqlite_master WHERE name IN ('temp_mail_log','users_username')").all().length, 0);
+  assert.ok(cols('users').includes('email') && cols('invites').includes('code_hash'));
+});
+
+// ---------- gaps found by mutation (review M9) ----------
+
+test('first run: the exact millisecond of expiry is expired; upper-case name on the invitation accept; the tries of an invitation row are not touched', async () => {
+  const env = makeEnv();
+  await firstRunOwner(env);
+  const T = Date.now();
+  const real = Date.now;
+  try {
+    await env.DB.prepare('UPDATE users SET bootstrap_expires_at = ? WHERE username = ?').bind(T, 'mclean.mbaga').run();
+    Date.now = () => T;
+    assert.deepEqual((await trigger(env, {}, ip(1))).json, { error: 'sign_in_failed' }, 'at the exact millisecond it has ended');
+    Date.now = () => T - 1;
+    assert.equal((await trigger(env, {}, ip(2))).status, 200, 'one millisecond before, it works');
+  } finally { Date.now = real; }
+  // an upper-case name on /v1/setup/accept reaches the account
+  const env2 = makeEnv();
+  const code = await createInvite(env2, { email: 'ana@example.com', name: 'Ana', role: 'publisher' }, { username: 'ana.writer' });
+  const up = await acceptInvite(env2, { identifier: ' ANA.Writer ', mailTo: 'ana@example.com', code, key: KEY });
+  assert.equal(up.status, 200, JSON.stringify(up.json));
+  // a wrong temporary password on a person who holds an INVITATION key row counts nothing on that row
+  const env3 = makeEnv();
+  const inv = await createInvite(env3, { email: 'bo@example.com', name: 'Bo', role: 'publisher' }, { username: 'bo.writer' });
+  const bo = await userRow(env3, 'bo@example.com');
+  for (let i = 1; i <= 3; i++) await accept(env3, { identifier: 'bo.writer', tempPassword: 'Zz9!Zz9!Zz9!' }, ip(i));
+  assert.deepEqual([(await inviteRow(env3, bo.id)).tries, (await inviteRow(env3, bo.id)).locked_until, (await inviteRow(env3, bo.id)).kind], [0, null, 'invite']);
+  assert.equal((await acceptInvite(env3, { identifier: 'bo.writer', mailTo: 'bo@example.com', code: inv, key: KEY })).status, 200);
+});
+
+test('temporary password accepted: the account lockout is cleared, and a password that lapses between the check and the write is refused', async () => {
+  const env = makeEnv();
+  const o = await firstRunOwner(env);
+  await trigger(env);
+  const temp = tempOf(tempMails(env)[0]);
+  await env.DB.prepare("INSERT OR REPLACE INTO login_fails (key, n, first_at, until, locks) VALUES ('acct:owner@example.com', 4, ?, NULL, 1)").bind(Date.now()).run();
+  assert.equal((await accept(env, { tempPassword: temp }, ip(1))).status, 200);
+  assert.equal(await failRow(env, 'acct:owner@example.com'), null, 'the account lock is cleared');
+  // the in-batch guard: the password lapses right after the try was taken (a clock or a replacement between the two statements)
+  const env2 = makeEnv();
+  const o2 = await firstRunOwner(env2);
+  await trigger(env2);
+  const temp2 = tempOf(tempMails(env2)[0]);
+  const db = env2.DB;
+  env2.DB = {
+    ...db,
+    prepare(sql) {
+      const st = db.prepare(sql);
+      if (!/UPDATE invites SET\s+tries/.test(sql)) return st;
+      return { ...st, bind: (...a) => { const b = st.bind(...a); return { ...b, first: async (...x) => { const r = await b.first(...x); db.raw.exec("UPDATE invites SET expires_at = 1 WHERE kind = 'temp'"); return r; } }; } };
+    },
+  };
+  const late = await accept(env2, { tempPassword: temp2 }, ip(1));
+  assert.deepEqual([late.status, late.json], [401, { error: 'temp_password_invalid' }]);
+  assert.equal((await userRow(env2, 'owner@example.com')).pw_hash, null);
+  assert.ok(o.id && o2.id);
 });
 
 // ---------- the mail ----------

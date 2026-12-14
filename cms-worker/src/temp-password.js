@@ -6,7 +6,8 @@
 export const TEMP_LEN = 12;
 export const TEMP_FIRST_RUN_MS = 15 * 60 * 1000;
 export const TEMP_RESET_MS = 24 * 60 * 60 * 1000;
-export const TEMP_MAX_TRIES = 5;
+export const TEMP_MAX_TRIES = 5; // wrong tries before a cooldown (they never kill the password: a stranger knows the username)
+export const TEMP_COOLDOWN_MS = 5 * 60 * 1000; // refused for this long after the 5th wrong try; then 5 more are allowed
 export const POLICY = Object.freeze({ upper: 2, lower: 2, digits: 3, symbols: 1, min: 10, max: 128 });
 
 // 24 + 25 + 8 + 12 = 69 characters; no I, O, l, 0 or 1, and no symbol that email, HTML or a shell treats as special.
