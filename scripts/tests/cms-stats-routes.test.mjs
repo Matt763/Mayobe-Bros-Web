@@ -14,6 +14,7 @@ import { statsScope, assertStats } from '../../cms-worker/src/stats/scope.js';
 import { eatDay, eatHour } from '../../cms-worker/src/stats/cron.js';
 import { NO_POINTS } from '../../cms-worker/src/stats/rollup.js';
 import { LIST_CAP } from '../../cms-worker/src/stats/routes.js';
+import { spyDb, heavyByBatch, isHeavy } from '../../cms-worker/test/db-spy.mjs';
 
 const KEY = Buffer.alloc(32, 7).toString('base64url');
 const pair = await crypto.subtle.generateKey(
@@ -415,7 +416,7 @@ test('stats lists: capped at 200 rows with truncated: true', async () => {
   assert.deepEqual(s.json.rows, [{ term: 'necta results', n: 5, nEst: 0, none: false }, { term: 'heslb fomu', n: 2, nEst: 0, none: true }]);
 });
 
-test('stats routes: each request uses one D1 batch after the session and at most 2 AE questions', async () => {
+test('stats routes: each request uses at most two D1 batches after the session and at most 2 AE questions', async () => {
   const { env, t, ae } = await world();
   let calls = 0;
   const db = env.DB;
@@ -432,7 +433,7 @@ test('stats routes: each request uses one D1 batch after the session and at most
     const q0 = ae.queries.length;
     const r = await get(env, t.owner, path);
     assert.equal(r.status, 200, path);
-    assert.ok(calls <= 4, `${path}: ${calls} D1 calls`); // session (2, or 3 when it refreshes seen_at) + 1 batch
+    assert.ok(calls <= 5, `${path}: ${calls} D1 calls`); // session (2, or 3 when it refreshes seen_at) + 2 batches (light, then heavy)
     assert.ok(ae.queries.length - q0 <= 2, `${path}: ${ae.queries.length - q0} AE questions`);
   }
 });
@@ -785,19 +786,19 @@ test('stats notfound B1b: first and last seen day per path within the range', as
   assert.deepEqual(s.json.rows[0], { term: 'necta results', n: 5, nEst: 0, none: false });
 });
 
-test('stats B1b: statements per D1 batch stay bounded (overview 9, posts 10, dim 7, events 10, lists 6)', async () => {
+test('stats B1b: statements per D1 batch stay bounded (light + rows estimate first, then the heavy ones: overview 7+2, posts 6+4, dim 5+2, events 6+4, lists 5+1)', async () => {
   const { env, t } = await world();
   const db = env.DB;
   let sizes = [];
   env.DB = { prepare: (sql) => db.prepare(sql), batch: (list) => { sizes.push(list.length); return db.batch(list); }, raw: db.raw };
-  const want = { '/v1/stats/overview?range=week': 9, '/v1/stats/posts?range=week': 10, '/v1/stats/dim/country?range=week': 7,
-    '/v1/stats/dim/section?range=week': 7, '/v1/stats/events?range=week': 10, '/v1/stats/notfound?range=week': 6, '/v1/stats/search-terms?range=week': 6,
-    '/v1/stats/dim/country?range=all': 6, '/v1/stats/events?range=all': 8, '/v1/stats/posts?range=week&sort=rising': 10 };
+  const want = { '/v1/stats/overview?range=week': [7, 2], '/v1/stats/posts?range=week': [6, 4], '/v1/stats/dim/country?range=week': [5, 2],
+    '/v1/stats/dim/section?range=week': [5, 2], '/v1/stats/events?range=week': [6, 4], '/v1/stats/notfound?range=week': [5, 1], '/v1/stats/search-terms?range=week': [5, 1],
+    '/v1/stats/dim/country?range=all': [5, 1], '/v1/stats/events?range=all': [6, 2], '/v1/stats/posts?range=week&sort=rising': [6, 4] };
   for (const [path, n] of Object.entries(want)) {
     sizes = [];
     const r = await get(env, t.owner, path);
     assert.equal(r.status, 200, path);
-    assert.deepEqual(sizes, [n], path);
+    assert.deepEqual(sizes, n, path);
   }
 });
 
@@ -942,12 +943,12 @@ test('stats rows budget: a year over MAX_ROWS_READ answers the largest range tha
   assert.deepEqual(r.json.complete.range, { from: day(-30), to: day(-1) });
   assert.equal(r.json.series.find((x) => x.day === day(-5)).views, 500, 'the clamped range carries real data');
   assert.equal(r.json.cards.views, 29 * 500 + 3);
-  assert.deepEqual(seen.batches.length, 2, 'one batch refused by the guard, one for the clamped range');
-  // a range that fits is answered as asked, in one batch, with clamped null
+  assert.deepEqual(seen.batches, [7, 7, 2], 'the light batch of the year (refused), the light batch of the clamped range, its heavy batch');
+  // a range that fits is answered as asked, in two batches (light, heavy), with clamped null
   seen.batches.length = 0;
   const w = await get(env, t.owner, '/v1/stats/overview?range=week');
   assert.equal(w.json.clamped, null);
-  assert.equal(seen.batches.length, 1);
+  assert.deepEqual(seen.batches, [7, 2]);
 });
 
 test('stats rows budget: dim/section, events, notfound and posts clamp the same way; the spark is never cut', async () => {
@@ -974,5 +975,108 @@ test('stats rows budget: dim/section, events, notfound and posts clamp the same 
   // a dimension of few rows a day is not clamped for a year
   const dim = await get(env, t.owner, '/v1/stats/dim/country?range=year');
   assert.equal(dim.json.clamped, null);
+});
+
+// ---------------- the rows-read guard is real: a heavy statement is never sent when the estimate is over budget ----------------
+// (2026-12-14: the old guard was a constant WHERE term inside each heavy statement; SQLite still scanned every row of the
+// range, so the 5,000,000-a-day allowance was not protected. The heavy statements now go in a second batch, only when
+// the estimate computed from the first batch fits.)
+
+const HEAVY_ROUTES = ['/v1/stats/overview', '/v1/stats/posts?sort=best', '/v1/stats/dim/section', '/v1/stats/dim/country', '/v1/stats/events', '/v1/stats/notfound', '/v1/stats/search-terms'];
+const dateArgs = (s) => s.args.filter((a) => typeof a === 'string' && /^\d{4}-\d\d-\d\d$/.test(a) && a !== '9999-12-31');
+const sep = (path) => (path.includes('?') ? '&' : '?');
+
+test('stats rows guard: an over-budget range runs NO heavy statement (none prepared, none sent); only the clamped range runs them, once', async () => {
+  const { env, t } = await bigWorld();
+  const log = spyDb(env);
+  for (const path of ['/v1/stats/overview', '/v1/stats/posts?sort=best', '/v1/stats/dim/section', '/v1/stats/events', '/v1/stats/notfound']) {
+    log.reset();
+    const r = await get(env, t.owner, `${path}${sep(path)}range=year`);
+    assert.equal(r.status, 200, path);
+    assert.equal(r.json.clamped.reason, 'rows_budget', path);
+    const heavy = heavyByBatch(log);
+    // light(year, over) | light(clamped) | heavy(clamped): the year's round trip carries no heavy statement at all
+    assert.equal(log.batches.length, 3, `${path}: ${log.batches.length} batches`);
+    assert.deepEqual(heavy.map((h) => h.length > 0), [false, false, true], path);
+    const sent = heavy.flat();
+    assert.ok(sent.length >= 1, path);
+    // never even prepared for the range that was over: prepared heavy statements are exactly the ones sent
+    assert.equal(log.prepared.filter(isHeavy).length, sent.length, `${path}: a heavy statement was prepared and not sent`);
+    // every date a heavy statement carries lies in the clamped (smaller) range, not in the year
+    const oldest = sent.flatMap(dateArgs).sort()[0];
+    assert.ok(oldest >= day(-65), `${path}: a heavy statement reads from ${oldest}`);
+    // and no two heavy statements are the same one run twice
+    const keys = sent.map((s) => s.sql + JSON.stringify(s.args));
+    assert.equal(new Set(keys).size, keys.length, `${path}: a heavy statement ran twice`);
+  }
+});
+
+test('stats rows guard: an in-budget range runs every heavy statement exactly once, in the second batch only', async () => {
+  const { env, t } = await bigWorld();
+  const log = spyDb(env);
+  for (const path of HEAVY_ROUTES) {
+    log.reset();
+    const r = await get(env, t.owner, `${path}${sep(path)}range=week`);
+    assert.equal(r.status, 200, path);
+    assert.equal(r.json.clamped, null, path);
+    assert.equal(log.batches.length, 2, path);
+    const heavy = heavyByBatch(log);
+    assert.equal(heavy[0].length, 0, `${path}: a heavy statement in the light batch`);
+    assert.ok(heavy[1].length >= 1, path);
+    assert.equal(log.batches[1].length, heavy[1].length, `${path}: a light statement in the heavy batch`);
+    const keys = heavy[1].map((s) => s.sql + JSON.stringify(s.args));
+    assert.equal(new Set(keys).size, keys.length, `${path}: a heavy statement ran twice`);
+    assert.equal(log.prepared.filter(isHeavy).length, heavy[1].length, path);
+  }
+});
+
+test('stats rows guard: a clamp retry reads only statements of the smaller range (events: year -> week)', async () => {
+  const { env, t } = await bigWorld();
+  const log = spyDb(env);
+  const r = await get(env, t.owner, '/v1/stats/events?range=year');
+  assert.deepEqual(r.json.clamped, { from: day(-6), to: TODAY, reason: 'rows_budget', asked: 'year' });
+  const sent = heavyByBatch(log).flat();
+  assert.ok(sent.length >= 1);
+  for (const s of sent) assert.ok(dateArgs(s).every((d) => d >= day(-15)), `${s.sql.slice(0, 40)}: ${dateArgs(s)}`); // the week and its previous week
+});
+
+test('stats rows guard: guardedBatch sends no heavy statement when over and one batch of them when it fits; withRowsBudget answers 503 when no range fits', async () => {
+  const { guardedBatch, withRowsBudget, heavy, MAX_ROWS_READ } = await import('../../cms-worker/src/stats/routes.js');
+  const sent = [];
+  let prepared = 0;
+  const mkEnv = (n) => ({
+    DB: {
+      prepare: () => ({ bind: () => { prepared++; return { tag: 'heavy' }; } }),
+      batch: async (list) => { sent.push(list.map((x) => x.tag)); return list.map((x) => ({ results: x.tag === 'rows' ? [{ job: 'rollup', day: '2026-12-01', rows: n }] : [x.tag] })); },
+    },
+  });
+  const plan = [{ job: 'rollup', from: '2026-12-01', cap: MAX_ROWS_READ + 1 }];
+  const light = { tag: 'light' };
+  const rows = { tag: 'rows' };
+  // over the budget by one row: only the light batch, nothing heavy prepared
+  let env = mkEnv(MAX_ROWS_READ + 1);
+  let out = await guardedBatch(env, plan, [light, heavy(env, 'SELECT 1', []), heavy(env, 'SELECT 2', [])], rows);
+  assert.equal(out.over, true);
+  assert.deepEqual(sent, [['light', 'rows']]);
+  assert.equal(prepared, 0);
+  assert.equal(out.res[1], undefined);
+  assert.equal(out.res[2], undefined);
+  // exactly at the budget: fits, the heavy statements go in ONE second batch and results keep the statements' order
+  sent.length = 0;
+  env = mkEnv(MAX_ROWS_READ);
+  out = await guardedBatch(env, plan, [heavy(env, 'SELECT 1', []), light, heavy(env, 'SELECT 2', [])], rows);
+  assert.equal(out.over, false);
+  assert.deepEqual(sent, [['light', 'rows'], ['heavy', 'heavy']]);
+  assert.equal(prepared, 2);
+  assert.deepEqual(out.res.map((x) => x.results[0]), ['heavy', 'light', 'heavy']);
+  // no heavy statement at all: no second batch
+  sent.length = 0;
+  out = await guardedBatch(env, plan, [light], rows);
+  assert.deepEqual(sent, [['light', 'rows']]);
+  // 503: no smaller range fits, so run() is called once (the asked range, over) and nothing else is run
+  const asked = [];
+  const over = { over: true, rows: [{ job: 'rollup', day: '2026-12-01', rows: 1e9 }], planOf: () => plan };
+  await assert.rejects(withRowsBudget('year', ['year', 'month', 'week'], async (k) => { asked.push(k); return over; }), (e) => e.status === 503);
+  assert.deepEqual(asked, ['year']);
 });
 

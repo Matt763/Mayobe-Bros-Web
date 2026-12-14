@@ -12,6 +12,7 @@ import { createInvite } from '../../cms-worker/src/auth.js';
 import { seal, newTotpSecret } from '../../cms-worker/src/crypto.js';
 import { resetCatalogCache } from '../../cms-worker/src/catalog.js';
 import { resetTokenCache, setClock, signRs256 } from '../../cms-worker/src/github.js';
+import { spyDb, heavyByBatch, isHeavy } from '../../cms-worker/test/db-spy.mjs';
 import { runCron, JOBS } from '../../cms-worker/src/stats/cron.js';
 import { googleToken, googleKind, resetGoogleTokenCache, GSC_SCOPE, GOOGLE_TOKEN_URL } from '../../cms-worker/src/stats/google.js';
 import { withGscJobs, gscProperty, gscConnected, pacDay, latestDay, floorDay, monthsBack, storeDay, INSPECT_MAX } from '../../cms-worker/src/stats/gsc.js';
@@ -661,6 +662,26 @@ test('GET /v1/stats/search: over the rows-read budget it answers a smaller range
   // inside the budget there is no clamp
   const ok = await get(env, team.owner, '/v1/stats/search?range=week');
   assert.equal(ok.json.clamped, null);
+});
+
+test('GET /v1/stats/search: an over-budget range runs NO heavy statement; the clamped month runs them once, in the second batch; a week in budget the same', async () => {
+  const { env, team } = await routeSetup();
+  for (let i = 0; i < 120; i++) await gscDone(env, day(-i), 2000);
+  await pageRow(env, day(0), '/post/a/', 1, 10, 4);
+  const log = spyDb(env);
+  for (const by of ['page', 'query']) {
+    log.reset();
+    const r = await get(env, team.owner, `/v1/stats/search?range=year&by=${by}`);
+    assert.equal(r.json.clamped.reason, 'rows_budget', by);
+    const heavy = heavyByBatch(log);
+    assert.deepEqual(heavy.map((h) => h.length), [0, 0, 2], by); // light(year, over) | light(month) | heavy(month): the list and the daily series
+    assert.equal(log.prepared.filter(isHeavy).length, 2, `${by}: a heavy statement was prepared and not sent`);
+    for (const s of heavy[2]) assert.ok(s.args.every((a) => typeof a !== 'string' || a >= day(-29)), `${by}: ${s.args}`); // the month, not the year
+    log.reset();
+    const ok = await get(env, team.owner, `/v1/stats/search?range=week&by=${by}`);
+    assert.equal(ok.json.clamped, null);
+    assert.deepEqual(heavyByBatch(log).map((h) => h.length), [0, 2], by);
+  }
 });
 
 test('GET /v1/stats/indexing: counts only, for live articles, with the check dates', async () => {
