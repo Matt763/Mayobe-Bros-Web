@@ -23,7 +23,11 @@
     "STATS_DATASET": "mayobe_hits",
     // Stats (Task C1): the Search Console property, exactly as Search Console names it ("sc-domain:mayobebros.com" or
     // "https://mayobebros.com/"). A placeholder: the owner fills it in. Not a secret. README: "Google Search Console".
-    "GSC_PROPERTY": "FILL-IN-search-console-property"
+    "GSC_PROPERTY": "FILL-IN-search-console-property",
+    // Stats (Task C3): the Cloudflare Web Analytics site tag of mayobebros.com (32 hex characters; Cloudflare dashboard >
+    // Web Analytics > the site, or the "token" in its beacon snippet). A placeholder: the owner fills it in. Not a secret.
+    // The job also needs CF_ACCOUNT_ID and CF_API_TOKEN (Account Analytics Read). README: "Cloudflare Web Analytics".
+    "CWA_SITE_TAG": "FILL-IN-web-analytics-site-tag"
   },
   // Every 15 minutes: the stats cron (src/stats/cron.js: budget guard, rollup, engagement, outside sources). One of the
   // 5 cron triggers a Workers Free account may have (the engage Worker uses 1). Phase 2 scheduling shares this trigger.

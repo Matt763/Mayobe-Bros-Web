@@ -5,7 +5,7 @@
 //              days that are missing or failed, so a late or failed day is retried by every run until it is done.
 //   3. engage  once a day, from 01:00 Dar es Salaam: yesterday's comments, reactions, reads and sign-ups from the engage
 //              Worker (Task A7, engageDay); retried each run until done.
-//   4. Part C jobs: gsc and inspect (Search Console, Task C1); Cloudflare Web Analytics and AdSense are appended by their tasks.
+//   4. Part C jobs: gsc and inspect (Search Console, Task C1), cwa (Cloudflare Web Analytics, Task C3); AdSense is appended by its task.
 //
 // Rules:
 // - A lease in st_lock ('cron', until = now + 10 minutes) stops two runs overlapping; a run that cannot take it does
@@ -75,6 +75,9 @@ export const JOBS = [
   // back, Pacific Time, then older days until 16 months are stored); `inspect` = URL Inspection of the live articles
   // (at most 40 a run, each at most once in 7 days, fewer when the run's budget is short). Both write their own st_jobs rows.
   { name: 'gsc', cost: 6, record: false, run: null },
+  // Part C (Task C3, src/stats/cwa.js withCwaJobs): Cloudflare Web Analytics, one UTC day a run (visits, page views, Core Web
+  // Vitals p75). Before `inspect` on purpose: inspect spends whatever budget is left, so it must come last.
+  { name: 'cwa', cost: 4, record: false, run: null },
   { name: 'inspect', cost: 10, record: false, run: null },
 ];
 
@@ -84,7 +87,7 @@ export function failureText(e, env) {
   let s = e instanceof Error ? e.message : String(e);
   if (e && typeof e === 'object' && typeof e.reason === 'string' && e.reason) s += ` (${e.reason})`;
   if (e && typeof e === 'object' && typeof e.detail === 'string' && e.detail) s += `: ${e.detail}`;
-  for (const k of ['CF_API_TOKEN', 'ENGAGE_ADMIN_TOKEN', 'PEPPER', 'TOTP_KEY', 'GH_APP_KEY', 'GSC_KEY', 'GOOGLE_SA_KEY', 'GOOGLE_GSC_CLIENT', 'GOOGLE_GSC_SECRET', 'GOOGLE_GSC_REFRESH', 'ADSENSE_REFRESH_TOKEN', 'ADSENSE_CLIENT_SECRET']) {
+  for (const k of ['CF_API_TOKEN', 'ENGAGE_ADMIN_TOKEN', 'PEPPER', 'TOTP_KEY', 'GH_APP_KEY', 'GSC_KEY', 'GOOGLE_SA_KEY', 'GOOGLE_GSC_CLIENT', 'GOOGLE_GSC_SECRET', 'GOOGLE_GSC_REFRESH', 'CWA_SITE_TAG', 'ADSENSE_REFRESH_TOKEN', 'ADSENSE_CLIENT_SECRET']) {
     const v = env?.[k];
     if (typeof v === 'string' && v.length >= 8) s = s.split(v).join('[secret]');
   }

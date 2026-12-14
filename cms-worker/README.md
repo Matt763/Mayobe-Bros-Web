@@ -241,3 +241,24 @@ time in one batch. URL Inspection checks each live article at most once in 7 day
 run's 40-subrequest budget is short (the next run goes on). A 403 is recorded in `st_jobs` as "Search Console refused the
 service account" (or "...the sign-in") and nothing is written. Local development never calls Google: the dev server sets
 none of these, so the routes answer `connected: false`. Apply migration `0016_stats_external.sql` before the Worker.
+
+### Cloudflare Web Analytics (Stats, Task C3; the owner sets these by hand)
+
+The stats cron can save the visits, page views and the three Core Web Vitals (LCP, INP, CLS, the 75th percentile of each
+day) that Cloudflare Web Analytics measured in real visitors' browsers, one finished **UTC** day a run (yesterday, an hour
+after midnight; then one older day per run, 30 days back). These are Cloudflare's own sampled numbers: a separate source
+that is never added to the counter's. It does nothing until all three are set; until then the app shows "not connected".
+
+| Name | Kind | What it is |
+| --- | --- | --- |
+| `CF_API_TOKEN` | secret | The same token the counter already uses: Cloudflare API token with **Account > Account Analytics > Read** on this account (it reads the GraphQL Analytics API). Nothing new to create if the stats already work. |
+| `CF_ACCOUNT_ID` | var (`wrangler.jsonc`) | The same account id as the counter. |
+| `CWA_SITE_TAG` | var (`wrangler.jsonc`) | The Web Analytics site tag of mayobebros.com: 32 hex characters (Cloudflare dashboard > Web Analytics > the site; it is also the `token` in the beacon snippet). The file holds a placeholder. Not a secret. |
+
+Apply migration `0017_stats_cwa.sql` before the Worker (`npx wrangler d1 migrations apply mayobe-cms --remote`). A 401 or 403
+is recorded in `st_jobs` as "Cloudflare refused the token for Web Analytics" and nothing is written. A site tag Cloudflare does not know is "The Web Analytics site tag was not found". **First deploy check:** the
+GraphQL field names (`rumPageloadEventsAdaptiveGroups` with `sum { visits }`, `rumWebVitalsEventsAdaptiveGroups` with
+`quantiles { largestContentfulPaintP75 ... }`) were written from Cloudflare's changelog and public examples, not from a
+live answer. After the first run look at `st_jobs` (job `cwa`): a day with "Page speed numbers were not available for this
+day" means the vitals question was refused (a field name is wrong) while visits are fine. LCP and INP are read as
+microseconds (one constant, `US_PER_MS` in `src/stats/cwa.js`) and a negative value means "no data". Local development never calls Cloudflare.

@@ -12,7 +12,7 @@ import { error } from '../http.js';
 
 export const PUBLISHER_ROUTES = Object.freeze(new Set(['posts', 'post']));
 export const OWNER_ONLY_ROUTES = Object.freeze(new Set(['earnings']));
-export const ROUTES = Object.freeze(new Set(['overview', 'realtime', 'posts', 'post', 'dim', 'events', 'search-terms', 'notfound', 'quality', 'search', 'indexing', 'earnings']));
+export const ROUTES = Object.freeze(new Set(['overview', 'realtime', 'posts', 'post', 'dim', 'events', 'search-terms', 'notfound', 'quality', 'search', 'indexing', 'speed', 'earnings']));
 
 /**
  * The scope of a user. `cat` = { posts: Map<slug, { authorId }> } (the live posts and the user id of their newest

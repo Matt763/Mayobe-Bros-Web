@@ -39,6 +39,7 @@ import { eatDay, failureText } from './cron.js';
 import { FLAG_SETS, NO_POINTS, DIMS, OTHER_KEY, PAGE_LIMIT, DIM_KEEP, EVENT_LIMIT, TERM_LIMIT, NOTFOUND_KEEP } from './rollup.js';
 import { DEFAULT_SHARE, shareOf } from './guard.js';
 import { statsScope, assertStats } from './scope.js';
+import { cwaConnected, latestDay as cwaLatestDay, vitalStatus, CWA_TZ } from './cwa.js';
 import { gscConnected, latestDay, articleUrls, GSC_TZ, GSC_DELAY_DAYS, ROWS_PER_DAY, addDays as gscAddDays } from './gsc.js';
 
 export const TZ = 'Africa/Dar_es_Salaam';
@@ -1033,7 +1034,7 @@ export const notFoundRoute = (request, _m, env) => eventList(request, env, 'notf
 
 // ---------------- GET /v1/stats/quality ----------------
 
-const SOURCE_JOBS = { counter: ['rollup', 'guard'], engage: ['engage', 'engage_catchup'], 'search-console': ['gsc', 'inspect'] };
+const SOURCE_JOBS = { counter: ['rollup', 'guard'], engage: ['engage', 'engage_catchup'], 'search-console': ['gsc', 'inspect'], cloudflare: ['cwa'] };
 const RATE_VIEW = new Set(['committed', 'noop', 'pending', 'drift']); // guard.js: rows that say what the file held
 const rateKind = (row) => (row.commit_oid ? 'committed' : /^([a-z]+):/.exec(row.reason || '')?.[1] || '');
 const iso = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null);
@@ -1083,8 +1084,8 @@ export async function qualityRoute(request, _m, env) {
     sourceRow('counter', counterOk),
     sourceRow('engage', engageOk),
     sourceRow('search-console', gscConnected(env)),
+    sourceRow('cloudflare', cwaConnected(env)),
     // Part C: not built yet, never connected
-    { id: 'cloudflare', connected: false, lastSync: null, lastError: null },
     { id: 'adsense', connected: false, lastSync: null, lastError: null },
   ];
 
@@ -1259,4 +1260,95 @@ export async function indexingRoute(request, _m, env) {
     articles: urls.size - noindex, noindex: inspected || noindex ? noindex : null, inspected: inspected || null, indexed: inspected ? indexed : null,
     checkedFrom: iso1(lo), checkedTo: iso1(hi),
   });
+}
+
+// ---------------- GET /v1/stats/speed (Part C, Task C3) ----------------
+// Cloudflare Web Analytics, saved by the cron (cwa.js). Source 'cloudflare-web-analytics': a SEPARATE, sampled source
+// (Cloudflare's own beacon). Its visits and page views are never added to the counter's, and the app shows them in their
+// own card. Days are UTC days (tz says so) and the newest is yesterday. A day with nothing saved is a gap: null in
+// `days`, listed in `gaps`, never 0. The vitals are Cloudflare's 75th percentile OF EACH DAY (lcp and inp in ms, cls a
+// score). A p75 of several days cannot be rebuilt from daily p75s (that would need every page load), so none is
+// claimed: `latest` is the newest day in the range that has a value, `median` is the middle of the daily p75s in the
+// range (honestly "the typical day", not a 75th percentile of the range). Status words come from vitalStatus().
+// One row per day is saved, so a request reads at most one row per day (days <= MAX_DAYS): no rows-read clamp can
+// trigger, but the answer still goes through withRowsBudget so a future bigger table cannot skip the guard.
+
+const SPEED_METRICS = ['lcp', 'inp', 'cls'];
+const SPEED_COL = { lcp: 'lcp_p75', inp: 'inp_p75', cls: 'cls_p75' };
+export const SPEED_NOTE = 'Each speed value is the 75th percentile of one day, as Cloudflare reports it. A value for several days cannot be worked out from daily values, so "latest" is the newest day with data and "median" is the middle of the daily values in the range.';
+
+function medianOf(values) {
+  const v = values.slice().sort((a, b) => a - b);
+  const m = v.length >> 1;
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+}
+
+export async function speedRoute(request, _m, env) {
+  await begin(request, env, 'speed');
+  const p = params(request, { range: RANGES });
+  if (!cwaConnected(env)) return json({ source: 'cloudflare-web-analytics', connected: false, tz: CWA_TZ });
+  const latest = cwaLatestDay(Date.now());
+  return withRowsBudget(p.range || 'week', RANGES, (key, clamp) => speedAnswer(env, key, clamp, latest));
+}
+
+async function speedAnswer(env, key, clamp, latest) {
+  const from = key === 'all' ? null : addDays(latest, 1 - RANGE_DAYS[key]);
+  const sqlFrom = from ?? '0000-01-01';
+  const [jobs, since, series, note] = await env.DB.batch([
+    env.DB.prepare("SELECT day, status FROM st_jobs WHERE job = 'cwa' AND day BETWEEN ? AND ?").bind(sqlFrom, latest),
+    env.DB.prepare("SELECT MIN(day) AS since FROM st_jobs WHERE job = 'cwa' AND status = 'done'"),
+    env.DB.prepare(`SELECT day, visits, pageviews, lcp_p75, inp_p75, cls_p75, sampled FROM st_cwa_day WHERE day BETWEEN ? AND ? ORDER BY day LIMIT ${MAX_DAYS + 1}`).bind(sqlFrom, latest),
+    env.DB.prepare("SELECT error FROM st_jobs WHERE job = 'cwa' AND status = 'done' AND error IS NOT NULL AND day BETWEEN ? AND ? ORDER BY day DESC LIMIT 1").bind(sqlFrom, latest),
+  ]);
+  const sinceDay = since.results[0]?.since ?? null;
+  const status = new Map(jobs.results.map((j) => [j.day, j.status]));
+  const have = new Map(series.results.map((x) => [x.day, x]));
+  const start0 = from ?? sinceDay ?? latest;
+  const start = sinceDay && sinceDay > start0 ? sinceDay : start0;
+  const days = [];
+  const gaps = [];
+  const states = [];
+  const vals = { lcp: [], inp: [], cls: [] };
+  const newest = { lcp: null, inp: null, cls: null };
+  let visits = 0;
+  let pageviews = 0;
+  for (let d = start; sinceDay && d <= latest && days.length <= MAX_DAYS; d = addDays(d, 1)) {
+    const x = have.get(d);
+    if (status.get(d) === 'done' && x) {
+      visits += num(x.visits);
+      pageviews += num(x.pageviews);
+      const row = { day: d, visits: num(x.visits), pageviews: num(x.pageviews), sampled: x.sampled === 1 };
+      for (const m of SPEED_METRICS) {
+        const raw = x[SPEED_COL[m]];
+        const v = typeof raw === 'number' && Number.isFinite(raw) ? raw : null; // NULL stays null, never 0
+        row[m] = v;
+        if (v !== null) { vals[m].push(v); newest[m] = { value: v, day: d }; }
+      }
+      days.push(row);
+    } else {
+      days.push({ day: d, visits: null, pageviews: null, sampled: null, lcp: null, inp: null, cls: null });
+      gaps.push(d);
+      states.push({ day: d, state: status.has(d) ? status.get(d) : 'pending' });
+    }
+  }
+  const range = { from: sinceDay ? start : start0, to: latest };
+  const word = (m, value) => ({ value, status: vitalStatus(m, value) });
+  const latestOut = {};
+  const medianOut = {};
+  for (const m of SPEED_METRICS) {
+    latestOut[m] = newest[m] ? { ...word(m, newest[m].value), day: newest[m].day } : null;
+    medianOut[m] = vals[m].length ? { ...word(m, round4(medianOf(vals[m]))), days: vals[m].length } : null;
+  }
+  return {
+    res: json({
+      source: 'cloudflare-web-analytics', connected: true, tz: CWA_TZ, sampled: true,
+      range, since: sinceDay, estimated: [], gaps, states, partial: false, clamped: clampedOf(clamp, range),
+      days,
+      totals: days.some((d) => d.visits !== null) ? { visits, pageviews } : null,
+      latest: latestOut,
+      median: medianOut,
+      vitalsNote: note.results[0]?.error ?? null,
+      note: SPEED_NOTE,
+    }),
+  };
 }

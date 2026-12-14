@@ -32,6 +32,8 @@
 //   POST /__dev/gsc {connected?: bool, data?: "empty"|"full", indexing?: "good"|"low"|"stale"|"none"}  with --seed-stats: Search Console as
 //        connected or not (the property is taken out and put back), data "empty" (connected, not one day saved) or "full" (the seeded days), and the saved inspections as 93% indexed and fresh
 //        (good), 80% indexed (low), the same but 20 days old (stale) or none (e2e/stats.spec.ts). No Google call is ever made.
+//   POST /__dev/cwa {connected?: bool, data?: "empty"|"full"}  with --seed-stats: Cloudflare Web Analytics as connected or not (the site tag is
+//        taken out and put back), data "empty" (connected, no day saved) or "full" (45 made-up UTC days, one gap, one day without speed). No Cloudflare call is made.
 //   GET  /__dev/stats/calls  with --seed-stats: { realtime, ae }, the real-time questions (the ones by minute) and all
 //        Analytics Engine questions asked so far (e2e/stats.spec.ts proves Real time stops asking without focus)
 import fs from 'node:fs';
@@ -49,6 +51,7 @@ import { FakeGitHub } from './test/fake-github.mjs';
 import { fakeAe, point, ACCOUNT } from './test/fake-ae.mjs';
 import { ownerInviteSql } from './scripts/owner-invite.mjs';
 import { latestDay, addDays as gscAddDay, ARTICLE_PATH_RE } from './src/stats/gsc.js';
+import { latestDay as cwaLatestDay } from './src/stats/cwa.js';
 
 const HOST = '127.0.0.1'; // this machine only
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -211,7 +214,7 @@ export function failingGitHub(fake) {
 export const isLoopback = (addr) => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 
 // The dev-only controls of the fake GitHub (see the top of this file). Answers {status, json}.
-export async function devControl(fake, method, url, body = {}, failing = null, slow = null, stats = null, fail = null, gsc = null) {
+export async function devControl(fake, method, url, body = {}, failing = null, slow = null, stats = null, fail = null, gsc = null, cwa = null) {
   const path = new URL(url, 'http://dev').pathname;
   const bad = (msg) => ({ status: 400, json: { error: 'bad_request', message: msg } });
   const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -263,6 +266,13 @@ export async function devControl(fake, method, url, body = {}, failing = null, s
     if (input.indexing !== undefined) gsc.setIndexing(input.indexing);
     if (input.data !== undefined) gsc.setData(input.data);
     return { status: 200, json: { connected: gsc.connected(), indexing: input.indexing ?? null } };
+  }
+  if (method === 'POST' && path === '/__dev/cwa' && cwa) {
+    if (input.connected !== undefined && typeof input.connected !== 'boolean') return bad('connected');
+    if (input.data !== undefined && !['empty', 'full'].includes(input.data)) return bad('data');
+    if (input.connected !== undefined) cwa.setConnected(input.connected);
+    if (input.data !== undefined) cwa.setData(input.data);
+    return { status: 200, json: { connected: cwa.connected() } };
   }
   if (method === 'GET' && path === '/__dev/stats/calls' && stats) {
     return { status: 200, json: { realtime: stats.counts.realtime, ae: stats.counts.ae } };
@@ -560,6 +570,54 @@ export function gscControls(db, env, files, now = () => Date.now()) {
   };
 }
 
+// Cloudflare Web Analytics (Task C3): made-up UTC days of visits, page views and speed, with one gap and one day that has
+// visits but no speed numbers (NULL), so the screens can show both. Never a call to Cloudflare.
+export function seedCwa(db, now = Date.now(), total = 45) {
+  const newest = cwaLatestDay(now);
+  const gap = gscAddDay(newest, -6);
+  const noVitals = gscAddDay(newest, -3);
+  const ins = db.prepare('INSERT OR REPLACE INTO st_cwa_day (day, visits, pageviews, lcp_p75, inp_p75, cls_p75, sampled) VALUES (?, ?, ?, ?, ?, ?, 1)');
+  const insJob = db.prepare("INSERT OR REPLACE INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('cwa', ?, 'done', 1, 1, ?, ?)");
+  db.exec('BEGIN');
+  try {
+    db.exec('DELETE FROM st_cwa_day');
+    db.exec("DELETE FROM st_jobs WHERE job = 'cwa'");
+    for (let i = total - 1; i >= 0; i--) {
+      const day = gscAddDay(newest, -i);
+      if (day === gap) continue;
+      const r = stream(Number(day.replaceAll('-', '')) + 11);
+      const visits = Math.round(60 + 40 * r());
+      const bare = day === noVitals;
+      ins.run(day, visits, Math.round(visits * (1.8 + r())), bare ? null : Math.round(2000 + 900 * r()), bare ? null : Math.round(120 + 160 * r()), bare ? null : Math.round((0.04 + 0.1 * r()) * 1000) / 1000);
+      insJob.run(day, now, bare ? 'Page speed numbers were not available for this day' : null);
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+/** Dev controls of Cloudflare Web Analytics: the site tag taken out and put back, and the saved days emptied or seeded. */
+export function cwaControls(db, env, now = () => Date.now()) {
+  const tag = env.CWA_SITE_TAG;
+  return {
+    connected: () => Boolean(env.CWA_SITE_TAG),
+    setConnected(on) {
+      if (on) env.CWA_SITE_TAG = tag;
+      else delete env.CWA_SITE_TAG;
+    },
+    setData(mode) {
+      if (mode === 'full') {
+        seedCwa(db, now());
+        return;
+      }
+      db.exec('DELETE FROM st_cwa_day');
+      db.exec("DELETE FROM st_jobs WHERE job = 'cwa'");
+    },
+  };
+}
+
 /** A fake Analytics Engine for the dev server (env.CLOUDFLARE): today's views by hour and the last 30 minutes, made
  * afresh from the clock on every question; `counts` holds the questions asked (realtime = the ones by minute). */
 export function liveStatsAe(files, now = () => Date.now()) {
@@ -667,6 +725,7 @@ async function main() {
   };
   let stats = null;
   let gsc = null;
+  let cwa = null;
   if (opt['seed-stats']) {
     const days = seedStats(db, files);
     longTitles(fake.files, eatDayOf(Date.now())); // the fake GitHub holds its own copy of the files
@@ -678,6 +737,10 @@ async function main() {
     Object.assign(env, { GSC_PROPERTY: 'sc-domain:mayobebros.com', GOOGLE_SA_KEY: 'dev-only-not-a-key', GOOGLE: { fetch: async () => new Response('{}', { status: 503 }) } });
     gsc = gscControls(db, env, files);
     gsc.setIndexing('good');
+    // Cloudflare Web Analytics: made-up days and a site tag so /v1/stats/speed answers connected; the cron does not run here.
+    seedCwa(db);
+    env.CWA_SITE_TAG = '0123456789abcdef0123456789abcdef';
+    cwa = cwaControls(db, env);
     console.log(`Stats seeded (development only): ${days} days of made-up figures, a fake Analytics Engine for today and real time.`);
   }
 
@@ -695,7 +758,7 @@ async function main() {
           } catch {
             input = null;
           }
-          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input, failing, slow, stats, fail, gsc);
+          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input, failing, slow, stats, fail, gsc, cwa);
         }
         res.writeHead(out.status, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(out.json));
