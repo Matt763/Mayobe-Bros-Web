@@ -41,13 +41,16 @@ test('stats on: the privacy page has "Counting visits", the retention sentences 
   assert.doesNotMatch(h, /\{\{[#^\/]?[a-z-]+(:[a-z]+)?\}\}/);
 });
 
-test('the opt-out sits under the heading that #stats-off points to, and the page loads js/stats.js', () => {
+test('the opt-out heading has its own id (the contents list links there); #stats-off is a separate marker right before the button', () => {
   const h = render('privacy-policy', ON);
-  const i = h.indexOf('id="stats-off"');
-  assert.ok(i > 0, 'a heading with id="stats-off"');
-  assert.match(h.slice(Math.max(0, i - 12), i), /<h3[^>]*$/);
-  assert.ok(h.indexOf('data-stats-toggle') > i, 'the button follows the anchored heading');
+  const m = /<h3[^>]*id="stats-opt-out"[^>]*>([\s\S]*?)<\/h3>/.exec(h);
+  assert.ok(m, 'a heading with id="stats-opt-out"');
   assert.equal((h.match(/id="stats-off"/g) || []).length, 1);
+  const mk = h.indexOf('id="stats-off"');
+  assert.ok(mk > h.indexOf('id="stats-opt-out"') && mk < h.indexOf('data-stats-toggle') && h.indexOf('data-stats-toggle') - mk < 80, 'the #stats-off marker sits right before the button, so the landing shows the button and its state');
+  assert.ok(h.indexOf('data-stats-toggle') > h.indexOf('id="stats-opt-out"'), 'the button follows the heading');
+  assert.match(h, /<a href="#stats-opt-out">/, 'the contents list links to the heading');
+  assert.doesNotMatch(h, /<a href="#stats-off">/, 'no page link may be the opt-out command');
   assert.match(h, /js\/stats\.js/);
 });
 
@@ -82,7 +85,7 @@ test('stats on: the old "search words are not sent" sentence is gone and the sea
 test('the cookie page lists mayobebros-stats-off exactly when stats are on', () => {
   const on = render('cookie-policy', ON), off = render('cookie-policy', OFF);
   assert.equal((on.match(/<code>mayobebros-stats-off<\/code>/g) || []).length, 1);
-  assert.match(on, /Remembers that you asked us not to count visits from this browser\. Created only when you press the button on the Privacy Policy page\./);
+  assert.match(on, /Remembers that you asked us not to count visits from this browser\. Created when you press the button on the Privacy Policy page or open a link that ends in #stats-off\./);
   assert.match(on, /Until you clear it or press the button again/);
   assert.doesNotMatch(off, /mayobebros-stats-off/);
 });
@@ -91,15 +94,15 @@ test('consent "accept" swaps the sentence: counting starts only after you press 
   const a = text(render('privacy-policy', ACCEPT)), n = text(render('privacy-policy', ON));
   assert.match(a, /counting starts only after you press Accept/i);
   assert.doesNotMatch(n, /counting starts only after you press Accept/i);
-  assert.match(n, /counted from your first page, without asking/i);
-  assert.doesNotMatch(a, /counted from your first page, without asking/i);
+  assert.match(n, /counted from your first page, whether or not you press Reject/i);
+  assert.doesNotMatch(a, /counted from your first page, whether or not you press Reject/i);
   assert.match(text(render('cookie-policy', ACCEPT)), /counting starts only after you press Accept/i);
   assert.doesNotMatch(text(render('cookie-policy', ON)), /counting starts only after you press Accept/i);
 });
 
 test('the policy names every field that is sent or stored, and what is never kept', () => {
   const t = text(render('privacy-policy', ON));
-  for (const re of [/page address/, /site that sent you/, /campaign/, /screen size/, /browser and system/i, /country, region and city/, /daily visitor number/, /secret/, /Cloudflare/, /Do Not Track/, /Global Privacy Control/, /daily totals/i, /never keep your IP address/i, /no cookie/i]) assert.match(t, re, String(re));
+  for (const re of [/page address/, /site that sent you/, /campaign/, /window width/, /size class/, /browser and system/i, /country, region and city/, /daily visitor number/, /secret/, /Cloudflare/, /Do Not Track/, /Global Privacy Control/, /daily totals/i, /never keep your IP address/i, /no cookie/i]) assert.match(t, re, String(re));
 });
 
 test('every storage key js/stats.js touches is in the cookie policy when stats are on', () => {
@@ -172,4 +175,50 @@ test('while the page is still loading the jump waits for the load event; #stats-
   assert.equal(on.calls.store['mayobebros-stats-off'], undefined);
   assert.equal(on.state.textContent, 'Visits from this browser are counted.');
   assert.equal(on.calls.jumps, 0);
+});
+
+test('the policy says that opening a link that ends in #stats-off also turns counting off (privacy page and cookie row)', () => {
+  assert.match(text(render('privacy-policy', ON)), /Opening a link that ends in #stats-off does the same/);
+  assert.match(text(render('cookie-policy', ON)), /open a link that ends in #stats-off/);
+});
+
+test('the window width is said to be sent and turned into a class by the server', () => {
+  const t = text(render('privacy-policy', ON));
+  assert.match(t, /exact window width/);
+  assert.match(t, /turns it into a size class/);
+  assert.doesNotMatch(t, /not your exact screen size/);
+});
+
+test('the pinned sentences: Search points below, DNT, sampling, salt, Reject, bots, per browser, totals, team, search words', () => {
+  const t = text(render('privacy-policy', ON));
+  assert.match(t, /\(see "Counting visits" below\)/);
+  assert.match(t, /still counted as a view, but without the daily visitor number, so it never counts as a visitor/);
+  assert.match(t, /only 1 in 2 or 1 in 4 views may be counted/);
+  assert.match(text(t.slice(t.lastIndexOf('6. How long we keep data'))), /secret used to make the daily visitor number is deleted the morning after its day/);
+  assert.match(t, /Requests that look like automated programs, flood requests and malformed requests are not counted as visits; we keep only a daily count of them for each reason/);
+  assert.match(t, /works only in this browser; a private window, another browser, another device or cleared site data counts again/);
+  assert.match(t, /daily totals are kept with no end date/);
+  assert.match(t, /People on the Mayobe Bros team who use our admin app see these totals/);
+  assert.match(t, /These messages also carry the daily visitor number and the place/);
+  assert.match(t, /Do not type personal details into search/);
+  assert.match(t, /cookie notice may cover the button/);
+});
+
+test('Reject: with consent "none" counting goes on; with "accept" Reject stops it (what js/stats.js does)', () => {
+  assert.match(text(render('privacy-policy', ON)), /counted from your first page, whether or not you press Reject/i);
+  assert.match(text(render('cookie-policy', ON)), /counts whether or not you press Reject/i);
+  assert.match(text(render('privacy-policy', ACCEPT)), /if you press Reject ?, your visits are not counted/i);
+  { const p = text(render('privacy-policy', ON)); assert.doesNotMatch(p.slice(p.lastIndexOf('Counting visits'), p.lastIndexOf('Technical data')), /because (it|nothing)/i); }
+  assert.doesNotMatch(text(render('cookie-policy', ON)), /because it stores nothing/i);
+  const src = read('js/stats.js');
+  assert.match(src, /!acc \|\| /, 'the consent key is read only when consent is "accept"');
+});
+
+test('a click on the contents entry (#stats-opt-out) does NOT opt out; only #stats-off does', () => {
+  const toc = land({ hash: '#stats-opt-out' });
+  assert.equal(toc.calls.store['mayobebros-stats-off'], undefined);
+  assert.equal(toc.calls.replaced.length, 0);
+  assert.equal(toc.calls.jumps, 0);
+  const cmd = land({ hash: '#stats-off' });
+  assert.equal(cmd.calls.store['mayobebros-stats-off'], '1');
 });

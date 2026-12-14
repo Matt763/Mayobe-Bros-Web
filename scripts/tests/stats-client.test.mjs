@@ -533,3 +533,17 @@ ${swapPart}`, s.ctx);
   const out = s.sent.map((x) => [x.body.k, x.body.ev || '', x.body.p]);
   assert.deepEqual(out, [['v', '', '/necta-csee-2025/'], ['v', '', '/necta-csee-2024/'], ['e', 'results_centre', '/necta-csee-2024/']]);
 });
+
+test('opting out in the middle of a visit stops the next view and the next event (allowed() reads the key every time)', async () => {
+  const s = await setup({ pathname: '/a/' });
+  assert.equal(s.views().length, 1);
+  s.clickToggle();
+  assert.deepEqual(s.writes.at(-1), ['set', 'mayobebros-stats-off', '1']);
+  await s.go('/b/'); await s.view();
+  s.ctx.MBStats.event('search', 'necta');
+  await flush(); await flush();
+  assert.equal(s.sent.length, 1, 'nothing after the opt-out');
+  s.clickToggle();
+  await s.go('/c/'); await s.view();
+  assert.equal(s.views().length, 2, 'counting again after turning it back on');
+});
