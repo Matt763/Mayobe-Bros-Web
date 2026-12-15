@@ -369,7 +369,7 @@ async function theOwner(env) {
   const email = 'owner2@example.com';
   const code = await createInvite(env, { email, name: 'Mclean Mbaga', role: 'owner' });
   const r = await acceptInvite(env, { email, code, key: KEY });
-  const p = { name: 'Mclean Mbaga', slug: 'mclean-mbaga', roleLine: realMclean.role, bio: realMclean.bio };
+  const p = { name: 'Mclean Mbaga', slug: 'mclean-mbaga', roleLine: realMclean.role, bio: realMclean.bio, ...(realMclean.social ? { social: realMclean.social } : {}) };
   await env.DB.prepare('UPDATE users SET profile_json = ?, totp_enc = ?, totp_on = 1, slug = ?, name_key = ? WHERE id = ?')
     .bind(JSON.stringify(p), await seal(newTotpSecret(), env.TOTP_KEY), 'mclean-mbaga', 'mclean mbaga', r.json.me.id).run();
   return { id: r.json.me.id, token: r.json.token };

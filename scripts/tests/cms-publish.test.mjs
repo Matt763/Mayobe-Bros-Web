@@ -144,7 +144,7 @@ async function ready(env, email, name, role, profile = {}) {
 const realMclean = JSON.parse(REAL_CONFIG).authors.find((a) => a.slug === 'mclean-mbaga');
 async function team(env) {
   return {
-    owner: await ready(env, 'owner@example.com', 'Mclean Mbaga', 'owner', { roleLine: realMclean.role, bio: realMclean.bio }),
+    owner: await ready(env, 'owner@example.com', 'Mclean Mbaga', 'owner', { roleLine: realMclean.role, bio: realMclean.bio, ...(realMclean.social ? { social: realMclean.social } : {}) }),
     admin: await ready(env, 'admin@example.com', 'Ana Admin', 'admin'),
     pub: await ready(env, 'pub@example.com', 'Peter Pub', 'publisher'),
   };
@@ -246,7 +246,7 @@ test('cms guard: site.config.json may differ only inside the authors array', () 
 test('cms guard: the authors merge keeps the real file byte-identical when nothing changes', () => {
   const span = authorsSpan(REAL_CONFIG);
   assert.ok(span, 'authors found');
-  const pic = realMclean.photo ? { photo: realMclean.photo, photoAlt: realMclean.photoAlt } : {}; // the real entry may carry its picture
+  const pic = { ...(realMclean.photo ? { photo: realMclean.photo, photoAlt: realMclean.photoAlt } : {}), ...(realMclean.social ? { social: realMclean.social } : {}) }; // the real entry may carry its picture and links
   const same = mergeAuthor(REAL_CONFIG, { name: realMclean.name, slug: realMclean.slug, role: realMclean.role, bio: realMclean.bio, ...pic });
   assert.equal(same, REAL_CONFIG, 'no-op merge: zero diff');
   // a changed entry keeps every other key (email, gender) and every other byte of the file
@@ -754,7 +754,7 @@ test('cms publish: a linked author whose profile slug differs keeps one entry an
   const { env, fake } = setup();
   const { owner } = await team(env);
   await env.DB.prepare('UPDATE users SET profile_json = ?, slug = ?, author_slug = ?, photo_key = ? WHERE id = ?')
-    .bind(JSON.stringify({ name: 'Mclean Mbaga', slug: 'mclean', roleLine: 'Editor in chief', bio: realMclean.bio, photoAlt: 'Mclean smiling' }), 'mclean', 'mclean-mbaga', 'photos/owner.webp', owner.id).run();
+    .bind(JSON.stringify({ name: 'Mclean Mbaga', slug: 'mclean', roleLine: 'Editor in chief', bio: realMclean.bio, photoAlt: 'Mclean smiling', ...(realMclean.social ? { social: realMclean.social } : {}) }), 'mclean', 'mclean-mbaga', 'photos/owner.webp', owner.id).run();
   await env.MEDIA.put('photos/owner.webp', vp8l(400, 400));
   const d = await newDraft(env, owner);
   assert.equal((await publish(env, owner, d.id)).status, 200);

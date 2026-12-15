@@ -29,7 +29,8 @@ const AT = (iso) => Date.parse(iso);
 const NOON = AT('2026-12-13T12:00:00Z');
 const PEM = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' });
 const REAL_CONFIG = fs.readFileSync(new URL('../../site.config.json', import.meta.url), 'utf8');
-const RATE_TEXT = fs.readFileSync(new URL('../../content/stats-rate.json', import.meta.url), 'utf8');
+// a fixed starting file: the real one is rewritten all day by the guard itself, so a test must never start from it
+const RATE_TEXT = '{ "rate": 1, "set": "2026-12-09", "reason": "start" }\n';
 
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 const enc = (o) => b64(JSON.stringify(o));
