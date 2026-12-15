@@ -23,6 +23,7 @@
   import Bell from '../ui/Bell.svelte';
   import Team from './Team.svelte';
   import Activity from './Activity.svelte';
+  import Settings from './Settings.svelte';
   import Account from './Account.svelte';
   import Profile from './Profile.svelte';
   import Palette from '../ui/Palette.svelte';
@@ -288,6 +289,8 @@
         <Team />
       {:else if $screen === 'activity'}
         <Activity />
+      {:else if $screen === 'settings'}
+        <Settings />
       {:else if $screen === 'account'}
         <Account />
       {:else if $screen === 'profile'}

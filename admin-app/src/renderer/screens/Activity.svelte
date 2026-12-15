@@ -49,7 +49,7 @@
   function kindOf(a: string): Exclude<Kind, 'all'> {
     const head = a.split('.')[0];
     if (head === 'post' || head === 'draft' || head === 'media') return 'content';
-    if (['auth', 'device', 'totp', 'recovery', 'notice'].includes(head)) return 'signin';
+    if (['auth', 'device', 'totp', 'recovery', 'notice', 'vault'].includes(head)) return 'signin';
     if (head === 'team' || head === 'invite') return 'team';
     if (head === 'profile' || head === 'photo') return 'profile';
     return 'other';

@@ -41,7 +41,7 @@ describe('commandsFor: who sees what', () => {
     const { log, act } = spy();
     const cmds = commandsFor(person('publisher'), ROWS, act, ALL);
     runAll(cmds);
-    for (const p of ['team', 'activity', 'readiness']) expect(log).not.toContain(`open:${p}`);
+    for (const p of ['team', 'activity', 'settings', 'readiness']) expect(log).not.toContain(`open:${p}`);
     expect(cmds.map((c) => c.label)).not.toContain('Team');
   });
 

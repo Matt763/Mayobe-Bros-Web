@@ -287,7 +287,7 @@ test("publisher: DASHBOARD, no Recent activity of others, never the owner's draf
   const { win: w } = await start(PUB.email, PUB.password, team.members[PUB.email]);
   await expect(w.locator('main.page .eyebrow')).toHaveText('DASHBOARD');
   await expect(dashboardHeading(w)).toHaveText('Welcome back, Neema');
-  for (const n of ['Team', 'Activity', 'AdSense readiness']) await expect(nav(w, n)).toHaveCount(0);
+  for (const n of ['Team', 'Activity', 'Settings', 'AdSense readiness']) await expect(nav(w, n)).toHaveCount(0);
   const activity = w.getByRole('region', { name: 'Recent activity' });
   await expect(activity).toContainText('Nothing of yours yet.', { timeout: 20_000 });
   await expect(activity).not.toContainText('Baraka');

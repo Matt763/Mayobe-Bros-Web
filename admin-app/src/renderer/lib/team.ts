@@ -101,6 +101,12 @@ const ACTIONS: Record<string, string> = {
   'post.published': 'Published a post',
   'post.unpublished': 'Unpublished a post',
   'post.deleted': 'Deleted a post',
+  'vault.step_up': 'Confirmed with the authenticator to change connections',
+  'vault.put': 'Changed a connection key',
+  'vault.delete': 'Removed a connection key',
+  'vault.restore': 'Put back an earlier connection key',
+  'vault.plain.put': 'Changed a connection setting',
+  'vault.plain.delete': 'Removed a connection setting',
 };
 
 /** The action in plain words; an action this app does not know is shown as the server wrote it. */

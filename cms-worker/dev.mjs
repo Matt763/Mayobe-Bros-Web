@@ -176,6 +176,9 @@ export function devMail(dir, { log = console.log, env = process.env } = {}) {
   const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   return async (url, init = {}) => {
     if (env.MAYOBE_CMS_DEV_MAIL_FAIL === '1') return reply(403, { statusCode: 403, name: 'validation_error', message: 'dev: sender not accepted' });
+    // a key with the word "invalid" in it is refused, like Resend refuses a wrong key (Settings > Connections tests a new key)
+    if (/invalid/i.test(String(init.headers?.Authorization ?? ''))) return reply(401, { statusCode: 401, name: 'invalid_api_key', message: 'dev: API key is invalid' });
+    if (String(init.method || 'GET').toUpperCase() === 'GET') return reply(200, { data: [] }); // GET /domains: the first check of a new key
     let msg;
     try { msg = JSON.parse(init.body); } catch { msg = null; }
     if (!msg || !Array.isArray(msg.to) || typeof msg.to[0] !== 'string' || typeof msg.subject !== 'string' || typeof msg.text !== 'string') {
@@ -187,6 +190,49 @@ export function devMail(dir, { log = console.log, env = process.env } = {}) {
     log(code ? `[mail] to=${msg.to[0]} code=${code[1]}${code[2]}` : `[mail] to=${msg.to[0]} subject=${msg.subject}`);
     return reply(200, { id: `dev-${Date.now()}` });
   };
+}
+
+// Development only: the other services a new key is tested against (Settings > Connections). Cloudflare's token check and its
+// statistics read, the comments server's admin route and Google's token address answer "yes" unless the key or token has the word
+// "invalid" in it, so a screen test can make a test fail and pass. Nothing leaves this computer. `inner` is the stats fake
+// that --seed-stats installs as env.CLOUDFLARE: everything that is not a key check goes to it.
+export function devKeyServices(env, inner = null) {
+  const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const bad = (v) => /invalid/i.test(String(v ?? ''));
+  const origin = String(env.ENGAGE_ORIGIN || '').replace(/\/+$/, '');
+  env.CLOUDFLARE = {
+    inner,
+    async fetch(url, init = {}) {
+      const u = String(url);
+      const token = String(init.headers?.Authorization ?? '').replace(/^Bearer /, '');
+      if (/\/tokens\/verify$/.test(u)) {
+        return bad(token) ? reply(401, { success: false, errors: [{ code: 1000, message: 'dev: invalid token' }] }) : reply(200, { success: true, result: { status: 'active', id: 'dev' } });
+      }
+      if (u === 'https://api.cloudflare.com/client/v4/graphql') {
+        return bad(token) ? reply(403, { errors: [{ message: 'dev: forbidden' }] }) : reply(200, { data: { viewer: { accounts: [{ workersInvocationsAdaptive: [{ sum: { requests: 3 } }] }] } } });
+      }
+      if (origin && u.startsWith(`${origin}/v1/admin/stats-day`)) {
+        if (bad(token)) return reply(401, { error: 'unauthorized' });
+        const day = new URL(u).searchParams.get('day');
+        return reply(200, { source: 'engage', day, tz: 'Africa/Dar_es_Salaam', comments: [], reactions: [], signups: { confirmed: 0, unsubscribed: 0 }, reads: { utcDay: day, rows: [] } });
+      }
+      if (inner?.fetch) return inner.fetch(url, init);
+      return reply(404, { error: 'dev: no such service' });
+    },
+  };
+  if (!env.GOOGLE) {
+    env.GOOGLE = {
+      async fetch(_url, init = {}) {
+        const form = new URLSearchParams(String(init.body ?? ''));
+        const jwt = String(form.get('assertion') ?? '').split('.')[1] ?? '';
+        let iss = '';
+        try { iss = JSON.parse(Buffer.from(jwt, 'base64url').toString('utf8')).iss ?? ''; } catch { iss = ''; }
+        const refused = bad(form.get('client_secret')) || bad(form.get('refresh_token')) || bad(iss);
+        return refused ? reply(400, { error: 'invalid_grant' }) : reply(200, { access_token: 'dev-token', expires_in: 3600 });
+      },
+    };
+  }
+  return env;
 }
 
 const DEV_PATH_RE = /^(?:content\/posts\/[a-z0-9]+(?:-[a-z0-9]+)*\.md|site\.config\.json|data\/[a-z-]+\.json)$/;
@@ -745,6 +791,7 @@ async function main() {
   let stats = null;
   let gsc = null;
   let cwa = null;
+  env.ENGAGE_ORIGIN = 'https://engage.dev.local'; // answered by devKeyServices, never fetched
   if (opt['seed-stats']) {
     const days = seedStats(db, files);
     longTitles(fake.files, eatDayOf(Date.now())); // the fake GitHub holds its own copy of the files
@@ -760,8 +807,11 @@ async function main() {
     seedCwa(db);
     env.CWA_SITE_TAG = '0123456789abcdef0123456789abcdef';
     cwa = cwaControls(db, env);
+    devKeyServices(env, env.CLOUDFLARE);
     console.log(`Stats seeded (development only): ${days} days of made-up figures, a fake Analytics Engine for today and real time.`);
   }
+
+  if (!opt['seed-stats']) devKeyServices(env);
 
   const server = http.createServer(async (req, res) => {
     try {

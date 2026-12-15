@@ -21,6 +21,12 @@ function all() {
   for (const kind of KINDS) for (const owner of [false, true]) {
     out.push([`notice-${kind}`, M.noticeEmail({ kind, name: owner ? 'Owen' : EVIL, owner, left: 2, minutes: 15, at: AT })]);
   }
+  // Settings > Connections (the key vault): the owner's notice after every change, and the test message of a new email key
+  for (const action of ['put', 'delete', 'restore', 'plain', 'plain_delete']) for (const forced of [false, true]) {
+    out.push([`key-notice-${action}`, M.keyNoticeEmail({ what: EVIL, action, name: EVIL, at: AT, forced })]);
+  }
+  out.push(['key-notice-plain-words', M.keyNoticeEmail({ what: 'Cloudflare statistics token', action: 'put', name: 'Owen', at: AT })]);
+  out.push(['key-test', M.keyTestEmail({ at: AT })]);
   return out;
 }
 const visible = (html) => html.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, ' ');

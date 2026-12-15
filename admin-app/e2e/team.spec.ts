@@ -72,7 +72,7 @@ test('the owner signs in and sees Team and Activity in the menu', async () => {
   ownerApp = await launch(userDir(), server.url);
   ownerWin = await ownerApp.firstWindow();
   await signIn(ownerWin, OWNER_EMAIL, OWNER_PW, owner.secret, owner.clock);
-  for (const name of ['Posts', 'Team', 'Activity', 'Account & Security', 'Sign out']) {
+  for (const name of ['Posts', 'Team', 'Activity', 'Settings', 'Account & Security', 'Sign out']) {
     await expect(ownerWin.getByRole('button', { name, exact: true })).toBeVisible();
   }
 });
@@ -159,6 +159,7 @@ test('a second app instance accepts the invite and sets up; its menu has no Team
   await expect(nav(win, 'Account & Security')).toBeVisible();
   await expect(nav(win, 'Team')).toHaveCount(0);
   await expect(nav(win, 'Activity')).toHaveCount(0);
+  await expect(nav(win, 'Settings')).toHaveCount(0);
 });
 
 test('the owner removes the publisher\'s computer: their next click says so and shows Sign in', async () => {

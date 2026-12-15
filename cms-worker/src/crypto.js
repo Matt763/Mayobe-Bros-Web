@@ -168,19 +168,33 @@ async function aesKey(keyString) {
   return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 }
 
-// Encrypts text for storage: "v1.<base64url iv>.<base64url ciphertext+tag>", a random 12-byte IV each time.
-export async function seal(text, keyString) {
+// A key for one purpose, derived from a high-entropy secret with HKDF-SHA-256 (RFC 5869): the same secret gives a different,
+// unrelated key for every label, so the key that seals the vault (label "vault-v1") is not the key that seals authenticator
+// secrets. Returns the key as a base64url string (43 characters), which seal() and unseal() take as their key string.
+export async function hkdfKey(keyString, label) {
+  const base = await crypto.subtle.importKey('raw', enc.encode(needKey(keyString)), 'HKDF', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode('mayobe-cms'), info: enc.encode(String(label)) }, base, 256);
+  return b64url(new Uint8Array(bits));
+}
+
+// AES-GCM parameters: the additional data (aad) is authenticated but not stored; opening needs the same text. Left out when
+// empty, so every value sealed before aad existed still opens.
+const gcm = (iv, aad) => (aad ? { name: 'AES-GCM', iv, additionalData: enc.encode(String(aad)) } : { name: 'AES-GCM', iv });
+
+// Encrypts text for storage: "v1.<base64url iv>.<base64url ciphertext+tag>", a random 12-byte IV each time. aad: text the
+// ciphertext is bound to (the vault passes the key's NAME, so a ciphertext moved to another row cannot be opened).
+export async function seal(text, keyString, aad = '') {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(keyString), enc.encode(text));
+  const ct = await crypto.subtle.encrypt(gcm(iv, aad), await aesKey(keyString), enc.encode(text));
   return `v1.${b64url(iv)}.${b64url(new Uint8Array(ct))}`;
 }
 
-// Opens a sealed string. Throws on a wrong version, a wrong key or any changed byte.
-export async function unseal(sealed, keyString) {
+// Opens a sealed string. Throws on a wrong version, a wrong key, a different aad or any changed byte.
+export async function unseal(sealed, keyString, aad = '') {
   const parts = String(sealed).split('.');
   if (parts.length !== 3 || parts[0] !== 'v1') throw new Error('bad sealed value');
   const iv = unb64url(parts[1]);
   if (iv.length !== 12) throw new Error('bad sealed value');
-  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, await aesKey(keyString), unb64url(parts[2]));
+  const pt = await crypto.subtle.decrypt(gcm(iv, aad), await aesKey(keyString), unb64url(parts[2]));
   return dec.decode(pt);
 }

@@ -19,14 +19,15 @@ describe('who may open which page', () => {
   it('owner: every page', () => {
     for (const p of PAGES) expect(mayOpen(owner, p), p).toBe(true);
   });
-  it('admin: all but Team and Activity', () => {
+  it('admin: all but Team, Activity and Settings', () => {
     expect(mayOpen(admin, 'team')).toBe(false);
     expect(mayOpen(admin, 'activity')).toBe(false);
+    expect(mayOpen(admin, 'settings')).toBe(false);
     expect(mayOpen(admin, 'readiness')).toBe(true);
     expect(mayOpen(admin, 'posts')).toBe(true);
   });
-  it('publisher: all but Team, Activity and AdSense readiness', () => {
-    for (const p of ['team', 'activity', 'readiness'] as Page[]) expect(mayOpen(publisher, p), p).toBe(false);
+  it('publisher: all but Team, Activity, Settings and AdSense readiness', () => {
+    for (const p of ['team', 'activity', 'settings', 'readiness'] as Page[]) expect(mayOpen(publisher, p), p).toBe(false);
     for (const p of ['dashboard', 'posts', 'stats', 'calendar', 'quality', 'account', 'profile'] as Page[]) expect(mayOpen(publisher, p), p).toBe(true);
   });
   it('nobody signed in: nothing; an unknown role: none of the gated pages', () => {
@@ -41,13 +42,13 @@ describe('who may open which page', () => {
 
 describe('navFor: the menu', () => {
   it('owner, every screen built: exactly the old panel order', () => {
-    expect(labels(owner, ALL)).toEqual(['Dashboard', 'Posts', 'Stats', 'Quality', 'AdSense readiness', 'Calendar', 'Team', 'Activity', 'Account & Security', 'Author profile']);
+    expect(labels(owner, ALL)).toEqual(['Dashboard', 'Posts', 'Stats', 'Quality', 'AdSense readiness', 'Calendar', 'Team', 'Activity', 'Settings', 'Account & Security', 'Author profile']);
     expect(navFor(owner, ALL).map((s) => s.label)).toEqual(['Main', 'Content', 'Insight', 'Configuration', 'Account']);
   });
   it('publisher: no Team, Activity or readiness, and no empty section', () => {
     const n = navFor(publisher, ALL);
     const got = ids(publisher, ALL);
-    for (const p of ['team', 'activity', 'readiness']) expect(got).not.toContain(p);
+    for (const p of ['team', 'activity', 'settings', 'readiness']) expect(got).not.toContain(p);
     expect(n.map((s) => s.label)).not.toContain('Configuration');
     for (const s of n) expect(s.items.length).toBeGreaterThan(0);
   });

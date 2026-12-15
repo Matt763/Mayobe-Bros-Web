@@ -10,6 +10,10 @@ export const CAPS = {
   backupOtp: 16,
   invitationKey: 32,
   username: 30,
+  // Settings > Connections: a pasted key file (JSON) is the longest value, 8,192 characters; the server holds each name to its own,
+  // smaller limit (a token is at most 256 to 2,048). A plain setting is at most 200 characters.
+  secretValue: 8192,
+  plainValue: 200,
 } as const;
 
 /** Code points of the NFC form: how a password is counted everywhere (policy, zod, API). */

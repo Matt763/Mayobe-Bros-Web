@@ -36,6 +36,7 @@
 
 import { subrequestBudget, countedDb, SUBREQUEST_MAX, BOOKKEEPING } from './cf.js';
 import { runGuard } from './guard.js';
+import { withVault, loadStatement, absorbRows } from '../vault.js';
 
 export const EAT_MS = 3 * 3600e3; // Africa/Dar_es_Salaam = UTC+3 all year, no daylight saving
 export const eatDay = (ms) => new Date(ms + EAT_MS).toISOString().slice(0, 10);
@@ -87,7 +88,7 @@ export function failureText(e, env) {
   let s = e instanceof Error ? e.message : String(e);
   if (e && typeof e === 'object' && typeof e.reason === 'string' && e.reason) s += ` (${e.reason})`;
   if (e && typeof e === 'object' && typeof e.detail === 'string' && e.detail) s += `: ${e.detail}`;
-  for (const k of ['CF_API_TOKEN', 'ENGAGE_ADMIN_TOKEN', 'PEPPER', 'TOTP_KEY', 'GH_APP_KEY', 'GSC_KEY', 'GOOGLE_SA_KEY', 'GOOGLE_GSC_CLIENT', 'GOOGLE_GSC_SECRET', 'GOOGLE_GSC_REFRESH', 'CWA_SITE_TAG', 'ADSENSE_REFRESH_TOKEN', 'ADSENSE_CLIENT_SECRET']) {
+  for (const k of ['RESEND_API_KEY', 'CF_API_TOKEN', 'ENGAGE_ADMIN_TOKEN', 'PEPPER', 'TOTP_KEY', 'GH_APP_KEY', 'GSC_KEY', 'GOOGLE_SA_KEY', 'GOOGLE_GSC_CLIENT', 'GOOGLE_GSC_SECRET', 'GOOGLE_GSC_REFRESH', 'CWA_SITE_TAG', 'ADSENSE_REFRESH_TOKEN', 'ADSENSE_CLIENT_SECRET']) {
     const v = env?.[k];
     if (typeof v === 'string' && v.length >= 8) s = s.split(v).join('[secret]');
   }
@@ -109,11 +110,27 @@ export async function recordJob(env, job, day, status, { rows = 0, error = null,
   ).bind(job, day, status, Number.isInteger(rows) && rows >= 0 ? rows : 0, at, status === 'done' ? null : error).run();
 }
 
+const LOCK_SQL = 'INSERT INTO st_lock (name, until) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET until = excluded.until WHERE st_lock.until <= ?';
+
 // Takes the lease. True when this run now holds it.
+// On a cold isolate the keys the owner changed in Settings > Connections (src/vault.js) are read in the SAME D1 call as the lease
+// (one batch: the lease statement, then the vault's SELECT), so the read is counted on the budget as that one call and the
+// run costs the calls it always cost. A warm isolate (read within 30 seconds) sends the lease alone, as before. If the batch
+// fails (the vault tables are not there yet) the lease is taken alone and the Worker's own keys are used.
 async function takeLock(env, now, until) {
-  const r = await env.DB.prepare(
-    'INSERT INTO st_lock (name, until) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET until = excluded.until WHERE st_lock.until <= ?',
-  ).bind(LOCK_NAME, until, now).run();
+  const load = loadStatement(env);
+  if (load) {
+    try {
+      const [lock, vault] = await env.DB.batch([env.DB.prepare(`${LOCK_SQL} RETURNING name`).bind(LOCK_NAME, until, now), load]);
+      const got = (lock?.results?.length ?? 0) === 1;
+      if (got) await absorbRows(env, vault?.results);
+      return got;
+    } catch (e) {
+      if (e?.message === 'budget') throw e;
+      await absorbRows(env, null);
+    }
+  }
+  const r = await env.DB.prepare(LOCK_SQL).bind(LOCK_NAME, until, now).run();
   return (r?.meta?.changes ?? 0) === 1;
 }
 
@@ -130,9 +147,13 @@ export async function runCron(env, ctx, now = Date.now(), jobs = JOBS) {
   const budget = subrequestBudget(SUBREQUEST_MAX, BOOKKEEPING);
   const book = { ...env, DB: countedDb(env.DB, (n) => budget.spendBookkeeping(n)) }; // the cron's own D1 calls
   if (!(await takeLock(book, now, until))) return { locked: true };
-  const jenv = { ...env, DB: countedDb(env.DB, (n) => budget.spend(n)), STATS_SUBREQ: budget };
+  let jenv = { ...env, DB: countedDb(env.DB, (n) => budget.spend(n)), STATS_SUBREQ: budget };
   const out = { ran: [], failed: [], skipped: [], subrequests: 0 };
   try {
+    // The keys the owner changed in Settings > Connections (src/vault.js) replace the Worker's own for this whole run. They were
+    // read together with the lease (takeLock above: one counted D1 call), so this finds them in the isolate's cache; if that
+    // read failed (no vault tables yet) the Worker's own values are used until the cache expires.
+    jenv = await withVault(jenv);
     for (const job of jobs) {
       if (typeof job.run !== 'function') {
         out.skipped.push({ name: job.name, why: 'not_built' });
@@ -155,7 +176,7 @@ export async function runCron(env, ctx, now = Date.now(), jobs = JOBS) {
         // a job that recorded its own failure (cwa: it decides whether a failure counts toward giving a day up) says so
         // with { failed: 'fixed sentence' }: reported like a throw, but its st_jobs row is left as the job wrote it
         if (job.record === false && typeof res?.failed === 'string') {
-          const error = failureText(res.failed, env);
+          const error = failureText(res.failed, jenv);
           console.error(`stats cron: job ${job.name} failed: ${error}`);
           out.failed.push({ name: job.name, error });
           continue;
@@ -165,13 +186,13 @@ export async function runCron(env, ctx, now = Date.now(), jobs = JOBS) {
         }
         out.ran.push(job.name);
       } catch (e) {
-        const error = failureText(e, env);
+        const error = failureText(e, jenv);
         console.error(`stats cron: job ${job.name} failed: ${error}`);
         out.failed.push({ name: job.name, error });
         try {
           await recordJob(book, job.name, day || eatDay(now), 'failed', { error, at: now });
         } catch (e2) {
-          console.error(`stats cron: could not record the failure of ${job.name}: ${failureText(e2, env)}`);
+          console.error(`stats cron: could not record the failure of ${job.name}: ${failureText(e2, jenv)}`);
         }
       }
     }
@@ -179,7 +200,7 @@ export async function runCron(env, ctx, now = Date.now(), jobs = JOBS) {
     try {
       await giveLock(book, until);
     } catch (e) {
-      console.error(`stats cron: could not give the lease back (it runs out in 10 minutes): ${failureText(e, env)}`);
+      console.error(`stats cron: could not give the lease back (it runs out in 10 minutes): ${failureText(e, jenv)}`);
     }
     out.subrequests = budget.used;
   }

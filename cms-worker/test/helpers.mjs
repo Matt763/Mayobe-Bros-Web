@@ -63,6 +63,11 @@ export function makeMail() {
     async fetch(url, init = {}) {
       mail.calls.push({ url, init });
       if (mail.fetchWith) return mail.fetchWith(url, init);
+      // a read (the key vault's test of a Resend key asks GET /domains): answered with an empty list unless .getWith decides
+      if ((init.method || 'GET') === 'GET') {
+        if (mail.getWith) return mail.getWith(url, init);
+        return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
       if (mail.failWith) {
         const [status, name] = FAIL[mail.failWith] || [418, 'unmapped'];
         return new Response(JSON.stringify({ statusCode: status, name, message: 'failed' }), { status, headers: { 'content-type': 'application/json' } });

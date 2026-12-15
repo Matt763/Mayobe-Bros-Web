@@ -65,6 +65,7 @@ export function countedDb(db, countOn) {
     raw: (...a) => { countOn(1); return st.raw(...a); },
   });
   return {
+    _root: db?._root ?? db, // the real binding: the vault's cache (src/vault.js) is kept per binding, not per cron run
     prepare: (sql) => wrap(db.prepare(sql)),
     batch: (list) => { countOn(1); return db.batch(list.map((s) => s?._inner ?? s)); },
   };

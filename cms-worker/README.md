@@ -299,7 +299,7 @@ export NODE_OPTIONS=--dns-result-order=ipv4first
    `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key-pkcs8.pem`. Keep the files out of every repository; delete them once the secrets are set.
 3. `npx wrangler d1 create mayobe-cms`, then put the printed `database_id` into `wrangler.jsonc`.
 4. `npx wrangler r2 bucket create cms-media`
-5. `npx wrangler d1 migrations apply mayobe-cms --remote` (applies `0001` to `0018`, each once; `0018_username_first_run.sql` adds
+5. `npx wrangler d1 migrations apply mayobe-cms --remote` (applies `0001` to `0019`, each once; `0019_vault.sql` adds the key vault, see "Keys in the app" below, and can be repeated by hand; `0018_username_first_run.sql` adds
    usernames, the first-run columns and the temporary-password bookkeeping. It is **not idempotent**: wrangler records it as applied, so it is
    never run twice, and a second run by hand fails with "duplicate column name")
 5a. **Email for the sign-in one-time passwords (OTPs)** (Resend, the same account and verified domain the newsletter uses; secret `RESEND_API_KEY`, variable `MAIL_FROM`):
@@ -389,6 +389,55 @@ Authenticators (`TOTP_KEY`), drafts, profiles and the activity log are not affec
 | `GH_INSTALLATION_ID` | The id of the app's installation on the site repository. | From the installation's settings address |
 
 The plain settings (`SITE_ORIGIN`, `GH_OWNER`, `GH_REPO`, `GH_BRANCH`) are the `vars` in `wrangler.jsonc`.
+
+### Keys in the app (Settings > Connections; design 2026-12-15, Part K; built and tested locally, NOT deployed)
+
+The owner can change an API key inside the app instead of `wrangler secret put`, and the change reaches every app and every job at once,
+because the apps never hold a key: they talk to this one Worker. Only the **owner** sees the screen and the server refuses everyone else
+(`403 forbidden`: the menu entry is hidden for admins and publishers, but that is only a courtesy).
+
+**Which keys are managed where**
+
+| Name | Where it lives | Test before it is saved |
+| --- | --- | --- |
+| `RESEND_API_KEY` | the app (vault), else the Cloudflare secret | `GET /domains`, then ONE real message to the owner's own address sent with the NEW key |
+| `CF_API_TOKEN` | the app, else the Cloudflare secret | Cloudflare token verify; with `CF_ACCOUNT_ID` set also the statistics read |
+| `ENGAGE_ADMIN_TOKEN` | the app, else the Cloudflare secret | the comments server's `GET /v1/admin/stats-day` for yesterday, read like the rollup reads it |
+| `GOOGLE_SA_KEY` | the app, else the Cloudflare secret | a real token request from the service account |
+| `GOOGLE_GSC_CLIENT`, `GOOGLE_GSC_SECRET`, `GOOGLE_GSC_REFRESH` | the app, else the Cloudflare secrets | a token request once all three are set (until then it is saved and says it is checked later) |
+| `CF_ACCOUNT_ID`, `CWA_SITE_TAG`, `GSC_PROPERTY`, `MAIL_FROM` (plain settings, not secret) | the app (`app_settings`), else the `vars` of `wrangler.jsonc` | only a format check, the same one the jobs use |
+| `PEPPER`, `TOTP_KEY`, `GH_APP_ID`, `GH_APP_KEY`, `GH_INSTALLATION_ID` | **only** `wrangler secret put`; never changeable from the app (`400 kept_on_server`) | not applicable: they are the root of trust, so a stolen session must not be able to take the server over with them |
+
+**How it works.** `getSecret(env, name)` is the vault row when there is one, else `env[name]`: the Cloudflare secrets keep working and
+nothing has to be moved first. "Remove" in the app deletes the vault row and the Worker's own value is used again. A value is sealed with
+AES-256-GCM (`src/crypto.js`) under a key derived by HKDF from `TOTP_KEY` with its own label (`vault-v1`), and the NAME is bound as
+additional data, so a database copy alone shows nothing and a ciphertext copied to another name opens nothing. **Consequence: changing
+`TOTP_KEY` also makes every saved key unreadable** (the screen says "unreadable"; set the key again or Remove it). Each isolate keeps the
+decrypted values for 30 seconds, keyed by each row's version, so a change in another isolate is live within 30 seconds and one in this
+isolate at once. The stats cron reads the vault in the same D1 batch that takes its lease, so its subrequest count is unchanged.
+
+**Rules** (all enforced by the server, tested in `scripts/tests/cms-vault.test.mjs`):
+- A value is write-only: no route returns it, no audit row, error, log or email holds it. The screen shows "Set in the app" or "Set on the
+  server", the last 4 characters of a single-line token (never more; none for a key file), who changed it and when.
+- Every write needs a fresh authenticator OTP in the same session (`POST /v1/settings/step-up`, valid 5 minutes, shares the sign-in
+  lockout counters). No authenticator on: no write.
+- The value is tested before it is saved. A failed test refuses the save and says which part failed in plain words. "Save anyway" exists
+  only right after a failed test of that exact value (within 10 minutes), is recorded as forced and says so in the notice email.
+- The previous value is kept one step: "Restore previous" swaps current and previous.
+- Every change is an audit row (`vault.put`, `vault.delete`, `vault.restore`, `vault.plain.put`, `vault.plain.delete`, `vault.step_up`; a name,
+  who, never a value) and an email to the owner ("A connection key was changed").
+- 30 calls of the screen in 10 minutes (the `vault` bucket in `src/limits.js`), bodies at most 16 KB, control and bidirectional characters
+  refused; a key file is read as JSON and only `client_email` and `private_key` are kept.
+- A table that does not exist yet (migration `0019` not applied) or a failed read is the same as an empty vault: the Worker's own values
+  are used and nothing breaks.
+
+**Owner's steps** (the first is in the go-live checklist, step 21a): apply `0019`, deploy, sign in, open Settings, check that each key you
+already set with `wrangler secret put` shows "Set on the server", then change one key to see the whole path (OTP, test, saved, email, Activity).
+Development: `node cms-worker/dev.mjs` answers every key test "yes" unless the value has the word `invalid` in it (`devKeyServices` in `dev.mjs`),
+so a screen test can make a test fail and pass; nothing leaves the computer.
+
+**Not verified:** real answers from Resend, Cloudflare and Google for the tests (written from their documentation and checked only against
+fakes), live D1 (the vault statements ran on Node's SQLite), CPU time on Workers, Windows and macOS.
 
 ### Google Search Console (Stats, Task C1; the owner sets these by hand)
 

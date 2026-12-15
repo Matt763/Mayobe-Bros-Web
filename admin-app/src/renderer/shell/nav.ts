@@ -33,6 +33,7 @@ const MENU: NavSection[] = [
     items: [
       { id: 'team', label: 'Team', icon: 'users' },
       { id: 'activity', label: 'Activity', icon: 'activity' },
+      { id: 'settings', label: 'Settings', icon: 'settings' },
     ],
   },
   {

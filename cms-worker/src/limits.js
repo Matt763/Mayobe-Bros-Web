@@ -9,6 +9,7 @@ export const BUDGETS = {
   draft: [120, 60 * 60 * 1000], // new drafts
   invite: [20, 60 * 60 * 1000], // team invitations
   read: [2000, 10 * 60 * 1000], // the routes that read the site from GitHub (posts list, one post, site)
+  vault: [30, 10 * 60 * 1000], // Settings > Connections: every call of the screen, tests and changes together
 };
 
 // THROWS a ready 429 Response when `user` has used up the bucket.

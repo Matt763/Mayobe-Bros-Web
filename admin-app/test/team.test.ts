@@ -38,6 +38,14 @@ describe('activity log', () => {
     expect(actionLabel('team.lock_cleared')).toBe('Unlocked an account');
     expect(actionLabel('some.new_thing')).toBe('some.new_thing');
   });
+  it('names the connection changes (Settings > Connections) in plain words', () => {
+    expect(actionLabel('vault.step_up')).toBe('Confirmed with the authenticator to change connections');
+    expect(actionLabel('vault.put')).toBe('Changed a connection key');
+    expect(actionLabel('vault.delete')).toBe('Removed a connection key');
+    expect(actionLabel('vault.restore')).toBe('Put back an earlier connection key');
+    expect(actionLabel('vault.plain.put')).toBe('Changed a connection setting');
+    expect(actionLabel('vault.plain.delete')).toBe('Removed a connection setting');
+  });
   it('filters by person and by action over the loaded entries', () => {
     expect(filterAudit(items, { person: '', action: '' }).map((i) => i.id)).toEqual([5, 4, 3, 2]);
     expect(filterAudit(items, { person: '1', action: '' }).map((i) => i.id)).toEqual([5, 2]);

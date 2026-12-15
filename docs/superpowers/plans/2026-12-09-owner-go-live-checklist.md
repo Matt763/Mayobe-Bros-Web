@@ -45,7 +45,9 @@ prints nothing secret, and never runs wrangler or sets a secret itself. Nothing 
     Check after: it lists migrations `0001` to `0013` as applied (0013 assumes no older data). If you deploy from the branch `worktree-admin-cms`, that
     folder also holds `0014` to `0017` (the Stats tables) and `0018_username_first_run.sql` (usernames, the first run and temporary passwords): they are
     applied in the same command and the list then runs to `0018`. That is correct. If `0001` to `0017` are already applied, the same command applies
-    only `0018`, once (it is not idempotent; wrangler records it, so it is never run twice).
+    only `0018`, once (it is not idempotent; wrangler records it, so it is never run twice). The same branch also holds `0019_vault.sql` (the key
+    vault: `vault`, `app_settings` and `step_up`); it is applied in the same command, the list then runs to `0019`, and it is safe to apply again
+    (every statement is `IF NOT EXISTS`).
 
 ## D. Email for the one-time passwords (OTPs)
 
@@ -77,6 +79,17 @@ prints nothing secret, and never runs wrangler or sets a secret itself. Nothing 
     two stats secrets (`docs/superpowers/plans/2026-12-14-stats-go-live-checklist.md`, step 12), its `guard` and `rollup` jobs are recorded `failed`
     in the database every 15 minutes. That is expected and harmless.
 22. Check it answers: `curl -s https://mayobe-cms.mattmclean763.workers.dev/v1/nothing` prints `{"error":"not_found"}`.
+
+21a. **Owner only, after step 29 (you can sign in).** The key vault (Settings > Connections): `0019` is applied (step 10) and the Worker is deployed (step 21).
+    Open **Settings** in the app (owner only: admins and publishers have no such entry and the server answers 403 to them). Check that every key you set
+    with `wrangler secret put` shows **Set on the server**: they keep working, nothing has to be moved. Then change ONE key to see the whole path (a new
+    Resend key is the best one: it sends a real test message to your own address first): the dialog asks for an authenticator OTP, tests the new
+    value, saves it, an email "A connection key was changed" arrives, Activity lists it. **Remove** goes back to the server's own value.
+    **Which keys are managed where:** the seven secrets (`RESEND_API_KEY`, `CF_API_TOKEN`, `ENGAGE_ADMIN_TOKEN`, `GOOGLE_SA_KEY`, `GOOGLE_GSC_CLIENT`,
+    `GOOGLE_GSC_SECRET`, `GOOGLE_GSC_REFRESH`) and the four plain settings (`CF_ACCOUNT_ID`, `CWA_SITE_TAG`, `GSC_PROPERTY`, `MAIL_FROM`) can be changed in the
+    app (the app's value wins; Remove returns to `wrangler`'s). `PEPPER`, `TOTP_KEY`, `GH_APP_ID`, `GH_APP_KEY` and `GH_INSTALLATION_ID` stay `wrangler secret`s
+    and cannot be changed from the app, on purpose. If you ever replace `TOTP_KEY`, every key saved in the app becomes unreadable: set each again.
+    Details: "Keys in the app" in `cms-worker/README.md`.
 
 ## G. Your owner account (the first run: no invitation key; design 2026-12-14)
 

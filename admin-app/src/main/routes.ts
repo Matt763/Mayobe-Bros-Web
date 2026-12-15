@@ -4,6 +4,7 @@
 // internal: only main may call it (it carries a password key or returns a token); the renderer's call() refuses it.
 import { CAPS, BODY_MAX, FIELD_MAX, REQUEST_MAX } from '../shared/caps';
 import { isReservedName } from '../shared/reserved';
+import { VAULT_SECRETS, VAULT_PLAIN, VAULT_KEPT } from '../shared/vault';
 import { z } from 'zod';
 
 const MEDIA_MAX = 250 * 1024; // the server's picture limit (drafts.js PICTURE_MAX)
@@ -35,8 +36,14 @@ const S = {
   search: z.strictObject({ range, by: z.enum(STATS_SEARCH_BY).optional() }),
 };
 
+// Settings > Connections: the renderer can ask only about the managed names (shared/vault.ts, the server's closed lists). The root of
+// trust (PEPPER, TOTP_KEY, the GitHub App values) is not in any schema on purpose, so a call about it is refused before anything is sent.
+export { VAULT_SECRETS, VAULT_PLAIN, VAULT_KEPT };
+
 const P = {
   none: z.strictObject({}),
+  secret: z.strictObject({ secret: z.enum(VAULT_SECRETS) }),
+  plain: z.strictObject({ plain: z.enum(VAULT_PLAIN) }),
   userId: z.strictObject({ userId: pid(/^[0-9]{1,12}$/) }),
   sessionId: z.strictObject({ sessionId: pid(/^[A-Za-z0-9_-]{1,64}$/) }),
   deviceId: z.strictObject({ deviceId: pid(/^[0-9]{1,12}$/) }),
@@ -174,6 +181,19 @@ export const ROUTES = Object.freeze({
   'team.devices': r('GET', '/v1/team/:userId/devices', P.userId),
   'team.removeDevice': r('DELETE', '/v1/team/:userId/devices/:deviceId', P.teamDevice),
   audit: r('GET', '/v1/audit', P.audit),
+  // Settings > Connections (owner only; the server refuses everyone else). No answer ever holds a key: the app sees the name, "set",
+  // where it comes from, the last 4 characters of a token, who changed it and when. A change needs a fresh authenticator OTP
+  // (settings.stepUp, good for 5 minutes) and is tested before it is saved.
+  'settings.get': r('GET', '/v1/settings/connections', P.none),
+  'settings.stepUp': r('POST', '/v1/settings/step-up', P.none, { body: z.strictObject({ otp: str(CAPS.otp) }) }),
+  'settings.put': r('PUT', '/v1/settings/secrets/:secret', P.secret, {
+    body: z.strictObject({ value: str(CAPS.secretValue), test: z.enum(['run', 'skip_after_fail']).optional() }),
+  }),
+  'settings.test': r('POST', '/v1/settings/secrets/:secret/test', P.secret, { body: z.strictObject({ value: str(CAPS.secretValue).optional() }).optional() }),
+  'settings.delete': r('DELETE', '/v1/settings/secrets/:secret', P.secret),
+  'settings.restore': r('POST', '/v1/settings/secrets/:secret/restore', P.secret),
+  'settings.putPlain': r('PUT', '/v1/settings/plain/:plain', P.plain, { body: z.strictObject({ value: str(CAPS.plainValue) }) }),
+  'settings.deletePlain': r('DELETE', '/v1/settings/plain/:plain', P.plain),
   // site, posts, drafts
   site: r('GET', '/v1/site', P.none),
   'posts.list': r('GET', '/v1/posts', P.none),

@@ -17,17 +17,35 @@ import {
 import { publishRoute, unpublishRoute, deleteRoute } from './publish.js';
 import { statusRoute } from './status.js';
 import { readinessRoute } from './readiness.js';
+import { withVault } from './vault.js';
+import {
+  connectionsRoute, stepUpRoute, putSecretRoute, testSecretRoute, deleteSecretRoute, restoreSecretRoute, putPlainRoute, deletePlainRoute,
+} from './settings.js';
 import { myDevicesRoute, removeMyDeviceRoute, teamDevicesRoute, removeTeamDeviceRoute } from './devices.js';
 import { runCron, JOBS } from './stats/cron.js';
 import { withRollupJobs } from './stats/rollup.js';
 import { withGscJobs } from './stats/gsc.js';
 import { withCwaJobs } from './stats/cwa.js';
-import {
-  overviewRoute, realtimeRoute, postsRoute as statsPostsRoute, postRoute as statsPostRoute, dimRoute, eventsRoute,
-  searchTermsRoute, notFoundRoute, qualityRoute, searchRoute, indexingRoute, speedRoute,
-} from './stats/routes.js';
+import * as statsRoutes from './stats/routes.js';
 
 export const JSON_LIMIT = 64 * 1024; // the most a JSON request body may hold
+
+// The stats routes read the keys and settings the owner changed in Settings > Connections (src/vault.js) as well as the Worker's
+// own: the handler gets an env with each managed name resolved (the same env when the vault holds nothing). They are wrapped here,
+// under their own names, so the route table below stays one plain handler name per line (the app's test reads it that way).
+const vaulted = (handler) => async (request, m, env, ctx) => handler(request, m, await withVault(env), ctx);
+const overviewRoute = vaulted(statsRoutes.overviewRoute);
+const realtimeRoute = vaulted(statsRoutes.realtimeRoute);
+const statsPostsRoute = vaulted(statsRoutes.postsRoute);
+const statsPostRoute = vaulted(statsRoutes.postRoute);
+const dimRoute = vaulted(statsRoutes.dimRoute);
+const eventsRoute = vaulted(statsRoutes.eventsRoute);
+const searchTermsRoute = vaulted(statsRoutes.searchTermsRoute);
+const notFoundRoute = vaulted(statsRoutes.notFoundRoute);
+const qualityRoute = vaulted(statsRoutes.qualityRoute);
+const searchRoute = vaulted(statsRoutes.searchRoute);
+const indexingRoute = vaulted(statsRoutes.indexingRoute);
+const speedRoute = vaulted(statsRoutes.speedRoute);
 
 // [method, path RegExp, handler(request, match, env, ctx)]
 // Every route that needs a session calls requireSession(), which also applies the first-login setup gate.
@@ -78,6 +96,15 @@ const ROUTES = [
   ['POST', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/publish$/, publishRoute],
   ['GET', /^\/v1\/status\/([^/]{1,100})$/, statusRoute],
   ['GET', /^\/v1\/readiness$/, readinessRoute],
+  // Settings > Connections (owner only, enforced in settings.js): the key vault.
+  ['GET', /^\/v1\/settings\/connections$/, connectionsRoute],
+  ['POST', /^\/v1\/settings\/step-up$/, stepUpRoute],
+  ['PUT', /^\/v1\/settings\/secrets\/([A-Za-z0-9_]{1,64})$/, putSecretRoute],
+  ['POST', /^\/v1\/settings\/secrets\/([A-Za-z0-9_]{1,64})\/test$/, testSecretRoute],
+  ['DELETE', /^\/v1\/settings\/secrets\/([A-Za-z0-9_]{1,64})$/, deleteSecretRoute],
+  ['POST', /^\/v1\/settings\/secrets\/([A-Za-z0-9_]{1,64})\/restore$/, restoreSecretRoute],
+  ['PUT', /^\/v1\/settings\/plain\/([A-Za-z0-9_]{1,64})$/, putPlainRoute],
+  ['DELETE', /^\/v1\/settings\/plain\/([A-Za-z0-9_]{1,64})$/, deletePlainRoute],
   // Stats (Phase 4): every role signs in; who may read what is decided in src/stats/scope.js (403 stats_forbidden):
   // owner and admin every route, publisher only posts (their own) and post/:slug for one of their own posts.
   ['GET', /^\/v1\/stats\/overview$/, overviewRoute],

@@ -6,6 +6,7 @@
 // become spaces, so a device name can never start a new header or line) and, in the HTML, escaped. The word "code" is
 // never shown to a person (owner's decision 2026-12-09): "one-time password (OTP)" on first mention, then "OTP".
 import { shell, kicker, heading, para, otpBlock, secretBlock, details, callout } from './mail-layout.js';
+import { withVault } from './vault.js';
 
 const NAME_MAX = 80;
 const DEVICE_SHOWN = 40; // a device name in the OTP email: at most this many characters
@@ -180,8 +181,52 @@ export function tempPasswordEmail({ password, purpose = 'reset', at }) {
   });
 }
 
+const KEY_SUBJECT = 'A connection key was changed in Mayobe Bros Admin';
+const KEY_CHANGE = {
+  put: 'A new value was saved',
+  delete: 'Removed: the server\'s own value is used again',
+  restore: 'The previous value was put back',
+  plain: 'A setting was changed',
+  plain_delete: 'A setting was removed: the server\'s own value is used again',
+};
+
+// The notice to the owner after a change in Settings > Connections. what: the plain name of the key or setting (never its
+// value); action: put | delete | restore | plain | plain_delete; forced: it was saved although its test had failed; name: the
+// person; at: ms. No key, hint or value is ever in it.
+export function keyNoticeEmail({ what, action, name, at, forced = false }) {
+  return compose({
+    subject: KEY_SUBJECT,
+    kick: 'Security notice',
+    title: 'A connection key was changed',
+    preheader: 'A key or setting of Mayobe Bros Admin was changed. The key itself is never shown.',
+    intro: ['A key or setting in Settings > Connections was changed on Mayobe Bros Admin.'],
+    rows: [
+      ['Key', oneLine(what, 60) || 'Not named'],
+      ['Change', KEY_CHANGE[action] || KEY_CHANGE.put],
+      ...(forced ? [['Test', 'It was saved although its test had failed']] : []),
+      ['Person', oneLine(name) || 'Not named'],
+      ['Time', when(at)],
+    ],
+    tail: ['The key itself is never shown in an email.'],
+    notYou: ['Was this not you?', 'If this was not you, change your password now and follow "Lost access (owner)" in the CMS README.'],
+  });
+}
+
+// The message the test of a NEW Resend key sends to the owner (Settings > Connections). It proves the key can send, and says so.
+export function keyTestEmail({ at }) {
+  return compose({
+    subject: 'Test message from Mayobe Bros Admin',
+    kick: 'Key test',
+    title: 'The new email key works',
+    preheader: 'This is the test of a new email key. Nothing else needs doing.',
+    intro: ['This test message was sent with the new email key you are checking in Settings > Connections. If you can read it, the key can send email.'],
+    rows: [['Time', when(at)]],
+    tail: ['Nothing else needs doing. You can delete this message.'],
+  });
+}
+
 // MAIL_FROM "Name <address>" or "address" -> the header value Resend takes ("Name <address>" or "address"), or null.
-function fromOf(v) {
+export function fromOf(v) {
   const m = /^\s*(.*?)\s*<([^<>\s]+@[^<>\s]+)>\s*$/.exec(String(v || ''));
   if (m) {
     const name = oneLine(m[1]).replace(/["<>\\,;]/g, '');
@@ -205,9 +250,14 @@ function codeOfFailure(status, name) {
 // E_NOT_CONFIGURED (no key or no MAIL_FROM, or Resend refused the key), E_SENDER_NOT_VERIFIED, E_VALIDATION_ERROR or
 // E_UNKNOWN (a network error, a timeout, a 5xx, anything else). The key and the message are never written to a log or
 // returned. env.MAIL_FETCH (tests and the dev server) stands in for fetch.
-export async function sendMail(env, { to, subject, text, html: body }) {
-  const from = fromOf(env.MAIL_FROM);
-  const key = typeof env.RESEND_API_KEY === 'string' ? env.RESEND_API_KEY.trim() : '';
+// The key and the sender are the vault's (the owner's change in Settings > Connections, src/vault.js) or else the Worker's own
+// RESEND_API_KEY and MAIL_FROM. `use` ({ apiKey, from }) stands in for them: the test of a NEW key sends with that key
+// without saving it.
+export async function sendMail(env, { to, subject, text, html: body }, use = {}) {
+  const e = use.apiKey !== undefined && use.from !== undefined ? env : await withVault(env);
+  const apiKey = use.apiKey !== undefined ? use.apiKey : e.RESEND_API_KEY;
+  const from = fromOf(use.from !== undefined ? use.from : e.MAIL_FROM);
+  const key = typeof apiKey === 'string' ? apiKey.trim() : '';
   if (!key || !from) return { ok: false, code: 'E_NOT_CONFIGURED' };
   const doFetch = typeof env.MAIL_FETCH === 'function' ? env.MAIL_FETCH : fetch;
   const limit = Number.isFinite(env.MAIL_TIMEOUT_MS) && env.MAIL_TIMEOUT_MS > 0 ? Math.min(env.MAIL_TIMEOUT_MS, TIMEOUT_MS) : TIMEOUT_MS;

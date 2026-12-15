@@ -25,7 +25,7 @@ function setup() {
 
 describe('the caps', () => {
   it('are the agreed numbers', () => {
-    expect(CAPS).toEqual({ password: 128, tempPassword: 64, otp: 8, backupOtp: 16, invitationKey: 32, username: 30 });
+    expect(CAPS).toEqual({ password: 128, tempPassword: 64, otp: 8, backupOtp: 16, invitationKey: 32, username: 30, secretValue: 8192, plainValue: 200 });
   });
 
   it('a 10 MB new password, temporary password or invitation key never reaches key derivation or the network', async () => {

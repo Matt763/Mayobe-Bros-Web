@@ -98,7 +98,7 @@ test('owner: FULL ACCESS, the CEO badge whole, a 60-character name inside a 256 
   expect(Math.round((await side(win).boundingBox())!.width)).toBe(256);
   expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   // the owner's menu: every built page, Configuration included
-  for (const n of ['Dashboard', 'Posts', 'Calendar', 'Team', 'Activity', 'Account & Security', 'Author profile']) await expect(nav(win, n)).toBeVisible();
+  for (const n of ['Dashboard', 'Posts', 'Calendar', 'Team', 'Activity', 'Settings', 'Account & Security', 'Author profile']) await expect(nav(win, n)).toBeVisible();
   // signInApp opens Posts after landing (the Dashboard as the first page is checked in dashboard.spec)
   await expect(nav(win, 'Posts')).toHaveAttribute('aria-current', 'page');
   await expect(win.getByRole('link', { name: 'Visit site' })).toHaveAttribute('href', 'https://mayobebros.com/');
@@ -208,6 +208,7 @@ test('admin: the ADMIN badge, no Team or Activity, no FULL ACCESS', async () => 
   await expect(side(win).getByText('Full access')).toHaveCount(0);
   await expect(nav(win, 'Team')).toHaveCount(0);
   await expect(nav(win, 'Activity')).toHaveCount(0);
+  await expect(nav(win, 'Settings')).toHaveCount(0); // the key vault is the owner's only
   await expect(nav(win, 'Account & Security')).toBeVisible();
   await shoot(win, 'admin-1440');
 });
@@ -218,6 +219,7 @@ test('publisher: the PUBLISHER badge and the publisher menu', async () => {
   await expect(win.getByTestId('role-badge')).toHaveText('PUBLISHER');
   await expect(nav(win, 'Team')).toHaveCount(0);
   await expect(nav(win, 'Activity')).toHaveCount(0);
+  await expect(nav(win, 'Settings')).toHaveCount(0);
   await expect(win.getByRole('navigation', { name: 'Main' }).getByRole('list', { name: 'Configuration' })).toHaveCount(0);
   await expect(nav(win, 'Author profile')).toBeVisible();
   await shoot(win, 'publisher-1440');
