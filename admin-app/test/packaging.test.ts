@@ -53,3 +53,31 @@ describe('debugSwitch', () => {
     expect(debugSwitch(['--no-sandbox', '--user-data-dir=/x', '--inspection-x'])).toBeNull();
   });
 });
+
+describe('the app icon and the window class (0.2.0)', () => {
+  it('ships the full Linux icon set from build/icons', () => {
+    expect(yml).toMatch(/^ {2}icon: build\/icons$/m);
+    for (const s of [16, 24, 32, 48, 64, 96, 128, 192, 256, 512]) {
+      expect(() => read(`../build/icons/${s}x${s}.png`), `${s}x${s}`).not.toThrow();
+    }
+  });
+  it('StartupWMClass is the window class Electron reports (the app name from package.json); desktopName matches the desktop file', () => {
+    expect(yml).toMatch(new RegExp(`^ {6}StartupWMClass: ${pkg.name}$`, 'm'));
+    expect(pkg.desktopName).toBe('mayobe-admin.desktop');
+  });
+});
+
+describe('the install script (0.2.0)', () => {
+  it('refreshes the icon cache, guarded so a missing tool never fails the install, and keeps the sandbox and AppArmor steps', () => {
+    expect(yml).toMatch(/^ {2}afterInstall: build\/linux-after-install\.tpl$/m);
+    const sh = read('../build/linux-after-install.tpl');
+    expect(sh).toMatch(/gtk-update-icon-cache -f -t \/usr\/share\/icons\/hicolor \|\| true/);
+    expect(sh).toMatch(/hash gtk-update-icon-cache/);
+    expect(sh).toMatch(/update-desktop-database \/usr\/share\/applications \|\| true/);
+    expect(sh).toMatch(/chmod 4755/);
+    expect(sh).toMatch(/apparmor_parser --replace/);
+  });
+  it('the version is 0.2.0 (single source)', () => {
+    expect(pkg.version).toBe('0.2.0');
+  });
+});

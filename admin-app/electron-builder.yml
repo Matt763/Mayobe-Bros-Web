@@ -41,16 +41,17 @@ linux:
   maintainer: Mayobe Bros <noreply@mayobebros.com>
   synopsis: Mayobe Bros Admin
   description: Desktop app for writing and publishing posts on mayobebros.com.
-  icon: build/icon.png
+  icon: build/icons
   executableName: mayobe-admin
   syncDesktopName: true
   desktop:
     entry:
       Name: Mayobe Bros Admin
       Comment: Write and publish posts on mayobebros.com
-      StartupWMClass: Mayobe Bros Admin
+      StartupWMClass: mayobe-admin
 deb:
   packageName: mayobe-admin
+  afterInstall: build/linux-after-install.tpl
 win:
   target:
     - target: nsis

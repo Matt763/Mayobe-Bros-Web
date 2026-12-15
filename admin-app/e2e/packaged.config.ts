@@ -4,7 +4,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: '.',
-  testMatch: ['packaged.spec.ts', 'launch.spec.ts', 'first-run.spec.ts', 'editor.spec.ts', 'splash.spec.ts'],
+  testMatch: ['packaged.spec.ts', 'launch.spec.ts', 'first-run.spec.ts', 'editor.spec.ts', 'splash.spec.ts', 'packaged-screens.spec.ts'],
   timeout: 120_000,
   workers: 1,
   reporter: 'list',

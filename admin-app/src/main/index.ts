@@ -23,6 +23,8 @@ if (app.isPackaged && !__ALLOW_DEBUG__ && debugSwitch(process.argv.slice(1))) ap
 
 // Every renderer runs in the OS sandbox; must be called before 'ready'.
 app.enableSandbox();
+// Linux: the window's app id (Wayland) and desktop file are 'mayobe-admin', so the dock, Alt-Tab and the launcher use the installed icon.
+if (process.platform === 'linux') app.setDesktopName('mayobe-admin.desktop');
 hardenApp(app, { openExternal: (url) => shell.openExternal(url), hosts: externalHosts(__CMS_URL__) });
 
 const RENDERER_FILE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
