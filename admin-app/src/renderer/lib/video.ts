@@ -15,8 +15,9 @@ export const VIDEO_TEXT = Object.freeze({
   open: 'Video',
   title: 'Add a video',
   intro: 'Choose a video from this computer. It is made small for the web (WebM, at most 8 MB), with a poster picture, before it is uploaded.',
-  noFfmpeg: 'Video conversion needs the free program ffmpeg, and it was not found on this computer. Nothing was changed.',
-  noEncoder: 'The ffmpeg on this computer cannot make WebM video. Nothing was changed.',
+  noFfmpeg:
+    'Video conversion needs the free program ffmpeg, and it was not found on this computer. Install it first, then restart the app. Ubuntu or Debian: sudo apt install ffmpeg. Windows: winget install ffmpeg. Mac: brew install ffmpeg. Nothing was changed.',
+  noEncoder: 'The ffmpeg on this computer cannot make WebM video. Install the full version of ffmpeg (Ubuntu or Debian: sudo apt install ffmpeg), then restart the app. Nothing was changed.',
   choose: 'Choose a video',
   chooseAnother: 'Choose another video',
   notVideo: 'That file is not a video the app can read. Use an MP4, MOV, M4V, WebM, MKV or AVI file.',

@@ -21,7 +21,7 @@ export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const MESSAGES = {
   wrong: 'Username or password is incorrect.',
   wrongPassword: 'Password is wrong.',
-  network: 'The server cannot be reached.',
+  network: 'The server cannot be reached. Check your internet connection and try again.',
   noServer: 'No server address is set for this app.',
   busy: 'Still checking the last try.',
   server: 'Something went wrong on the server. Try again.',

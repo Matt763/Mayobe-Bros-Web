@@ -140,7 +140,7 @@ describe('outcomeOf: the sentence for each refusal', () => {
   });
   it('anything unknown is the general sentence; a network problem says so', () => {
     expect(outcomeOf(fail(500, 'boom'))).toMatchObject({ kind: 'error', text: CONN_TEXT.generic });
-    expect(outcomeOf(fail(0, 'network'))).toMatchObject({ kind: 'error', text: 'The server cannot be reached.' });
+    expect(outcomeOf(fail(0, 'network'))).toMatchObject({ kind: 'error', text: 'The server cannot be reached. Check your internet connection and try again.' });
   });
   it('no sentence names a value that was sent', () => {
     const o = outcomeOf(fail(422, 'test_failed', { part: 'token', message: 'Refused.', canSaveAnyway: true, value: 'LEAK-9' }));

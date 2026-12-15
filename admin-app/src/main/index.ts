@@ -16,6 +16,8 @@ import { deviceIdStore, deviceName } from './device';
 import { readThemeChoice, rendererQuery, saveThemeChoice, windowBackground, type ThemePref } from './theme';
 import { createCommentWatch, pollEvery, readCursors, writeCursors } from './commentWatch';
 import { createUpdater, supportFor, updateFeedFrom } from './updater';
+import { createReporter, firstTime, logLine, markSafeGraphics, safeGraphicsOn } from './problems';
+import { RELEASES_URL } from '../shared/problems';
 import { createElectronDriver } from './updaterElectron';
 import { ROUTES, isRouteName } from './routes';
 import { UPDATE_PUBLIC_KEY, UPDATE_TEST_PUBLIC_KEY } from '../shared/updateKey';
@@ -86,6 +88,9 @@ function showCommentNotice(text: string): void {
   n.show();
 }
 
+/** True once start() has made the first window (a second launch before that must not make another). */
+let started = false;
+
 /** Gives up a sign-in waiting for its codes (set once the api exists). */
 let cancelSignIn: () => void = () => {};
 
@@ -96,6 +101,59 @@ const themeFile = () => join(app.getPath('userData'), 'theme.json');
 /** The CURRENT choice (the one source of truth): the file's at launch, then every setThemePref. The preload asks for
  * it on every load of the page, so a reload starts from the latest choice. Null until main has one. */
 let themeNow: ThemePref | null = null;
+
+// ---- when something goes wrong (problems.ts, shared/problems.ts): a plain dialog saying what happened and what to do ----
+const problemsLog = () => join(app.getPath('userData'), 'logs', 'problems.log');
+const safeGraphicsFile = () => join(app.getPath('userData'), 'safe-graphics');
+/** After a graphics fault the same version starts without hardware acceleration (a new version tries the normal way again). */
+if (safeGraphicsOn(safeGraphicsFile(), __APP_VERSION__)) app.disableHardwareAcceleration();
+
+function relaunchNow(): void {
+  // an AppImage must be started again through its own file (process.execPath is a temporary mount)
+  const appImage = process.env.APPIMAGE;
+  app.relaunch(appImage ? { execPath: appImage, args: process.argv.slice(1) } : undefined);
+  app.exit(0);
+}
+
+const reporter = createReporter({
+  show: async (o) => {
+    if (!app.isReady()) {
+      // before the app is ready only the plain error box exists
+      dialog.showErrorBox(o.message, o.detail);
+      return Math.max(0, o.buttons.findIndex((b) => b === 'Quit'));
+    }
+    const r = await dialog.showMessageBox({ type: 'error', title: o.title, message: o.message, detail: o.detail, buttons: o.buttons, defaultId: o.defaultId, cancelId: o.buttons.length - 1, noLink: true });
+    return r.response;
+  },
+  log: (line) => logLine(problemsLog(), line),
+  copy: (text) => clipboard.writeText(text),
+  reload: () => {
+    const [w] = BrowserWindow.getAllWindows();
+    if (w && !w.isDestroyed()) w.webContents.reload();
+    else createWindow();
+  },
+  restart: relaunchNow,
+  quit: () => app.quit(),
+  openReleases: () => void shell.openExternal(RELEASES_URL),
+  now: () => Date.now(),
+  version: __APP_VERSION__,
+  platform: process.platform,
+  home: process.env.HOME || process.env.USERPROFILE,
+});
+
+process.on('uncaughtException', (e) => {
+  void reporter.report('unexpected', String((e as Error)?.stack ?? e));
+});
+process.on('unhandledRejection', (e) => {
+  // logged only: a refused request is not a reason to stop the person's work
+  logLine(problemsLog(), `${new Date().toISOString()} unhandled_rejection ${String((e as Error)?.message ?? e).slice(0, 300)}`);
+});
+app.on('child-process-gone', (_e, details) => {
+  if (details.type === 'GPU' && details.reason !== 'clean-exit') {
+    markSafeGraphics(safeGraphicsFile(), __APP_VERSION__);
+    void reporter.report('graphics_failed', `gpu process gone: ${details.reason}`);
+  }
+});
 
 function createWindow(): void {
   // the last size and place, brought onto a display that is still there (the primary one's work area first)
@@ -117,6 +175,11 @@ function createWindow(): void {
   });
   win.on('close', () => writeBounds(boundsFile(), { ...win.getNormalBounds(), maximized: win.isMaximized() }));
   cancelSignInWith(win, () => cancelSignIn());
+  win.webContents.on('render-process-gone', (_e, details) => void reporter.windowGone(details.reason));
+  win.webContents.on('did-fail-load', (_e, errorCode, errorDescription, _url, isMainFrame) => {
+    // -3 is a load that was stopped on purpose (a reload); anything else on the main page means the app's own files are not there
+    if (isMainFrame && errorCode !== -3) void reporter.report('app_files_damaged', `did-fail-load ${errorCode} ${errorDescription}`);
+  });
   // the renderer starts from main's current choice, asked by the preload on every load (theme/apply.ts)
   const query = rendererQuery({ splashOff: SPLASH_OFF });
   if (devUrl) {
@@ -136,6 +199,10 @@ async function start(): Promise<void> {
   app.on('before-quit', () => clipboardGuard.flush());
   const vault = createVault({ safeStorage, file: join(app.getPath('userData'), 'session.bin'), platform: process.platform });
   await vault.init();
+  // Linux with no secure password store: the app works but cannot stay signed in. Said once, in an installed app only.
+  if (app.isPackaged && process.platform === 'linux' && !vault.canRemember() && firstTime(join(app.getPath('userData'), 'seen-no-keyring'))) {
+    void reporter.report('no_keyring', 'safeStorage unavailable or basic_text');
+  }
   const api = createApi({
     baseUrl: cmsBaseUrl(__CMS_URL__, app.isPackaged, process.env.CMS_URL),
     fetch: (url, init) => net.fetch(url, init),
@@ -260,6 +327,7 @@ async function start(): Promise<void> {
     },
   });
   createWindow();
+  started = true;
   watch.start();
   updater.start(); // the first check comes 30 seconds from now
 }
@@ -269,7 +337,10 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', () => {
     const [win] = BrowserWindow.getAllWindows();
-    if (win) {
+    // a copy that is running with no window (a closed or crashed screen) must not make the menu entry look dead
+    if (!win || win.isDestroyed()) {
+      if (started) createWindow(); // not before start() has made the first window
+    } else {
       if (win.isMinimized()) win.restore();
       win.focus();
     }

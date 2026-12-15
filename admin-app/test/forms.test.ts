@@ -111,7 +111,7 @@ describe('messages', () => {
     expect(signInMessage({ ok: false, status: 401, error: 'sign_in_failed' })).toBe('Username or password is incorrect.');
     expect(signInMessage({ ok: false, status: 429, error: 'locked', retryAfter: 900 })).toBe('Too many tries. Try again in 15 minutes.');
     expect(signInMessage({ ok: false, status: 429, error: 'locked', retryAfter: 30 })).toBe('Too many tries. Try again in 1 minute.');
-    expect(signInMessage({ ok: false, status: 0, error: 'network' })).toBe('The server cannot be reached.');
+    expect(signInMessage({ ok: false, status: 0, error: 'network' })).toBe('The server cannot be reached. Check your internet connection and try again.');
     expect(signInMessage({ ok: false, status: 400, error: 'invite_invalid' })).toBe('Invitation key is wrong or expired.');
     expect(signInMessage({ ok: false, status: 403, error: 'account_locked' })).toBe('Locked after many wrong OTPs. Ask the Administrator to unlock it.');
   });
@@ -159,7 +159,7 @@ describe('first run and create-password wording', () => {
     expect(createMessage({ ok: false, status: 400, error: 'password_weak' })).toBe('Password does not meet the rules.');
     expect(createMessage({ ok: false, status: 400, error: 'password_not_new' })).toBe('Choose a different password.');
     expect(createMessage({ ok: false, status: 429, error: 'locked', retryAfter: 900 })).toBe('Too many tries. Try again in 15 minutes.');
-    expect(createMessage({ ok: false, status: 0, error: 'network' })).toBe('The server cannot be reached.');
+    expect(createMessage({ ok: false, status: 0, error: 'network' })).toBe('The server cannot be reached. Check your internet connection and try again.');
     expect(createMessage({ ok: false, status: 500, error: 'boom' })).toBe(MESSAGES.server);
   });
   it('the fixed sentences', () => {
