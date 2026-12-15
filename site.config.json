@@ -29,6 +29,19 @@
       "role": "Writer and editor, Mayobe Bros",
       "email": "mclean@mayobebros.com",
       "bio": "Mclean Mbaga writes and edits Mayobe Bros, a blog about education, careers, business and technology for readers in Tanzania. Articles are checked against official sources where they exist, and mistakes are corrected openly. Questions and corrections are welcome by email."
+    },
+    {
+      "name": "Mclean",
+      "slug": "mclean",
+      "role": "CEO",
+      "bio": "Mclean Mbaga writes and edits Mayobe Bros because every student and job-seeker in Tanzania deserves a clear, honest answer they can trust. Each article is checked against official sources where they exist, and when a mistake slips through, he says so openly and fixes it.\n\nAway from the blog, he runs MbagaX Labs, a technology company, and Wildlife Universe, a website about wildlife, and he works in animation and music. Questions and corrections are always welcome by email.",
+      "photo": "assets/img/authors/mclean.webp",
+      "photoAlt": "CEO",
+      "social": {
+        "facebook": "https://www.facebook.com/mclean.denis",
+        "twitter": "https://x.com/mcleanmbaga",
+        "instagram": "https://www.instagram.com/mcleanmbaga/"
+      }
     }
   ],
 
