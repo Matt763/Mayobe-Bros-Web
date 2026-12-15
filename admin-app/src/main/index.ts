@@ -17,7 +17,7 @@ import { readThemeChoice, rendererQuery, saveThemeChoice, windowBackground, type
 import { createCommentWatch, pollEvery, readCursors, writeCursors } from './commentWatch';
 import { createUpdater, supportFor, updateFeedFrom } from './updater';
 import { createReporter, firstTime, logLine, markSafeGraphics, safeGraphicsOn } from './problems';
-import { RELEASES_URL } from '../shared/problems';
+import { RELEASES_URL, redact } from '../shared/problems';
 import { createElectronDriver } from './updaterElectron';
 import { ROUTES, isRouteName } from './routes';
 import { UPDATE_PUBLIC_KEY, UPDATE_TEST_PUBLIC_KEY } from '../shared/updateKey';
@@ -146,7 +146,7 @@ process.on('uncaughtException', (e) => {
 });
 process.on('unhandledRejection', (e) => {
   // logged only: a refused request is not a reason to stop the person's work
-  logLine(problemsLog(), `${new Date().toISOString()} unhandled_rejection ${String((e as Error)?.message ?? e).slice(0, 300)}`);
+  logLine(problemsLog(), `${new Date().toISOString()} unhandled_rejection ${redact(String((e as Error)?.message ?? e), process.env.HOME || process.env.USERPROFILE)}`);
 });
 app.on('child-process-gone', (_e, details) => {
   if (details.type === 'GPU' && details.reason !== 'clean-exit') {
