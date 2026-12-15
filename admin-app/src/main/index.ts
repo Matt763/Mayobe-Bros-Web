@@ -16,6 +16,7 @@ import { deviceIdStore, deviceName } from './device';
 import { readThemeChoice, rendererQuery, saveThemeChoice, windowBackground, type ThemePref } from './theme';
 import { createCommentWatch, pollEvery, readCursors, writeCursors } from './commentWatch';
 import { createUpdater, supportFor, updateFeedFrom } from './updater';
+import { createSigFetch, type NetLike } from './sigFetch';
 import { createReporter, firstTime, logLine, markSafeGraphics, safeGraphicsOn } from './problems';
 import { RELEASES_URL, redact } from '../shared/problems';
 import { createElectronDriver } from './updaterElectron';
@@ -264,7 +265,7 @@ async function start(): Promise<void> {
       }),
     idle: () => !api.isLocked() && inflight === 0,
     emit: () => emitTo(UPDATE_EVENTS.changed),
-    fetch: (url, init) => net.fetch(url, init as RequestInit) as never,
+    fetch: createSigFetch(net as unknown as NetLike), // the signature's request: net.fetch throws on a manual redirect (sigFetch.ts)
     publicKey: feedUrl ? UPDATE_TEST_PUBLIC_KEY : UPDATE_PUBLIC_KEY,
     ...(feedUrl ? { allowInsecureLoopback: true } : {}),
     ...(feedUrl && process.env.MB_UPDATE_FIRST_CHECK_MS && /^\d{1,6}$/.test(process.env.MB_UPDATE_FIRST_CHECK_MS) ? { firstCheckMs: Number(process.env.MB_UPDATE_FIRST_CHECK_MS) } : {}),

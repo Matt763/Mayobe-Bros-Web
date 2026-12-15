@@ -15,7 +15,7 @@ export const FIRST_CHECK_MS = 30_000;
 export const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 export const IDLE_RETRY_MS = 5_000;
 export const RELEASES_URL = 'https://github.com/Matt763/Mayobe-Bros-Web/releases/latest';
-export const SIG_HOSTS: readonly string[] = Object.freeze(['github.com', 'objects.githubusercontent.com']);
+export const SIG_HOSTS: readonly string[] = Object.freeze(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
 export const SIG_MAX_BYTES = 1024;
 export const SIG_TIMEOUT_MS = 15_000;
 export const SIG_MAX_REDIRECTS = 3;
@@ -106,7 +106,7 @@ export function updateFeedFrom(env: string | undefined, packaged: boolean): stri
 
 // ---------- fetching the signature ----------
 
-type FetchLike = (url: string, init?: { redirect?: 'manual' | 'follow'; signal?: AbortSignal }) => Promise<{
+export type FetchLike = (url: string, init?: { redirect?: 'manual' | 'follow'; signal?: AbortSignal }) => Promise<{
   status: number; ok: boolean; url?: string; type?: string; headers: { get(name: string): string | null }; body?: unknown; arrayBuffer(): Promise<ArrayBuffer>;
 }>;
 

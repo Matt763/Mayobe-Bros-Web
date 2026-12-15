@@ -67,7 +67,12 @@ export async function startFakeFeed(opts = {}) {
       step();
       return;
     }
-    if (path === `/${fileName()}.sig`) {
+    // like GitHub: the address in the feed answers with a redirect, and the file is served from the second address
+    if (path === `/${fileName()}.sig` && cfg.sigRedirect !== false) {
+      res.writeHead(302, { location: `/cdn${path}` }).end();
+      return;
+    }
+    if (path === `/${fileName()}.sig` || path === `/cdn/${fileName()}.sig`) {
       const send = () => {
         if (cfg.sig === 'missing') return res.writeHead(404).end('Not Found');
         if (cfg.sig === 'garbled') return res.writeHead(200).end('this is not a signature');
