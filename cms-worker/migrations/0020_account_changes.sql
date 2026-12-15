@@ -17,3 +17,18 @@ CREATE TABLE IF NOT EXISTS email_changes (
   created_at INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS email_changes_expires ON email_changes(expires_at);
+
+-- `step_up_once` (fix round 2026-12-15): a fresh authenticator OTP given for ONE kind of action, used up by that action and good for
+-- 2 minutes. `email` (a new email address), `authreset` (the owner resets a member's authenticator) and `delete` (the owner deletes a
+-- member) each need their own; the shared 5-minute window (`step_up`) opens none of them. Bound to ONE session (deleted with it).
+CREATE TABLE IF NOT EXISTS step_up_once (
+  session_id TEXT    NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  purpose    TEXT    NOT NULL CHECK (purpose IN ('email', 'authreset', 'delete')),
+  at         INTEGER NOT NULL,
+  PRIMARY KEY (session_id, purpose)
+) WITHOUT ROWID;
+
+-- Two sign-in names that differ only by dots, underscores, hyphens or capitals are one name ("mclean.mbaga" and "mclean_mbaga").
+-- The look-alike letters (rn and m, 0 and o, 1, i and l) are compared by the Worker (username.js usernameSkeleton) on top of this.
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_fold
+  ON users (replace(replace(replace(lower(username), '.', ''), '_', ''), '-', '')) WHERE username IS NOT NULL;

@@ -97,7 +97,7 @@ prints nothing secret, and never runs wrangler or sets a secret itself. Nothing 
 21b. **Owner only, after step 29.** Account management (migration `0020_account_changes.sql`, applied with the rest in step 10; the list then runs to `0020`; every statement is
     `IF NOT EXISTS`, so it is safe to apply again). After `wrangler deploy` you can, in the app: change your own **sign-in name** and **email** (Account & Security: an authenticator OTP first, then an
     email OTP that goes to the NEW address only), set up a new **authenticator** (new QR code, new backup OTPs shown once), and **sign out everywhere else**. In **Team > Manage** you can **edit a person's
-    name, username and email** (changing the email signs them out everywhere), **reset their authenticator**, and **delete** an account that is switched off and has published nothing (you type their name to
+    name, username and email** (changing the email sends an OTP to the NEW address; they read it to you and you type it in Team > Manage; only then does it change and they are signed out everywhere), **reset their authenticator**, and **delete** an account that is switched off and has published nothing (you type their name to
     confirm). The last owner can never be changed this way. Nothing needs a new secret. Details: "Accounts and team" in `cms-worker/README.md`.
 
 ## G. Your owner account (the first run: no invitation key; design 2026-12-14)

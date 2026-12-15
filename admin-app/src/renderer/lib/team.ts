@@ -114,6 +114,8 @@ const ACTIONS: Record<string, string> = {
   'team.identity_refused': 'An edit of a person was refused',
   'team.authenticator_reset': 'Reset the authenticator of a person',
   'team.delete': 'Deleted an account',
+  'team.email': 'Changed the email of a person after they confirmed it',
+  'account.notice_skipped': 'A notice email was not sent (the hourly or daily limit)',
   'vault.step_up': 'Confirmed with the authenticator to change connections',
   'vault.put': 'Changed a connection key',
   'vault.delete': 'Removed a connection key',

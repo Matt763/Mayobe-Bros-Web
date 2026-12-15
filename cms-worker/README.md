@@ -126,6 +126,7 @@ still serves everyone invited by the owner.
 `npx wrangler d1 execute mayobe-cms --remote --file <file>`; needs SQLite 3.35 for `DROP COLUMN`, which D1 has; tested on a copy of the schema):
 ```
 DROP TABLE temp_mail_log;
+DROP INDEX IF EXISTS users_username_fold; -- made by migration 0020; it uses the column that goes below
 DROP INDEX users_username;
 ALTER TABLE users DROP COLUMN username;
 ALTER TABLE users DROP COLUMN bootstrap_hash;
@@ -469,26 +470,52 @@ fakes), live D1 (the vault statements ran on Node's SQLite), CPU time on Workers
 
 ### Accounts and team (design 2026-12-15, Part A; built and tested locally, NOT deployed)
 
-Migration `0020_account_changes.sql` (one table, `email_changes`, every statement `IF NOT EXISTS`; apply it with the rest: `npx wrangler d1 migrations apply mayobe-cms --remote`).
-Code: `src/account.js`, `src/owner-guard.js`, the notice emails in `src/mail.js`, the budgets in `src/limits.js`. Tests: `scripts/tests/cms-accounts.test.mjs`.
-Every change below needs a **fresh authenticator OTP** (`POST /v1/me/step-up {otp}`, any role; the same 5-minute window as the key vault, in the session that gave it; `403 step_up_required`
-asks for it, `409 totp_off` when the authenticator is off). Nothing here ends the session that makes the change.
-- **My sign-in name** `PUT /v1/me/username {username, key}`: the first-run rules (3 to 30 of `a-z 0-9 . _ -`, lower case, never a reserved word, never an "@"), unique, step-up and the password key.
-  Takes effect at once; other sessions stay; the old name is not reserved; the person gets a fixed-wording notice.
-- **My email** `POST /v1/me/email {newEmail, key}` then `POST /v1/me/email/confirm {otp}`: table `email_changes` (one pending request per person). An 8-character email OTP (HMAC-keyed, never stored plain,
-  10 minutes, 5 tries, one use) goes to the NEW address only. On success the email changes, every OTHER session ends (devices stay), and the OLD address gets a notice. An address that already belongs to
-  someone is answered exactly like a success and nothing is sent; only the owner's Activity shows it (`account.email_change_taken`). 3 requests an hour.
+Migration `0020_account_changes.sql` (the tables `email_changes` and `step_up_once` and the index `users_username_fold`; every statement `IF NOT EXISTS`, so it can be applied twice; apply it with the rest: `npx wrangler d1 migrations apply mayobe-cms --remote`).
+Code: `src/account.js`, `src/owner-guard.js`, `src/username-db.js`, the notice emails in `src/mail.js`, the budgets in `src/limits.js`. Tests: `scripts/tests/cms-accounts.test.mjs`.
+
+**Proofs.** Every change below needs a fresh authenticator OTP (`POST /v1/me/step-up {otp, purpose?}`, any role; `403 step_up_required` asks for it, `409 totp_off` when the authenticator is off).
+- Without a `purpose` the OTP opens the **shared 5-minute window** (the same one as the key vault). It is enough for: my sign-in name, and the owner's name or username edit of a member.
+- With `purpose` `email`, `authreset` or `delete` it gives a **single-use proof for that one action, good 2 minutes**, bound to the session that gave it (table `step_up_once`, one row per session and purpose; a
+  second OTP is needed for every use). It is required for: starting an email change (mine or the owner's for a member), the owner resetting a member's authenticator, and the owner deleting a member. The
+  shared window is NOT accepted for these three. A proof is taken by one atomic statement, so two requests with one proof give one success.
+
+- **My sign-in name** `PUT /v1/me/username {username, key}`: the first-run rules (3 to 30 of `a-z 0-9 . _ -`, lower case, never a reserved word, never an "@"), unique, shared window and the password key.
+  Takes effect at once; other sessions stay; the old name is not reserved; the person gets a fixed-wording notice. **Names are compared with separators and look-alikes folded**: `mclean.mbaga`, `McLean_Mbaga`,
+  `mcleanmbaga` and `rncleanmbaga` are one name (`usernameSkeleton()` in `src/username.js`: lower case, no `.` `_` `-`, `rn` = `m`, `vv` = `w`, `0` = `o`, `1` and `i` = `l`). This is checked for
+  invitations, first run, my own change and the owner's edit; the unique index `users_username_fold` (separators and case only) stops the database taking two of those even if a script tries.
+- **My email** `POST /v1/me/email {newEmail, key}` (needs the `email` proof and the password) then `POST /v1/me/email/confirm {otp}`: table `email_changes` (one pending request per person). An 8-character email OTP
+  (HMAC-keyed and bound to the person, never stored plain, 10 minutes, 5 tries counted by one atomic statement, one use) goes to the NEW address only. On success the email changes, every OTHER session ends, and the
+  OLD address gets a notice. **Trusted computers stay trusted** (the person still holds the account; only an owner's authenticator reset marks them untrusted). 3 requests an hour.
+  A taken address and a free one give the SAME status, body and headers, and the same database statements up to the mail step (a decoy row with an unsent OTP; nothing is sent; only the owner's Activity shows
+  `account.email_change_taken`). The one thing that cannot be hidden is time: the free path waits for the mail service, the taken path does not. A free address whose OTP mail cannot be sent is **an error**
+  (`503 mail_unavailable`, the pending row is removed), never a silent success.
 - **My authenticator** `POST /v1/me/authenticator/reset {key, totp | backup}` returns a NEW pending seed; the old seed keeps working until `POST /v1/me/authenticator/confirm {code}` accepts the first OTP of the
   new one, which then makes new backup OTPs, ends the other sessions and tells the person.
-- **Sign out everywhere else** `POST /v1/me/sessions/end-others` -> `{ended: n}`.
+- **Sign out everywhere else** `POST /v1/me/sessions/end-others` -> `{ended: n}`; a notice is sent only when something was ended.
 - **The owner over a member** (owner only; the owner is never a target, and the last active owner can never be demoted, switched off or deleted: the check is inside the same SQL statement, so two
-  requests at once cannot remove it): `PATCH /v1/team/:id/identity {name?, username?, email?}` (an email change ends the member's sessions and drops their pending change; both addresses are told),
-  `POST /v1/team/:id/authenticator/reset` (turns the member's authenticator off and ends their sessions; they set up a new one at the next sign-in), `DELETE /v1/team/:id` (only a switched-off member who
-  published nothing and has no author page, else `409 not_deactivated` or `409 has_work`; open drafts and their pictures go, audit rows stay with the actor cleared). The team list adds `lastSeen` and `deviceCount`.
+  requests at once cannot remove it; since the routes also refuse owners as targets, that check is a second lock that no route can reach today, tested by interleaving and by reading the statements):
+  - `PATCH /v1/team/:id/identity {name?, username?}` (shared window): applied at once, sessions kept, the member told at their own address. The name follows the invitation rules (2 to 60 characters, no team words
+    such as "Mayobe", "Admin", "Support", no look-alike spellings or mixed scripts, not a site author's name, not another member's); the username follows the rules above.
+  - `PATCH /v1/team/:id/identity {email}` (the `email` proof; the email goes ALONE, 422 otherwise) starts the same confirmed change as for oneself: the OTP goes to the NEW address only (fixed text, no
+    member name) and **the owner types it**: the member reads it to the owner, the owner enters it in Team > Manage (`POST /v1/team/:id/email/confirm {otp}`). Only then does the email change; every session
+    of the member ends; the OLD address is told, after the change. A mistyped address therefore gets one OTP and nothing else: the member's sign-in mail still goes to the address on the account.
+  - `POST /v1/team/:id/authenticator/reset` (the `authreset` proof): turns the member's authenticator off, ends their sessions and **marks their computers untrusted** (they get an email OTP at the next
+    sign-in); they set up a new authenticator at the next sign-in.
+  - `DELETE /v1/team/:id` (the `delete` proof): only a switched-off member who published nothing, has no author page, and is **named as author nowhere on the live site**: no draft the app published, no post
+    file (read from `data/post-index.json`, field `u`, or from the files themselves when the index is older), no entry of `authors` in `site.config.json` and not the default author. If the site cannot be read in full, the
+    answer is `503 catalog_unavailable` or `503 index_stale` and nothing is deleted. Open drafts and their pictures go. Audit rows keep their meaning: before the delete each of the person's rows gets
+    `actor_label` ("Name (username)") in its detail, so Activity still shows who did it. **The site must be rebuilt and pushed once after this change** so `data/post-index.json` carries `u`; until then
+    a delete reads the post files one by one and refuses (`index_stale`) when more than 40 changed.
+  The team list adds `lastSeen` and `deviceCount`.
+- **Mail budgets.** These routes send notices and OTPs, but never from the shared 200-a-day pool without limits: per person 3 notices an hour and 10 a day, 10 email OTPs a day, and 100 account mails a day in all
+  (`MAIL_BUDGET`). Past a budget the action still works, the notice is skipped and audited as `account.notice_skipped` (OTP mail past its budget is `503 mail_unavailable`). The sign-in OTP mail keeps its room.
+- **Cleanup.** The daily housekeeping (03:00 UTC) removes pending email changes that ran out and one-action proofs older than a few minutes.
+- **Lockouts, stated plainly (M9).** A wrong password, authenticator OTP or backup OTP here counts on the same per-account counter as sign-in (10 in 15 minutes, doubling, capped at an hour), so anyone who
+  knows a team email and holds a session of that account (or a stolen one) can lock that account out for a while. This is the owner's chosen lockout and is not changed here.
 - **Audit** (actor, target and the names of the fields changed, never a value, address, OTP or seed): `account.step_up`, `account.username`, `account.email_change_started`, `account.email_change_taken`,
-  `account.email`, `account.authenticator_reset_started`, `account.sessions_end_others`, `team.identity`, `team.identity_refused`, `team.authenticator_reset`, `team.delete`.
-- **Limits:** `account` 30 per 10 minutes, `emailchange` 3 an hour, `emailconfirm` 10 per 10 minutes, `identity` 30 an hour, `teamdanger` (reset, delete) 10 an hour; a refusal is `429` with `Retry-After`.
-- Not verified live: real Resend sending of the new notice emails, D1 (the migration was run on the node:sqlite shim with foreign keys on), and the one-statement last-owner guard under real D1 concurrency.
+  `account.email`, `account.authenticator_reset_started`, `account.sessions_end_others`, `account.notice_skipped`, `team.identity`, `team.identity_refused`, `team.email`, `team.authenticator_reset`, `team.delete`.
+- **Limits:** `account` 30 per 10 minutes, `emailchange` 3 an hour, `emailconfirm` 10 per 10 minutes, `identity` 30 an hour, `teamemail` 10 an hour, `teamdanger` (reset, delete) 10 an hour; a refusal is `429` with `Retry-After`.
+- Not verified live: real Resend sending of the new notice emails, D1 (the migration was run on the node:sqlite shim with foreign keys on), and the last-owner guard and the delete batch under real D1 concurrency.
 
 ### Google Search Console (Stats, Task C1; the owner sets these by hand)
 

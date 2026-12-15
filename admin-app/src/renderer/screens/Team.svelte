@@ -15,7 +15,7 @@
   import ConfirmDialog from './ConfirmDialog.svelte';
   import StepUpDialog from './StepUpDialog.svelte';
   import Dialog from '../ui/Dialog.svelte';
-  import { ACCOUNT_TEXT, accountMessage, needsStepUp, identityChanges, identityProblems, namesMatch, deleteBlock } from '../lib/account';
+  import { ACCOUNT_TEXT, accountMessage, needsStepUp, identityChanges, identityProblems, namesMatch, deleteBlock, emailOtpProblem, cleanEmailOtp } from '../lib/account';
   import PageHeader from '../ui/PageHeader.svelte';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -82,6 +82,7 @@
 
   // a change of a person's details needs a fresh authenticator OTP of the owner (5 minutes); the change is tried again after it
   let stepRetry = $state<(() => Promise<void>) | null>(null);
+  let stepPurpose = $state<'email' | 'authreset' | 'delete' | undefined>(undefined);
   async function stepDone() {
     const again = stepRetry;
     stepRetry = null;
@@ -226,7 +227,7 @@
   }
 
   /** Runs one change on the open person; the list and the person are read again afterwards. */
-  async function act(run: () => ReturnType<typeof cms.call>, ok: string, after?: (data: unknown) => Promise<void>) {
+  async function act(run: () => ReturnType<typeof cms.call>, ok: string, after?: (data: unknown) => Promise<void>, purpose?: 'email' | 'authreset' | 'delete') {
     if (acting || openId == null) return;
     acting = true;
     status = '';
@@ -236,7 +237,8 @@
     acting = false;
     if (!r.ok) {
       if (needsStepUp(r)) {
-        stepRetry = () => act(run, ok, after);
+        stepPurpose = purpose;
+        stepRetry = () => act(run, ok, after, purpose);
         return;
       }
       actError = await failed(r);
@@ -333,15 +335,49 @@
       editing = false;
       return;
     }
-    void act(() => cms.call('team.identity', uid(), changes), ACCOUNT_TEXT.identitySaved, async () => {
+    const { email, ...rest } = changes;
+    const startEmail = () => act(() => cms.call('team.identity', uid(), { email }), ACCOUNT_TEXT.emailPendingOwner, async (data) => {
+      if ((data as { emailPending?: boolean } | null)?.emailPending) { pendingEmail = true; pendingOtp = ''; }
       editing = false;
-    });
+    }, 'email');
+    if (Object.keys(rest).length) {
+      void act(() => cms.call('team.identity', uid(), rest), ACCOUNT_TEXT.identitySaved, async () => {
+        editing = false;
+        if (email) await startEmail();
+      });
+    } else void startEmail();
+  }
+
+  // the owner's email change for a member: the member reads the OTP from their NEW address, the owner types it here
+  let pendingEmail = $state(false);
+  let pendingOtp = $state('');
+  let pendingError = $state('');
+  async function confirmEmail(e: SubmitEvent) {
+    e.preventDefault();
+    if (!open || acting) return;
+    const o = cleanEmailOtp(pendingOtp);
+    const p = emailOtpProblem(pendingOtp);
+    if (p) { pendingError = p; return; }
+    pendingError = '';
+    acting = true;
+    const r = await safe(() => cms.call('team.emailConfirm', uid(), { otp: o }));
+    acting = false;
+    pendingOtp = '';
+    if (!r.ok) {
+      pendingError = await failed(r);
+      if (r.error === 'otp_expired' || r.error === 'otp_too_many') pendingEmail = false;
+      return;
+    }
+    pendingEmail = false;
+    status = ACCOUNT_TEXT.identitySaved;
+    await load();
+    if (openId != null) await loadPerson(openId);
   }
 
   function resetAuthenticator() {
     if (!open) return;
     ask(`Reset the authenticator of ${open.name}?`, 'Their authenticator and backup one-time passwords (OTPs) are removed and they are signed out. Their password stays. They turn on a new authenticator the next time they sign in.', 'Reset authenticator',
-      () => act(() => cms.call('team.authenticatorReset', uid()), ACCOUNT_TEXT.authResetDone));
+      () => act(() => cms.call('team.authenticatorReset', uid()), ACCOUNT_TEXT.authResetDone, undefined, 'authreset'));
   }
 
   // Delete: only a switched-off person who published nothing; the person's name is typed to confirm
@@ -371,6 +407,7 @@
     delBusy = false;
     if (!r.ok) {
       if (needsStepUp(r)) {
+        stepPurpose = 'delete';
         stepRetry = () => doDelete(e);
         return;
       }
@@ -387,10 +424,11 @@
 
   $effect(() => {
     // a person who is not the one open any more takes the form with them
-    if (openId == null) editing = false;
+    if (openId == null) { editing = false; pendingEmail = false; pendingOtp = ''; }
   });
   $effect(() => {
     if ($locked) {
+      pendingOtp = '';
       delTyped = '';
       stepRetry = null;
     }
@@ -564,6 +602,21 @@
               onclick={() => { if (!delBlock) askDelete(); }}>Delete</button>
             {#if delBlock}<p class="muted" id="del-why">{delBlock}</p>{/if}
           </div>
+          {#if pendingEmail}
+            <form class="edit" novalidate onsubmit={confirmEmail} aria-label="Confirm the new email of {open.name}">
+              <div class="field">
+                <label for="pe-otp">{ACCOUNT_TEXT.emailConfirmLabel}</label>
+                <input id="pe-otp" type="text" autocomplete="off" spellcheck="false" bind:value={pendingOtp} aria-invalid={pendingError ? 'true' : undefined}
+                  aria-describedby={describedBy('pe-hint', pendingError && 'pe-error')} />
+                <p class="hint" id="pe-hint">{ACCOUNT_TEXT.emailPendingOwner}</p>
+                {#if pendingError}<p class="field-error" id="pe-error" role="alert">{pendingError}</p>{/if}
+              </div>
+              <div class="actions tight">
+                <button class="btn btn-primary" type="submit" disabled={acting}>Change email</button>
+                <button type="button" class="link-btn" onclick={() => { pendingEmail = false; pendingOtp = ''; pendingError = ''; }}>Cancel</button>
+              </div>
+            </form>
+          {/if}
           {#if editing}
             <form class="edit" novalidate onsubmit={saveEdit} aria-label="Edit details of {open.name}">
               <div class="field">
@@ -634,7 +687,7 @@
 </div>
 
 {#if stepRetry}
-  <StepUpDialog onDone={stepDone} onCancel={() => { stepRetry = null; delBusy = false; }} />
+  <StepUpDialog purpose={stepPurpose} onDone={stepDone} onCancel={() => { stepRetry = null; delBusy = false; }} />
 {/if}
 
 {#if deleting}
@@ -722,7 +775,8 @@
   .rows { display: grid; gap: 0.75rem; margin: 1rem 0 1.5rem; }
   .row { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
   .field.inline { margin: 0; min-width: 12rem; }
-  .btn[aria-disabled='true'] { opacity: 0.55; cursor: not-allowed; }
+  /* a button that is only advised against keeps readable colours (4.5:1); the dashed edge and the reason beside it say it will not act */
+  .btn[aria-disabled='true'] { border-style: dashed; cursor: not-allowed; }
   .edit { display: grid; gap: 0.25rem; max-width: 34rem; margin-top: 0.5rem; }
   .del-text { margin: 0 0 1rem; color: var(--t-text); overflow-wrap: anywhere; }
   .lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem; }

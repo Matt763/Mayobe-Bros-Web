@@ -218,13 +218,6 @@ const ACCOUNT_NOTICES = {
     intro: ['The email address of a Mayobe Bros Admin account was changed. From now on, sign-in emails go to the new address, not to this one.'],
     notYou: ['Was this not you?', 'If this was not you, tell the owner now. The owner can put the account right and reset the password.'],
   },
-  email_new: {
-    subject: 'This email address is now used for Mayobe Bros Admin',
-    kick: 'Account change',
-    title: 'This address is now used for your account',
-    intro: ['This email address is now the address of a Mayobe Bros Admin account. Sign-in emails will come here.'],
-    notYou: ['Was this not expected?', 'If you did not expect this, tell the owner.'],
-  },
   identity: {
     subject: 'The owner changed your Mayobe Bros Admin account details',
     kick: 'Account change',

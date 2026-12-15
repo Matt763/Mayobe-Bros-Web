@@ -98,13 +98,15 @@
 
   // the authenticator OTP window (5 minutes) is asked for when the server says so; the change is tried again after it
   let stepRetry = $state<(() => Promise<void>) | null>(null);
+  let stepPurpose = $state<'email' | undefined>(undefined);
 
   /** Runs one account change; a missing step-up asks for the authenticator OTP and tries again. */
-  async function attempt(run: () => ReturnType<typeof cms.call>, ok: (data: unknown) => Promise<void> | void, bad: (text: string) => void) {
+  async function attempt(run: () => ReturnType<typeof cms.call>, ok: (data: unknown) => Promise<void> | void, bad: (text: string) => void, purpose?: 'email') {
     const r = await safe(run);
     if (r.ok) return ok(r.data);
     if (needsStepUp(r)) {
-      stepRetry = () => attempt(run, ok, bad);
+      stepPurpose = purpose;
+      stepRetry = () => attempt(run, ok, bad, purpose);
       return;
     }
     await syncState();
@@ -202,6 +204,7 @@
         emPw = '';
         emError = t;
       },
+      'email',
     );
   }
 
@@ -657,7 +660,7 @@
 {/if}
 
 {#if stepRetry}
-  <StepUpDialog onDone={stepDone} onCancel={stepCancelled} />
+  <StepUpDialog purpose={stepPurpose} onDone={stepDone} onCancel={stepCancelled} />
 {/if}
 
 {#if othersAsk}

@@ -19,7 +19,7 @@ import { statusRoute } from './status.js';
 import { readinessRoute } from './readiness.js';
 import {
   meStepUpRoute, myUsernameRoute, myEmailRoute, myEmailConfirmRoute, myAuthenticatorResetRoute, myAuthenticatorConfirmRoute, endOthersRoute,
-  teamIdentityRoute, teamAuthenticatorResetRoute, teamDeleteRoute,
+  teamIdentityRoute, teamEmailConfirmRoute, teamAuthenticatorResetRoute, teamDeleteRoute, purgeAccount,
 } from './account.js';
 import { withVault } from './vault.js';
 import {
@@ -85,6 +85,7 @@ const ROUTES = [
   ['POST', /^\/v1\/team\/invite$/, inviteRoute],
   ['PATCH', /^\/v1\/team\/([0-9]{1,12})$/, patchRoute],
   ['PATCH', /^\/v1\/team\/([0-9]{1,12})\/identity$/, teamIdentityRoute],
+  ['POST', /^\/v1\/team\/([0-9]{1,12})\/email\/confirm$/, teamEmailConfirmRoute],
   ['POST', /^\/v1\/team\/([0-9]{1,12})\/authenticator\/reset$/, teamAuthenticatorResetRoute],
   ['DELETE', /^\/v1\/team\/([0-9]{1,12})$/, teamDeleteRoute],
   ['POST', /^\/v1\/team\/([0-9]{1,12})\/reset$/, resetRoute],
@@ -151,7 +152,10 @@ export default {
     // Housekeeping, once a day (the first run after 03:00 UTC): old sign-in lockout rows. One D1 statement, so it fits the
     // run's spare subrequests (the stats budget keeps SUBREQUEST_MAX 40 of the Free plan's 50); a failure changes nothing.
     const at = new Date(event?.scheduledTime ?? Date.now());
-    if (at.getUTCHours() === 3 && at.getUTCMinutes() < 15) ctx.waitUntil(purgeLoginFails(env, at.getTime()).catch(() => {}));
+    if (at.getUTCHours() === 3 && at.getUTCMinutes() < 15) {
+      ctx.waitUntil(purgeLoginFails(env, at.getTime()).catch(() => {}));
+      ctx.waitUntil(purgeAccount(env, at.getTime()).catch(() => {})); // pending email changes that ran out, unused one-action proofs
+    }
     return p;
   },
 };

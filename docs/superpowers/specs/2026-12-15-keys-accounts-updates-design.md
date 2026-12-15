@@ -44,6 +44,7 @@ Plain settings (not secret; same screen, own section): `CF_ACCOUNT_ID`, `CWA_SIT
 - **Not in scope:** showing a key back, sharing a key, per-user keys, editing `PEPPER`/`TOTP_KEY`.
 
 ## Part A: accounts and team (server + the Account and Team screens)
+**Status (2026-12-15): built, reviewed and fixed locally (fix round after `task-A-review.md`: own mail budget, delete checks live posts, owner email change confirmed by OTP, single-use proofs), NOT deployed.** Migration `0020_account_changes.sql`, `cms-worker/src/account.js`, the Account and Team screens, `StepUpDialog`. See `cms-worker/README.md` "Accounts and team" and checklist step 21b.
 Already there: profile (name, slug, role line, bio, photo, social), password, backup OTPs, sessions, devices; the owner can invite,
 change a role, deactivate, reset a password (temporary password), unlock, end sessions and remove devices.
 To add:
@@ -74,8 +75,36 @@ design). Added now:
 - **Never:** auto-update from any other host, an update without a signature, downgrade, an update that skips the fuses and sandbox
   rules, a helper that stores credentials.
 
+## Part P: passkeys (sign in with the phone or computer's own unlock: fingerprint, face, PIN or a security key)
+Owner's request (2026-12-15): passkeys that a phone or device can scan and save, so a user signs in by confirming on the device. Research (2026-12-15):
+RFC 10027 (BCP 247, cross-device flow security), web.dev "RP ID deep dive", W3C WebAuthn Level 3 (Recommendation, 2026-08-25), FIDO server requirements, Clerk's Electron
+passkey notes. What it means for THIS app:
+- **The Electron window cannot run the ceremony.** The renderer loads from `file://`, which has no valid origin for a relying party, and Electron's own WebAuthn is unreliable
+  (macOS needs a native module; Linux has no platform authenticator; the phone QR (hybrid) transport is a Chrome feature). So **every WebAuthn ceremony runs in a browser on the CMS's own
+  https address** (a small page the Worker serves at `/passkey/*`), either the computer's default browser or the phone's. The app only starts it and waits (the device-authorization pattern;
+  main opens only the CMS host in the system browser, as the Electron rules already allow). This works on Ubuntu, Windows and macOS, uses the OS's own passkey store (Windows Hello, Touch ID, Google
+  Password Manager, iCloud Keychain, a phone through Chrome's QR, a USB security key) and needs no native add-on.
+- **Phone flow:** the app shows a QR code and a short link; the phone opens it (https, the CMS host only), the person unlocks the passkey (fingerprint/face/PIN) and **types the 6-digit
+  number shown in the app** (number matching; it is never put in the link, so a QR sent to a stranger cannot be approved by someone who does not see the app's screen: the relay attack RFC 10027
+  describes). The pairing lives 2 minutes, is single use, bound to the app that asked (a secret poll token held only by that app, stored hashed), rate limited per network and per user.
+- **Registration:** Account > Passkeys > "Add a passkey" (password key + fresh authenticator step-up) opens the browser page; name it ("Pixel 8", "Office laptop"); up to 5 per person; rename; revoke
+  (step-up); each shows created, last used, and whether it is on one device or synced. Owner can see a member's list and revoke any (Team > Manage). Registering does not sign anybody in.
+- **Sign in:** "Sign in with a passkey" on the sign-in window. User verification is REQUIRED (a touch alone is refused). A passkey sign-in replaces the password AND the authenticator OTP (a passkey is
+  possession plus biometric or PIN, phishing-resistant). **The email OTP for a brand-new device stays** (the existing rule: new or removed device, every 30 days, at invitation) because trusting a new
+  computer is a separate decision; the owner can relax it later. A locked account, a deactivated account and the lockout counters apply exactly as for a password sign-in.
+- **Server (own minimal verifier, no dependency):** `cms-worker/src/passkey.js`: ES256 (alg -7) only (every passkey provider supports it), attestation `none`, `userVerification: required`, discoverable credential
+  preferred (so the username can be skipped), challenge 32 random bytes, single use, 2 minutes, bound to the pairing; verifies type, challenge, origin, rpIdHash, flags UP and UV, signature (WebCrypto ECDSA
+  P-256, DER to raw), the signature counter only when it is non-zero (synced passkeys keep it at 0; a non-zero counter that does not rise ends the credential and alerts the owner), backup flags stored,
+  credential id and public key stored (public data), user handle opaque and random (never the email). Migration `0021_passkeys.sql`: `passkeys`, `passkey_pairings`. The cron purges old pairings.
+- **The stable address matters:** a passkey is bound to the relying-party id (the host name). Changing it later makes every passkey unusable. `workers.dev` hosts are a poor, changeable choice. **Recommendation:
+  give the CMS Worker its own address on the owner's domain (for example `admin.mayobebros.com`, a Cloudflare route; the domain is already on Cloudflare) BEFORE anyone registers a passkey, and set the
+  app's `CMS_URL` and the Worker variables `PASSKEY_RP_ID` and `PASSKEY_ORIGIN` to it.** The code reads both from configuration; until the owner decides, passkeys stay OFF (the Account section says "Not
+  available yet" and the server answers 404).
+- **Never:** a passkey that skips user verification, a QR that carries the number, a pairing with no expiry, a passkey as the only way in with no recovery (the owner can remove a member's passkeys, reset the
+  authenticator and password; the owner's own recovery is the break-glass script), WebAuthn in the renderer, a third-party script on the page, attestation chains.
+
 ## Order and gates
-K, then A, then U. Each: spec check, implementer (test first, mutations), independent review, fix round, my own check of the tests, owner's go
+K, then A, then P, then U. Each: spec check, implementer (test first, mutations), independent review, fix round, my own check of the tests, owner's go
 for every live step (migration `0019` and later, Worker deploy, app build). The owner can sign in with the current build in the meantime;
 the new screens arrive in the next build.
 

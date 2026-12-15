@@ -19,6 +19,7 @@ const PUB_PW = 'meadow-copper-lantern-47';
 const BIO = 'Writes and checks guides on study, careers and small business for readers in Tanzania. Every fact is compared with an official source before it goes out.';
 const SHOTS = process.env.E2E_SHOTS ? join(process.env.E2E_SHOTS, 'accounts') : '';
 const NEW_EMAIL = 'owner.new@dev.local';
+import { checkContrast } from './support/contrast';
 const PUB_EMAIL = 'pat@dev.local';
 
 let server: DevServer;
@@ -98,6 +99,8 @@ test('Account shows the new sections; a sign-in name change asks for the authent
   await expect(win.getByRole('heading', { name: 'Account & Security', level: 1 })).toBeVisible();
   for (const h of ['Sign-in name', 'Email', 'Sign out everywhere else', 'Set up a new authenticator']) await expect(win.getByRole('heading', { name: h, level: 2 })).toBeVisible();
   await shoot('account');
+  await checkContrast(win, 'main', 'Account: sign-in name, email, sessions, authenticator', { roles: ['owner'] });
+  await win.emulateMedia({ colorScheme: 'light' });
   const card = win.getByTestId('username-card');
   await card.getByRole('button', { name: 'Change sign-in name' }).click();
   await expect(card.getByText('Sign-in name is required.')).toBeVisible();
@@ -205,8 +208,10 @@ test('Team: last seen and computers show; Edit details names the consequences an
   await win.getByRole('button', { name: 'Manage Pat Publisher' }).click();
   const person = win.locator('#person');
   await person.getByRole('button', { name: 'Edit details' }).click();
-  await expect(person.getByText(/signs the person out everywhere/)).toBeVisible();
+  await expect(person.getByText(/They are signed out everywhere/)).toBeVisible();
   await shoot('team-edit');
+  await checkContrast(win, '#person', 'Team: Edit details', { heading: false });
+  await win.emulateMedia({ colorScheme: 'light' });
   await person.getByLabel('Name', { exact: true }).fill('P');
   await person.getByRole('button', { name: 'Save details' }).click();
   await expect(person.getByText('Name needs 2 to 60 characters.')).toBeVisible();
@@ -221,16 +226,38 @@ test('Team: last seen and computers show; Edit details names the consequences an
   await person.getByRole('button', { name: 'Save details' }).click();
   await stepUpIfAsked();
   await expect(person.getByRole('alert')).toContainText('That address cannot be used.', { timeout: 20_000 });
+  // a free address: the OTP goes to the NEW address only; the owner types it here; the email changes only then
+  const FREE = 'pat.new@example.com';
+  await person.getByLabel('Email', { exact: true }).fill(FREE);
+  await person.getByRole('button', { name: 'Save details' }).click();
+  await stepUpIfAsked();
+  await expect(person.getByLabel('OTP from the new address')).toBeVisible({ timeout: 20_000 });
+  await shoot('team-email-otp');
+  await checkContrast(win, '#person', 'Team: the owner types the OTP of the new address', { heading: false });
+  await win.emulateMedia({ colorScheme: 'light' });
+  expect(mails(FREE).length).toBe(1);
+  expect(mails(FREE)[0].text).not.toContain('Pat');
+  await expect(win.getByRole('row', { name: new RegExp(PUB_EMAIL) })).toBeVisible();
+  await person.getByLabel('OTP from the new address').fill('ZZZZZZZZ');
+  await person.getByRole('button', { name: 'Change email' }).click();
+  await expect(person.getByRole('alert')).toContainText('wrong', { timeout: 20_000 });
+  await person.getByLabel('OTP from the new address').fill(lastEmailOtp(FREE));
+  await person.getByRole('button', { name: 'Change email' }).click();
+  await expect(person.getByText('Details saved.')).toBeVisible({ timeout: 20_000 });
+  await expect(win.getByRole('row', { name: new RegExp(FREE) })).toBeVisible();
+  // the notice to the old address is covered by the server tests; here the owner has already used this hour's 3 notices (the mail budget), so it may be skipped
 });
 
 test('Reset authenticator names the person; Delete is refused until the account is off, then needs the typed name', async () => {
   test.setTimeout(120_000);
   const person = win.locator('#person');
-  await person.getByRole('button', { name: 'Cancel' }).click();
+  if (await person.getByRole('button', { name: 'Cancel' }).count()) await person.getByRole('button', { name: 'Cancel' }).click();
   await person.getByRole('button', { name: 'Reset authenticator' }).click();
   const d = win.getByRole('dialog', { name: 'Reset the authenticator of Pat Editor?' });
   await expect(d).toContainText('signed out');
   await shoot('team-reset-authenticator');
+  await checkContrast(win, 'dialog[open]', 'Team: Reset authenticator dialog');
+  await win.emulateMedia({ colorScheme: 'light' });
   await d.getByRole('button', { name: 'Reset authenticator' }).click();
   await stepUpIfAsked();
   await expect(person.getByText(/^Authenticator reset\./)).toBeVisible({ timeout: 20_000 });
@@ -249,6 +276,9 @@ test('Reset authenticator names the person; Delete is refused until the account 
   await del.getByRole('button', { name: 'Delete account' }).click({ force: true });
   await expect(del).toBeVisible();
   await del.getByLabel(/^Type/).fill('pat editor');
+  // measured with the name typed: until then the button is dimmed on purpose (an inactive control)
+  await checkContrast(win, 'dialog[open]', 'Team: Delete dialog');
+  await win.emulateMedia({ colorScheme: 'light' });
   await del.getByRole('button', { name: 'Delete account' }).click();
   await stepUpIfAsked();
   await expect(win.getByRole('row', { name: /Pat Editor/ })).toHaveCount(0, { timeout: 20_000 });

@@ -13,7 +13,8 @@
   import Button from '../ui/Button.svelte';
   import Loader from '../ui/Loader.svelte';
 
-  let { onDone, onCancel }: { onDone: () => void; onCancel: () => void } = $props();
+  // purpose: none = the shared 5-minute window; 'email', 'authreset' or 'delete' = a one-time proof for that single action (2 minutes)
+  let { onDone, onCancel, purpose }: { onDone: () => void; onCancel: () => void; purpose?: 'email' | 'authreset' | 'delete' } = $props();
 
   const uid = `su-${Math.random().toString(36).slice(2, 8)}`;
   let dlg: Dialog | undefined = $state();
@@ -36,7 +37,7 @@
     }
     busy = true;
     error = '';
-    const r = await safe(() => cms.call('me.stepUp', {}, { otp: normalise(otp) }));
+    const r = await safe(() => cms.call('me.stepUp', {}, purpose ? { otp: normalise(otp), purpose } : { otp: normalise(otp) }));
     busy = false;
     otp = '';
     if (r.ok) {
@@ -52,7 +53,7 @@
 
 <Dialog bind:this={dlg} title={ACCOUNT_TEXT.stepTitle} describedBy="{uid}-lead" {onCancel} canCancel={() => !busy} initial={() => document.getElementById(`${uid}-otp`) ?? undefined}>
   <form novalidate onsubmit={submit} id="{uid}-form">
-    <p class="lead" id="{uid}-lead">Enter the one-time password (OTP) your authenticator app shows now. It lets you change account details for 5 minutes.</p>
+    <p class="lead" id="{uid}-lead">{purpose ? 'Enter the one-time password (OTP) your authenticator app shows now. It works for this one action only, for 2 minutes.' : 'Enter the one-time password (OTP) your authenticator app shows now. It lets you change account details for 5 minutes.'}</p>
     <div class="field">
       <label for="{uid}-otp">Authenticator OTP</label>
       <input id="{uid}-otp" class="otp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength={CAPS.otp} spellcheck="false"

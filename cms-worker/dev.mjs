@@ -41,7 +41,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
@@ -135,6 +135,21 @@ function repoFiles(repo) {
   // real bytes: the publish guards compare git blob ids, so a stand-in file would look like a different picture
   each('assets/posts', /\.webp$/, true);
   each('assets/img/authors', /\.webp$/, true);
+  // The local data/post-index.json comes from an older build and has no author field ("u"), which the member-delete check needs:
+  // write a fresh one from the posts that were just read (blob id, author as written). Dev only; the real file comes from the site build.
+  if (files.has('data/post-index.json')) {
+    const out = {};
+    for (const [rel, text] of [...files].filter(([r]) => /^content\/posts\/[^/]+\.md$/.test(r)).sort()) {
+      const body = Buffer.from(text, 'utf8');
+      const b = createHash('sha1').update(`blob ${body.length}\0`).update(body).digest('hex');
+      const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
+      const m = /^author:[ \t]*(.*)$/m.exec(head);
+      out[rel.slice(14, -3)] = { b, u: m ? m[1].replace(/^['"]|['"]$/g, '').trim() : '' };
+    }
+    const old = JSON.parse(files.get('data/post-index.json'));
+    for (const [slug, v] of Object.entries(out)) out[slug] = { ...old[slug], ...v };
+    files.set('data/post-index.json', JSON.stringify(out));
+  }
   if (!files.has('content/categories.json') || !files.has('site.config.json')) {
     throw new Error(`${repo} does not look like the site repository (content/categories.json and site.config.json are needed).`);
   }

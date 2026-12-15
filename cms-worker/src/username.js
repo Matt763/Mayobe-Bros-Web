@@ -29,3 +29,8 @@ export function checkUsername(raw) {
   if (RESERVED.has(username) || RESERVED.has(username.replace(/[._-]/g, ''))) return { ok: false, reason: 'reserved' };
   return { ok: true, username };
 }
+
+// The look-alike form of a username: lower case, dots, underscores and hyphens left out, "rn" as "m", "vv" as "w", "0" as "o" and
+// "1" or "i" as "l". Two usernames with the same skeleton are the same name to a person ("mclean.mbaga", "mclean_mbaga",
+// "rnclean.mbaga" and "mclean.mbaga" would be taken for one another), so only one of them may exist.
+export const usernameSkeleton = (s) => normUsername(s).replace(/[._-]/g, '').replace(/rn/g, 'm').replace(/vv/g, 'w').replace(/0/g, 'o').replace(/[1i]/g, 'l');

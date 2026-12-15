@@ -199,3 +199,31 @@ export async function postIndex(env, c) {
   }
   return out;
 }
+
+// Every post file's author as written in its front matter ('' when none): [name, ...], one per post file at c.headOid. From the
+// deployed data/post-index.json (its "u" field); a file that is new or changed since that deploy, or an index written by an older
+// build with no "u", is read from GitHub in ONE query. More than INDEX_STALE_MAX such files, or a file that cannot be read: THROWS
+// 503 index_stale. Used by the delete of a team member: the answer must be complete, so it never guesses.
+export async function postAuthors(env, c) {
+  const index = await deployedIndex(env);
+  const out = [];
+  const stale = [];
+  for (const [slug, oid] of c.postFiles) {
+    const e = index && Object.hasOwn(index, slug) ? index[slug] : null;
+    if (e && e.b === oid && typeof e.u === 'string') out.push(e.u);
+    else stale.push(slug);
+  }
+  if (stale.length > INDEX_STALE_MAX) throw error(503, 'index_stale');
+  if (stale.length) {
+    const vars = { owner: env.GH_OWNER, name: env.GH_REPO };
+    stale.forEach((slug, i) => { vars[`e${i}`] = `${c.headOid}:content/posts/${slug}.md`; });
+    const d = await graphql(env, blobsQuery(stale.length), vars);
+    stale.forEach((slug, i) => {
+      const o = d?.repository?.[`f${i}`];
+      if (!o || o.oid !== c.postFiles.get(slug) || typeof o.text !== 'string') throw error(503, 'index_stale');
+      const { data } = parseFrontMatter(o.text);
+      out.push(typeof data.author === 'string' ? data.author.trim() : '');
+    });
+  }
+  return out;
+}

@@ -169,7 +169,8 @@ export const ROUTES = Object.freeze({
   }),
   // account management (cms-worker/src/account.js): a fresh authenticator OTP first (me.stepUp, good 5 minutes), then the change.
   // The password is made a key in main. The email OTP of a new address goes to the NEW address only.
-  'me.stepUp': r('POST', '/v1/me/step-up', P.none, { body: z.strictObject({ otp: str(CAPS.otp) }) }),
+  // without a purpose the OTP opens the shared 5-minute window; with one it gives a single-use proof for that action (2 minutes)
+  'me.stepUp': r('POST', '/v1/me/step-up', P.none, { body: z.strictObject({ otp: str(CAPS.otp), purpose: z.enum(['email', 'authreset', 'delete']).optional() }) }),
   'me.username': r('PUT', '/v1/me/username', P.none, { passwordKey: true, body: z.strictObject({ username: str(CAPS.username), password: str(1024) }) }),
   'me.email': r('POST', '/v1/me/email', P.none, { passwordKey: true, body: z.strictObject({ newEmail: email, password: str(1024) }) }),
   'me.emailConfirm': r('POST', '/v1/me/email/confirm', P.none, { body: z.strictObject({ otp: str(16) }) }),
@@ -187,6 +188,8 @@ export const ROUTES = Object.freeze({
   'team.identity': r('PATCH', '/v1/team/:userId/identity', P.userId, {
     body: z.strictObject({ name: str(200).optional(), username: str(CAPS.username).optional(), email: email.optional() }).refine((v) => Object.keys(v).length > 0, 'empty'),
   }),
+  // the owner types the one-time password the member read from their NEW address; only then does the email change
+  'team.emailConfirm': r('POST', '/v1/team/:userId/email/confirm', P.userId, { body: z.strictObject({ otp: str(16) }) }),
   'team.authenticatorReset': r('POST', '/v1/team/:userId/authenticator/reset', P.userId),
   'team.delete': r('DELETE', '/v1/team/:userId', P.userId),
   // clears a member's account lock (wrong tries by others, or 100 wrong OTPs in a row)

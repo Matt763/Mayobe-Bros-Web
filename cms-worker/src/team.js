@@ -10,6 +10,7 @@ import { tidy, nameKey, HIDDEN } from './profile.js';
 import { catalog } from './catalog.js';
 import { audit } from './audit.js';
 import { checkUsername } from './username.js';
+import { usernameClash } from './username-db.js';
 import { newTempPassword, TEMP_RESET_MS } from './temp-password.js';
 import { TEMP_UPSERT } from './first-run.js';
 import { sendMail, tempPasswordEmail } from './mail.js';
@@ -99,7 +100,7 @@ export async function inviteRoute(request, _m, env) {
   if (Object.keys(fields).length) return invalid(fields);
 
   if (await env.DB.prepare('SELECT 1 FROM users WHERE email = ?').bind(email).first()) return error(409, 'user_exists');
-  if (username && await env.DB.prepare('SELECT 1 FROM users WHERE lower(username) = ?').bind(username).first()) return error(409, 'username_taken');
+  if (username && await usernameClash(env, username)) return error(409, 'username_taken'); // also dots, underscores, hyphens and look-alike letters
 
   let authors;
   try {
@@ -274,7 +275,7 @@ export async function auditRoute(request, _m, env) {
   const before = int('before', null);
   if (Number.isNaN(limit) || limit > AUDIT_MAX || Number.isNaN(before)) return error(400, 'bad_request');
   const { results } = await env.DB.prepare(
-    `SELECT a.id, a.at, a.actor_id, a.action, a.target, a.detail_json, u.name AS actor_name
+    `SELECT a.id, a.at, a.actor_id, a.action, a.target, a.detail_json, COALESCE(u.name, json_extract(CASE WHEN json_valid(a.detail_json) THEN a.detail_json ELSE '{}' END, '$.actor_label')) AS actor_name
      FROM audit a LEFT JOIN users u ON u.id = a.actor_id
      ${before == null ? '' : 'WHERE a.id < ?'} ORDER BY a.id DESC LIMIT ?`,
   ).bind(...(before == null ? [] : [before]), limit + 1).all();

@@ -11,6 +11,10 @@ type Fail = Extract<CallResult, { ok: false }>;
 export const ACCOUNT_TEXT = {
   stepTitle: 'Confirm it is you',
   stepWrong: 'The authenticator OTP is wrong.',
+  mailUnavailable: 'The email could not be sent. Try again later.',
+  siteUnavailable: 'The site could not be read just now. Try again later.',
+  emailPendingOwner: 'A one-time password (OTP) was sent to the new address. Ask the person to read it to you and type it here.',
+  emailConfirmLabel: 'OTP from the new address',
   stepOff: 'Turn on the authenticator in Account & Security first.',
   usernameDone: 'Sign-in name changed. Use it the next time you sign in.',
   usernameTaken: 'That sign-in name is taken.',
@@ -27,7 +31,7 @@ export const ACCOUNT_TEXT = {
   othersDone: 'Other sessions ended.',
   identitySaved: 'Details saved.',
   identityNone: 'Nothing changed.',
-  identityEmailNote: 'Changing the email signs the person out everywhere. The old address is told, and the new address gets a notice.',
+  identityEmailNote: 'A one-time password (OTP) goes to the new address only. The person reads it to you, you type it here, and only then does the email change. They are signed out everywhere and the old address is told.',
   identityUsernameNote: 'Changing the username changes what they type to sign in. Tell them the new one.',
   authResetDone: 'Authenticator reset. They set up a new one the next time they sign in.',
   authResetOff: 'Their authenticator is not on.',
@@ -45,6 +49,9 @@ export function accountMessage(r: Fail): string {
     case 'username_taken': return ACCOUNT_TEXT.usernameTaken;
     case 'email_taken':
     case 'email_unavailable': return ACCOUNT_TEXT.emailUnavailable;
+    case 'mail_unavailable': return ACCOUNT_TEXT.mailUnavailable;
+    case 'catalog_unavailable':
+    case 'index_stale': return ACCOUNT_TEXT.siteUnavailable;
     case 'otp_expired': return ACCOUNT_TEXT.emailOtpExpired;
     case 'otp_too_many': return ACCOUNT_TEXT.emailOtpTooMany;
     case 'otp_invalid': return ACCOUNT_TEXT.emailOtpWrong;

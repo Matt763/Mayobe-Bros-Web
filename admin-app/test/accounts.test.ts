@@ -29,6 +29,35 @@ async function signedIn() {
   return { api, calls };
 }
 
+describe('one-action step-up proofs', () => {
+  it('me.stepUp takes an optional purpose of exactly three kinds and the owner confirms an email with its OTP', async () => {
+    const { api, calls } = await signedIn();
+    await api.call('me.stepUp', {}, { otp: '123456' });
+    expect(JSON.parse(String(calls.at(-1)!.init.body))).toEqual({ otp: '123456' });
+    for (const purpose of ['email', 'authreset', 'delete']) {
+      await api.call('me.stepUp', {}, { otp: '123456', purpose } as never);
+      expect(JSON.parse(String(calls.at(-1)!.init.body))).toEqual({ otp: '123456', purpose });
+    }
+    await expect(api.call('me.stepUp', {}, { otp: '123456', purpose: 'everything' } as never)).rejects.toThrow();
+    await api.call('team.emailConfirm', { userId: '7' }, { otp: 'ABCD2345' });
+    expect(calls.at(-1)!.url).toBe(`${BASE}/v1/team/7/email/confirm`);
+    await expect(api.call('team.emailConfirm', { userId: '7' }, { otp: 'x', extra: 1 } as never)).rejects.toThrow();
+  });
+  it('the screens ask for the right purpose', () => {
+    const team = read('../src/renderer/screens/Team.svelte');
+    const account = read('../src/renderer/screens/Account.svelte');
+    const dialog = read('../src/renderer/screens/StepUpDialog.svelte');
+    expect(team).toContain("'authreset'");
+    expect(team).toContain("stepPurpose = 'delete'");
+    expect(team).toMatch(/'email'\);\s*\n?\s*if \(Object\.keys\(rest\)/);
+    expect(account).toContain("'email',\n    );");
+    expect(dialog).toContain("{ otp: normalise(otp), purpose }");
+    expect(accountMessage(fail(503, 'mail_unavailable'))).toBe(ACCOUNT_TEXT.mailUnavailable);
+    expect(accountMessage(fail(503, 'catalog_unavailable'))).toBe(ACCOUNT_TEXT.siteUnavailable);
+    expect(ACCOUNT_TEXT.identityEmailNote).not.toMatch(/\bcode\b|Sorry|Please|!/);
+  });
+});
+
 describe('the account routes', () => {
   it('are in the closed table with the server paths and methods', () => {
     const want: Record<string, [string, string]> = {
@@ -42,6 +71,7 @@ describe('the account routes', () => {
       'team.identity': ['PATCH', '/v1/team/:userId/identity'],
       'team.authenticatorReset': ['POST', '/v1/team/:userId/authenticator/reset'],
       'team.delete': ['DELETE', '/v1/team/:userId'],
+      'team.emailConfirm': ['POST', '/v1/team/:userId/email/confirm'],
     };
     const table = ROUTES as unknown as Record<string, { method: string; path: string } | undefined>;
     for (const [n, [m, p]] of Object.entries(want)) expect([table[n]?.method, table[n]?.path], n).toEqual([m, p]);
@@ -143,7 +173,7 @@ describe('the screens keep no secret', () => {
     expect(step).toContain('onDestroy');
   });
   it('Team clears the typed name on a lock and has no raw HTML', () => {
-    expect(team).toMatch(/if \(\$locked\) \{\s*delTyped = '';/);
+    expect(team).toMatch(/if \(\$locked\) \{\s*pendingOtp = '';\s*delTyped = '';/);
     for (const f of [account, team, step]) expect(f).not.toContain('{@html');
   });
   it('the email OTP is never kept after the change or a refusal', () => {

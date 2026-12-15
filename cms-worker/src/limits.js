@@ -14,6 +14,7 @@ export const BUDGETS = {
   emailconfirm: [10, 10 * 60 * 1000], // confirmations of a new email (also capped by 5 tries per OTP)
   identity: [30, 60 * 60 * 1000], // the owner's edits of a member's name, username or email
   teamdanger: [10, 60 * 60 * 1000], // the owner's authenticator resets and deletes
+  teamemail: [10, 60 * 60 * 1000], // the owner's new-email requests for a member (each one sends a message)
   vault: [30, 10 * 60 * 1000], // Settings > Connections: every call of the screen, tests and changes together
   // The tests of a key (the outbound calls, and the real message of a Resend test) have their own small budget, apart from the mail
   // budget the sign-in OTPs need: 5 in 10 minutes and 30 a day for the owner.
