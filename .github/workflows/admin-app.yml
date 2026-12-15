@@ -22,7 +22,7 @@ jobs:
   build:
     name: Build ${{ matrix.name }}
     strategy:
-      fail-fast: true
+      fail-fast: false # each platform reports on its own; the publish job needs both, so nothing is released unless both succeed
       matrix:
         include:
           - name: Linux (AppImage and deb)

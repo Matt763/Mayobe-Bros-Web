@@ -1,7 +1,7 @@
 // The update state machine (src/main/updater.ts) with a fake driver, a fake network and real files.
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   CHECK_EVERY_MS, FIRST_CHECK_MS, NOTES_MAX, RELEASES_URL, TEXT, cleanNotes, cleanVersion, createUpdater, fetchSignature, githubReleaseBase, sigUrlFor, supportFor,
@@ -173,7 +173,7 @@ function setup(opts: { found?: FoundUpdate | null; file?: Buffer; sigFor?: 'good
   const calls: string[] = [];
   const found: FoundUpdate | null = opts.found === undefined ? { version: '0.3.0', notes: '<p>New <b>things</b></p>', releaseBase: RELEASE } : opts.found;
   const file = join(dir, `Mayobe-Admin-0.3.0-${++seq}-${Math.random().toString(36).slice(2)}.AppImage`);
-  const fileName = file.split('/').pop() as string;
+  const fileName = basename(file);
   writeFileSync(file, opts.file ?? Buffer.alloc(5000, 8));
   const driver: UpdateDriver = {
     check: async () => {

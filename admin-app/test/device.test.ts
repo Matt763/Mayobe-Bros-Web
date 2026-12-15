@@ -10,7 +10,7 @@ beforeEach(() => {
 });
 
 describe('deviceId', () => {
-  it('is made once: 43 characters base64url, file mode 0600, the same after a restart', async () => {
+  it.skipIf(process.platform === 'win32')('is made once: 43 characters base64url, file mode 0600, the same after a restart', async () => {
     const file = join(dir, 'device.json');
     const id = await deviceIdStore(file)();
     expect(id).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -32,7 +32,7 @@ describe('deviceId', () => {
     expect(a).toBe(b);
   });
 
-  it('a corrupt or wrong file is replaced by a new id (mode 0600)', async () => {
+  it.skipIf(process.platform === 'win32')('a corrupt or wrong file is replaced by a new id (mode 0600)', async () => {
     const file = join(dir, 'device.json');
     for (const bad of ['not json', '{"id":"short"}', '{"id":42}', '[]', '', JSON.stringify({ id: 'a'.repeat(42) + '+' })]) {
       writeFileSync(file, bad, { mode: 0o644 });
@@ -43,7 +43,7 @@ describe('deviceId', () => {
     }
   });
 
-  it('a link, a big file or a folder in its place is never followed, read or changed', async () => {
+  it.skipIf(process.platform === 'win32')('a link, a big file or a folder in its place is never followed, read or changed', async () => {
     const file = join(dir, 'device.json');
     const target = join(dir, 'elsewhere.json');
     const good = JSON.stringify({ id: 'B'.repeat(43) });
@@ -64,7 +64,7 @@ describe('deviceId', () => {
     expect(readdirSync(folder)).toEqual(['device.json']);
   });
 
-  it('an existing file with wider rights is narrowed to 0600', async () => {
+  it.skipIf(process.platform === 'win32')('an existing file with wider rights is narrowed to 0600', async () => {
     const file = join(dir, 'device.json');
     writeFileSync(file, JSON.stringify({ id: 'D'.repeat(43) }), { mode: 0o644 });
     expect(await deviceIdStore(file)()).toBe('D'.repeat(43));

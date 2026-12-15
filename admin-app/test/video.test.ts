@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest';
 import { spawnSync, spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, delimiter } from 'node:path';
 import { EventEmitter } from 'node:events';
 import {
   findFfmpeg, encodersOf, webmArgs, mp4Args, posterArgs, durationOf, progressSeconds, fitBudget, scaleFilter, createVideo, CRF_WEBM, CRF_MP4,
@@ -12,12 +12,14 @@ import {
 import { videoNames, videoLine, videosInBody, captionProblem, cleanCaption, videoFailure, VIDEO_TEXT } from '../src/renderer/lib/video';
 
 describe('finding ffmpeg', () => {
-  const have = (...ps: string[]) => (p: string) => ps.includes(p);
+  // paths are compared with "/" so the same test holds on a Windows computer (node:path joins with "\" there) and PATH uses the system's separator
+  const norm = (p: string | null) => (p === null ? null : p.replace(/\\/g, '/'));
+  const have = (...ps: string[]) => (p: string) => ps.includes(norm(p) as string);
   it('the packaged copy comes first, then FFMPEG_PATH, then PATH', () => {
     const all = have('/app/res/ffmpeg/ffmpeg', '/opt/ff', '/usr/bin/ffmpeg');
-    expect(findFfmpeg({ resourcesPath: '/app/res', env: { FFMPEG_PATH: '/opt/ff', PATH: '/usr/bin' }, platform: 'linux', exists: all })).toBe('/app/res/ffmpeg/ffmpeg');
-    expect(findFfmpeg({ resourcesPath: '/app/res', env: { FFMPEG_PATH: '/opt/ff', PATH: '/usr/bin' }, platform: 'linux', exists: have('/opt/ff', '/usr/bin/ffmpeg') })).toBe('/opt/ff');
-    expect(findFfmpeg({ resourcesPath: '/app/res', env: { PATH: '/bin:/usr/bin' }, platform: 'linux', exists: have('/usr/bin/ffmpeg') })).toBe('/usr/bin/ffmpeg');
+    expect(norm(findFfmpeg({ resourcesPath: '/app/res', env: { FFMPEG_PATH: '/opt/ff', PATH: '/usr/bin' }, platform: 'linux', exists: all }))).toBe('/app/res/ffmpeg/ffmpeg');
+    expect(norm(findFfmpeg({ resourcesPath: '/app/res', env: { FFMPEG_PATH: '/opt/ff', PATH: '/usr/bin' }, platform: 'linux', exists: have('/opt/ff', '/usr/bin/ffmpeg') }))).toBe('/opt/ff');
+    expect(norm(findFfmpeg({ resourcesPath: '/app/res', env: { PATH: ['/bin', '/usr/bin'].join(delimiter) }, platform: 'linux', exists: have('/usr/bin/ffmpeg') }))).toBe('/usr/bin/ffmpeg');
   });
   it('uses ffmpeg.exe on Windows and answers null when there is none', () => {
     expect(findFfmpeg({ resourcesPath: 'C:\\app\\resources', env: {}, platform: 'win32', exists: (p) => p.endsWith('ffmpeg.exe') })).toMatch(/ffmpeg\.exe$/);

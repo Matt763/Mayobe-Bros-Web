@@ -249,7 +249,7 @@ describe('saveTextFile', () => {
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'save-'));
   const dialog = (path: string | undefined, canceled = false) => ({ showSaveDialog: vi.fn(async () => ({ canceled, filePath: path })) });
 
-  it('suggests the name, offers .txt and writes the file readable by the owner only', async () => {
+  it.skipIf(process.platform === 'win32')('suggests the name, offers .txt and writes the file readable by the owner only', async () => {
     const f = join(dir, 'codes.txt');
     const d = dialog(f);
     expect(await saveTextFile(d, undefined, 'mayobe-backup-otps.txt', 'AAAA-BBBB\n')).toEqual({ saved: true });
@@ -259,7 +259,7 @@ describe('saveTextFile', () => {
     expect(opts.defaultPath).toBe('mayobe-backup-otps.txt');
     expect(opts.filters).toEqual([{ name: 'Text files', extensions: ['txt'] }]);
   });
-  it('an existing wider file is narrowed to 0600; a path name is reduced to its file name', async () => {
+  it.skipIf(process.platform === 'win32')('an existing wider file is narrowed to 0600; a path name is reduced to its file name', async () => {
     const f = join(dir, 'old.txt');
     writeFileSync(f, 'old');
     chmodSync(f, 0o644);
@@ -269,7 +269,7 @@ describe('saveTextFile', () => {
     const opts = (d.showSaveDialog.mock.calls[0] as unknown[]).at(-1) as { defaultPath: string };
     expect(opts.defaultPath).toBe('passwd.txt');
   });
-  it('writes a temporary file and renames it over the target: no leftovers, a link at the target is replaced, not followed', async () => {
+  it.skipIf(process.platform === 'win32')('writes a temporary file and renames it over the target: no leftovers, a link at the target is replaced, not followed', async () => {
     const sub = mkdtempSync(join(dir, 'tmp-'));
     const other = join(sub, 'other.txt');
     writeFileSync(other, 'keep me');

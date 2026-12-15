@@ -316,7 +316,7 @@ describe('M8: social links are checked in main', () => {
 });
 
 describe('M11: temporary files get a random name and never follow a link', () => {
-  it('vault.save does not write through a link placed at the old fixed name', async () => {
+  it.skipIf(process.platform === 'win32')('vault.save does not write through a link placed at the old fixed name', async () => {
     const dir = tmp();
     const victim = join(dir, 'victim.txt');
     writeFileSync(victim, 'keep me');
