@@ -268,6 +268,7 @@ export async function sendMail(env, { to, subject, text, html: body }, use = {})
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'User-Agent': 'mayobe-cms/1.0' },
       body: JSON.stringify({ from, to: [oneLine(to, 254)], subject: oneLine(subject, 200), text, html: body }),
+      redirect: 'manual', // never follow a redirect with the key in the header
       signal: ctl.signal,
     });
     if (res.ok) return { ok: true };

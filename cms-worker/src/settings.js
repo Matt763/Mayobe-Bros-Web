@@ -6,7 +6,7 @@
 //   POST   /v1/settings/step-up {otp}           the owner's fresh authenticator OTP (the same lockout counters as sign-in); valid 5
 //                                               minutes for THIS session; no authenticator on: 409 totp_off
 //   PUT    /v1/settings/secrets/:name {value, test?}   change a key (step-up; the new value is tested first)
-//   POST   /v1/settings/secrets/:name/test {value?}    test a given value or the one in use, saving nothing
+//   POST   /v1/settings/secrets/:name/test {value?}    test a given value (step-up) or the one in use, saving nothing
 //   DELETE /v1/settings/secrets/:name           remove the saved value: the server's own is used again (step-up)
 //   POST   /v1/settings/secrets/:name/restore   put the previous value back (step-up)
 //   PUT    /v1/settings/plain/:name {value}     change a plain setting (step-up)
@@ -18,6 +18,8 @@ import { json, error, readJson, readBytes, requireJsonType } from './http.js';
 import { requireSession } from './session.js';
 import { limit } from './limits.js';
 import { checkCurrent } from './login.js';
+import { safeEqual } from './crypto.js';
+import { resetGoogleTokenCache } from './stats/google.js';
 import { audit } from './audit.js';
 import { countDaily } from './challenge.js';
 import { sendMail, keyNoticeEmail } from './mail.js';
@@ -29,6 +31,11 @@ import { testSecret } from './vault-check.js';
 
 export const STEP_UP_MS = 5 * 60 * 1000; // a fresh authenticator OTP is good for this long, in the session that gave it
 export const FAIL_MS = 10 * 60 * 1000; // "Save anyway" is offered for a failed test this long
+// "Save anyway" exists only when the service could not be reached (a lost connection, a timeout, an answer that is not one) or
+// said it is busy (its own rate limit). A definite refusal (a refused key, token or sender, a missing permission) is final: a key
+// the provider refuses must not be saved, because it could cut the owner's email (new-device OTPs) off with no way back in the app.
+const FORCEABLE = new Set(['connection', 'limit']);
+const canForce = (t) => !t.passed && FORCEABLE.has(t.part);
 const BODY_MAX = 16 * 1024; // a Google key file is the biggest value (8,192 characters)
 
 const fixed = (status, id, message) => error(status, id, message);
@@ -46,6 +53,13 @@ function nameOf(m, want) {
 function body(b, allowed) {
   for (const k of Object.keys(b)) if (!allowed.includes(k)) throw fixed(400, 'bad_request');
   return b;
+}
+
+// Every test of a key (an outbound call, and for Resend a real message) has its own small budget, apart from the screen's
+// bucket and from the mail budget the sign-in OTPs need: 5 in 10 minutes and 30 a day for the owner. THROWS a ready 429.
+async function testLimit(env, user) {
+  await limit(env, user, 'vaulttest');
+  await limit(env, user, 'vaultday');
 }
 
 // The owner's session, and the rate limit of this screen (a person-level bucket: 30 calls in 10 minutes).
@@ -103,7 +117,7 @@ async function markFailed(env, session, name, value) {
 async function failedBefore(env, session, name, value) {
   const row = await env.DB.prepare('SELECT fail_name, fail_hash, fail_at FROM step_up WHERE session_id = ?').bind(session.id).first();
   if (!row || row.fail_name !== name || !row.fail_hash || !(Date.now() - row.fail_at < FAIL_MS)) return false;
-  return row.fail_hash === (await failHash(env, name, value));
+  return safeEqual(row.fail_hash, await failHash(env, name, value));
 }
 const clearFailed = (env, session) => env.DB.prepare('UPDATE step_up SET fail_name = NULL, fail_hash = NULL, fail_at = NULL WHERE session_id = ?').bind(session.id).run();
 
@@ -131,7 +145,7 @@ export async function stepUpRoute(request, _m, env, ctx) {
 }
 
 // A test that did not pass, as the answer: 422 test_failed with the part and the plain sentence (fixed text, no value).
-const failedAnswer = (t) => json({ error: 'test_failed', part: t.part, message: t.message, canSaveAnyway: true }, 422);
+const failedAnswer = (t) => json({ error: 'test_failed', part: t.part, message: t.message, canSaveAnyway: canForce(t) }, 422);
 
 // PUT /v1/settings/secrets/:name {value, test?: 'run' | 'skip_after_fail'}
 export async function putSecretRoute(request, m, env, ctx) {
@@ -150,13 +164,16 @@ export async function putSecretRoute(request, m, env, ctx) {
     forced = true;
     result = { passed: false, forced: true, checked: [] };
   } else {
+    await testLimit(env, user);
     result = await testSecret(env, name, v.value, { user, now: Date.now() });
     if (!result.passed) {
-      await markFailed(env, session, name, v.value);
+      if (canForce(result)) await markFailed(env, session, name, v.value);
+      else await clearFailed(env, session); // a refusal cancels an earlier "could not reach" of the same value
       return failedAnswer(result);
     }
   }
   const version = await putSecret(env, name, v.value, v.hint, { by: user.id, forced });
+  if (name.startsWith('GOOGLE_')) resetGoogleTokenCache(); // a job must not go on with the token of the old key
   await clearFailed(env, session);
   await audit(env, user.id, 'vault.put', name, { by: user.name, forced, version });
   await sendNotice(env, ctx, user, name, 'put', forced);
@@ -180,14 +197,16 @@ async function optionalJson(request, maxBytes) {
   return value;
 }
 
-// POST /v1/settings/secrets/:name/test {value?} -> 200 {test: {passed, checked, pending?, part?, message?}}. Saves nothing. Tests the value
-// given, or else the one in use (the app's, else the server's). 400 not_set when there is nothing to test.
+// POST /v1/settings/secrets/:name/test {value?} -> 200 {test: {passed, checked, pending?, part?, message?, canSaveAnyway?}}. Saves nothing.
+// Tests the value given (it needs the step-up like a save: this is a way to learn whether a key works), or else the one in use (the
+// app's, else the server's). 400 not_set when there is nothing to test. Every test is counted on the test budget (429).
 export async function testSecretRoute(request, m, env) {
   const { user, session } = await owner(env, request);
   const name = nameOf(m, 'secret');
   const b = body(await optionalJson(request, BODY_MAX), ['value']);
   let value;
   if (b.value !== undefined) {
+    await needStepUp(env, user, session);
     if (typeof b.value !== 'string') return fixed(400, 'bad_value', 'The value is missing.');
     const v = normalizeSecret(name, b.value);
     if (!v.ok) return fixed(400, v.error, v.message);
@@ -196,9 +215,15 @@ export async function testSecretRoute(request, m, env) {
     value = (await getSecret(env, name)).trim();
     if (!value) return fixed(400, 'not_set', 'Nothing is set for this key yet.');
   }
+  await testLimit(env, user);
   const result = await testSecret(env, name, value, { user, now: Date.now() });
-  if (!result.passed && b.value !== undefined) await markFailed(env, session, name, value);
-  return json({ test: result });
+  if (result.passed) return json({ test: result });
+  const forceable = canForce(result);
+  if (b.value !== undefined) {
+    if (forceable) await markFailed(env, session, name, value);
+    else await clearFailed(env, session);
+  }
+  return json({ test: { ...result, canSaveAnyway: forceable } });
 }
 
 // DELETE /v1/settings/secrets/:name
@@ -207,6 +232,7 @@ export async function deleteSecretRoute(request, m, env, ctx) {
   const name = nameOf(m, 'secret');
   await needStepUp(env, user, session);
   if (!(await deleteSecret(env, name))) return fixed(404, 'not_set', 'Nothing is saved in the app for this key.');
+  if (name.startsWith('GOOGLE_')) resetGoogleTokenCache();
   await audit(env, user.id, 'vault.delete', name, { by: user.name });
   await sendNotice(env, ctx, user, name, 'delete', false);
   return answer(env, session);
@@ -225,6 +251,7 @@ export async function restoreSecretRoute(request, m, env, ctx) {
     return fixed(409, 'changed', 'The key changed while this ran. Look at it again.');
   }
   if (version == null) return fixed(404, 'no_previous', 'There is no previous value to put back.');
+  if (name.startsWith('GOOGLE_')) resetGoogleTokenCache();
   await audit(env, user.id, 'vault.restore', name, { by: user.name, version });
   await sendNotice(env, ctx, user, name, 'restore', false);
   return answer(env, session);

@@ -247,6 +247,8 @@
     </div>
     {#if failed.canSaveAnyway}
       <p class="muted">You can still save it. Anything that uses it may stop working until it is fixed, and the email about the change says it was saved although its test had failed.</p>
+    {:else}
+      <p class="muted" data-testid="refused-final">{CONN_TEXT.refusedFinal}</p>
     {/if}
   {:else}
     <form id="{uid}-form" novalidate onsubmit={submit} aria-describedby={describedBy(formError && `${uid}-form-error`)}>
@@ -257,12 +259,12 @@
           {#if isKeyFile}
             <textarea id="{uid}-value" bind:this={first} class="area" class:masked={!shown} bind:value maxlength={maxLen || CAPS.secretValue} rows="6"
               autocomplete="off" spellcheck="false" autocapitalize="off" disabled={busy} aria-invalid={fieldError ? 'true' : undefined}
-              aria-describedby={describedBy(`${uid}-help`, fieldError && `${uid}-value-error`)}></textarea>
+              aria-describedby={describedBy(`${uid}-help`, `${uid}-clip`, fieldError && `${uid}-value-error`)}></textarea>
           {:else if isSecret}
             <div class="pw">
               <input id="{uid}-value" bind:this={first} type={shown ? 'text' : 'password'} bind:value maxlength={maxLen || CAPS.secretValue} autocomplete="off"
                 spellcheck="false" autocapitalize="off" disabled={busy} aria-invalid={fieldError ? 'true' : undefined}
-                aria-describedby={describedBy(`${uid}-help`, fieldError && `${uid}-value-error`)} />
+                aria-describedby={describedBy(`${uid}-help`, `${uid}-clip`, fieldError && `${uid}-value-error`)} />
               <button type="button" class="eye" aria-label="Show the value" aria-pressed={shown} aria-controls="{uid}-value"
                 onmousedown={(e) => e.preventDefault()} onclick={() => (shown = !shown)}><Icon name={shown ? 'eye-off' : 'eye'} /></button>
             </div>
@@ -271,6 +273,7 @@
               disabled={busy} aria-invalid={fieldError ? 'true' : undefined} aria-describedby={describedBy(`${uid}-help`, fieldError && `${uid}-value-error`)} />
           {/if}
           <p class="hint" id="{uid}-help">{HELP[target.name]}</p>
+          {#if isSecret}<p class="hint" id="{uid}-clip" data-testid="clipboard-note">{CONN_TEXT.clipboard}</p>{/if}
           {#if fieldError}<p class="field-error" id="{uid}-value-error">{fieldError}</p>{/if}
         </div>
         {#if isKeyFile}

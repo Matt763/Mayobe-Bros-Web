@@ -14,6 +14,7 @@ at runtime without `wrangler secret put`, safely.
 **Status (2026-12-15): built and tested locally, NOT deployed.** Server: migration `0019_vault.sql`, `src/vault.js`, `vault-check.js`, `settings.js`, the notice
 and test emails in `mail.js`. App: Settings > Connections (owner only). Not applied or deployed by the agents; nothing was run against real Resend,
 Cloudflare or Google. See `cms-worker/README.md` "Keys in the app" and the go-live checklist step 21a.
+**Fix round (2026-12-15, after the independent review):** a test that carries a value needs a fresh step-up and has its own budget (5 per 10 minutes, 30 a day); Save anyway only after could-not-reach, timeout or provider rate limit, decided by the server; AAD is name plus version; restore is compare-and-set and keeps the forced mark; no redirects on outbound tests; one warning a minute and a banner when the vault cannot be read; the Google token cache is reset on a key change; a hint only for tokens of 24+ characters; out-of-band recovery in the README.
 Closed list of managed names (a name outside it is refused): `RESEND_API_KEY`, `CF_API_TOKEN`, `ENGAGE_ADMIN_TOKEN`,
 `GOOGLE_SA_KEY`, and the three Search Console sign-in values `GOOGLE_GSC_CLIENT`, `GOOGLE_GSC_SECRET`, `GOOGLE_GSC_REFRESH`.
 Plain settings (not secret; same screen, own section): `CF_ACCOUNT_ID`, `CWA_SITE_TAG`, `GSC_PROPERTY`, `MAIL_FROM`.

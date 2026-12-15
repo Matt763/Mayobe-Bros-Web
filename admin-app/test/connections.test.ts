@@ -24,6 +24,15 @@ describe('asConnections', () => {
     expect(c.kept).toEqual([...VAULT_KEPT]);
     expect(c.stepUp).toEqual({ until: 123 });
   });
+  it('knows when the server could not read what is saved in the app (and assumes it could when the answer says nothing)', () => {
+    expect(asConnections(answer({ vaultReadable: false }))!.vaultReadable).toBe(false);
+    expect(asConnections(answer({ vaultReadable: true }))!.vaultReadable).toBe(true);
+    expect(asConnections(answer())!.vaultReadable).toBe(true);
+  });
+  it('shows a hint only when the server sent one: a short token has none, so no "Ends in" line', () => {
+    const c = asConnections(answer({ secrets: VAULT_SECRETS.map((n) => secret(n, n === 'CF_API_TOKEN' ? { set: true, source: 'vault', hint: '' } : {})) }))!;
+    expect(hintText(c.secrets.find((r) => r.name === 'CF_API_TOKEN')!.hint)).toBe('');
+  });
   it('is null for anything that is not that: a missing name, a repeat, the wrong shape', () => {
     expect(asConnections(null)).toBeNull();
     expect(asConnections('x')).toBeNull();
@@ -164,5 +173,18 @@ describe('fileProblem', () => {
     expect(fileProblem({ name: 'key.txt', size: 100 })).toBe(CONN_TEXT.fileType);
     expect(fileProblem({ name: 'key.json', size: 8193 })).toBe(CONN_TEXT.fileSize);
     expect(fileProblem({ name: 'key.json', size: 0 })).toBe(CONN_TEXT.fileEmpty);
+  });
+});
+
+describe('a refusal is final, a lost connection may be saved anyway (the server decides)', () => {
+  it('reads canSaveAnyway only from the server, true only as a boolean true', () => {
+    const base = { part: 'token', message: 'Cloudflare refused this token.' };
+    expect(outcomeOf(fail(422, 'test_failed', { ...base, canSaveAnyway: false }))).toMatchObject({ kind: 'failed_test', canSaveAnyway: false });
+    expect(outcomeOf(fail(422, 'test_failed', { part: 'connection', message: 'Cloudflare could not be reached.', canSaveAnyway: true }))).toMatchObject({ canSaveAnyway: true });
+    expect(outcomeOf(fail(422, 'test_failed', { ...base }))).toMatchObject({ canSaveAnyway: false });
+  });
+  it('says so in plain words: a refused key is not saved', () => {
+    expect(CONN_TEXT.refusedFinal).toBe('A key that the service refused is not saved. Change the value and try again.');
+    expect(CONN_TEXT.clipboard).toBe('The key may still be in your clipboard. Copy something else to clear it.');
   });
 });

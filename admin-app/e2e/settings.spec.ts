@@ -3,7 +3,9 @@
 // leaves this computer. The owner signs in with the authenticator OTP (one email OTP for the new computer), then:
 //   - a wrong authenticator OTP is refused, the right one opens the value step
 //   - a key that fails its test is not saved; "Change the value" goes back with the value kept; a good one is saved and tested
-//   - the step-up stays open: the next change goes straight to its value; "Save anyway" after a failed test is recorded as forced
+//   - the step-up stays open: the next change goes straight to its value; "Save anyway" only after a test that could not reach the
+//     service (never after a refusal), and it is recorded as forced
+//   - the clipboard line, and the banner when the saved keys could not be read
 //   - Test, Restore previous, Remove, a plain setting, the Google key file from a file, a step-up that ran out (asks again)
 //   - the value is wiped when the dialog is cancelled and is nowhere in the page, the storage or the emails
 //   - Activity names the changes; contrast and pictures of the screen and every dialog state
@@ -30,6 +32,7 @@ const GOOD_1 = 'good-token-one-0123456789-AB12';
 const GOOD_2 = 'good-token-two-0123456789-CD34';
 const GOOD_3 = 'good-token-three-012345678-EF56';
 const ENGAGE_BAD = 'invalid-engage-token-0123456789-GH78';
+const ENGAGE_LOST = 'unreachable-engage-token-0123456789-GH78'; // the dev server answers it like a lost connection
 const WRONG_OTP = '000000';
 
 let server: DevServer;
@@ -68,6 +71,15 @@ async function stepUp() {
   await dlg().getByLabel('Authenticator OTP').fill(await phoneCode(owner.secret, owner.clock));
   await dlg().getByRole('button', { name: 'Continue', exact: true }).click();
 }
+
+// The tests of a key have their own small budget (5 in 10 minutes, 30 a day); a screen test that tries many keys starts each
+// test with a fresh one, in the dev server's own database.
+function freshTestBudget() {
+  const d = new DatabaseSync(join(server.dataDir, 'cms.sqlite'));
+  d.prepare("DELETE FROM login_fails WHERE key LIKE 'rl:vault%'").run();
+  d.close();
+}
+test.beforeEach(() => freshTestBudget());
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
@@ -135,6 +147,7 @@ test('a wrong authenticator OTP is refused in the dialog; the right one opens th
   const field = dlg().getByLabel('New value');
   await expect(field).toHaveAttribute('type', 'password');
   await expect(field).toHaveAttribute('autocomplete', 'off');
+  await expect(dlg().getByTestId('clipboard-note')).toHaveText('The key may still be in your clipboard. Copy something else to clear it.');
   await field.fill(GOOD_1);
   await dlg().getByRole('button', { name: 'Show the value' }).click();
   await expect(field).toHaveAttribute('type', 'text');
@@ -166,7 +179,9 @@ test('a value with a problem is told so; a key that fails its test is not saved,
   await dlg().getByRole('button', { name: 'Test and save' }).click();
   await expect(dlg().getByText('It did not pass its test.')).toBeVisible({ timeout: 20_000 });
   await expect(dlg().getByRole('alert')).toContainText('Cloudflare refused this token');
-  await expect(dlg().getByRole('button', { name: 'Save anyway' })).toBeVisible();
+  // a refusal is final: no Save anyway, and the dialog says why
+  await expect(dlg().getByRole('button', { name: 'Save anyway' })).toHaveCount(0);
+  await expect(dlg().getByTestId('refused-final')).toHaveText('A key that the service refused is not saved. Change the value and try again.');
   await expect(dlg().getByRole('button', { name: 'Change the value' })).toBeVisible();
   await expect(dlg().getByRole('alert')).toBeFocused();
   await shoot('settings-dialog-failed');
@@ -196,15 +211,23 @@ test('a value with a problem is told so; a key that fails its test is not saved,
   await shoot('settings-saved');
 });
 
-test('the step-up stays open: the next change goes straight to its value, and "Save anyway" after a failed test is recorded as forced', async () => {
+test('the step-up stays open: the next change goes straight to its value, and "Save anyway" after a test that could not reach the service is recorded as forced', async () => {
   test.setTimeout(120_000);
   await row('ENGAGE_ADMIN_TOKEN').getByRole('button', { name: 'Set Comments server token' }).click();
   await expect(dlg().getByLabel('Authenticator OTP')).toHaveCount(0);
   await expect(dlg().getByLabel('New value')).toBeVisible();
+  // a refused token: nothing to save anyway
   await dlg().getByLabel('New value').fill(ENGAGE_BAD);
   await dlg().getByRole('button', { name: 'Test and save' }).click();
   await expect(dlg().getByRole('alert')).toContainText('The comments and reads server refused this token', { timeout: 20_000 });
+  await expect(dlg().getByRole('button', { name: 'Save anyway' })).toHaveCount(0);
+  await dlg().getByRole('button', { name: 'Change the value' }).click();
+  // a lost connection: the key could not be tested, so it may be saved anyway
+  await dlg().getByLabel('New value').fill(ENGAGE_LOST);
+  await dlg().getByRole('button', { name: 'Test and save' }).click();
+  await expect(dlg().getByRole('alert')).toContainText('The comments and reads server could not be reached', { timeout: 20_000 });
   await expect(dlg().getByText(/the email about the change says it was saved although its test had failed/)).toBeVisible();
+  await shoot('settings-dialog-save-anyway');
   await dlg().getByRole('button', { name: 'Save anyway' }).click();
   await expect(dlg()).toHaveCount(0, { timeout: 20_000 });
   await expect(status()).toContainText('Comments server token was saved without a passing test.');
@@ -223,7 +246,7 @@ test('Test says whether the key in use works, and a failing one says why', async
   await expect(win.getByTestId('test-CF_API_TOKEN')).toContainText('checked once the Cloudflare account is set');
   await row('ENGAGE_ADMIN_TOKEN').getByRole('button', { name: 'Test Comments server token' }).click();
   await expect(win.getByTestId('test-ENGAGE_ADMIN_TOKEN')).toContainText('It did not pass its test.', { timeout: 20_000 });
-  await expect(win.getByTestId('test-ENGAGE_ADMIN_TOKEN')).toContainText('refused this token');
+  await expect(win.getByTestId('test-ENGAGE_ADMIN_TOKEN')).toContainText('could not be reached');
   // an untested server key with a good name: Resend's own key answers its check or says why
   await row('RESEND_API_KEY').getByRole('button', { name: 'Test Resend key' }).click();
   await expect(win.getByTestId('test-RESEND_API_KEY')).toBeVisible({ timeout: 20_000 });
@@ -337,9 +360,9 @@ test('the Resend key is tested with a real send to the owner before it is saved'
 test('no value is in the page, the storage or any email; Activity names the changes', async () => {
   test.setTimeout(120_000);
   const everything = await win.evaluate(() => `${document.documentElement.outerHTML}\n${JSON.stringify({ ...localStorage })}\n${JSON.stringify({ ...sessionStorage })}`);
-  for (const v of [CANARY_BAD, GOOD_1, GOOD_2, GOOD_3, ENGAGE_BAD, 'BEGIN PRIVATE KEY', 're_dev_resend_key_0123456789_QQ11']) expect(everything, v).not.toContain(v);
+  for (const v of [CANARY_BAD, GOOD_1, GOOD_2, GOOD_3, ENGAGE_BAD, ENGAGE_LOST, 'BEGIN PRIVATE KEY', 're_dev_resend_key_0123456789_QQ11']) expect(everything, v).not.toContain(v);
   const sent = readFileSync(outbox, 'utf8');
-  for (const v of [CANARY_BAD, GOOD_1, GOOD_2, GOOD_3, ENGAGE_BAD, 'BEGIN PRIVATE KEY', 're_dev_resend_key_0123456789_QQ11']) expect(sent, v).not.toContain(v);
+  for (const v of [CANARY_BAD, GOOD_1, GOOD_2, GOOD_3, ENGAGE_BAD, ENGAGE_LOST, 'BEGIN PRIVATE KEY', 're_dev_resend_key_0123456789_QQ11']) expect(sent, v).not.toContain(v);
   expect(mails(NOTICE).length).toBeGreaterThanOrEqual(5);
   await nav('Activity').click();
   await expect(win.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
@@ -372,4 +395,25 @@ test('looks: contrast of the screen and of each dialog state, in light and dark'
   await checkContrast(win, 'dialog[open]', 'Settings dialog: the key file');
   await shoot('settings-dialog-keyfile');
   await dlg().getByRole('button', { name: 'Cancel' }).click();
+});
+
+test('when the saved keys cannot be read, a banner says so and the rows show what the server has', async () => {
+  test.setTimeout(120_000);
+  const d = new DatabaseSync(join(server.dataDir, 'cms.sqlite'));
+  d.exec('ALTER TABLE vault RENAME TO vault_off');
+  try {
+    await nav('Dashboard').click();
+    await nav('Settings').click();
+    await expect(win.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+    await expect(win.getByTestId('vault-unreadable')).toContainText('The keys saved in the app could not be read just now.', { timeout: 20_000 });
+    await checkContrast(win, 'main.page', 'Settings: the saved keys could not be read');
+    await shoot('settings-unreadable');
+  } finally {
+    d.exec('ALTER TABLE vault_off RENAME TO vault');
+    d.close();
+  }
+  await nav('Dashboard').click();
+  await nav('Settings').click();
+  await expect(win.getByRole('heading', { name: 'Connections', level: 2 })).toBeVisible();
+  await expect(win.getByTestId('vault-unreadable')).toHaveCount(0, { timeout: 40_000 });
 });

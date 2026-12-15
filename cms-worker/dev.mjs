@@ -194,7 +194,7 @@ export function devMail(dir, { log = console.log, env = process.env } = {}) {
 
 // Development only: the other services a new key is tested against (Settings > Connections). Cloudflare's token check and its
 // statistics read, the comments server's admin route and Google's token address answer "yes" unless the key or token has the word
-// "invalid" in it, so a screen test can make a test fail and pass. Nothing leaves this computer. `inner` is the stats fake
+// "invalid" in it (a refusal) or "unreachable" (a lost connection), so a screen test can make a test fail and pass. Nothing leaves this computer. `inner` is the stats fake
 // that --seed-stats installs as env.CLOUDFLARE: everything that is not a key check goes to it.
 export function devKeyServices(env, inner = null) {
   const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -205,6 +205,7 @@ export function devKeyServices(env, inner = null) {
     async fetch(url, init = {}) {
       const u = String(url);
       const token = String(init.headers?.Authorization ?? '').replace(/^Bearer /, '');
+      if (/unreachable/i.test(token)) throw new TypeError('fetch failed'); // a lost connection: the one failure that may be saved anyway
       if (/\/tokens\/verify$/.test(u)) {
         return bad(token) ? reply(401, { success: false, errors: [{ code: 1000, message: 'dev: invalid token' }] }) : reply(200, { success: true, result: { status: 'active', id: 'dev' } });
       }

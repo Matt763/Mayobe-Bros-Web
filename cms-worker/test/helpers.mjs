@@ -134,8 +134,10 @@ export const signIn = (env, body, opts) => twoStep(env, '/v1/auth/login', body, 
 export const acceptInvite = (env, body, opts) => twoStep(env, '/v1/setup/accept', body, opts);
 
 // overrides: anything to add or replace, e.g. { GITHUB: new FakeGitHub() }. GITHUB stays undefined unless given.
+let envCount = 0;
 export function makeEnv(overrides = {}) {
   const env = {
+    VAULT_CACHE_KEY: `test-env-${++envCount}`, // the key vault keeps one cache per isolate: every test database gets its own
     DB: makeD1(new URL('../migrations/', import.meta.url)),
     MEDIA: makeR2(),
     SITE_ORIGIN: 'https://mayobebros.com',

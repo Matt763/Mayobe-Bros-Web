@@ -84,6 +84,9 @@ async function openCalendar(win: Page) {
 /** Edits the live post (a line at the end) and publishes it; returns the commit. */
 async function publishEdit(win: Page, line: string): Promise<string> {
   await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible({ timeout: 20_000 });
+  // the server refuses a named author who is not on the team (hardening 2026-12-14), and this fixture post names someone else: the owner is
+  // chosen as the author first, like e2e/publish.spec.ts does (the server rule is not relaxed)
+  await win.getByLabel('Author', { exact: true }).selectOption({ label: 'Baraka Dashboard Owner' });
   await win.getByRole('textbox', { name: 'Text', exact: true }).click();
   await win.keyboard.press('Control+End');
   await win.keyboard.insertText(line);

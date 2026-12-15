@@ -89,7 +89,10 @@ prints nothing secret, and never runs wrangler or sets a secret itself. Nothing 
     `GOOGLE_GSC_SECRET`, `GOOGLE_GSC_REFRESH`) and the four plain settings (`CF_ACCOUNT_ID`, `CWA_SITE_TAG`, `GSC_PROPERTY`, `MAIL_FROM`) can be changed in the
     app (the app's value wins; Remove returns to `wrangler`'s). `PEPPER`, `TOTP_KEY`, `GH_APP_ID`, `GH_APP_KEY` and `GH_INSTALLATION_ID` stay `wrangler secret`s
     and cannot be changed from the app, on purpose. If you ever replace `TOTP_KEY`, every key saved in the app becomes unreadable: set each again.
-    Details: "Keys in the app" in `cms-worker/README.md`.
+    Details: "Keys in the app" in `cms-worker/README.md`. Afterwards delete the old `wrangler secret` of every key now kept in the app
+    (`npx wrangler secret delete NAME`): it stays valid, and is the fallback, until you do. **If a key or sender saved in the app ever cuts your email off**
+    (new-device OTPs stop arriving), undo it outside the app: `npx wrangler d1 execute mayobe-cms --remote --command "DELETE FROM vault WHERE name='RESEND_API_KEY'"`
+    (and `DELETE FROM app_settings WHERE name='MAIL_FROM'` for the sender), then sign in again: the Worker uses the `wrangler secret` and `vars` again.
 
 ## G. Your owner account (the first run: no invitation key; design 2026-12-14)
 

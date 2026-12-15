@@ -137,9 +137,13 @@
       <h2 id="conn-title" class="section-label">Connections</h2>
       <p class="intro">
         A change asks for your authenticator one-time password (OTP), is tested first and is emailed to you.
-        A value is never shown again after it is saved. For a token the app shows only its last 4 characters.
+        A value is never shown again after it is saved. For a long token the app shows only its last 4 characters.
         <span class="open" class:on={!!left} data-testid="step-state"><Icon name={left ? 'lock-open' : 'lock-keyhole'} size={15} />{left ? `Changes are open. ${left.text}` : 'Changes ask for an authenticator OTP.'}</span>
       </p>
+
+      {#if !list.vaultReadable}
+        <p class="bad unread" role="alert" data-testid="vault-unreadable"><Icon name="circle-alert" size={15} />{CONN_TEXT.vaultUnreadable}</p>
+      {/if}
 
       <div class="groups" use:reveal={{ off: !rise.take() }}>
         {#each GROUPS as g (g.id)}
@@ -266,6 +270,7 @@
   .bad { color: var(--t-danger); }
   .good { color: var(--t-ok); }
   .warn :global(.icon), .bad :global(.icon), .good :global(.icon) { margin-top: 0.15rem; flex: none; }
+  .unread { margin: 0 0 1rem; }
   .acts { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.4rem; }
   .acts :global(.ui-btn) { min-height: 2.75rem; }
   .test { display: grid; gap: 0.15rem; margin-top: 0.3rem; }

@@ -363,6 +363,18 @@ run them, nothing is sent by the script):
   Run them in order, then accept the invite in the app (with the email OTP) and set everything up again.
   `CMS_PEPPER` must be the same value as the Worker's `PEPPER` secret, or the key will not be accepted.
 
+- **A key or sender saved in the app cut your email off** (a new key Resend turned out to refuse, or a sender that is not verified): the app
+  needs email to sign you in on a new device, so undo it from the command line, outside the app. The app offers "Save anyway" only when the
+  service could not be reached, never for a key the service refused, so this is rare. Run from `cms-worker/`; the Worker then uses the
+  `wrangler secret` and `vars` again, and every change takes up to 30 seconds to be seen everywhere:
+  ```
+  npx wrangler d1 execute mayobe-cms --remote --command "DELETE FROM vault WHERE name='RESEND_API_KEY'"
+  npx wrangler d1 execute mayobe-cms --remote --command "DELETE FROM app_settings WHERE name='MAIL_FROM'"
+  ```
+  The first removes the Resend key saved in the app, the second the sender saved in the app. Use only the one that is wrong. The same two
+  commands with another name from the lists in "Keys in the app" remove any other key or setting saved in the app. Sign in again with the
+  OTP; if the `wrangler secret` itself is wrong, change it with `npx wrangler secret put RESEND_API_KEY`.
+
 #### If PEPPER is lost
 
 Cloudflare cannot show a secret again, so the only readable copy of `PEPPER` is the one in your password manager. If
@@ -411,10 +423,19 @@ because the apps never hold a key: they talk to this one Worker. Only the **owne
 **How it works.** `getSecret(env, name)` is the vault row when there is one, else `env[name]`: the Cloudflare secrets keep working and
 nothing has to be moved first. "Remove" in the app deletes the vault row and the Worker's own value is used again. A value is sealed with
 AES-256-GCM (`src/crypto.js`) under a key derived by HKDF from `TOTP_KEY` with its own label (`vault-v1`), and the NAME is bound as
-additional data, so a database copy alone shows nothing and a ciphertext copied to another name opens nothing. **Consequence: changing
+additional data together with the row's version (`NAME:VERSION`), so a database copy alone shows nothing, a ciphertext copied to another name
+opens nothing and a row put back to an older version opens nothing (a restore seals the value again under its new version). **Consequence: changing
 `TOTP_KEY` also makes every saved key unreadable** (the screen says "unreadable"; set the key again or Remove it). Each isolate keeps the
 decrypted values for 30 seconds, keyed by each row's version, so a change in another isolate is live within 30 seconds and one in this
-isolate at once. The stats cron reads the vault in the same D1 batch that takes its lease, so its subrequest count is unchanged.
+isolate at once. The cache is one per isolate (not per binding object, so a fresh binding wrapper cannot make it miss; `VAULT_CACHE_KEY` exists
+only so that tests with several databases do not share it). The stats cron reads the vault in the same D1 batch that takes its lease, so its
+subrequest count is unchanged. When the vault cannot be read (D1 down, a missing table, a changed `TOTP_KEY`), the Worker runs on the values set on
+the server, writes ONE console warning a minute (never a value) and the Connections screen shows a banner saying the saved keys could not be read.
+
+**After a key moves into the app, the old `wrangler secret` stays valid until you delete it.** It is the fallback when the vault cannot be read, and
+it is still a working key: once the app holds the new one, delete the old secret (`npx wrangler secret delete NAME`) or revoke it at the provider, so
+one key is left. Removing a key from the app also removes its previous value (the one-step history goes with the row); "Restore previous" works
+only while the key is in the app. A restored value keeps the "saved although its test had failed" mark it had.
 
 **Rules** (all enforced by the server, tested in `scripts/tests/cms-vault.test.mjs`):
 - A value is write-only: no route returns it, no audit row, error, log or email holds it. The screen shows "Set in the app" or "Set on the
@@ -422,12 +443,19 @@ isolate at once. The stats cron reads the vault in the same D1 batch that takes 
 - Every write needs a fresh authenticator OTP in the same session (`POST /v1/settings/step-up`, valid 5 minutes, shares the sign-in
   lockout counters). No authenticator on: no write.
 - The value is tested before it is saved. A failed test refuses the save and says which part failed in plain words. "Save anyway" exists
-  only right after a failed test of that exact value (within 10 minutes), is recorded as forced and says so in the notice email.
+  only right after a test that could not reach the service (a lost connection, a timeout, an answer it does not know, or the service's own rate
+  limit) for that exact value (within 10 minutes), is recorded as forced and says so in the notice email. A definite refusal (a refused key, token
+  or sender, a missing permission) is final: the server answers `canSaveAnyway: false`, refuses `skip_after_fail` and the app shows no button.
+- Tests have their own budget, apart from the email OTP budget: 5 tests in 10 minutes and 30 a day for the owner (`vaulttest`, `vaultday` in
+  `src/limits.js`), 429 with `Retry-After`. A test that carries a value needs the same fresh authenticator OTP as a save, so a stolen session alone
+  cannot use the Worker to check stolen keys or to send mail. The Resend test message is not counted in the shared 200-a-day mail budget.
+- No test follows a redirect (`redirect: 'manual'`; a redirect answer is a failed test) so a key is never sent to another host.
 - The previous value is kept one step: "Restore previous" swaps current and previous.
 - Every change is an audit row (`vault.put`, `vault.delete`, `vault.restore`, `vault.plain.put`, `vault.plain.delete`, `vault.step_up`; a name,
   who, never a value) and an email to the owner ("A connection key was changed").
 - 30 calls of the screen in 10 minutes (the `vault` bucket in `src/limits.js`), bodies at most 16 KB, control and bidirectional characters
-  refused; a key file is read as JSON and only `client_email` and `private_key` are kept.
+  refused, also when written as a JSON escape inside a key file; a key file is read as JSON and only `client_email` and `private_key` are kept.
+- The hint (the last 4 characters) is shown only for a single-line token of 24 characters or more.
 - A table that does not exist yet (migration `0019` not applied) or a failed read is the same as an empty vault: the Worker's own values
   are used and nothing breaks.
 

@@ -2,16 +2,18 @@
 // only as `wrangler secret`s (design 2026-12-15, Part K). A change reaches every app and every job at once, because the apps
 // never hold a key: they talk to this one Worker.
 //
-//   - A closed list of names. SECRET_NAMES are sealed in `vault` (AES-256-GCM, key = HKDF(TOTP_KEY, "vault-v1"), the NAME as
-//     additional data, so a ciphertext copied to another row opens nothing). PLAIN_NAMES are ordinary settings in
+//   - A closed list of names. SECRET_NAMES are sealed in `vault` (AES-256-GCM, key = HKDF(TOTP_KEY, "vault-v1"), the NAME and the
+//     row's VERSION as additional data, so a ciphertext copied to another row, or put back to an older version, opens nothing). PLAIN_NAMES are ordinary settings in
 //     `app_settings`. NEVER are the root of trust (PEPPER, TOTP_KEY, the GitHub App values): refused with a clear 400.
 //   - getSecret(env, name) / getSetting(env, name): the vault's value when there is one, else env[name] (the Cloudflare secret
 //     or variable keeps working; deleting the row goes back to it). withVault(env) is the same for every name at once: an env
 //     object whose managed names hold the resolved values, for the code that reads `env.X` (the stats jobs and routes).
 //   - One D1 read per miss: a single statement reads every row, and the isolate keeps the result for 30 seconds (CACHE_MS),
-//     keyed by each row's version and iv, so a value is decrypted again only when its row changed. A write in THIS isolate
-//     drops the cache at once; another isolate sees it within 30 seconds. The read goes through env.DB, so the stats cron's
-//     budget (cf.js countedDb) counts it. A table that does not exist yet (the migration is not applied) or a failed read
+//     keyed by each row's version and iv, so a value is decrypted again only when its row changed. The cache is one per isolate
+//     (module level, keyed by env.VAULT_CACHE_KEY, 'd1' when unset: the Worker has one database, and a fresh binding object
+//     per request cannot make it miss; the tests give every test database its own key). A write in THIS isolate drops the cache
+//     at once; another isolate sees it within 30 seconds. The read goes through env.DB, so the stats cron's budget (cf.js
+//     countedDb) counts it. A table that does not exist yet (the migration is not applied) or a failed read
 //     is the same as an empty vault: the Worker's own values are used and nothing breaks.
 //   - A value is NEVER returned by any function that reaches a route, written to an audit row, an error or a log. The only
 //     place a value leaves is getSecret / withVault, for the jobs that need it.
@@ -38,6 +40,7 @@ export const LABELS = Object.freeze({
 });
 
 export const CACHE_MS = 30_000;
+export const HINT_MIN = 24;
 const VAULT_LABEL = 'vault-v1';
 
 /** 'secret' | 'plain' | 'never' | null for a name. */
@@ -51,7 +54,8 @@ export function kindOf(name) {
 // ---------------- value rules ----------------
 
 // Per name: single-line tokens are printable ASCII with no space (a pasted key never has one; a stray space or line break is a
-// paste mistake), 16 characters at least (the hint shows the last 4, so no value may be mostly hint); the key file is JSON.
+// paste mistake), 16 characters at least; the hint (the last 4) is shown only for a value of 24 or more, so it is never a quarter
+// of the key; the key file is JSON and has no hint.
 const RULES = {
   RESEND_API_KEY: { kind: 'line', min: 16, max: 256 },
   CF_API_TOKEN: { kind: 'line', min: 16, max: 256 },
@@ -80,7 +84,21 @@ const bad = (error) => ({ ok: false, error, message: WORDS[error] });
 // tab, line feed and carriage return (a key file is text with line breaks).
 // eslint-disable-next-line no-control-regex
 const HIDDEN_JSON = /[\p{Cf}\u2028\u2029\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u;
-const PEM = /^-----BEGIN PRIVATE KEY-----[A-Za-z0-9+/=\s]+-----END PRIVATE KEY-----\s*$/;
+const PEM = /^-----BEGIN PRIVATE KEY-----[A-Za-z0-9+/= \t\r\n]+-----END PRIVATE KEY-----[ \t\r\n]*$/;
+// The same hidden characters written as a JSON escape (backslash, u and four hex digits): JSON.parse turns them into the real
+// character, so the raw text is read for them too (controls except tab, line feed, carriage return; soft hyphen; format
+// characters; line and paragraph separators; the byte order mark).
+const ESCAPED_HIDDEN = /\\u(?:00(?:0[0-8bcef]|1[0-9a-f]|7f|8[0-9a-f]|9[0-9a-f]|ad)|061c|180e|200[b-f]|202[a-e]|206[0-9a-f]|2028|2029|feff)/i;
+// Every string inside the parsed file (the file is small and shallow: depth 4, 60 values).
+function hiddenInside(v, depth = 0, seen = { n: 0 }) {
+  if (typeof v === 'string') return HIDDEN_JSON.test(v);
+  if (!v || typeof v !== 'object' || depth > 4) return false;
+  for (const x of Array.isArray(v) ? v : Object.values(v)) {
+    if (++seen.n > 60) return true;
+    if (hiddenInside(x, depth + 1, seen)) return true;
+  }
+  return false;
+}
 
 /**
  * A secret as typed or pasted, checked and made ready to store. Returns { ok: true, value, hint } or { ok: false, error, message }
@@ -98,10 +116,10 @@ export function normalizeSecret(name, raw) {
     if (!/^[\x21-\x7e]+$/.test(t)) return bad('value_characters');
     if (t.length < rule.min) return bad('value_short');
     if (t.length > rule.max) return bad('value_long');
-    return { ok: true, value: t, hint: t.slice(-4) };
+    return { ok: true, value: t, hint: t.length >= HINT_MIN ? t.slice(-4) : '' };
   }
   if (t.length > rule.max) return bad('value_long');
-  if (HIDDEN_JSON.test(t)) return bad('value_characters');
+  if (HIDDEN_JSON.test(t) || ESCAPED_HIDDEN.test(t)) return bad('value_characters');
   if (t.length < rule.min) return bad('not_key_file');
   let k;
   try {
@@ -109,9 +127,10 @@ export function normalizeSecret(name, raw) {
   } catch {
     return bad('not_key_file');
   }
+  if (hiddenInside(k)) return bad('value_characters');
   const email = typeof k?.client_email === 'string' ? k.client_email.trim() : '';
   const pem = typeof k?.private_key === 'string' ? k.private_key : '';
-  if (!/^[^\s@]{1,100}@[^\s@]{1,150}$/.test(email) || !PEM.test(pem)) return bad('not_key_file');
+  if (!/^[\x21-\x3f\x41-\x7e]{1,100}@[\x21-\x3f\x41-\x7e]{1,150}$/.test(email) || !PEM.test(pem)) return bad('not_key_file');
   const value = JSON.stringify({ client_email: email, private_key: pem });
   if (value.length > rule.max) return bad('value_long');
   return { ok: true, value, hint: '' };
@@ -156,12 +175,25 @@ export async function vaultKey(env) {
   return out;
 }
 
-const views = new WeakMap(); // the real D1 binding -> { at, secrets: Map(name -> { tag, value|null }), plain: Map(name -> value) }
-/** The D1 binding behind a counted wrapper (stats/cf.js countedDb sets `_root`). */
-export const rootOf = (db) => db?._root ?? db;
+const views = new Map(); // cache key -> { at, failed?, secrets: Map(name -> { tag, value|null }), plain: Map(name -> value) }
+// One cache per isolate: the Worker has one database, so the key is a constant and a new binding object cannot miss the cache.
+// A test that makes several databases gives each its own env.VAULT_CACHE_KEY.
+const cacheKey = (env) => (typeof env?.VAULT_CACHE_KEY === 'string' && env.VAULT_CACHE_KEY ? env.VAULT_CACHE_KEY : 'd1');
 /** Forgets what this isolate kept (after a write here; tests). */
 export function invalidate(env) {
-  if (env?.DB) views.delete(rootOf(env.DB));
+  views.delete(cacheKey(env));
+}
+
+/** What the sealed value of a row is bound to: its name and its version (a ciphertext put back to an older version opens nothing). */
+export const aadOf = (name, version) => `${name}:${version}`;
+
+// One console warning (no value) when the vault could not be read, at most one a minute per isolate: the Worker then runs on the
+// values set on the server, and the owner should know.
+let lastWarn = 0;
+function warnUnreadable(what, now) {
+  if (now - lastWarn < 60_000) return;
+  lastWarn = now;
+  console.warn(`vault_${what}: the keys saved in the app could not be read, the values set on the server are used`);
 }
 
 const LOAD_SQL = `SELECT 'secret' AS kind, name, version, iv, ciphertext, '' AS value FROM vault
@@ -171,12 +203,14 @@ const LOAD_SQL = `SELECT 'secret' AS kind, name, version, iv, ciphertext, '' AS 
 function failedRead(env, hit, now) {
   const kept = hit ?? { at: now, secrets: new Map(), plain: new Map() };
   kept.at = now;
-  views.set(rootOf(env.DB), kept);
+  kept.failed = true;
+  views.set(cacheKey(env), kept);
+  warnUnreadable('read_failed', now);
   return kept;
 }
 
 const freshView = (env, now) => {
-  const hit = views.get(rootOf(env.DB));
+  const hit = views.get(cacheKey(env));
   return hit && now - hit.at < CACHE_MS ? hit : null;
 };
 
@@ -190,9 +224,9 @@ async function view(env) {
     rows = (await env.DB.prepare(LOAD_SQL).all()).results;
   } catch (e) {
     if (e?.message === 'budget') throw e; // a cron run that has no calls left says so: never a silent fallback
-    return failedRead(env, views.get(rootOf(env.DB)), now);
+    return failedRead(env, views.get(cacheKey(env)), now);
   }
-  return build(env, views.get(rootOf(env.DB)), rows, now);
+  return build(env, views.get(cacheKey(env)), rows, now);
 }
 
 /**
@@ -205,14 +239,13 @@ export function loadStatement(env) {
   return env.DB.prepare(LOAD_SQL);
 }
 export async function absorbRows(env, rows) {
-  const hit = views.get(rootOf(env.DB));
+  const hit = views.get(cacheKey(env));
   return Array.isArray(rows) ? build(env, hit, rows, Date.now()) : failedRead(env, hit, Date.now());
 }
 
 // The cache of one D1 binding after `rows` (the answer of LOAD_SQL), built on `hit` (the earlier cache: the decrypted value of
 // every row that did not change, same version and iv, is reused and not opened again).
 async function build(env, hit, rows, now) {
-  const root = rootOf(env.DB);
   const next = { at: now, secrets: new Map(), plain: new Map() };
   let key = null;
   let keyFailed = false;
@@ -231,7 +264,7 @@ async function build(env, hit, rows, now) {
     if (!keyFailed) {
       try {
         key ??= await vaultKey(env);
-        value = await unseal(`v1.${r.iv}.${r.ciphertext}`, key, r.name);
+        value = await unseal(`v1.${r.iv}.${r.ciphertext}`, key, aadOf(r.name, r.version));
       } catch {
         if (key === null) keyFailed = true;
         value = null; // unreadable (another TOTP_KEY, a moved or damaged row): the Worker's own value is used and the screen says so
@@ -239,7 +272,8 @@ async function build(env, hit, rows, now) {
     }
     next.secrets.set(r.name, { tag, value });
   }
-  views.set(root, next);
+  views.set(cacheKey(env), next);
+  if (keyFailed || [...next.secrets.values()].some((h) => h.value == null)) warnUnreadable('unreadable', now);
   return next;
 }
 
@@ -273,24 +307,35 @@ export async function withVault(env) {
 
 // ---------------- writes ----------------
 
-/** Seals and stores a checked secret. Returns the new version. The previous value is kept one step. */
+/** Seals and stores a checked secret under its NEW version (name and version are the additional data). Returns the new version. The previous value is kept one step. */
 export async function putSecret(env, name, value, hint, { by = null, forced = false, now = Date.now() } = {}) {
   if (!SECRET_NAMES.includes(name)) throw new Error('unknown_secret');
-  const sealed = await seal(value, await vaultKey(env), name);
-  const [, iv, ct] = sealed.split('.');
-  const row = await env.DB.prepare(
-    `INSERT INTO vault (name, ciphertext, iv, version, hint, updated_by, updated_at, forced) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7)
-     ON CONFLICT(name) DO UPDATE SET
-       prev_ciphertext = vault.ciphertext, prev_iv = vault.iv, prev_hint = vault.hint,
-       ciphertext = excluded.ciphertext, iv = excluded.iv, hint = excluded.hint,
-       version = vault.version + 1, updated_by = excluded.updated_by, updated_at = excluded.updated_at, forced = excluded.forced
-     RETURNING version`,
-  ).bind(name, ct, iv, hint, by, now, forced ? 1 : 0).first();
-  invalidate(env);
-  return row.version;
+  const key = await vaultKey(env);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const cur = await env.DB.prepare('SELECT version FROM vault WHERE name = ?').bind(name).first();
+    const next = (cur?.version ?? 0) + 1;
+    const [, iv, ct] = (await seal(value, key, aadOf(name, next))).split('.');
+    const row = cur
+      ? await env.DB.prepare(
+        `UPDATE vault SET
+           prev_ciphertext = ciphertext, prev_iv = iv, prev_hint = hint, prev_version = version, prev_forced = forced,
+           ciphertext = ?2, iv = ?3, hint = ?4, version = ?5, updated_by = ?6, updated_at = ?7, forced = ?8
+         WHERE name = ?1 AND version = ?9 RETURNING version`,
+      ).bind(name, ct, iv, hint, next, by, now, forced ? 1 : 0, cur.version).first()
+      : await env.DB.prepare(
+        `INSERT INTO vault (name, ciphertext, iv, version, hint, updated_by, updated_at, forced) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7)
+         ON CONFLICT(name) DO NOTHING RETURNING version`,
+      ).bind(name, ct, iv, hint, by, now, forced ? 1 : 0).first();
+    if (row) {
+      invalidate(env);
+      return row.version;
+    }
+    // another save got in between the read and the write: the version this was sealed for is gone, so seal again
+  }
+  throw new Error('changed');
 }
 
-/** Removes the saved value: the Worker's own is used again. False when there was none. */
+/** Removes the saved value, and the previous one with it: the Worker's own is used again. False when there was none. */
 export async function deleteSecret(env, name) {
   if (!SECRET_NAMES.includes(name)) throw new Error('unknown_secret');
   const row = await env.DB.prepare('DELETE FROM vault WHERE name = ? RETURNING version').bind(name).first();
@@ -299,25 +344,31 @@ export async function deleteSecret(env, name) {
 }
 
 /**
- * Puts the previous value back (current and previous swap, so a second restore undoes the first). Returns the new version, or
- * null when there is no previous value; throws Error('unreadable') when the previous value cannot be opened (nothing changes) and
- * Error('changed') when the row moved while this ran.
+ * Puts the previous value back (current and previous swap, so a second restore undoes the first; the value is sealed again under
+ * the new version, and each value keeps its own "forced" mark). Returns the new version, or null when there is no previous
+ * value; throws Error('unreadable') when the previous value cannot be opened (nothing changes) and Error('changed') when the row
+ * moved while this ran.
  */
 export async function restoreSecret(env, name, { by = null, now = Date.now() } = {}) {
   if (!SECRET_NAMES.includes(name)) throw new Error('unknown_secret');
-  const r = await env.DB.prepare('SELECT version, prev_ciphertext, prev_iv FROM vault WHERE name = ?').bind(name).first();
+  const r = await env.DB.prepare('SELECT version, prev_ciphertext, prev_iv, prev_version FROM vault WHERE name = ?').bind(name).first();
   if (!r || r.prev_ciphertext == null) return null;
+  const key = await vaultKey(env);
+  let plain;
   try {
-    await unseal(`v1.${r.prev_iv}.${r.prev_ciphertext}`, await vaultKey(env), name);
+    plain = await unseal(`v1.${r.prev_iv}.${r.prev_ciphertext}`, key, aadOf(name, r.prev_version));
   } catch {
     throw new Error('unreadable');
   }
+  const next = r.version + 1;
+  const [, iv, ct] = (await seal(plain, key, aadOf(name, next))).split('.');
   const row = await env.DB.prepare(
-    `UPDATE vault SET ciphertext = prev_ciphertext, iv = prev_iv, hint = COALESCE(prev_hint, ''),
-       prev_ciphertext = ciphertext, prev_iv = iv, prev_hint = hint,
-       version = version + 1, updated_by = ?2, updated_at = ?3, forced = 0
-     WHERE name = ?1 AND version = ?4 AND prev_ciphertext IS NOT NULL RETURNING version`,
-  ).bind(name, by, now, r.version).first();
+    `UPDATE vault SET
+       ciphertext = ?2, iv = ?3, hint = COALESCE(prev_hint, ''), forced = COALESCE(prev_forced, 0),
+       prev_ciphertext = ciphertext, prev_iv = iv, prev_hint = hint, prev_version = version, prev_forced = forced,
+       version = ?4, updated_by = ?5, updated_at = ?6
+     WHERE name = ?1 AND version = ?7 AND prev_ciphertext IS NOT NULL RETURNING version`,
+  ).bind(name, ct, iv, next, by, now, r.version).first();
   invalidate(env);
   if (!row) throw new Error('changed');
   return row.version;
@@ -353,6 +404,7 @@ export async function listConnections(env) {
   const v = await view(env);
   let vrows = [];
   let prows = [];
+  let readable = !!v && !v.failed;
   try {
     vrows = (await env.DB.prepare(
       `SELECT v.name, v.version, v.hint, v.updated_at, v.forced, v.prev_ciphertext IS NOT NULL AS can_restore, u.name AS by_name
@@ -362,7 +414,7 @@ export async function listConnections(env) {
       'SELECT s.name, s.value, s.updated_at, u.name AS by_name FROM app_settings s LEFT JOIN users u ON u.id = s.updated_by',
     ).all()).results;
   } catch {
-    // no tables yet: everything comes from the Worker
+    readable = false; // no tables yet, or D1 did not answer: what is shown comes from the Worker, and the screen says so
   }
   const vault = new Map(vrows.map((r) => [r.name, r]));
   const plain = new Map(prows.map((r) => [r.name, r]));
@@ -381,7 +433,7 @@ export async function listConnections(env) {
     const own = plainOk(name, env?.[name]);
     return { name, kind: 'plain', set: own, source: own ? 'cloudflare' : 'none', value: own ? String(env[name]).trim() : '', updatedBy: null, updatedAt: null };
   });
-  return { secrets, settings, kept: [...NEVER] };
+  return { secrets, settings, kept: [...NEVER], vaultReadable: readable };
 }
 
 /** The "Save anyway" proof: HMAC(PEPPER, "vault-fail:" + name + ":" + value). Never stores the value. */

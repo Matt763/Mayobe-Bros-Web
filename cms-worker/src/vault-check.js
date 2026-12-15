@@ -15,7 +15,6 @@
 // { passed: false, part, message }. Written against the same test fakes as the stats jobs: env.MAIL_FETCH (Resend),
 // env.CLOUDFLARE (Cloudflare and the engage server), env.GOOGLE (Google).
 import { sendMail, keyTestEmail } from './mail.js';
-import { countDaily } from './challenge.js';
 import { getSecret, getSetting, normalizePlain } from './vault.js';
 import { cfFetchText, timedFetchText, CF_API, GRAPHQL_URL, ACCOUNT_REQUESTS_QUERY } from './stats/cf.js';
 import { googleToken, resetGoogleTokenCache, GSC_SCOPE } from './stats/google.js';
@@ -32,7 +31,6 @@ const MESSAGE = {
   resendOdd: 'Resend answered in a way the app does not know. Try again.',
   resendSender: 'Resend would not send from the sender address. Check that its domain is verified in Resend and that the key may send.',
   resendMessage: 'Resend refused the test message. Check the sender address in the settings below.',
-  resendDaily: 'The daily email limit of this server is used up. Try again tomorrow.',
   resendNoSender: 'The email sender address is not set. Set it in the settings below first.',
   resendNoAddress: 'The owner account has no email address to send the test to.',
   cfToken: 'Cloudflare refused this token. Check that it is the right token and that it is still active.',
@@ -70,7 +68,7 @@ async function testResend(env, value, ctx) {
   }
   const named = json(res.text)?.name;
   const restricted = res.status === 401 && named === 'restricted_api_key'; // a key made to send only: real, and what we recommend
-  if (res.status === 429) return fixed('key', MESSAGE.resendBusy);
+  if (res.status === 429) return fixed('limit', MESSAGE.resendBusy);
   if (!(res.status === 200 || restricted)) {
     if (res.status === 401 || res.status === 403) return fixed('key', MESSAGE.resendKey);
     return fixed('connection', res.status >= 500 ? MESSAGE.resendDown : MESSAGE.resendOdd);
@@ -79,7 +77,6 @@ async function testResend(env, value, ctx) {
   if (!to) return fixed('message', MESSAGE.resendNoAddress);
   const from = String(await getSetting(env, 'MAIL_FROM')).trim();
   if (!from) return fixed('sender', MESSAGE.resendNoSender);
-  if (!(await countDaily(env, ctx.now))) return fixed('limit', MESSAGE.resendDaily);
   const sent = await sendMail(env, { to, ...keyTestEmail({ at: ctx.now }) }, { apiKey: value, from });
   if (sent.ok) return ok('Resend accepted the key', 'A test message was sent to your own address');
   switch (sent.code) {

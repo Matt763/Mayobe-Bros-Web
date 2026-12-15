@@ -65,7 +65,6 @@ export function countedDb(db, countOn) {
     raw: (...a) => { countOn(1); return st.raw(...a); },
   });
   return {
-    _root: db?._root ?? db, // the real binding: the vault's cache (src/vault.js) is kept per binding, not per cron run
     prepare: (sql) => wrap(db.prepare(sql)),
     batch: (list) => { countOn(1); return db.batch(list.map((s) => s?._inner ?? s)); },
   };
@@ -104,7 +103,9 @@ export async function timedFetchText(env, f, url, init, id) {
     }, timeoutMs(env));
   });
   const work = (async () => {
-    const res = await f(url, { ...init, signal: ac.signal });
+    // A redirect is never followed (the Authorization header must not travel to another host): it is a failed request.
+    const res = await f(url, { redirect: 'manual', ...init, signal: ac.signal });
+    if (res.status >= 300 && res.status < 400) throw fail(id, 'redirect');
     const text = await res.text();
     return { status: res.status, text };
   })();

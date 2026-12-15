@@ -50,11 +50,13 @@ function makeCf() {
     calls: [],
     accept: () => true, // (token) -> true when the fake accepts it
     graphql: 'ok', // 'ok' | 'denied' | 'throw'
+    down: false, // every call fails like a lost connection
     engageOdd: false,
     async fetch(url, init = {}) {
       const u = String(url);
       const token = String(init.headers?.Authorization ?? '').replace(/^Bearer /, '');
-      cf.calls.push({ url: u, method: init.method || 'GET', token });
+      cf.calls.push({ url: u, method: init.method || 'GET', token, redirect: init.redirect });
+      if (cf.down) throw new TypeError('fetch failed');
       if (/\/tokens\/verify$/.test(u)) {
         return cf.accept(token) ? reply(200, { success: true, result: { status: 'active', id: 'x' } }) : reply(401, { success: false, errors: [{ code: 1000, message: 'Invalid API Token' }] });
       }
@@ -83,7 +85,7 @@ function makeGoogle() {
     accept: () => true, // (URLSearchParams form) -> true when the fake accepts it
     async fetch(url, init = {}) {
       const form = new URLSearchParams(String(init.body ?? ''));
-      g.calls.push({ url: String(url), grant: form.get('grant_type'), secret: form.get('client_secret'), refresh: form.get('refresh_token'), assertion: form.get('assertion') });
+      g.calls.push({ redirect: init.redirect, url: String(url), grant: form.get('grant_type'), secret: form.get('client_secret'), refresh: form.get('refresh_token'), assertion: form.get('assertion') });
       return g.accept(form) ? reply(200, { access_token: 'tok-example', expires_in: 3600 }) : reply(400, { error: 'invalid_grant' });
     },
   };
@@ -113,7 +115,7 @@ const makeOwner = (env) => ready(env, 'owner@example.com', 'Mclean Mbaga', 'owne
 const wire = []; // every answer the Worker gave in this file, as text: scanned for values
 // One call. The screen's rate limit (30 calls in 10 minutes) is cleared before each call unless the test is about it ({ limit: true }).
 async function api(env, method, path, opts) {
-  if (!opts?.limit) await env.DB.prepare("DELETE FROM login_fails WHERE key LIKE 'rl:vault:%'").run();
+  if (!opts?.limit) await env.DB.prepare("DELETE FROM login_fails WHERE key LIKE 'rl:vault%'").run();
   const r = await call(env, method, path, opts);
   wire.push(JSON.stringify(r.json), JSON.stringify([...r.headers]));
   return r;
@@ -327,14 +329,14 @@ test('vault cache: another isolate\'s change shows within 30 seconds (fake clock
     assert.equal(await vault.getSecret(env, 'CF_API_TOKEN'), 'server-token-0123456789abcdef'); // read at t0
     // a write made by ANOTHER isolate: straight into the table, this isolate's cache does not know
     const key = await vault.vaultKey(env);
-    const [, iv, ct] = (await seal(canary('CF_API_TOKEN', 2), key, 'CF_API_TOKEN')).split('.');
+    const [, iv, ct] = (await seal(canary('CF_API_TOKEN', 2), key, vault.aadOf('CF_API_TOKEN', 1))).split('.');
     await env.DB.prepare("INSERT INTO vault (name, ciphertext, iv, version, hint, updated_at) VALUES ('CF_API_TOKEN', ?, ?, 1, ?, ?)").bind(ct, iv, TAIL, t).run();
     t += 29_000;
     assert.equal(await vault.getSecret(env, 'CF_API_TOKEN'), 'server-token-0123456789abcdef', 'still cached at 29 s');
     t += 2_000;
     assert.equal(await vault.getSecret(env, 'CF_API_TOKEN'), canary('CF_API_TOKEN', 2), 'new after 30 s');
     // the row is replaced by another one at the SAME version (a delete and a new save elsewhere): the iv tells them apart
-    const [, iv2, ct2] = (await seal(canary('CF_API_TOKEN', 3), key, 'CF_API_TOKEN')).split('.');
+    const [, iv2, ct2] = (await seal(canary('CF_API_TOKEN', 3), key, vault.aadOf('CF_API_TOKEN', 1))).split('.');
     await env.DB.prepare("DELETE FROM vault WHERE name = 'CF_API_TOKEN'").run();
     await env.DB.prepare("INSERT INTO vault (name, ciphertext, iv, version, hint, updated_at) VALUES ('CF_API_TOKEN', ?, ?, 1, ?, ?)").bind(ct2, iv2, TAIL, t).run();
     t += 31_000;
@@ -383,8 +385,8 @@ test('vault concurrency: two saves at once leave one consistent row (version, cu
   const r = await rowOf(env, 'ENGAGE_ADMIN_TOKEN');
   assert.equal(r.version, 3);
   const key = await vault.vaultKey(env);
-  const now = await unseal(`v1.${r.iv}.${r.ciphertext}`, key, 'ENGAGE_ADMIN_TOKEN');
-  const before = await unseal(`v1.${r.prev_iv}.${r.prev_ciphertext}`, key, 'ENGAGE_ADMIN_TOKEN');
+  const now = await unseal(`v1.${r.iv}.${r.ciphertext}`, key, vault.aadOf('ENGAGE_ADMIN_TOKEN', r.version));
+  const before = await unseal(`v1.${r.prev_iv}.${r.prev_ciphertext}`, key, vault.aadOf('ENGAGE_ADMIN_TOKEN', r.prev_version));
   assert.deepEqual([now, before].sort(), [canary('ENGAGE_ADMIN_TOKEN', 1), canary('ENGAGE_ADMIN_TOKEN', 2)]);
   assert.equal(await vault.getSecret(env, 'ENGAGE_ADMIN_TOKEN'), now);
 });
@@ -688,7 +690,7 @@ test('vault test-before-save: a key that fails its test is refused with the part
   cf.accept = () => false;
   const r = await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN'));
   assert.equal(r.status, 422);
-  assert.deepEqual([r.json.error, r.json.part, r.json.canSaveAnyway], ['test_failed', 'token', true]);
+  assert.deepEqual([r.json.error, r.json.part, r.json.canSaveAnyway], ['test_failed', 'token', false], 'a refusal is final: no Save anyway');
   assert.match(r.json.message, /Cloudflare refused this token/);
   assert.ok(!JSON.stringify(r.json).includes('CANARY'));
   assert.equal(await rowOf(env, 'CF_API_TOKEN'), null);
@@ -714,8 +716,9 @@ test('vault test-before-save: "Save anyway" only after a failed test of the same
   let r = await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN'), 'skip_after_fail');
   assert.deepEqual([r.status, r.json.error], [400, 'no_failed_test']);
   assert.equal(await rowOf(env, 'CF_API_TOKEN'), null);
-  cf.accept = () => false;
-  assert.equal((await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN', 1))).status, 422);
+  cf.down = true;
+  r = await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN', 1));
+  assert.deepEqual([r.status, r.json.part, r.json.canSaveAnyway], [422, 'connection', true]);
   // another value, or another name, was not the one that failed
   r = await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN', 2), 'skip_after_fail');
   assert.deepEqual([r.status, r.json.error], [400, 'no_failed_test']);
@@ -743,15 +746,15 @@ test('vault test-before-save: "Save anyway" only after a failed test of the same
   r = await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN', 1), 'skip_after_fail');
   assert.deepEqual([r.status, r.json.error], [400, 'no_failed_test']);
   // a later normal save is not forced
-  cf.accept = () => true;
+  cf.down = false;
   r = await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN', 3));
   assert.equal(entry(r.json, 'CF_API_TOKEN').forced, false);
 });
 
-test('vault test-before-save: the stand-alone test saves nothing, tests the value given or the one in use, and a failed one allows "Save anyway"', async () => {
+test('vault test-before-save: the stand-alone test saves nothing, tests the value given (after a step-up) or the one in use; only a lost connection allows "Save anyway"', async () => {
   const { env, cf } = setup({ CF_API_TOKEN: 'server-token-0123456789abcdef', CF_ACCOUNT_ID: ACCOUNT });
   const u = await makeOwner(env);
-  // no step-up needed to test; nothing in the vault is touched
+  await stepUp(env, u);
   let r = await api(env, 'POST', S('CF_API_TOKEN', '/test'), { token: u.token, body: { value: canary('CF_API_TOKEN') } });
   assert.equal(r.status, 200);
   assert.equal(r.json.test.passed, true);
@@ -762,13 +765,19 @@ test('vault test-before-save: the stand-alone test saves nothing, tests the valu
   r = await api(env, 'POST', S('GOOGLE_SA_KEY', '/test'), { token: u.token });
   assert.deepEqual([r.status, r.json.error], [400, 'not_set']);
   assert.equal(await rowOf(env, 'CF_API_TOKEN'), null);
+  // a refusal: nothing to save anyway
   cf.accept = (t) => t === 'server-token-0123456789abcdef';
   r = await api(env, 'POST', S('CF_API_TOKEN', '/test'), { token: u.token, body: { value: canary('CF_API_TOKEN', 2) } });
-  assert.equal(r.json.test.passed, false);
-  assert.equal(r.json.test.part, 'token');
-  await stepUp(env, u);
+  assert.deepEqual([r.json.test.passed, r.json.test.part, r.json.test.canSaveAnyway], [false, 'token', false]);
   r = await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN', 2), 'skip_after_fail');
-  assert.equal(r.status, 200, 'the stand-alone test of this value failed, so "Save anyway" is allowed');
+  assert.deepEqual([r.status, r.json.error], [400, 'no_failed_test'], 'a refused value cannot be forced');
+  // a lost connection: allowed, for exactly that value
+  cf.accept = () => true;
+  cf.down = true;
+  r = await api(env, 'POST', S('CF_API_TOKEN', '/test'), { token: u.token, body: { value: canary('CF_API_TOKEN', 3) } });
+  assert.deepEqual([r.json.test.passed, r.json.test.part, r.json.test.canSaveAnyway], [false, 'connection', true]);
+  r = await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN', 3), 'skip_after_fail');
+  assert.equal(r.status, 200, 'the stand-alone test of this value could not reach Cloudflare, so "Save anyway" is allowed');
   r = await api(env, 'POST', S('CF_API_TOKEN', '/test'), { token: u.token, body: { value: 'bad value with space' } });
   assert.equal(r.status, 400);
 });
@@ -1118,7 +1127,7 @@ test('vault wiring: the migration holds the three tables and the Worker names no
   assert.ok(!/INSERT INTO/i.test(sql.replace(/^--.*$/gm, '')), 'no data in the migration');
   const { env } = setup();
   const cols = (await env.DB.prepare("SELECT name FROM pragma_table_info('vault')").all()).results.map((c) => c.name);
-  for (const c of ['name', 'ciphertext', 'iv', 'version', 'hint', 'prev_ciphertext', 'prev_iv', 'updated_by', 'updated_at']) assert.ok(cols.includes(c), c);
+  for (const c of ['name', 'ciphertext', 'iv', 'version', 'hint', 'prev_ciphertext', 'prev_iv', 'prev_version', 'prev_forced', 'updated_by', 'updated_at']) assert.ok(cols.includes(c), c);
 });
 
 // ---------- the development server's fakes (what the screen tests run against) ----------
@@ -1136,4 +1145,380 @@ test('vault dev server: its fake Cloudflare, comments server and Google accept a
   assert.equal((await put(env, u, 'GOOGLE_SA_KEY', SA_FILE)).status, 200);
   const refused = JSON.stringify({ client_email: 'invalid@demo.iam.example.com', private_key: PEM });
   assert.equal((await put(env, u, 'GOOGLE_SA_KEY', refused)).status, 422);
+  // a refusal is final; the word "unreachable" is a lost connection, which may be saved anyway
+  let r = await put(env, u, 'CF_API_TOKEN', 'dev-invalid-token-0123456789-abc');
+  assert.deepEqual([r.json.part, r.json.canSaveAnyway], ['token', false]);
+  r = await put(env, u, 'CF_API_TOKEN', 'dev-unreachable-token-0123456789');
+  assert.deepEqual([r.status, r.json.part, r.json.canSaveAnyway], [422, 'connection', true]);
+});
+
+// ======================================================================================================================
+// Fix round (review of 4c459e5ea): I1 test budget and step-up, I2 Save anyway only after "could not reach", M1 to M12.
+// ======================================================================================================================
+
+const BS = String.fromCharCode(92);
+const clearVaultBuckets = (env) => env.DB.prepare("DELETE FROM login_fails WHERE key LIKE 'rl:vault:%'").run();
+const fs = await import('node:fs');
+const SRC = (f) => fs.readFileSync(new URL(`../../cms-worker/src/${f}`, import.meta.url), 'utf8');
+
+// ---------- I1 ----------
+
+test('vault I1: a test that carries a value needs a fresh step-up; without one nothing outbound is called', async () => {
+  const { env, cf, mail } = setup();
+  const u = await makeOwner(env);
+  const before = mail.calls.length;
+  for (const name of ['CF_API_TOKEN', 'RESEND_API_KEY']) {
+    const r = await api(env, 'POST', S(name, '/test'), { token: u.token, body: { value: canary(name) } });
+    assert.deepEqual([r.status, r.json.error], [403, 'step_up_required'], name);
+  }
+  assert.equal(cf.calls.length, 0, 'Cloudflare was not asked');
+  assert.equal(mail.calls.length, before, 'Resend was not asked and no message was sent');
+  await stepUp(env, u);
+  const ok = await api(env, 'POST', S('CF_API_TOKEN', '/test'), { token: u.token, body: { value: canary('CF_API_TOKEN') } });
+  assert.equal(ok.status, 200);
+});
+
+test('vault I1: the test budget is its own: 5 tests in 10 minutes and 30 a day per owner, 429 with Retry-After', async () => {
+  assert.deepEqual(BUDGETS.vaulttest, [5, 600_000]);
+  assert.deepEqual(BUDGETS.vaultday, [30, 86_400_000]);
+  const { env, cf } = setup({ CF_API_TOKEN: 'server-token-0123456789abcdef' });
+  const u = await makeOwner(env);
+  await stepUp(env, u);
+  const stand = (n) => api(env, 'POST', S('CF_API_TOKEN', '/test'), { token: u.token, body: { value: canary('CF_API_TOKEN', n) }, limit: true });
+  for (let i = 1; i <= 5; i++) { await clearVaultBuckets(env); assert.equal((await stand(i)).status, 200, `test ${i}`); }
+  await clearVaultBuckets(env);
+  let r = await stand(6);
+  assert.deepEqual([r.status, r.json.error], [429, 'rate_limited']);
+  assert.ok(Number(r.headers.get('retry-after')) > 0);
+  const asked = cf.calls.length;
+  // the pre-save test inside PUT draws from the same budget, and a stored-value test too
+  await clearVaultBuckets(env);
+  r = await api(env, 'PUT', S('CF_API_TOKEN'), { token: u.token, body: { value: canary('CF_API_TOKEN', 7) }, limit: true });
+  assert.equal(r.status, 429);
+  await clearVaultBuckets(env);
+  r = await api(env, 'POST', S('CF_API_TOKEN', '/test'), { token: u.token, limit: true });
+  assert.equal(r.status, 429);
+  assert.equal(cf.calls.length, asked, 'a refused test makes no outbound call');
+  assert.equal(await rowOf(env, 'CF_API_TOKEN'), null);
+  // the day budget
+  await env.DB.prepare("DELETE FROM login_fails WHERE key LIKE 'rl:vaulttest:%'").run();
+  await env.DB.prepare("UPDATE login_fails SET n = 30 WHERE key LIKE 'rl:vaultday:%'").run();
+  await clearVaultBuckets(env);
+  r = await stand(8);
+  assert.deepEqual([r.status, r.json.error], [429, 'rate_limited'], 'the 31st test of the day');
+  assert.ok(Number(r.headers.get('retry-after')) > 600, 'the day budget waits longer than the ten minutes');
+});
+
+test('vault I1: the attack: 30 Resend tests from one session in one window send at most 5 messages and leave the shared mail budget alone', async () => {
+  const { env, mail } = setup();
+  const u = await makeOwner(env);
+  await stepUp(env, u);
+  const daily = async () => (await env.DB.prepare('SELECT n FROM mail_daily').first())?.n ?? 0;
+  const dailyBefore = await daily();
+  const seen = {};
+  for (let i = 1; i <= 30; i++) {
+    await clearVaultBuckets(env);
+    const r = await api(env, 'POST', S('RESEND_API_KEY', '/test'), { token: u.token, body: { value: canary('RESEND_API_KEY', i) }, limit: true });
+    seen[r.status] = (seen[r.status] ?? 0) + 1;
+    if (r.status === 429) assert.ok(Number(r.headers.get('retry-after')) > 0);
+  }
+  assert.deepEqual(seen, { 200: 5, 429: 25 });
+  assert.equal(mail.sent.filter((m) => m.subject === 'Test message from Mayobe Bros Admin').length, 5);
+  assert.equal(await daily(), dailyBefore, 'the shared 200-a-day budget of OTP mail is untouched by tests');
+});
+
+test('vault I1: the Resend test does not draw from the shared mail budget, and the step-up comes before the test budget (source)', () => {
+  assert.ok(!/countDaily/.test(SRC('vault-check.js')), 'the Resend test does not draw from the shared mail budget');
+  const fn = SRC('settings.js').split('export async function testSecretRoute')[1].split('// DELETE')[0];
+  assert.ok(fn.indexOf('needStepUp') > 0 && fn.indexOf('needStepUp') < fn.indexOf('testLimit') && fn.indexOf('testLimit') < fn.indexOf('testSecret('), 'step-up, then the test budget, then the outbound call');
+});
+
+// ---------- I2 ----------
+
+test('vault I2: Save anyway is offered only for "could not reach", a timeout or a provider rate limit, never for a refusal', async () => {
+  const { env, cf, mail } = setup();
+  const u = await makeOwner(env);
+  await stepUp(env, u);
+  const allow = async (name, value, part, forceable) => {
+    const r = await put(env, u, name, value);
+    assert.equal(r.status, 422, `${name} ${part}`);
+    assert.deepEqual([r.json.part, r.json.canSaveAnyway], [part, forceable], `${name} ${part}`);
+    const again = await put(env, u, name, value, 'skip_after_fail');
+    assert.equal(again.status, forceable ? 200 : 400, `${name} ${part} forced`);
+    if (forceable) await api(env, 'DELETE', S(name), { token: u.token });
+    else assert.equal(again.json.error, 'no_failed_test');
+  };
+  // Resend: a refused key and a refused sender are final; a rate limit and a lost connection can be forced
+  mail.getWith = () => reply(401, { name: 'invalid_api_key' });
+  await allow('RESEND_API_KEY', canary('RESEND_API_KEY', 1), 'key', false);
+  mail.getWith = () => reply(429, { name: 'rate_limit_exceeded' });
+  await allow('RESEND_API_KEY', canary('RESEND_API_KEY', 2), 'limit', true);
+  mail.getWith = () => { throw new TypeError('fetch failed'); };
+  await allow('RESEND_API_KEY', canary('RESEND_API_KEY', 3), 'connection', true);
+  mail.getWith = null;
+  mail.failWith = 'E_SENDER_NOT_VERIFIED';
+  await allow('RESEND_API_KEY', canary('RESEND_API_KEY', 4), 'sender', false);
+  mail.failWith = null;
+  // Cloudflare: a refused token is final, a lost connection is not
+  cf.accept = () => false;
+  await allow('CF_API_TOKEN', canary('CF_API_TOKEN', 1), 'token', false);
+  cf.accept = () => true;
+  cf.down = true;
+  await allow('CF_API_TOKEN', canary('CF_API_TOKEN', 2), 'connection', true);
+  cf.down = false;
+  // the comments server: refused is final
+  cf.accept = () => false;
+  await allow('ENGAGE_ADMIN_TOKEN', canary('ENGAGE_ADMIN_TOKEN', 1), 'token', false);
+});
+
+test('vault I2: a refusal clears an earlier "could not reach" marker of the same value', async () => {
+  const { env, cf } = setup();
+  const u = await makeOwner(env);
+  await stepUp(env, u);
+  cf.down = true;
+  assert.equal((await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN'))).json.canSaveAnyway, true);
+  cf.down = false;
+  cf.accept = () => false;
+  assert.equal((await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN'))).json.canSaveAnyway, false);
+  const r = await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN'), 'skip_after_fail');
+  assert.deepEqual([r.status, r.json.error], [400, 'no_failed_test'], 'the later refusal cancels the earlier marker');
+});
+
+test('vault I2: the README names the out-of-band recovery of a forced email key and sender, and the checklist mentions it', () => {
+  const readme = fs.readFileSync(new URL('../../cms-worker/README.md', import.meta.url), 'utf8');
+  assert.match(readme, /DELETE FROM vault WHERE name='RESEND_API_KEY'/);
+  assert.match(readme, /DELETE FROM app_settings WHERE name='MAIL_FROM'/);
+  const list = fs.readFileSync(new URL('../../docs/superpowers/plans/2026-12-09-owner-go-live-checklist.md', import.meta.url), 'utf8');
+  assert.match(list, /DELETE FROM vault WHERE name='RESEND_API_KEY'/);
+});
+
+// ---------- M1 ----------
+
+test('vault M1: escaped and raw bidi, format and control characters are refused in every string of a key file', () => {
+  const email = (x) => JSON.stringify({ type: 'service_account', client_email: `svc${x}@demo.iam.example.com`, private_key: PEM });
+  const bad = [
+    email(BS + 'u202e'), email(BS + 'u200b'), email(BS + 'u2066'), email(BS + 'ufeff'), email(BS + 'u0007'), email(BS + 'u2028'),
+    email(String.fromCharCode(0x202e)),
+    JSON.stringify({ project_id: 'demo', client_email: 'svc@demo.iam.example.com', private_key: PEM }).replace('"demo"', `"demo${BS}u202e"`),
+    JSON.stringify({ project_id: 'demo', client_email: 'svc@demo.iam.example.com', private_key: PEM }).replace('"demo"', `"demo${BS}u0600"`), // a format character the escape list does not name: the parsed text is read too
+    JSON.stringify({ client_email: 'svc@demo.iam.example.com', private_key: PEM }).replace('KEY-----', `KEY-----${BS}u2028`),
+    JSON.stringify({ client_email: 'svc@demo.iam.example.com', private_key: PEM }).replace('svc@', `svc${BS}u00a0@`),
+  ];
+  for (const raw of bad) {
+    const r = vault.normalizeSecret('GOOGLE_SA_KEY', raw);
+    assert.equal(r.ok, false, raw.slice(0, 90));
+    assert.ok(['value_characters', 'not_key_file'].includes(r.error));
+  }
+  assert.equal(vault.normalizeSecret('GOOGLE_SA_KEY', SA_FILE).ok, true, 'the real file still passes');
+  // an escaped character that is not hidden still passes (the equals sign of a certificate address)
+  const fine = JSON.stringify({ client_x509_cert_url: 'https://x.example.com/a=b', client_email: 'svc@demo.iam.example.com', private_key: PEM }).replace('=', BS + 'u003d');
+  assert.equal(vault.normalizeSecret('GOOGLE_SA_KEY', fine).ok, true);
+});
+
+// ---------- M2, M3 ----------
+
+// a database that lets something else write to the row right after restore's first read
+function racing(env, after) {
+  const root = env.DB;
+  return { ...env, DB: {
+    prepare(sql) {
+      const st = root.prepare(sql);
+      if (!/^SELECT version, /.test(sql)) return st;
+      return { bind: (...a) => { const b = st.bind(...a); return { first: async () => { const r = await b.first(); await after(); return r; } }; } };
+    },
+    batch: (x) => root.batch(x), raw: root.raw,
+  } };
+}
+
+test('vault M2: a restore that finds the row changed under it is refused (changed) and writes nothing of its own', async () => {
+  const { env } = setup();
+  await vault.putSecret(env, 'ENGAGE_ADMIN_TOKEN', canary('ENGAGE_ADMIN_TOKEN', 1), TAIL, { by: null });
+  await vault.putSecret(env, 'ENGAGE_ADMIN_TOKEN', canary('ENGAGE_ADMIN_TOKEN', 2), TAIL, { by: null });
+  const raced = racing(env, () => vault.putSecret(env, 'ENGAGE_ADMIN_TOKEN', canary('ENGAGE_ADMIN_TOKEN', 3), TAIL, { by: null }));
+  await assert.rejects(vault.restoreSecret(raced, 'ENGAGE_ADMIN_TOKEN', { by: null }), /changed/);
+  assert.equal(await vault.getSecret(env, 'ENGAGE_ADMIN_TOKEN'), canary('ENGAGE_ADMIN_TOKEN', 3), 'the other write stands');
+  assert.equal((await rowOf(env, 'ENGAGE_ADMIN_TOKEN')).version, 3);
+});
+
+test('vault M3: a restore keeps the "forced" mark of the version it brings back; delete drops the previous value with the row', async () => {
+  const { env, cf } = setup();
+  const u = await makeOwner(env);
+  await stepUp(env, u);
+  await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN', 1)); // normal
+  cf.down = true;
+  await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN', 2));
+  assert.equal((await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN', 2), 'skip_after_fail')).status, 200); // forced
+  cf.down = false;
+  assert.equal(entry(await list(env, u), 'CF_API_TOKEN').forced, true);
+  let r = await api(env, 'POST', S('CF_API_TOKEN', '/restore'), { token: u.token });
+  assert.equal(entry(r.json, 'CF_API_TOKEN').forced, false, 'the normal version came back as normal');
+  r = await api(env, 'POST', S('CF_API_TOKEN', '/restore'), { token: u.token });
+  assert.equal(entry(r.json, 'CF_API_TOKEN').forced, true, 'the forced version came back as forced');
+  // a forced previous value comes back forced after a normal save over it
+  await api(env, 'DELETE', S('CF_API_TOKEN'), { token: u.token });
+  cf.down = true;
+  await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN', 5));
+  await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN', 5), 'skip_after_fail');
+  cf.down = false;
+  await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN', 6));
+  r = await api(env, 'POST', S('CF_API_TOKEN', '/restore'), { token: u.token });
+  assert.equal(entry(r.json, 'CF_API_TOKEN').forced, true, 'the forced version that was saved over comes back forced');
+  await api(env, 'DELETE', S('CF_API_TOKEN'), { token: u.token });
+  assert.equal(await rowOf(env, 'CF_API_TOKEN'), null, 'delete removes the previous value too');
+  assert.match(fs.readFileSync(new URL('../../cms-worker/README.md', import.meta.url), 'utf8'), /Removing a key from the app also removes its previous value/);
+});
+
+// ---------- M4 ----------
+
+test('vault M4: no test follows a redirect: every outbound test request says redirect manual, and a redirect answer is a failure', async () => {
+  const { env, cf, google, mail } = setup({ CF_ACCOUNT_ID: ACCOUNT });
+  const u = await makeOwner(env);
+  await stepUp(env, u);
+  await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN'));
+  await put(env, u, 'ENGAGE_ADMIN_TOKEN', canary('ENGAGE_ADMIN_TOKEN'));
+  await put(env, u, 'GOOGLE_SA_KEY', SA_FILE);
+  await put(env, u, 'RESEND_API_KEY', canary('RESEND_API_KEY'));
+  assert.ok(cf.calls.length >= 3 && google.calls.length >= 1);
+  assert.ok(cf.calls.every((c) => c.redirect === 'manual'), JSON.stringify(cf.calls.map((c) => c.redirect)));
+  assert.ok(google.calls.every((c) => c.redirect === 'manual'));
+  assert.ok(mail.calls.every((c) => c.init.redirect === 'manual'));
+  mail.getWith = () => new Response('', { status: 302, headers: { location: 'https://evil.example.com/' } });
+  const r = await put(env, u, 'RESEND_API_KEY', canary('RESEND_API_KEY', 2));
+  assert.equal(r.status, 422, 'a redirect is a failed test');
+  assert.ok(!mail.calls.some((c) => String(c.url).includes('evil.example.com')));
+  // a redirect from Cloudflare is a failed request (could not be checked), not a refusal
+  const origFetch = cf.fetch.bind(cf);
+  cf.fetch = async (url, init) => (/tokens\/verify$/.test(String(url)) ? new Response('', { status: 302, headers: { location: 'https://evil.example.com/' } }) : origFetch(url, init));
+  const c = await put(env, u, 'CF_API_TOKEN', canary('CF_API_TOKEN', 2));
+  assert.deepEqual([c.status, c.json.part], [422, 'connection']);
+});
+
+// ---------- M5 ----------
+
+test('vault M5: the version is part of what is authenticated, so a row rolled back or renumbered opens nothing', async () => {
+  const { env } = setup({ ENGAGE_ADMIN_TOKEN: 'server-engage-token-0123456789' });
+  await vault.putSecret(env, 'ENGAGE_ADMIN_TOKEN', canary('ENGAGE_ADMIN_TOKEN', 1), TAIL, { by: null });
+  const first = await rowOf(env, 'ENGAGE_ADMIN_TOKEN');
+  await vault.putSecret(env, 'ENGAGE_ADMIN_TOKEN', canary('ENGAGE_ADMIN_TOKEN', 2), TAIL, { by: null });
+  assert.equal(await vault.getSecret(env, 'ENGAGE_ADMIN_TOKEN'), canary('ENGAGE_ADMIN_TOKEN', 2));
+  // roll the ciphertext back to the first save, keeping the counter
+  await env.DB.prepare("UPDATE vault SET ciphertext = ?, iv = ? WHERE name = 'ENGAGE_ADMIN_TOKEN'").bind(first.ciphertext, first.iv).run();
+  vault.invalidate(env);
+  assert.equal(await vault.getSecret(env, 'ENGAGE_ADMIN_TOKEN'), 'server-engage-token-0123456789', 'a rolled-back row is unreadable: the server value is used');
+  assert.equal((await vault.listConnections(env)).secrets.find((s) => s.name === 'ENGAGE_ADMIN_TOKEN').unreadable, true);
+  // or renumber the current one
+  await vault.putSecret(env, 'ENGAGE_ADMIN_TOKEN', canary('ENGAGE_ADMIN_TOKEN', 3), TAIL, { by: null });
+  assert.equal(await vault.getSecret(env, 'ENGAGE_ADMIN_TOKEN'), canary('ENGAGE_ADMIN_TOKEN', 3));
+  await env.DB.prepare("UPDATE vault SET version = version + 1 WHERE name = 'ENGAGE_ADMIN_TOKEN'").run();
+  vault.invalidate(env);
+  assert.equal(await vault.getSecret(env, 'ENGAGE_ADMIN_TOKEN'), 'server-engage-token-0123456789');
+  // the AAD is the name and the version, and a restore seals the value again under its new version
+  assert.equal(vault.aadOf('CF_API_TOKEN', 4), 'CF_API_TOKEN:4');
+  await vault.putSecret(env, 'CF_API_TOKEN', canary('CF_API_TOKEN', 1), TAIL, { by: null });
+  await vault.putSecret(env, 'CF_API_TOKEN', canary('CF_API_TOKEN', 2), TAIL, { by: null });
+  await vault.restoreSecret(env, 'CF_API_TOKEN', { by: null });
+  const r = await rowOf(env, 'CF_API_TOKEN');
+  const key = await vault.vaultKey(env);
+  assert.equal(await unseal(`v1.${r.iv}.${r.ciphertext}`, key, vault.aadOf('CF_API_TOKEN', r.version)), canary('CF_API_TOKEN', 1));
+  assert.equal(await unseal(`v1.${r.prev_iv}.${r.prev_ciphertext}`, key, vault.aadOf('CF_API_TOKEN', r.prev_version)), canary('CF_API_TOKEN', 2));
+  assert.equal(await vault.getSecret(env, 'CF_API_TOKEN'), canary('CF_API_TOKEN', 1));
+});
+
+// ---------- M6 ----------
+
+test('vault M6: a failed vault read falls back to the server value with ONE warning a minute (no value), and the screen says it could not read', async () => {
+  const { env } = setup({ CF_API_TOKEN: 'server-token-0123456789abcdef' });
+  await vault.putSecret(env, 'CF_API_TOKEN', canary('CF_API_TOKEN'), TAIL, { by: null });
+  const broken = { ...env, DB: { prepare: (sql) => { if (/FROM vault|FROM app_settings/.test(sql)) throw new Error(`down ${canary('CF_API_TOKEN')}`); return env.DB.prepare(sql); }, batch: (x) => env.DB.batch(x) } };
+  const realNow = Date.now;
+  const realWarn = console.warn;
+  const warned = [];
+  let t = 1_900_000_000_000;
+  Date.now = () => t;
+  console.warn = (...a) => warned.push(a.map(String).join(' '));
+  try {
+    vault.invalidate(broken);
+    assert.equal(await vault.getSecret(broken, 'CF_API_TOKEN'), 'server-token-0123456789abcdef');
+    for (let i = 0; i < 3; i++) { t += 31_000; vault.invalidate(broken); await vault.getSecret(broken, 'CF_API_TOKEN'); }
+    assert.equal(warned.length, 2, 'reads inside one minute give one warning; the next minute gives another');
+    assert.ok(warned.every((w) => /vault/.test(w) && !w.includes('CANARY')), warned.join('|'));
+    const l = await vault.listConnections(broken);
+    assert.equal(l.vaultReadable, false);
+    // only the cache's own read fails (the listing works): still reported
+    const half = { ...env, DB: { prepare: (sql) => { if (/UNION ALL/.test(sql)) throw new Error('down'); return env.DB.prepare(sql); }, batch: (x) => env.DB.batch(x) } };
+    vault.invalidate(half);
+    assert.equal((await vault.listConnections(half)).vaultReadable, false);
+    vault.invalidate(env);
+    assert.equal((await vault.listConnections(env)).vaultReadable, true);
+  } finally {
+    Date.now = realNow;
+    console.warn = realWarn;
+  }
+});
+
+test('vault M6: the README says the old wrangler secret keeps working until it is removed', () => {
+  const readme = fs.readFileSync(new URL('../../cms-worker/README.md', import.meta.url), 'utf8');
+  assert.match(readme, /old `wrangler secret` stays valid until you delete it/);
+});
+
+// ---------- M8 ----------
+
+test('vault M8: a key changed without a test (restore, delete) is used at once: the cached Google token of the old key is dropped', async () => {
+  const { env, google } = setup({ GOOGLE_SA_KEY: SA_FILE });
+  const { googleToken, resetGoogleTokenCache } = await import('../../cms-worker/src/stats/google.js');
+  const u = await makeOwner(env);
+  await stepUp(env, u);
+  await put(env, u, 'GOOGLE_SA_KEY', SA_FILE);
+  await put(env, u, 'GOOGLE_SA_KEY', SA_FILE);
+  resetGoogleTokenCache();
+  const ask = async () => googleToken(await vault.withVault(env));
+  await ask();
+  const warm = google.calls.length;
+  await ask();
+  assert.equal(google.calls.length, warm, 'the token is cached');
+  await api(env, 'POST', S('GOOGLE_SA_KEY', '/restore'), { token: u.token });
+  await ask();
+  assert.equal(google.calls.length, warm + 1, 'after a restore the next job asks Google again');
+  await api(env, 'PUT', S('GOOGLE_SA_KEY'), { token: u.token, body: { value: SA_FILE } });
+  await ask();
+  const hot = google.calls.length;
+  await ask();
+  assert.equal(google.calls.length, hot, 'cached again');
+  const del = await api(env, 'DELETE', S('GOOGLE_SA_KEY'), { token: u.token });
+  assert.equal(del.status, 200);
+  await ask();
+  assert.equal(google.calls.length, hot + 1, 'after a delete the server\'s own key is used with a token of its own');
+});
+
+// ---------- M10, M11, M12 ----------
+
+test('vault M10: the Save anyway proof is compared with safeEqual', () => {
+  assert.match(SRC('settings.js'), /safeEqual\(row\.fail_hash, /);
+  assert.ok(!/row\.fail_hash ===/.test(SRC('settings.js')));
+});
+
+test('vault M11: the cache does not depend on the identity of the D1 binding object: two env objects over one database share and invalidate together', async () => {
+  const { env } = setup({ CF_API_TOKEN: 'server-token-0123456789abcdef' });
+  let reads = 0;
+  const wrap = () => ({ prepare: (sql) => { if (/FROM vault/.test(sql)) reads++; return env.DB.prepare(sql); }, batch: (x) => env.DB.batch(x), raw: env.DB.raw });
+  const e1 = { ...env, DB: wrap() };
+  const e2 = { ...env, DB: wrap() };
+  vault.invalidate(e1);
+  assert.equal(await vault.getSecret(e1, 'CF_API_TOKEN'), 'server-token-0123456789abcdef');
+  assert.equal(await vault.getSecret(e2, 'CF_API_TOKEN'), 'server-token-0123456789abcdef');
+  assert.equal(reads, 1, 'the second wrapper used the first one\'s read');
+  await vault.putSecret(e2, 'CF_API_TOKEN', canary('CF_API_TOKEN'), TAIL, { by: null });
+  assert.equal(await vault.getSecret(e1, 'CF_API_TOKEN'), canary('CF_API_TOKEN'), 'a write through one is seen through the other at once');
+  // another database (another test env) is another cache
+  const other = setup({ CF_API_TOKEN: 'other-server-token-0123456789' });
+  assert.equal(await vault.getSecret(other.env, 'CF_API_TOKEN'), 'other-server-token-0123456789');
+});
+
+test('vault M12: the hint shows the last 4 characters only for a token of 24 characters or more', () => {
+  const n = (len) => vault.normalizeSecret('CF_API_TOKEN', 'k'.repeat(len - 4) + 'AB12');
+  assert.deepEqual([n(16).ok, n(16).hint], [true, '']);
+  assert.equal(n(23).hint, '');
+  assert.equal(n(24).hint, 'AB12');
+  assert.equal(n(40).hint, 'AB12');
+  assert.equal(vault.normalizeSecret('GOOGLE_SA_KEY', SA_FILE).hint, '');
 });

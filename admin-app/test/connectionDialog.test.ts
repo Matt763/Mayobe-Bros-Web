@@ -131,6 +131,17 @@ describe('what keeps a value from staying behind (source rules)', () => {
     expect(src).toMatch(/failed = \{ message: o\.message, canSaveAnyway: o\.canSaveAnyway \};/);
     expect(src).toMatch(/\.\.\.\(skipTest \? \{ test: 'skip_after_fail' \} : \{\}\)/);
   });
+  it('after a refusal the dialog says it cannot be saved and offers only to change the value; no button saves it', () => {
+    expect(src).toMatch(/\{:else\}\s*<p class="muted" data-testid="refused-final">\{CONN_TEXT\.refusedFinal\}<\/p>/);
+  });
+  it('a secret\'s field carries the clipboard line (and only a secret\'s), and the field is described by it', () => {
+    expect(src).toMatch(/\{#if isSecret\}<p class="hint" id="\{uid\}-clip" data-testid="clipboard-note">\{CONN_TEXT\.clipboard\}<\/p>\{\/if\}/);
+    expect(src.match(/\$\{uid\}-clip`/g)).toHaveLength(2);
+  });
+  it('the page shows a banner when the saved keys could not be read', () => {
+    const page = file('../src/renderer/screens/Settings.svelte');
+    expect(page).toMatch(/\{#if !list\.vaultReadable\}\s*<p class="bad unread" role="alert" data-testid="vault-unreadable">/);
+  });
   it('the buttons are at least 44 px tall', () => {
     const page = file('../src/renderer/screens/Settings.svelte');
     expect(page).toMatch(/\.acts :global\(\.ui-btn\) \{ min-height: 2\.75rem; \}/);

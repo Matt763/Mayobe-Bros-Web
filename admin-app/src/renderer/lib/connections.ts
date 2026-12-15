@@ -46,10 +46,15 @@ export interface Connections {
   /** Until when a fresh authenticator OTP lets this session change things (server time, milliseconds), or null. */
   stepUp: { until: number } | null;
   maxLen: Record<string, number>;
+  /** False when the server could not read what is saved in the app: what the rows show then comes from the server's own settings. */
+  vaultReadable: boolean;
 }
 
 export const CONN_TEXT = {
   loadFailed: 'The connections could not be read. Try again.',
+  vaultUnreadable: 'The keys saved in the app could not be read just now. What you see here is what the server has of its own, and the server is using that. Try again in a minute.',
+  refusedFinal: 'A key that the service refused is not saved. Change the value and try again.',
+  clipboard: 'The key may still be in your clipboard. Copy something else to clear it.',
   generic: 'Something went wrong on the server. Try again.',
   testFailed: 'The key did not pass its test.',
   totpOff: 'Turn on the authenticator in Account & Security first.',
@@ -209,7 +214,7 @@ export function asConnections(v: unknown): Connections | null {
   const stepUp = isObj(v.stepUp) && isNum(v.stepUp.until) ? { until: v.stepUp.until } : null;
   const maxLen: Record<string, number> = {};
   if (isObj(v.maxLen)) for (const [k, n] of Object.entries(v.maxLen)) if (isNum(n) && n > 0 && n <= CAPS.secretValue) maxLen[k] = n;
-  return { secrets, settings, kept, stepUp, maxLen };
+  return { secrets, settings, kept, stepUp, maxLen, vaultReadable: v.vaultReadable !== false };
 }
 
 // --- what is shown ---
