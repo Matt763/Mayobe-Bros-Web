@@ -14,6 +14,10 @@ export const SERVER_TEXT = Object.freeze({
   bad_name: 'That file name is not available.',
   blocked: 'This change cannot be published from the app.',
   unsupported_media_type: 'The server did not accept the request. Update the app.',
+  notice_unavailable: 'The security alert could not be sent, so nothing was changed. Try again later.',
+  too_many_passkeys: 'You have the most passkeys allowed. Remove one first.',
+  passkeys_off: 'Passkeys are not switched on yet.',
+  passkeys_misconfigured: 'Passkeys are not set up correctly on the server.',
   draftChanged: 'This post changed after you opened it. Reload it to see the changes.',
 } as const);
 

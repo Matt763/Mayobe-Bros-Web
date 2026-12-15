@@ -263,6 +263,12 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     if (def.auth && !tok) return fail(401, 'signed_out');
     const headers = new Headers({ accept: def.bytes ? 'image/webp' : 'application/json' });
     if (def.auth) headers.set('authorization', `Bearer ${tok}`);
+    // the pairing's poll secret travels in a header, never in the address
+    if (name === 'passkey.poll') {
+      const { poll, ...rest } = params as { poll?: string };
+      if (typeof poll === 'string') headers.set('x-poll', poll);
+      params = rest;
+    }
     let payload: BodyInit | undefined;
     if (body !== undefined) {
       if (def.raw) {

@@ -173,3 +173,10 @@ secrets, the site switch, rollback) is `docs/superpowers/plans/2026-12-14-stats-
 - The IndexNow secret for "Tell Bing and Yandex" (Plan 1c).
 - Ask about the 3 links in `jobs-for-hge-combination.md` and `jobs-for-hgk-combination.md` that point at addresses
   no post has.
+
+## Step 21c: passkeys (optional, after the Worker is live)
+1. Choose the stable host (for example `admin.mayobebros.com`) and route the Worker to it. It cannot change later without every passkey being added again.
+2. `npx wrangler d1 migrations apply mayobe-cms --remote` (adds `0021_passkeys.sql`).
+3. Add `PASSKEY_RP_ID` and `PASSKEY_ORIGIN` to `vars` in `wrangler.jsonc`, then `wrangler deploy`. Without them passkeys stay off.
+4. Rebuild the app with `CMS_URL` set to that host if it is new.
+5. Check on a real phone and computer: add a passkey in Account, sign in with it, remove it.

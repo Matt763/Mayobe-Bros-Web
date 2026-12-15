@@ -75,6 +75,8 @@ design). Added now:
 - **Never:** auto-update from any other host, an update without a signature, downgrade, an update that skips the fuses and sandbox
   rules, a helper that stores credentials.
 
+_Status 2026-12-15: Part P server, browser page, migration 0021, main routes and server tests are built locally; the app screens (SignIn QR, Account, Team) and the browser tests with the virtual authenticator are still open. Not deployed._
+
 ## Part P: passkeys (sign in with the phone or computer's own unlock: fingerprint, face, PIN or a security key)
 Owner's request (2026-12-15): passkeys that a phone or device can scan and save, so a user signs in by confirming on the device. Research (2026-12-15):
 RFC 10027 (BCP 247, cross-device flow security), web.dev "RP ID deep dive", W3C WebAuthn Level 3 (Recommendation, 2026-08-25), FIDO server requirements, Clerk's Electron

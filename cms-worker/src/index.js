@@ -26,6 +26,13 @@ import {
   connectionsRoute, stepUpRoute, putSecretRoute, testSecretRoute, deleteSecretRoute, restoreSecretRoute, putPlainRoute, deletePlainRoute,
 } from './settings.js';
 import { myDevicesRoute, removeMyDeviceRoute, teamDevicesRoute, removeTeamDeviceRoute } from './devices.js';
+import {
+  pageRoute as passkeyPageRoute, assetRoute as passkeyAssetRoute, optionsRoute as passkeyOptionsRoute, finishRoute as passkeyFinishRoute,
+  availableRoute as passkeyAvailableRoute, loginBeginRoute as passkeyLoginBeginRoute, loginPollRoute as passkeyLoginPollRoute,
+  deviceOtpRoute as passkeyDeviceOtpRoute, stepUpRoute as passkeyStepUpRoute, listRoute as passkeyListRoute,
+  registerBeginRoute as passkeyRegisterBeginRoute, registerPollRoute as passkeyRegisterPollRoute, renameRoute as passkeyRenameRoute,
+  removeRoute as passkeyRemoveRoute, teamListRoute as passkeyTeamListRoute, teamRemoveRoute as passkeyTeamRemoveRoute, purgePairings,
+} from './passkey-routes.js';
 import { runCron, JOBS } from './stats/cron.js';
 import { withRollupJobs } from './stats/rollup.js';
 import { withGscJobs } from './stats/gsc.js';
@@ -72,6 +79,22 @@ const ROUTES = [
   ['POST', /^\/v1\/me\/email\/confirm$/, myEmailConfirmRoute],
   ['POST', /^\/v1\/me\/authenticator\/reset$/, myAuthenticatorResetRoute],
   ['POST', /^\/v1\/me\/authenticator\/confirm$/, myAuthenticatorConfirmRoute],
+  // Passkeys (Part P): off (404 passkeys_off) until PASSKEY_RP_ID and PASSKEY_ORIGIN are set; src/passkey-routes.js.
+  ['GET', /^\/v1\/auth\/passkey\/available$/, passkeyAvailableRoute],
+  ['POST', /^\/v1\/auth\/passkey\/begin$/, passkeyLoginBeginRoute],
+  ['POST', /^\/v1\/auth\/passkey\/poll$/, passkeyLoginPollRoute],
+  ['POST', /^\/v1\/auth\/passkey\/device-otp$/, passkeyDeviceOtpRoute],
+  ['POST', /^\/v1\/me\/passkeys\/step-up$/, passkeyStepUpRoute],
+  ['POST', /^\/v1\/me\/passkeys\/begin$/, passkeyRegisterBeginRoute],
+  ['GET', /^\/v1\/me\/passkeys\/poll$/, passkeyRegisterPollRoute],
+  ['GET', /^\/v1\/me\/passkeys$/, passkeyListRoute],
+  ['PATCH', /^\/v1\/me\/passkeys\/([0-9]{1,12})$/, passkeyRenameRoute],
+  ['DELETE', /^\/v1\/me\/passkeys\/([0-9]{1,12})$/, passkeyRemoveRoute],
+  // The page a browser shows for the ceremony (on the PASSKEY_ORIGIN address): static HTML, one script, one style.
+  ['GET', /^\/passkey\/(r|l)$/, passkeyPageRoute],
+  ['GET', /^\/passkey\/page\.(js|css)$/, passkeyAssetRoute],
+  ['POST', /^\/passkey\/options$/, passkeyOptionsRoute],
+  ['POST', /^\/passkey\/finish$/, passkeyFinishRoute],
   ['GET', /^\/v1\/me\/devices$/, myDevicesRoute],
   ['DELETE', /^\/v1\/me\/devices\/([0-9]{1,12})$/, removeMyDeviceRoute],
   ['POST', /^\/v1\/me\/password$/, passwordRoute],
@@ -94,6 +117,8 @@ const ROUTES = [
   ['DELETE', /^\/v1\/team\/([0-9]{1,12})\/sessions$/, teamEndSessionsRoute],
   ['GET', /^\/v1\/team\/([0-9]{1,12})\/devices$/, teamDevicesRoute],
   ['DELETE', /^\/v1\/team\/([0-9]{1,12})\/devices\/([0-9]{1,12})$/, removeTeamDeviceRoute],
+  ['GET', /^\/v1\/team\/([0-9]{1,12})\/passkeys$/, passkeyTeamListRoute],
+  ['DELETE', /^\/v1\/team\/([0-9]{1,12})\/passkeys\/([0-9]{1,12})$/, passkeyTeamRemoveRoute],
   ['GET', /^\/v1\/audit$/, auditRoute],
   ['GET', /^\/v1\/site$/, siteRoute],
   ['GET', /^\/v1\/posts$/, postsRoute],
@@ -155,6 +180,7 @@ export default {
     if (at.getUTCHours() === 3 && at.getUTCMinutes() < 15) {
       ctx.waitUntil(purgeLoginFails(env, at.getTime()).catch(() => {}));
       ctx.waitUntil(purgeAccount(env, at.getTime()).catch(() => {})); // pending email changes that ran out, unused one-action proofs
+      ctx.waitUntil(purgePairings(env, at.getTime()).catch(() => {})); // passkey pairings that ended more than a day ago
     }
     return p;
   },

@@ -240,7 +240,7 @@ export async function loginRoute(request, _m, env, ctx) {
 
 // Everything right: the device remembered (emailOk: an email OTP was accepted on it now; a new one alerts after the
 // answer), the session started on it, the account's lockout count and doubling cleared.
-async function finish(env, ctx, u, slots, now, { deviceHash, device, method, emailOk }) {
+export async function finish(env, ctx, u, slots, now, { deviceHash, device, method, emailOk }) {
   const dev = await rememberDevice(env, u.id, deviceHash, device, now, emailOk);
   // Only while the password checked is still the user's (a reset or deactivation may have landed since): else the
   // same answer as a wrong password.

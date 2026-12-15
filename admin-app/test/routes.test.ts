@@ -38,9 +38,9 @@ async function signedIn(answer?: (c: Call) => Response | Promise<Response>) {
 
 describe('ROUTES matches the server route table', () => {
   const src = readFileSync(fileURLToPath(new URL('../../cms-worker/src/index.js', import.meta.url)), 'utf8');
-  const server = [...src.matchAll(/\['(GET|POST|PUT|PATCH|DELETE)',\s*\/(.+?)\/,\s*\w+\]/g)].map(([, method, re]) => ({ method, re: new RegExp(re) }));
+  const server = [...src.matchAll(/\['(GET|POST|PUT|PATCH|DELETE)',\s*\/(.+?)\/,\s*\w+\]/g)].filter(([, , re]) => re.startsWith('^\\/v1\\/')).map(([, method, re]) => ({ method, re: new RegExp(re) })); // /passkey/ page routes are for browsers, not the app
   const SAMPLE: Record<string, string> = {
-    userId: '12', deviceId: '7', draftId: 'abcDEF_-12', sessionId: 'sess_ID-1', slug: 'my-post', name: 'cover.webp', n: '3', oid: 'a'.repeat(40), dim: 'country', secret: 'RESEND_API_KEY', plain: 'MAIL_FROM',
+    userId: '12', deviceId: '7', draftId: 'abcDEF_-12', sessionId: 'sess_ID-1', slug: 'my-post', name: 'cover.webp', n: '3', oid: 'a'.repeat(40), dim: 'country', secret: 'RESEND_API_KEY', plain: 'MAIL_FROM', passkeyId: '5',
   };
   const fill = (path: string) => path.replace(/:(\w+)/g, (_m, k: string) => SAMPLE[k] ?? `MISSING_${k}`);
 

@@ -636,3 +636,11 @@ You can read the same facts with `npx wrangler d1 execute mayobe-cms --remote --
 `src`): `POST /__dev/gsc` (Search Console connected or not, empty or full), `POST /__dev/cwa` (Cloudflare Web Analytics connected, empty, full or
 failing), `POST /__dev/fail` (the next N requests to a path fail), `POST /__dev/delay` (slow answers) and `GET /__dev/stats/calls`. The dev server
 calls neither Cloudflare nor Google, so the real services' answers are not tested by it.
+
+## Passkeys (Part P, built locally, NOT deployed)
+
+Off until BOTH vars are set (otherwise every passkey route answers `404 passkeys_off` and `GET /v1/auth/passkey/available` says `{available:false}`): `PASSKEY_RP_ID` (the stable host, for example `admin.mayobebros.com`; a passkey is bound to it for life, so choose it once) and `PASSKEY_ORIGIN` (`https://` plus the same host, no path or port; the host must equal the RP ID or end with `.` + RP ID). Add them under `vars` in `wrangler.jsonc`; the Worker must answer on that host, because the browser page `/passkey/l` (sign in) and `/passkey/r` (add) is served from there. Apply migration `0021_passkeys.sql` first.
+
+How it works: the app starts a pairing (`POST /v1/auth/passkey/begin`: id, poll secret, a 6-digit number and a link; 2 minutes, single use) and polls. The person opens the link on any device (QR code), types the number the app shows, and unlocks the passkey. The number is never in the link or the page. ES256 only, attestation `none`, user presence and verification required, own strict CBOR and DER readers on WebCrypto, 5 passkeys per person, a counter rollback ends the passkey (`suspect`) and tells the owner. A passkey replaces the password and the authenticator OTP; the email OTP on a new device, lockouts and locked accounts still apply. Alerts use the critical-notice class and fail closed (`503 notice_unavailable`).
+
+Tests: `node --no-warnings --test scripts/tests/cms-passkey.test.mjs`; mutations: `node scripts/tools/passkey-mutations.mjs` (51, each must turn the test red). Not verified: real phones, Windows Hello, Touch ID, Chrome's hybrid QR flow, the live host.
