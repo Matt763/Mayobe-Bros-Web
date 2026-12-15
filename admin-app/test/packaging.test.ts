@@ -54,7 +54,7 @@ describe('debugSwitch', () => {
   });
 });
 
-describe('the app icon and the window class (0.2.0)', () => {
+describe('the app icon and the window class (0.2.1)', () => {
   it('ships the full Linux icon set from build/icons', () => {
     expect(yml).toMatch(/^ {2}icon: build\/icons$/m);
     for (const s of [16, 24, 32, 48, 64, 96, 128, 192, 256, 512]) {
@@ -67,7 +67,7 @@ describe('the app icon and the window class (0.2.0)', () => {
   });
 });
 
-describe('the install script (0.2.0)', () => {
+describe('the install script (0.2.1)', () => {
   it('refreshes the icon cache, guarded so a missing tool never fails the install, and keeps the sandbox and AppArmor steps', () => {
     expect(yml).toMatch(/^ {2}afterInstall: build\/linux-after-install\.tpl$/m);
     const sh = read('../build/linux-after-install.tpl');
@@ -77,7 +77,7 @@ describe('the install script (0.2.0)', () => {
     expect(sh).toMatch(/chmod 4755/);
     expect(sh).toMatch(/apparmor_parser --replace/);
   });
-  it('the version is 0.2.0 (single source)', () => {
-    expect(pkg.version).toBe('0.2.0');
+  it('the version is 0.2.1 (single source)', () => {
+    expect(pkg.version).toBe('0.2.1');
   });
 });
