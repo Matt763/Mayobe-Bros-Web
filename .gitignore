@@ -14,3 +14,47 @@ node_modules/
 css/Mayobe AI
 # compact results data for the results app: built by scripts/results-data.mjs, too big for git
 results-data/
+
+# Built by node scripts/build.mjs and by GitHub Actions (the live site); never committed.
+# Derived from .build-manifest.json (the list of every file the build writes).
+/about/
+/advertise/
+/ai-use-terms/
+/author/
+/cache-policy/
+/category/
+/comment-policy/
+/contact/
+/cookie-policy/
+/data/
+/editorial-policy/
+/fact-checking-policy/
+/label/
+/manage/
+/newsletter/
+/past-papers/
+/popular/
+/post/
+/privacy-policy/
+/rss/
+/search/
+/sitemap/
+/tag/
+/terms-of-service/
+/404.html
+/feed.css
+/feed.xml
+/index.html
+/license.xml
+/manifest.json
+/results-shell.html
+/robots.txt
+/sitemap.xml
+/sitemap.xsl
+/*-sitemap[0-9]*.xml
+/.build-manifest.json
+/build.json
+/_site/
+# the admin app's installers and the research notes are local only
+/admin-app/release/
+/.superpowers/research/
