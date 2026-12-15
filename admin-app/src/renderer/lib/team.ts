@@ -14,6 +14,8 @@ export type Member = {
   active: boolean;
   setupDone: boolean;
   lastSeen: number | null;
+  /** Computers signed in on and not removed. */
+  deviceCount?: number;
   /** The account is locked (wrong tries by others, or 100 wrong OTPs in a row): only the owner can clear it. */
   locked?: boolean;
 };
@@ -101,6 +103,17 @@ const ACTIONS: Record<string, string> = {
   'post.published': 'Published a post',
   'post.unpublished': 'Unpublished a post',
   'post.deleted': 'Deleted a post',
+  'account.username': 'Changed their sign-in name',
+  'account.email_change_started': 'Asked to change their email',
+  'account.email_change_taken': 'Asked to change their email to an address already in use',
+  'account.email': 'Changed their email',
+  'account.authenticator_reset_started': 'Started a new authenticator',
+  'account.sessions_end_others': 'Signed out their other sessions',
+  'account.step_up': 'Confirmed with the authenticator to change account details',
+  'team.identity': 'Edited the details of a person',
+  'team.identity_refused': 'An edit of a person was refused',
+  'team.authenticator_reset': 'Reset the authenticator of a person',
+  'team.delete': 'Deleted an account',
   'vault.step_up': 'Confirmed with the authenticator to change connections',
   'vault.put': 'Changed a connection key',
   'vault.delete': 'Removed a connection key',

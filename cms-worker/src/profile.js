@@ -70,11 +70,16 @@ export async function totpStartRoute(request, _m, env, ctx) {
     const refused = await checkCurrent(env, request, user, { key: body.key, code: on, totp: body.totp, backup: body.backup }, 'totp_start', ctx);
     if (refused) return refused.res;
   }
+  return json(await startPending(env, user));
+}
+
+// A NEW authenticator secret, kept sealed as pending (the old one keeps working until the new one is confirmed). Returns {secret, uri}.
+export async function startPending(env, user) {
   const secret = newTotpSecret();
   await env.DB.prepare('UPDATE users SET totp_pending = ?, totp_pending_at = ? WHERE id = ?')
     .bind(await seal(secret, env.TOTP_KEY), Date.now(), user.id).run();
   const label = encodeURIComponent(`${ISSUER}:${user.email}`).replace(/%3A/g, ':').replace(/%40/g, '@');
-  return json({ secret, uri: `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(ISSUER)}` });
+  return { secret, uri: `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(ISSUER)}` };
 }
 
 // POST /v1/me/totp/confirm {code} -> {recoveryCodes: [10 x "XXXX-XXXX-XXXXX"]}: the backup OTPs, shown this once
@@ -260,7 +265,7 @@ function linkError(value, hosts) {
 // (spaces, dots and hyphens dropped, case ignored), so "Ad.min" and "A d m i n" count. The owner is never held to this.
 const TEAM_WORDS = ['admin', 'mayobe', 'moderator', 'team', 'staff', 'support', 'official'];
 const RESERVED_SLUGS = new Set(['admin', 'administrator', 'team', 'author', 'authors', 'root', 'mayobe', 'mayobebros', 'moderator', 'staff', 'support', 'official', 'owner', 'system', 'editor', 'ceo', 'help', 'contact', 'about']);
-const squash = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+export const squash = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 // Look-alike letters of other alphabets (and digits and signs used as letters), for the team-word comparison only.
 // The text is NFKC-normalised first (fullwidth forms, ligatures), lower-cased, then each look-alike becomes its Latin letter.
@@ -274,9 +279,9 @@ function skeletons(text) {
   const base = [...text.normalize('NFKC').toLowerCase()].map((c) => LOOKALIKE[c] ?? c).join('');
   return ['i', 'l'].map((x) => base.replace(/1/g, x).replace(/[^\p{L}\p{N}]/gu, ''));
 }
-const holdsTeamWord = (text) => skeletons(text).some((k) => TEAM_WORDS.some((w) => k.includes(w)));
+export const holdsTeamWord = (text) => skeletons(text).some((k) => TEAM_WORDS.some((w) => k.includes(w)));
 // Latin letters together with Cyrillic or Greek letters in one text: how look-alike names are made.
-const mixedScript = (text) => /\p{Script=Latin}/u.test(text) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(text);
+export const mixedScript = (text) => /\p{Script=Latin}/u.test(text) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(text);
 
 function checkProfile(b, hasPhoto, role = 'publisher', ownName = '', ownSlug = '') {
   const raw = (k) => (typeof b[k] === 'string' ? b[k] : '');

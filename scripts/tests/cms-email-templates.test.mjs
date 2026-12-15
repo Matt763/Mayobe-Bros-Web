@@ -27,6 +27,9 @@ function all() {
   }
   out.push(['key-notice-plain-words', M.keyNoticeEmail({ what: 'Cloudflare statistics token', action: 'put', name: 'Owen', at: AT })]);
   out.push(['key-test', M.keyTestEmail({ at: AT })]);
+  // account management (Part A): the email OTP for a new address and the fixed-wording notices
+  out.push(['email-change-otp', M.emailChangeOtpEmail({ otp: 'K7P3M9XZ', at: AT })]);
+  for (const kind of M.ACCOUNT_NOTICE_KINDS) out.push([`account-${kind}`, M.accountNoticeEmail({ kind, name: EVIL, at: AT })]);
   return out;
 }
 const visible = (html) => html.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, ' ');

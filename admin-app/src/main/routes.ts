@@ -167,6 +167,15 @@ export const ROUTES = Object.freeze({
       social: social.nullable().optional(),
     }),
   }),
+  // account management (cms-worker/src/account.js): a fresh authenticator OTP first (me.stepUp, good 5 minutes), then the change.
+  // The password is made a key in main. The email OTP of a new address goes to the NEW address only.
+  'me.stepUp': r('POST', '/v1/me/step-up', P.none, { body: z.strictObject({ otp: str(CAPS.otp) }) }),
+  'me.username': r('PUT', '/v1/me/username', P.none, { passwordKey: true, body: z.strictObject({ username: str(CAPS.username), password: str(1024) }) }),
+  'me.email': r('POST', '/v1/me/email', P.none, { passwordKey: true, body: z.strictObject({ newEmail: email, password: str(1024) }) }),
+  'me.emailConfirm': r('POST', '/v1/me/email/confirm', P.none, { body: z.strictObject({ otp: str(16) }) }),
+  'me.authenticatorReset': r('POST', '/v1/me/authenticator/reset', P.none, { passwordKey: true, body: z.strictObject({ password: str(1024), ...codes }) }),
+  'me.authenticatorConfirm': r('POST', '/v1/me/authenticator/confirm', P.none, { body: z.strictObject({ code: str(16) }) }),
+  'me.endOthers': r('POST', '/v1/me/sessions/end-others', P.none),
   'me.photoPut': r('PUT', '/v1/me/photo', P.none, { raw: 'image/webp', body: webp(PHOTO_MAX) }),
   'me.photoGet': r('GET', '/v1/me/photo', P.none, { bytes: true }),
   // team (owner)
@@ -174,6 +183,12 @@ export const ROUTES = Object.freeze({
   'team.invite': r('POST', '/v1/team/invite', P.none, { body: z.strictObject({ email, name: str(200), role, username: str(CAPS.username).optional() }) }),
   'team.patch': r('PATCH', '/v1/team/:userId', P.userId, { body: z.strictObject({ role: role.optional(), active: z.boolean().optional() }) }),
   'team.reset': r('POST', '/v1/team/:userId/reset', P.userId),
+  // the owner over a member (step-up first): details, the member's authenticator, and a permanent delete (deactivated, nothing published)
+  'team.identity': r('PATCH', '/v1/team/:userId/identity', P.userId, {
+    body: z.strictObject({ name: str(200).optional(), username: str(CAPS.username).optional(), email: email.optional() }).refine((v) => Object.keys(v).length > 0, 'empty'),
+  }),
+  'team.authenticatorReset': r('POST', '/v1/team/:userId/authenticator/reset', P.userId),
+  'team.delete': r('DELETE', '/v1/team/:userId', P.userId),
   // clears a member's account lock (wrong tries by others, or 100 wrong OTPs in a row)
   'team.unlock': r('POST', '/v1/team/:userId/unlock', P.userId),
   'team.sessions': r('GET', '/v1/team/:userId/sessions', P.userId),

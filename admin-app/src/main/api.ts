@@ -515,6 +515,14 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       else if (body !== undefined && body !== null) throw new Error('bad_body: no body expected');
       if (name === 'auth.logout') return signOut(); // the one call allowed while locked; always forgets locally
       if (locked) return fail(423, 'locked');
+      // a change of the sign-in name or of the email changes what reaches the account: the name kept for the next key is renewed
+      const renew = async (r: CallResult): Promise<CallResult> => {
+        if (r.ok && (name === 'me.username' || name === 'me.emailConfirm')) {
+          const m = meAnswer.safeParse(r.data);
+          if (m.success) account = idOf(m.data);
+        }
+        return r;
+      };
       if (def.passwordKey && b && typeof (b as { password?: unknown }).password === 'string') {
         const { password: pw, ...restBody } = b as { password: string } & Record<string, unknown>;
         return exclusive(async () => {
@@ -522,10 +530,10 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
           if ('fail' in me) return me.fail;
           const k = await keyFor(me.email, pw);
           if ('fail' in k) return k.fail;
-          return send(name, p, { ...restBody, key: k.key });
+          return renew(await send(name, p, { ...restBody, key: k.key }));
         });
       }
-      return send(name, p, b);
+      return renew(await send(name, p, b));
     },
 
     /** Sign-in, step 1: answers {step:'totp', email, emailNext}, {step:'email', ...} (no authenticator yet), {me}

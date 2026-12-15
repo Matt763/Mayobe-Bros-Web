@@ -13,6 +13,9 @@
     TEAM_TEXT, asTeam, asList, inviteMessage, teamMessage, usernameProblem, resetResult, emailedLine, SHOWN_MS, when, day, type Member, type Session, type Device,
   } from '../lib/team';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import StepUpDialog from './StepUpDialog.svelte';
+  import Dialog from '../ui/Dialog.svelte';
+  import { ACCOUNT_TEXT, accountMessage, needsStepUp, identityChanges, identityProblems, namesMatch, deleteBlock } from '../lib/account';
   import PageHeader from '../ui/PageHeader.svelte';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -74,7 +77,15 @@
 
   async function failed(r: Fail): Promise<string> {
     await syncState(); // a 401 has signed out already; anything else stays here
-    return teamMessage(r);
+    return (r.status === 409 && r.error === 'inactive') || r.status === 404 ? teamMessage(r) : accountMessage(r);
+  }
+
+  // a change of a person's details needs a fresh authenticator OTP of the owner (5 minutes); the change is tried again after it
+  let stepRetry = $state<(() => Promise<void>) | null>(null);
+  async function stepDone() {
+    const again = stepRetry;
+    stepRetry = null;
+    if (again) await again();
   }
 
   async function load() {
@@ -224,6 +235,10 @@
     const r = await safe(run);
     acting = false;
     if (!r.ok) {
+      if (needsStepUp(r)) {
+        stepRetry = () => act(run, ok, after);
+        return;
+      }
       actError = await failed(r);
       return;
     }
@@ -285,6 +300,101 @@
     confirm = null;
     if (ok && c) await c.run();
   }
+
+  // Edit details (name, username, email) of the open person
+  let editing = $state(false);
+  let ed = $state({ name: '', username: '', email: '' });
+  let edErrors = $state<Record<string, string>>({});
+  const ED_ORDER = ['name', 'username', 'email'];
+  const edId = (k: string) => `ed-${k}`;
+
+  function startEdit() {
+    if (!open) return;
+    ed = { name: open.name, username: open.username ?? '', email: open.email };
+    edErrors = {};
+    editing = true;
+    status = '';
+    actError = '';
+    void tick().then(() => document.getElementById('ed-name')?.focus());
+  }
+  function stopEdit() {
+    editing = false;
+    edErrors = {};
+  }
+  function saveEdit(e: SubmitEvent) {
+    e.preventDefault();
+    if (!open || acting) return;
+    const p = identityProblems(ed);
+    edErrors = p;
+    if (Object.keys(p).length) return focusFirstError(p, ED_ORDER, edId);
+    const changes = identityChanges(open, ed);
+    if (!Object.keys(changes).length) {
+      status = ACCOUNT_TEXT.identityNone;
+      editing = false;
+      return;
+    }
+    void act(() => cms.call('team.identity', uid(), changes), ACCOUNT_TEXT.identitySaved, async () => {
+      editing = false;
+    });
+  }
+
+  function resetAuthenticator() {
+    if (!open) return;
+    ask(`Reset the authenticator of ${open.name}?`, 'Their authenticator and backup one-time passwords (OTPs) are removed and they are signed out. Their password stays. They turn on a new authenticator the next time they sign in.', 'Reset authenticator',
+      () => act(() => cms.call('team.authenticatorReset', uid()), ACCOUNT_TEXT.authResetDone));
+  }
+
+  // Delete: only a switched-off person who published nothing; the person's name is typed to confirm
+  let deleting = $state<Member | null>(null);
+  let delTyped = $state('');
+  let delBusy = $state(false);
+  let delError = $state('');
+  const delBlock = $derived(open ? deleteBlock(open, $me?.id) : null);
+  function askDelete() {
+    if (!open || delBlock) return;
+    deleting = open;
+    delTyped = '';
+    delError = '';
+  }
+  function cancelDelete() {
+    deleting = null;
+    delTyped = '';
+    delError = '';
+  }
+  async function doDelete(e: Event) {
+    e.preventDefault();
+    const m = deleting;
+    if (!m || delBusy || !namesMatch(delTyped, m.name)) return;
+    delBusy = true;
+    delError = '';
+    const r = await safe(() => cms.call('team.delete', { userId: String(m.id) }));
+    delBusy = false;
+    if (!r.ok) {
+      if (needsStepUp(r)) {
+        stepRetry = () => doDelete(e);
+        return;
+      }
+      delError = await failed(r);
+      return;
+    }
+    deleting = null;
+    delTyped = '';
+    openId = null;
+    editing = false;
+    rowStatus = `${m.name}: ${ACCOUNT_TEXT.deleteDone}`;
+    await load();
+  }
+
+  $effect(() => {
+    // a person who is not the one open any more takes the form with them
+    if (openId == null) editing = false;
+  });
+  $effect(() => {
+    if ($locked) {
+      delTyped = '';
+      stepRetry = null;
+    }
+  });
 
   onMount(load);
 </script>
@@ -348,7 +458,7 @@
       {:else}
         <table class="table">
           <thead>
-            <tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Setup</th><th scope="col">Last seen</th><th scope="col">Account</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr>
+            <tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Setup</th><th scope="col">Last seen</th><th scope="col">Computers</th><th scope="col">Account</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr>
           </thead>
           <tbody use:reveal>
             {#each team as m (m.id)}
@@ -358,6 +468,7 @@
                   style:--rc-d={ROLE_THEMES[roleOf(m.role)].dark.focus}><Icon name={ROLE_ICON[roleOf(m.role)]} size={15} />{m.role}</span></td>
                 <td class="nowrap">{m.setupDone ? 'Done' : 'Not yet'}</td>
                 <td class="nowrap" title={m.lastSeen == null ? undefined : when(m.lastSeen)}>{day(m.lastSeen)}</td>
+                <td class="nowrap" data-testid="device-count">{m.deviceCount ?? 0}</td>
                 <td class="nowrap">
                   <span class="tag" class:on={m.active} class:off={!m.active}>{m.active ? 'On' : 'Switched off'}</span>
                   {#if m.locked}<span class="tag off locked" data-testid="locked-tag">Locked</span>{/if}
@@ -446,6 +557,41 @@
             <button type="button" class="btn btn-danger" disabled={acting || !open.active} onclick={reset}>Reset password</button>
             {#if !open.active}<p class="muted">Switch the account on to reset it.</p>{/if}
           </div>
+          <div class="row">
+            <button type="button" class="btn btn-secondary" disabled={acting || editing} onclick={startEdit}>Edit details</button>
+            <button type="button" class="btn btn-danger" disabled={acting || !open.active} onclick={resetAuthenticator}>Reset authenticator</button>
+            <button type="button" class="btn btn-danger" aria-disabled={delBlock ? 'true' : undefined} aria-describedby={delBlock ? 'del-why' : undefined}
+              onclick={() => { if (!delBlock) askDelete(); }}>Delete</button>
+            {#if delBlock}<p class="muted" id="del-why">{delBlock}</p>{/if}
+          </div>
+          {#if editing}
+            <form class="edit" novalidate onsubmit={saveEdit} aria-label="Edit details of {open.name}">
+              <div class="field">
+                <label for="ed-name">Name</label>
+                <input id="ed-name" type="text" autocomplete="off" bind:value={ed.name} aria-invalid={edErrors.name ? 'true' : undefined}
+                  aria-describedby={describedBy(edErrors.name && 'ed-name-error')} />
+                {#if edErrors.name}<p class="field-error" id="ed-name-error">{edErrors.name}</p>{/if}
+              </div>
+              <div class="field">
+                <label for="ed-username">Username</label>
+                <input id="ed-username" type="text" maxlength={CAPS.username} autocomplete="off" autocapitalize="off" spellcheck="false" bind:value={ed.username}
+                  aria-invalid={edErrors.username ? 'true' : undefined} aria-describedby={describedBy('ed-username-hint', edErrors.username && 'ed-username-error')} />
+                <p class="hint" id="ed-username-hint">{ACCOUNT_TEXT.identityUsernameNote}</p>
+                {#if edErrors.username}<p class="field-error" id="ed-username-error">{edErrors.username}</p>{/if}
+              </div>
+              <div class="field">
+                <label for="ed-email">Email</label>
+                <input id="ed-email" type="email" autocomplete="off" bind:value={ed.email} aria-invalid={edErrors.email ? 'true' : undefined}
+                  aria-describedby={describedBy('ed-email-hint', edErrors.email && 'ed-email-error')} />
+                <p class="hint" id="ed-email-hint">{ACCOUNT_TEXT.identityEmailNote}</p>
+                {#if edErrors.email}<p class="field-error" id="ed-email-error">{edErrors.email}</p>{/if}
+              </div>
+              <div class="actions tight">
+                <button class="btn btn-primary" type="submit" disabled={acting}>{#if acting}<Loader label="Saving…" size="sm" inline status={false} />{:else}Save details{/if}</button>
+                <button type="button" class="link-btn" onclick={stopEdit}>Cancel</button>
+              </div>
+            </form>
+          {/if}
         </div>
       {:else}
         <p class="muted">This is your own account. Change your password, authenticator and backup one-time passwords (OTPs), end sessions and remove computers on the Account page.</p>
@@ -486,6 +632,30 @@
     </section>
   {/if}
 </div>
+
+{#if stepRetry}
+  <StepUpDialog onDone={stepDone} onCancel={() => { stepRetry = null; delBusy = false; }} />
+{/if}
+
+{#if deleting}
+  <Dialog title="Delete {deleting.name}?" describedBy="del-text" onCancel={cancelDelete} canCancel={() => !delBusy}
+    initial={() => document.getElementById('del-typed') ?? undefined}>
+    <form novalidate onsubmit={doDelete} id="del-form">
+      <p id="del-text" class="del-text">The account of {deleting.name} is deleted for good. They cannot sign in again, and their drafts and pictures are removed. Posts they did not publish are not affected. This cannot be undone. Type their name to confirm.</p>
+      <div class="field">
+        <label for="del-typed">Type “{deleting.name}”</label>
+        <input id="del-typed" type="text" autocomplete="off" spellcheck="false" bind:value={delTyped} aria-describedby={describedBy('del-text', delError && 'del-error')} />
+        {#if delError}<p class="field-error" id="del-error" role="alert">{delError}</p>{/if}
+      </div>
+    </form>
+    {#snippet actions()}
+      <Button variant="secondary" onclick={cancelDelete}>Cancel</Button>
+      <Button variant="danger" type="submit" form="del-form" aria-disabled={namesMatch(delTyped, deleting?.name ?? '') && !delBusy ? undefined : 'true'}>
+        {#if delBusy}<Loader label="Deleting…" size="sm" inline status={false} />{:else}Delete account{/if}
+      </Button>
+    {/snippet}
+  </Dialog>
+{/if}
 
 {#if confirm}
   <ConfirmDialog title={confirm.title} text={confirm.text} confirmLabel={confirm.label}
@@ -552,6 +722,9 @@
   .rows { display: grid; gap: 0.75rem; margin: 1rem 0 1.5rem; }
   .row { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
   .field.inline { margin: 0; min-width: 12rem; }
+  .btn[aria-disabled='true'] { opacity: 0.55; cursor: not-allowed; }
+  .edit { display: grid; gap: 0.25rem; max-width: 34rem; margin-top: 0.5rem; }
+  .del-text { margin: 0 0 1rem; color: var(--t-text); overflow-wrap: anywhere; }
   .lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem; }
   .items { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.6rem; }
   .items li { display: grid; gap: 0.2rem; padding: 0.65rem 0.8rem; border: 1px solid var(--line-soft); border-radius: 8px; justify-items: start; }

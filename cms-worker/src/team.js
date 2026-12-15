@@ -15,6 +15,7 @@ import { TEMP_UPSERT } from './first-run.js';
 import { sendMail, tempPasswordEmail } from './mail.js';
 import { countDaily } from './challenge.js';
 import { limit } from './limits.js';
+import { NOT_LAST_OWNER } from './owner-guard.js';
 
 const JSON_LIMIT = 64 * 1024; // same as JSON_LIMIT in index.js (not imported: index.js imports this file)
 const TEAM_ROLES = ['admin', 'publisher']; // the roles the owner can give; never a second owner
@@ -33,10 +34,10 @@ export function emailOk(raw) {
   if (local.length > 64 || !/^[A-Za-z0-9._%+-]+$/.test(local) || local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
   return labels.length >= 2 && labels.every((l) => LABEL_RE.test(l)) && /^[A-Za-z]{2,}$/.test(labels[labels.length - 1]);
 }
-const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-const owner = (env, request) => requireSession(env, request, { roles: ['owner'] });
-const invalid = (fields) => json({ error: 'invalid', fields }, 422);
-const target = (id) => `user:${id}`;
+export const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+export const owner = (env, request) => requireSession(env, request, { roles: ['owner'] });
+export const invalid = (fields) => json({ error: 'invalid', fields }, 422);
+export const target = (id) => `user:${id}`;
 
 const userById = (env, id) => env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(Number(id)).first();
 
@@ -44,23 +45,23 @@ const userById = (env, id) => env.DB.prepare('SELECT * FROM users WHERE id = ?')
 // (login_fails 'acct:<email>' until in the future) or the lock after 100 wrong OTPs is set: the owner's Unlock clears both.
 function entryOf(u, lastSeen, acctUntil, now) {
   const locked = u.otp_locked_at != null || (acctUntil != null && acctUntil > now);
-  return { id: u.id, email: u.email, username: u.username ?? null, name: u.name, role: u.role, active: u.active === 1, setupDone: setupDone(u), lastSeen: lastSeen ?? null, locked };
+  return { id: u.id, email: u.email, username: u.username ?? null, name: u.name, role: u.role, active: u.active === 1, setupDone: setupDone(u), lastSeen: lastSeen ?? null, deviceCount: u.device_count ?? 0, locked };
 }
 
 const LOCK_UNTIL = "(SELECT f.until FROM login_fails f WHERE f.key = 'acct:' || lower(trim(u.email)))";
 
-async function entry(env, id) {
+export async function entry(env, id) {
   const u = await env.DB.prepare(
-    `SELECT u.*, (SELECT MAX(seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen, ${LOCK_UNTIL} AS acct_until FROM users u WHERE u.id = ?`,
+    `SELECT u.*, (SELECT MAX(seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen, (SELECT COUNT(*) FROM devices dv WHERE dv.user_id = u.id AND dv.removed_at IS NULL) AS device_count, ${LOCK_UNTIL} AS acct_until FROM users u WHERE u.id = ?`,
   ).bind(Number(id)).first();
   return entryOf(u, u.last_seen, u.acct_until, Date.now());
 }
 
-// GET /v1/team -> [{id, email, username, name, role, active, setupDone, lastSeen, locked}] (username: null when none)
+// GET /v1/team -> [{id, email, username, name, role, active, setupDone, lastSeen, deviceCount, locked}] (deviceCount: remembered devices, a count only) (username: null when none)
 export async function teamListRoute(request, _m, env) {
   await owner(env, request);
   const { results } = await env.DB.prepare(
-    `SELECT u.*, (SELECT MAX(seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen, ${LOCK_UNTIL} AS acct_until FROM users u ORDER BY u.id`,
+    `SELECT u.*, (SELECT MAX(seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen, (SELECT COUNT(*) FROM devices dv WHERE dv.user_id = u.id AND dv.removed_at IS NULL) AS device_count, ${LOCK_UNTIL} AS acct_until FROM users u ORDER BY u.id`,
   ).all();
   const now = Date.now();
   return json(results.map((u) => entryOf(u, u.last_seen, u.acct_until, now)));
@@ -139,7 +140,7 @@ export async function inviteRoute(request, _m, env) {
 }
 
 // The team member :id, or a ready Response: 404 not_found, or 403 forbidden for the owner (never a target).
-async function member(env, id, { allowOwner = false } = {}) {
+export async function member(env, id, { allowOwner = false } = {}) {
   const u = await userById(env, id);
   if (!u) throw error(404, 'not_found');
   if (u.role === 'owner' && !allowOwner) throw error(403, 'forbidden');
@@ -162,12 +163,12 @@ export async function patchRoute(request, m, env) {
   const steps = [];
   const notes = [];
   if (own(body, 'role') && body.role !== u.role) {
-    steps.push(env.DB.prepare("UPDATE users SET role = ? WHERE id = ? AND role != 'owner'").bind(body.role, u.id));
+    steps.push(env.DB.prepare(`UPDATE users SET role = ? WHERE id = ? AND role != 'owner' AND ${NOT_LAST_OWNER}`).bind(body.role, u.id));
     notes.push(['team.role', { from: u.role, to: body.role }]);
   }
   const active = own(body, 'active') ? (body.active ? 1 : 0) : u.active;
   if (active !== u.active) {
-    steps.push(env.DB.prepare("UPDATE users SET active = ? WHERE id = ? AND role != 'owner'").bind(active, u.id));
+    steps.push(env.DB.prepare(`UPDATE users SET active = ? WHERE id = ? AND role != 'owner' AND ${NOT_LAST_OWNER}`).bind(active, u.id));
     notes.push(['team.active', { active: active === 1 }]);
   }
   // a deactivated person's app is told why (account_off); a role change only signs out

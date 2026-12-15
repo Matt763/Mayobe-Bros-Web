@@ -17,11 +17,14 @@
     initial = null,
     onExpired,
     title = 'Turn on the authenticator',
+    confirmRoute = 'me.totpConfirm',
   }: {
     onDone: (codes: string[]) => void;
     initial?: { secret: string; uri: string } | null;
     onExpired?: () => void;
     title?: string;
+    /** The route that takes the first OTP of the new seed (Account uses the account route of the same meaning). */
+    confirmRoute?: 'me.totpConfirm' | 'me.authenticatorConfirm';
   } = $props();
 
   let secret = $state('');
@@ -85,7 +88,7 @@
       return;
     }
     busy = true;
-    const r = await safe(() => cms.call('me.totpConfirm', {}, { code: c }));
+    const r = await safe(() => cms.call(confirmRoute, {}, { code: c }));
     busy = false;
     code = '';
     if (r.ok) {

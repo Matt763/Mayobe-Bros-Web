@@ -6,13 +6,15 @@
   // backup OTP), new backup OTPs (current password and the authenticator OTP; shown once, the app opens again after
   // "I saved them") with the number left, and "Set up a new authenticator" for a lost or new phone (the password and a
   // backup OTP or the current authenticator OTP; offered first after a sign-in with a backup OTP).
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { cms, safe, type Fail } from '../lib/cms';
   import { firstFieldToFix } from '../lib/passwordChecklist';
-  import { MESSAGES, canCreate, passwordProblem, waitText, generalMessage } from '../lib/forms';
+  import { MESSAGES, canCreate, emailProblem, passwordProblem, waitText, generalMessage } from '../lib/forms';
   import { backupProblem, normalise, otpMessage, totpProblem } from '../lib/otp';
   import { describedBy, focusFirstError } from '../lib/focus';
-  import { backupSignIn, me, reloadMe, signedOut, syncState } from '../lib/stores';
+  import { backupSignIn, locked, me, reloadMe, signedOut, syncState } from '../lib/stores';
+  import { ACCOUNT_TEXT, accountMessage, needsStepUp, usernameBad, emailOtpProblem, cleanEmailOtp } from '../lib/account';
+  import StepUpDialog from './StepUpDialog.svelte';
   import { OPT_OUT_URL, OPT_OUT_LINE, OPT_OUT_LABEL } from '../lib/optOut';
   import { TEAM_TEXT, asList, teamMessage, when, type Session, type Device } from '../lib/team';
   import ConfirmDialog from './ConfirmDialog.svelte';
@@ -70,6 +72,185 @@
   let naStatus = $state('');
   let naBusy = $state(false);
   let naSetup = $state<{ secret: string; uri: string } | null>(null);
+
+  // sign-in name
+  let unName = $state('');
+  let unPw = $state('');
+  let unErrors = $state<Record<string, string>>({});
+  let unError = $state('');
+  let unStatus = $state('');
+  let unBusy = $state(false);
+
+  // email: the new address first, then the email OTP that went to it
+  let emNew = $state('');
+  let emPw = $state('');
+  let emOtp = $state('');
+  let emStage = $state<'form' | 'otp'>('form');
+  let emErrors = $state<Record<string, string>>({});
+  let emError = $state('');
+  let emStatus = $state('');
+  let emBusy = $state(false);
+
+  // sign out everywhere else
+  let othersAsk = $state(false);
+  let othersStatus = $state('');
+  let othersError = $state('');
+
+  // the authenticator OTP window (5 minutes) is asked for when the server says so; the change is tried again after it
+  let stepRetry = $state<(() => Promise<void>) | null>(null);
+
+  /** Runs one account change; a missing step-up asks for the authenticator OTP and tries again. */
+  async function attempt(run: () => ReturnType<typeof cms.call>, ok: (data: unknown) => Promise<void> | void, bad: (text: string) => void) {
+    const r = await safe(run);
+    if (r.ok) return ok(r.data);
+    if (needsStepUp(r)) {
+      stepRetry = () => attempt(run, ok, bad);
+      return;
+    }
+    await syncState();
+    bad(accountMessage(r));
+  }
+
+  /** Nothing typed here outlives its form: passwords, OTPs and the seed are dropped on cancel, lock and sign-out. */
+  function dropSecrets() {
+    unPw = '';
+    emPw = '';
+    emOtp = '';
+    rcPw = '';
+    rcOtp = '';
+    naPw = '';
+    naOtp = '';
+    pwCur = '';
+    pwNew = '';
+    pwAgain = '';
+    pwOtp = '';
+    naSetup = null;
+    fresh = null;
+    stepRetry = null;
+  }
+  $effect(() => {
+    if ($locked) dropSecrets();
+  });
+  onDestroy(dropSecrets);
+
+  async function stepDone() {
+    const again = stepRetry;
+    stepRetry = null;
+    if (again) await again();
+  }
+  function stepCancelled() {
+    stepRetry = null;
+    unPw = '';
+    emPw = '';
+    unBusy = false;
+    emBusy = false;
+  }
+
+  async function saveUsername(e: SubmitEvent) {
+    e.preventDefault();
+    if (unBusy) return;
+    unError = '';
+    unStatus = '';
+    const next: Record<string, string> = {};
+    const b = usernameBad(unName);
+    if (b) next.name = b;
+    if (!unPw) next.pw = MESSAGES.passwordRequired;
+    unErrors = next;
+    if (Object.keys(next).length) return focusFirstError(next, ['name', 'pw'], (k) => `un-${k}`);
+    unBusy = true;
+    await attempt(
+      () => cms.call('me.username', {}, { username: unName.trim().toLowerCase(), password: unPw }),
+      async () => {
+        unBusy = false;
+        unPw = '';
+        unName = '';
+        unStatus = ACCOUNT_TEXT.usernameDone;
+        await reloadMe();
+      },
+      (t) => {
+        unBusy = false;
+        unPw = '';
+        unError = t;
+      },
+    );
+  }
+
+  async function startEmail(e: SubmitEvent) {
+    e.preventDefault();
+    if (emBusy) return;
+    emError = '';
+    emStatus = '';
+    const next: Record<string, string> = {};
+    const ep = emailProblem(emNew);
+    if (ep) next.email = ep;
+    if (!emPw) next.pw = MESSAGES.passwordRequired;
+    emErrors = next;
+    if (Object.keys(next).length) return focusFirstError(next, ['email', 'pw'], (k) => `em-${k}`);
+    emBusy = true;
+    await attempt(
+      () => cms.call('me.email', {}, { newEmail: emNew.trim(), password: emPw }),
+      async () => {
+        emBusy = false;
+        emPw = '';
+        emStage = 'otp';
+        emStatus = ACCOUNT_TEXT.emailSent;
+        await tick();
+        document.getElementById('em-otp')?.focus();
+      },
+      (t) => {
+        emBusy = false;
+        emPw = '';
+        emError = t;
+      },
+    );
+  }
+
+  async function confirmEmail(e: SubmitEvent) {
+    e.preventDefault();
+    if (emBusy) return;
+    emError = '';
+    const p = emailOtpProblem(emOtp);
+    emErrors = p ? { otp: p } : {};
+    if (p) return focusFirstError(emErrors, ['otp'], (k) => `em-${k}`);
+    emBusy = true;
+    const r = await safe(() => cms.call('me.emailConfirm', {}, { otp: cleanEmailOtp(emOtp) }));
+    emBusy = false;
+    emOtp = '';
+    if (!r.ok) {
+      await syncState();
+      emError = accountMessage(r);
+      if (r.error === 'otp_expired' || r.error === 'otp_too_many') emStage = 'form';
+      await tick();
+      document.getElementById(emStage === 'otp' ? 'em-otp' : 'em-email')?.focus();
+      return;
+    }
+    emStage = 'form';
+    emNew = '';
+    emStatus = ACCOUNT_TEXT.emailDone;
+    await reloadMe();
+    await loadLists();
+  }
+
+  function emailBack() {
+    emStage = 'form';
+    emOtp = '';
+    emError = '';
+    emStatus = '';
+  }
+
+  async function endOthers() {
+    othersAsk = false;
+    othersStatus = '';
+    othersError = '';
+    await attempt(
+      () => cms.call('me.endOthers'),
+      async () => {
+        othersStatus = ACCOUNT_TEXT.othersDone;
+        await loadLists();
+      },
+      (t) => (othersError = t),
+    );
+  }
 
   const LOW = 3;
 
@@ -224,7 +405,7 @@
     if (Object.keys(next).length) return focusFirstError(next, ['pw', 'otp'], (k) => `na-${k}`);
     naBusy = true;
     const otp = normalise(naOtp);
-    const r = await safe(() => cms.call('me.totpStart', {}, naBackup ? { password: naPw, backup: otp } : { password: naPw, totp: otp }));
+    const r = await safe(() => cms.call('me.authenticatorReset', {}, naBackup ? { password: naPw, backup: otp } : { password: naPw, totp: otp }));
     naBusy = false;
     naPw = '';
     naOtp = '';
@@ -245,7 +426,7 @@
   function newDone(codes: string[]) {
     naSetup = null;
     backupSignIn.set(false);
-    naStatus = 'The new authenticator is on. The old one no longer works.';
+    naStatus = ACCOUNT_TEXT.authDone;
     fresh = codes;
   }
 
@@ -281,7 +462,7 @@
       </div>
     {:else if naSetup}
       <div class="codes card">
-        <PhoneStep title="Set up a new authenticator" initial={naSetup} onDone={newDone} onExpired={newExpired} />
+        <PhoneStep title="Set up a new authenticator" initial={naSetup} confirmRoute="me.authenticatorConfirm" onDone={newDone} onExpired={newExpired} />
         <div class="actions"><button type="button" class="link-btn" onclick={cancelNew}>Cancel</button></div>
       </div>
     {/if}
@@ -386,6 +567,68 @@
         </form>
       </section>
 
+      <section class="card" aria-labelledby="un-title" data-testid="username-card">
+        <h2 id="un-title">Sign-in name</h2>
+        <p class="muted">Your sign-in name is <strong>{$me?.username || 'not set (you sign in with your email)'}</strong>. A new one works at once, and the old one becomes free for others.</p>
+        <form novalidate onsubmit={saveUsername} aria-describedby={unError ? 'un-form-error' : undefined}>
+          <div class="field">
+            <label for="un-name">New sign-in name</label>
+            <input id="un-name" type="text" maxlength={CAPS.username} autocomplete="off" autocapitalize="off" spellcheck="false" bind:value={unName}
+              aria-invalid={unErrors.name ? 'true' : undefined} aria-describedby={describedBy('un-hint', unErrors.name && 'un-name-error')} />
+            <p class="hint" id="un-hint">3 to 30 letters, digits, dots, underscores or hyphens.</p>
+            {#if unErrors.name}<p class="field-error" id="un-name-error">{unErrors.name}</p>{/if}
+          </div>
+          <PasswordField id="un-pw" label="Current password" autocomplete="current-password" bind:value={unPw} error={unErrors.pw}
+            describe={unError ? 'un-form-error' : ''} />
+          <button class="btn btn-primary" type="submit" disabled={unBusy}>{#if unBusy}<Loader label="Saving…" size="sm" inline status={false} />{:else}Change sign-in name{/if}</button>
+          <p class="status" role="status">{unStatus}</p>
+          {#if unError}<p class="form-error" id="un-form-error" role="alert">{unError}</p>{/if}
+        </form>
+      </section>
+
+      <section class="card" aria-labelledby="em-title" data-testid="email-card">
+        <h2 id="em-title" tabindex="-1">Email</h2>
+        <p class="muted">Your email is <strong>{$me?.email}</strong>. A one-time password (OTP) goes to the new address only. Changing it ends your other sessions.</p>
+        {#if emStage === 'form'}
+          <form novalidate onsubmit={startEmail} aria-describedby={emError ? 'em-form-error' : undefined}>
+            <div class="field">
+              <label for="em-email">New email</label>
+              <input id="em-email" type="email" autocomplete="off" spellcheck="false" bind:value={emNew}
+                aria-invalid={emErrors.email ? 'true' : undefined} aria-describedby={describedBy(emErrors.email && 'em-email-error')} />
+              {#if emErrors.email}<p class="field-error" id="em-email-error">{emErrors.email}</p>{/if}
+            </div>
+            <PasswordField id="em-pw" label="Current password" autocomplete="current-password" bind:value={emPw} error={emErrors.pw}
+              describe={emError ? 'em-form-error' : ''} />
+            <button class="btn btn-primary" type="submit" disabled={emBusy}>{#if emBusy}<Loader label="Sending…" size="sm" inline status={false} />{:else}Send an email OTP{/if}</button>
+            <p class="status" role="status">{emStatus}</p>
+            {#if emError}<p class="form-error" id="em-form-error" role="alert">{emError}</p>{/if}
+          </form>
+        {:else}
+          <form novalidate onsubmit={confirmEmail} aria-describedby={emError ? 'em-form-error' : undefined}>
+            <p class="status" role="status">{emStatus}</p>
+            <div class="field">
+              <label for="em-otp">Email OTP</label>
+              <input id="em-otp" class="otp" type="text" inputmode="text" autocomplete="one-time-code" maxlength={CAPS.otp + 4} spellcheck="false" bind:value={emOtp}
+                aria-invalid={emErrors.otp ? 'true' : undefined} aria-describedby={describedBy(emErrors.otp && 'em-otp-error')} />
+              {#if emErrors.otp}<p class="field-error" id="em-otp-error">{emErrors.otp}</p>{/if}
+            </div>
+            <div class="actions tight">
+              <button class="btn btn-primary" type="submit" disabled={emBusy}>{#if emBusy}<Loader label="Checking…" size="sm" inline status={false} />{:else}Confirm the new email{/if}</button>
+              <button type="button" class="link-btn" onclick={emailBack}>Use a different address</button>
+            </div>
+            {#if emError}<p class="form-error" id="em-form-error" role="alert">{emError}</p>{/if}
+          </form>
+        {/if}
+      </section>
+
+      <section class="card" aria-labelledby="ot-title" data-testid="others-card">
+        <h2 id="ot-title">Sign out everywhere else</h2>
+        <p class="muted">Ends every other session of your account. This computer stays signed in.</p>
+        <button type="button" class="btn btn-secondary" onclick={() => (othersAsk = true)}>Sign out everywhere else</button>
+        <p class="status" role="status">{othersStatus}</p>
+        {#if othersError}<p class="form-error" role="alert">{othersError}</p>{/if}
+      </section>
+
       <section class="card" aria-labelledby="na-title">
         <h2 id="na-title" tabindex="-1">Set up a new authenticator</h2>
         <p class="muted">For a new or lost phone. The old authenticator stops working, and new backup OTPs are made.</p>
@@ -411,6 +654,14 @@
       </section>
     </div>
   </div>
+{/if}
+
+{#if stepRetry}
+  <StepUpDialog onDone={stepDone} onCancel={stepCancelled} />
+{/if}
+
+{#if othersAsk}
+  <ConfirmDialog title={ACCOUNT_TEXT.othersTitle} text={ACCOUNT_TEXT.othersText} confirmLabel="Sign out the others" onConfirm={endOthers} onCancel={() => (othersAsk = false)} />
 {/if}
 
 {#if confirm}

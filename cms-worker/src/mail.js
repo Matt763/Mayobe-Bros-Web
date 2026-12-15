@@ -181,7 +181,96 @@ export function tempPasswordEmail({ password, purpose = 'reset', at }) {
   });
 }
 
-const KEY_SUBJECT = 'A connection key was changed in Mayobe Bros Admin';
+// ---------- account changes (Part A, 2026-12-15) ----------
+// Fixed wording only: no name, username or address typed by anyone is put into these messages (the only values are the
+// person's own name, cleaned by oneLine, and the time). The email OTP for a change of address goes to the NEW address only.
+
+const EMAIL_OTP_SUBJECT = 'Your Mayobe Bros Admin one-time password (OTP) to confirm a new email address';
+
+// The email OTP that confirms a new address. otp: 8 characters, shown as two groups of four; at: ms. Sent to the NEW address.
+export function emailChangeOtpEmail({ otp, at }) {
+  return compose({
+    subject: EMAIL_OTP_SUBJECT,
+    kick: 'Email change',
+    title: 'Confirm your new email address',
+    preheader: 'Your email OTP is inside. It expires in 10 minutes.',
+    intro: ['Someone asked to use this address for a Mayobe Bros Admin account. Your one-time password (OTP) to confirm it:'],
+    otp: `${otp.slice(0, 4)} ${otp.slice(4)}`,
+    otpNote: 'It expires in 10 minutes.',
+    rows: [['Time', when(at)]],
+    tail: ['Never share this OTP. Mayobe Bros never asks for it.'],
+    notYou: ['Was this not you?', 'If you did not ask for this, ignore this email. Nothing changes until the OTP is given back in the app.'],
+  });
+}
+
+const ACCOUNT_NOTICES = {
+  username: {
+    subject: 'Your Mayobe Bros Admin sign-in name was changed',
+    kick: 'Security notice',
+    title: 'Your sign-in name was changed',
+    intro: ['The sign-in name of a Mayobe Bros Admin account was changed.'],
+    notYou: ['Was this not you?', 'If this was not you, change your password now and tell the owner.'],
+  },
+  email_old: {
+    subject: 'The email address of your Mayobe Bros Admin account was changed',
+    kick: 'Security notice',
+    title: 'Your email address was changed',
+    intro: ['The email address of a Mayobe Bros Admin account was changed. From now on, sign-in emails go to the new address, not to this one.'],
+    notYou: ['Was this not you?', 'If this was not you, tell the owner now. The owner can put the account right and reset the password.'],
+  },
+  email_new: {
+    subject: 'This email address is now used for Mayobe Bros Admin',
+    kick: 'Account change',
+    title: 'This address is now used for your account',
+    intro: ['This email address is now the address of a Mayobe Bros Admin account. Sign-in emails will come here.'],
+    notYou: ['Was this not expected?', 'If you did not expect this, tell the owner.'],
+  },
+  identity: {
+    subject: 'The owner changed your Mayobe Bros Admin account details',
+    kick: 'Account change',
+    title: 'Your account details were changed',
+    intro: ['The owner changed the name or the sign-in name of your Mayobe Bros Admin account. You are still signed in.'],
+    notYou: ['Questions?', 'If this surprises you, ask the owner.'],
+  },
+  email_owner: {
+    subject: 'The owner changed the email address of your Mayobe Bros Admin account',
+    kick: 'Security notice',
+    title: 'Your email address was changed by the owner',
+    intro: ['The owner changed the email address of your Mayobe Bros Admin account. Your sessions were signed out. Sign-in emails go to the new address from now on.'],
+    notYou: ['Questions?', 'If this surprises you, ask the owner.'],
+  },
+  authenticator_owner: {
+    subject: 'The owner reset the authenticator of your Mayobe Bros Admin account',
+    kick: 'Security notice',
+    title: 'Your authenticator was reset',
+    intro: ['The owner turned off the authenticator of your Mayobe Bros Admin account and signed you out everywhere. At your next sign-in you will set up a new authenticator.'],
+    notYou: ['Was this not expected?', 'If you did not ask for this, tell the owner.'],
+  },
+  sessions: {
+    subject: 'You were signed out everywhere on Mayobe Bros Admin',
+    kick: 'Security notice',
+    title: 'Other sessions were signed out',
+    intro: ['All other sessions of a Mayobe Bros Admin account were signed out. The one that asked stays signed in.'],
+    notYou: ['Was this not you?', 'If this was not you, change your password now and tell the owner.'],
+  },
+};
+export const ACCOUNT_NOTICE_KINDS = Object.freeze(Object.keys(ACCOUNT_NOTICES));
+
+// kind: one of ACCOUNT_NOTICE_KINDS. name: the person (cleaned); at: ms.
+export function accountNoticeEmail({ kind, name, at }) {
+  const n = ACCOUNT_NOTICES[kind];
+  return compose({
+    subject: n.subject,
+    kick: n.kick,
+    title: n.title,
+    preheader: n.intro[0],
+    intro: n.intro,
+    rows: [['Person', oneLine(name) || 'Not named'], ['Time', when(at)]],
+    notYou: n.notYou,
+  });
+}
+
+const KEY_SUBJECT ='A connection key was changed in Mayobe Bros Admin';
 const KEY_CHANGE = {
   put: 'A new value was saved',
   delete: 'Removed: the server\'s own value is used again',

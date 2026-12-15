@@ -46,7 +46,7 @@ prints nothing secret, and never runs wrangler or sets a secret itself. Nothing 
     folder also holds `0014` to `0017` (the Stats tables) and `0018_username_first_run.sql` (usernames, the first run and temporary passwords): they are
     applied in the same command and the list then runs to `0018`. That is correct. If `0001` to `0017` are already applied, the same command applies
     only `0018`, once (it is not idempotent; wrangler records it, so it is never run twice). The same branch also holds `0019_vault.sql` (the key
-    vault: `vault`, `app_settings` and `step_up`); it is applied in the same command, the list then runs to `0019`, and it is safe to apply again
+    vault: `vault`, `app_settings` and `step_up`); it is applied in the same command, the list then runs to `0019`, and `0020_account_changes.sql` (account management, step 21b) comes after it, and it is safe to apply again
     (every statement is `IF NOT EXISTS`).
 
 ## D. Email for the one-time passwords (OTPs)
@@ -93,6 +93,12 @@ prints nothing secret, and never runs wrangler or sets a secret itself. Nothing 
     (`npx wrangler secret delete NAME`): it stays valid, and is the fallback, until you do. **If a key or sender saved in the app ever cuts your email off**
     (new-device OTPs stop arriving), undo it outside the app: `npx wrangler d1 execute mayobe-cms --remote --command "DELETE FROM vault WHERE name='RESEND_API_KEY'"`
     (and `DELETE FROM app_settings WHERE name='MAIL_FROM'` for the sender), then sign in again: the Worker uses the `wrangler secret` and `vars` again.
+
+21b. **Owner only, after step 29.** Account management (migration `0020_account_changes.sql`, applied with the rest in step 10; the list then runs to `0020`; every statement is
+    `IF NOT EXISTS`, so it is safe to apply again). After `wrangler deploy` you can, in the app: change your own **sign-in name** and **email** (Account & Security: an authenticator OTP first, then an
+    email OTP that goes to the NEW address only), set up a new **authenticator** (new QR code, new backup OTPs shown once), and **sign out everywhere else**. In **Team > Manage** you can **edit a person's
+    name, username and email** (changing the email signs them out everywhere), **reset their authenticator**, and **delete** an account that is switched off and has published nothing (you type their name to
+    confirm). The last owner can never be changed this way. Nothing needs a new secret. Details: "Accounts and team" in `cms-worker/README.md`.
 
 ## G. Your owner account (the first run: no invitation key; design 2026-12-14)
 

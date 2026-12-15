@@ -467,6 +467,29 @@ so a screen test can make a test fail and pass; nothing leaves the computer.
 **Not verified:** real answers from Resend, Cloudflare and Google for the tests (written from their documentation and checked only against
 fakes), live D1 (the vault statements ran on Node's SQLite), CPU time on Workers, Windows and macOS.
 
+### Accounts and team (design 2026-12-15, Part A; built and tested locally, NOT deployed)
+
+Migration `0020_account_changes.sql` (one table, `email_changes`, every statement `IF NOT EXISTS`; apply it with the rest: `npx wrangler d1 migrations apply mayobe-cms --remote`).
+Code: `src/account.js`, `src/owner-guard.js`, the notice emails in `src/mail.js`, the budgets in `src/limits.js`. Tests: `scripts/tests/cms-accounts.test.mjs`.
+Every change below needs a **fresh authenticator OTP** (`POST /v1/me/step-up {otp}`, any role; the same 5-minute window as the key vault, in the session that gave it; `403 step_up_required`
+asks for it, `409 totp_off` when the authenticator is off). Nothing here ends the session that makes the change.
+- **My sign-in name** `PUT /v1/me/username {username, key}`: the first-run rules (3 to 30 of `a-z 0-9 . _ -`, lower case, never a reserved word, never an "@"), unique, step-up and the password key.
+  Takes effect at once; other sessions stay; the old name is not reserved; the person gets a fixed-wording notice.
+- **My email** `POST /v1/me/email {newEmail, key}` then `POST /v1/me/email/confirm {otp}`: table `email_changes` (one pending request per person). An 8-character email OTP (HMAC-keyed, never stored plain,
+  10 minutes, 5 tries, one use) goes to the NEW address only. On success the email changes, every OTHER session ends (devices stay), and the OLD address gets a notice. An address that already belongs to
+  someone is answered exactly like a success and nothing is sent; only the owner's Activity shows it (`account.email_change_taken`). 3 requests an hour.
+- **My authenticator** `POST /v1/me/authenticator/reset {key, totp | backup}` returns a NEW pending seed; the old seed keeps working until `POST /v1/me/authenticator/confirm {code}` accepts the first OTP of the
+  new one, which then makes new backup OTPs, ends the other sessions and tells the person.
+- **Sign out everywhere else** `POST /v1/me/sessions/end-others` -> `{ended: n}`.
+- **The owner over a member** (owner only; the owner is never a target, and the last active owner can never be demoted, switched off or deleted: the check is inside the same SQL statement, so two
+  requests at once cannot remove it): `PATCH /v1/team/:id/identity {name?, username?, email?}` (an email change ends the member's sessions and drops their pending change; both addresses are told),
+  `POST /v1/team/:id/authenticator/reset` (turns the member's authenticator off and ends their sessions; they set up a new one at the next sign-in), `DELETE /v1/team/:id` (only a switched-off member who
+  published nothing and has no author page, else `409 not_deactivated` or `409 has_work`; open drafts and their pictures go, audit rows stay with the actor cleared). The team list adds `lastSeen` and `deviceCount`.
+- **Audit** (actor, target and the names of the fields changed, never a value, address, OTP or seed): `account.step_up`, `account.username`, `account.email_change_started`, `account.email_change_taken`,
+  `account.email`, `account.authenticator_reset_started`, `account.sessions_end_others`, `team.identity`, `team.identity_refused`, `team.authenticator_reset`, `team.delete`.
+- **Limits:** `account` 30 per 10 minutes, `emailchange` 3 an hour, `emailconfirm` 10 per 10 minutes, `identity` 30 an hour, `teamdanger` (reset, delete) 10 an hour; a refusal is `429` with `Retry-After`.
+- Not verified live: real Resend sending of the new notice emails, D1 (the migration was run on the node:sqlite shim with foreign keys on), and the one-statement last-owner guard under real D1 concurrency.
+
 ### Google Search Console (Stats, Task C1; the owner sets these by hand)
 
 The stats cron can save Search Console clicks, impressions and positions every day (kept 16 months) and check

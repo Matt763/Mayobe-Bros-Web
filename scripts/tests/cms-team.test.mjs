@@ -94,7 +94,7 @@ test('cms team: list shows every user with setupDone and lastSeen, never secrets
   const r = await call(env, 'GET', '/v1/team', { token: owner.token });
   assert.equal(r.status, 200);
   assert.equal(r.json.length, 4);
-  for (const u of r.json) assert.deepEqual(Object.keys(u).sort(), ['active', 'email', 'id', 'lastSeen', 'locked', 'name', 'role', 'setupDone', 'username']);
+  for (const u of r.json) assert.deepEqual(Object.keys(u).sort(), ['active', 'deviceCount', 'email', 'id', 'lastSeen', 'locked', 'name', 'role', 'setupDone', 'username']);
   const p = r.json.find((u) => u.id === pub.id);
   assert.deepEqual([p.email, p.role, p.active, p.setupDone], ['pub@example.com', 'publisher', true, true]);
   assert.equal(typeof p.lastSeen, 'number');

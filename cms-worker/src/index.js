@@ -17,6 +17,10 @@ import {
 import { publishRoute, unpublishRoute, deleteRoute } from './publish.js';
 import { statusRoute } from './status.js';
 import { readinessRoute } from './readiness.js';
+import {
+  meStepUpRoute, myUsernameRoute, myEmailRoute, myEmailConfirmRoute, myAuthenticatorResetRoute, myAuthenticatorConfirmRoute, endOthersRoute,
+  teamIdentityRoute, teamAuthenticatorResetRoute, teamDeleteRoute,
+} from './account.js';
 import { withVault } from './vault.js';
 import {
   connectionsRoute, stepUpRoute, putSecretRoute, testSecretRoute, deleteSecretRoute, restoreSecretRoute, putPlainRoute, deletePlainRoute,
@@ -61,6 +65,13 @@ const ROUTES = [
   ['GET', /^\/v1\/me$/, meRoute],
   ['GET', /^\/v1\/me\/sessions$/, sessionsRoute],
   ['DELETE', /^\/v1\/me\/sessions\/([A-Za-z0-9_-]{1,64})$/, endSessionRoute],
+  ['POST', /^\/v1\/me\/sessions\/end-others$/, endOthersRoute],
+  ['POST', /^\/v1\/me\/step-up$/, meStepUpRoute],
+  ['PUT', /^\/v1\/me\/username$/, myUsernameRoute],
+  ['POST', /^\/v1\/me\/email$/, myEmailRoute],
+  ['POST', /^\/v1\/me\/email\/confirm$/, myEmailConfirmRoute],
+  ['POST', /^\/v1\/me\/authenticator\/reset$/, myAuthenticatorResetRoute],
+  ['POST', /^\/v1\/me\/authenticator\/confirm$/, myAuthenticatorConfirmRoute],
   ['GET', /^\/v1\/me\/devices$/, myDevicesRoute],
   ['DELETE', /^\/v1\/me\/devices\/([0-9]{1,12})$/, removeMyDeviceRoute],
   ['POST', /^\/v1\/me\/password$/, passwordRoute],
@@ -73,6 +84,9 @@ const ROUTES = [
   ['GET', /^\/v1\/team$/, teamListRoute],
   ['POST', /^\/v1\/team\/invite$/, inviteRoute],
   ['PATCH', /^\/v1\/team\/([0-9]{1,12})$/, patchRoute],
+  ['PATCH', /^\/v1\/team\/([0-9]{1,12})\/identity$/, teamIdentityRoute],
+  ['POST', /^\/v1\/team\/([0-9]{1,12})\/authenticator\/reset$/, teamAuthenticatorResetRoute],
+  ['DELETE', /^\/v1\/team\/([0-9]{1,12})$/, teamDeleteRoute],
   ['POST', /^\/v1\/team\/([0-9]{1,12})\/reset$/, resetRoute],
   ['POST', /^\/v1\/team\/([0-9]{1,12})\/unlock$/, unlockMemberRoute],
   ['GET', /^\/v1\/team\/([0-9]{1,12})\/sessions$/, teamSessionsRoute],
