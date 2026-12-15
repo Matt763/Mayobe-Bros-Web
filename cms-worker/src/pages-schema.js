@@ -90,19 +90,15 @@ const ATTRS = new Set([
 const URL_ATTRS = new Set(['href', 'src', 'cite']);
 const SCHEMES = new Set(['http', 'https', 'mailto', 'tel']);
 
-const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', colon: ':', tab: '\t', newline: '\n', sol: '/', lpar: '(', rpar: ')', semi: ';', comma: ',' };
-function decodeEntities(s) {
-  return s.replace(/&(?:#(\d{1,7});?|#[xX]([0-9a-fA-F]{1,6});?|([A-Za-z]{2,10});?)/g, (m, d, h, n) => {
-    if (n) return Object.hasOwn(NAMED, n.toLowerCase()) ? NAMED[n.toLowerCase()] : m;
-    const cp = d ? Number(d) : parseInt(h, 16);
-    return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
-  });
-}
-
-/** Why an address in href, src or cite is not allowed, or '' when it is. Entities, spaces, control characters and capitals are seen
- *  through, so "JaVa&#x09;script:" is read as javascript:. */
+/** Why an address in href, src or cite is not allowed, or '' when it is.
+ *  Character references are NOT decoded here: a browser reads them by rules (leading zeros, no semicolon, a long named table) that a
+ *  hand-written decoder cannot match, so "&#00000106;avascript:" once slipped through as text. The only reference allowed inside an
+ *  address is a plain &amp; (written for a "&" in a query); every other "&" is refused, so there is nothing left to hide a scheme in.
+ *  Spaces, control characters and capitals are seen through, so "JaVa script:" is read as javascript:. */
 export function urlProblem(value) {
-  const v = decodeEntities(String(value)).replace(/[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\s]/gu, "").toLowerCase();
+  const raw = String(value);
+  if (/&(?!amp;)/.test(raw)) return 'An address may not hold "&" except as &amp;. Write the character itself, or &amp; for an ampersand.';
+  const v = raw.replace(/&amp;/g, '&').replace(/[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}\s]/gu, '').toLowerCase();
   const m = /^([a-z][a-z0-9+.-]*):/.exec(v);
   if (m) return SCHEMES.has(m[1]) ? '' : `An address may start only with https, http, mailto or tel, not "${m[1]}:".`;
   if (v.startsWith('//')) return 'An address may not start with two slashes.';

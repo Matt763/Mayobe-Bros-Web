@@ -214,7 +214,11 @@ const REFUSED = [
   ['an inline handler', (b) => `${b}<p onclick="steal()">x</p>`, 'attr', /onclick/],
   ['a handler with odd spacing and capitals', (b) => `${b}<img src="https://example.com/a.png" alt="" OnErRoR = "steal()">`, 'attr', /onerror/],
   ['a javascript link', (b) => `${b}<a href="javascript:steal()">x</a>`, 'url', /javascript/],
-  ['a disguised javascript link', (b) => `${b}<a href="  Java&#x09;Script&colon;steal()">x</a>`, 'url', /javascript/],
+  ['a disguised javascript link', (b) => `${b}<a href="  Java&#x09;Script&colon;steal()">x</a>`, 'url', /&amp;/],
+  ['a javascript link hidden behind leading zeros', (b) => `${b}<a href="&#00000106;avascript:steal()">x</a>`, 'url', /&amp;/],
+  ['a javascript link hidden behind hex leading zeros', (b) => `${b}<a href="&#x0000006A;avascript:steal()">x</a>`, 'url', /&amp;/],
+  ['a javascript link with no semicolon', (b) => `${b}<a href="&#106avascript:steal()">x</a>`, 'url', /&amp;/],
+  ['a javascript link written as AMP then a reference', (b) => `${b}<a href="&AMP;#106;avascript:steal()">x</a>`, 'url', /&amp;/],
   ['a data link', (b) => `${b}<a href="data:text/html,x">x</a>`, 'url', /data/],
   ['a data picture', (b) => `${b}<img src="data:image/png;base64,AAAA" alt="">`, 'url', /data/],
   ['a protocol-relative link', (b) => `${b}<a href="//example.com/x">x</a>`, 'url', /slashes/],
@@ -358,8 +362,15 @@ test('guard: a page path is written only for an editable slug, with the front ma
   assert.throws(() => guardChange([], ['content/pages/about.html'], files('about', text)), /blocked/);
 });
 
-test('rules: addresses are seen through entities, spaces, control characters and capitals', () => {
-  for (const bad of ['javascript:x', ' JAVASCRIPT:x', 'java\tscript:x', 'java&#115;cript:x', 'java&Tab;script:x', 'vbscript:x', 'data:text/html,x', 'blob:x', 'file:///etc/passwd', '//evil.example/x']) assert.notEqual(urlProblem(bad), '', bad);
+test('rules: addresses never decode references: any & except a plain &amp; is refused, even with leading zeros', () => {
+  for (const bad of ['&#00000106;avascript:x', '&#0000000106;avascript:x', '&#x0000006A;avascript:x', '&#106avascript:x', '&#106;avascript:x', '&Tab;javascript:x', '&NewLine;javascript:x', 'java&#115;cript:x', '&AMP;x', '/a?b=1&c=2', '&#0;x', '&#1114112;x']) assert.notEqual(urlProblem(bad), '', bad);
+  for (const ok of ['/a?b=1&amp;c=2', 'https://example.com/?a=1&amp;b=2']) assert.equal(urlProblem(ok), '', ok);
+  // once, "&amp;" becomes "&", and what follows is plain text: "&amp;#106;" is the five characters "&#106;", not a "j"
+  assert.equal(urlProblem('/x&amp;#106;avascript:y'), '');
+});
+
+test('rules: addresses are seen through spaces, control characters and capitals', () => {
+  for (const bad of ['javascript:x', ' JAVASCRIPT:x', 'java\tscript:x', 'vbscript:x', 'data:text/html,x', 'blob:x', 'file:///etc/passwd', '//evil.example/x']) assert.notEqual(urlProblem(bad), '', bad);
   for (const ok of ['https://example.com', 'http://example.com', 'mailto:a@example.com', 'tel:+255123', '/contact/', '#top', '{{base}}/about/', 'assets/img/pages/a.webp', '{{mail:general}}']) assert.equal(urlProblem(ok), '', ok);
 });
 
