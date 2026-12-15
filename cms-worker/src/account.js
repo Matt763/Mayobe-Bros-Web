@@ -49,6 +49,15 @@ export const ONCE_PURPOSES = Object.freeze(['email', 'authreset', 'delete']);
 // person who caused it; an email OTP: 10 a day for the person who asked; all of them together: 100 a day. Past a limit the action
 // still works and the notice is skipped (audited as account.notice_skipped); an email OTP that cannot go out is refused (503).
 export const MAIL_BUDGET = Object.freeze({ noticeHour: [3, 3600e3], noticeDay: [10, 86400e3], otpDay: [10, 86400e3], all: [100, 86400e3] });
+// Two classes of notice. SECURITY notices tell a person that something that could take over their account was changed (a new sign-in name,
+// the email, the owner's edits, the owner's authenticator reset). They are NEVER skipped by the budgets above, which an attacker with a
+// stolen session could burn first (with "sign out everywhere" notices): they have their own cap, keyed by the account that is told (never
+// by who acted, never shared with the low-risk class), and when that cap or the CMS's daily pool has no room the action is refused
+// before it changes anything (503 notice_unavailable), so there is no takeover step without its alert. LOW-RISK notices ("sessions") keep
+// the small per-person budget and are skipped and audited. Exception: a member delete sends no notice (the account is gone), so it has no check.
+export const CRITICAL_NOTICES = Object.freeze(['username', 'email_old', 'identity', 'email_owner', 'authenticator_owner']);
+export const CRITICAL_CAP = Object.freeze([20, 86400e3]);
+const POOL_MAX = 200; // the CMS's daily mail total (challenge.js PER_DAY)
 
 const fixed = (status, id, message) => error(status, id, message);
 const userRow = (env, id) => env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
@@ -72,10 +81,14 @@ async function mailAllowed(env, actorId, kind, now) {
 
 // One message: inside this file's budgets, then the CMS's daily total, then Resend. Returns true when it was accepted. A refusal is
 // audited (account.notice_skipped for the budgets, mail.fail with the error code for the rest) and never throws.
-async function sendOne(env, actorId, to, message, kind) {
+async function sendOne(env, actorId, to, message, kind, targetId = actorId) {
   try {
     const now = Date.now();
-    if (!(await mailAllowed(env, actorId, kind === 'email_otp' ? 'otp' : 'notice', now))) {
+    const critical = CRITICAL_NOTICES.includes(kind);
+    const allowed = critical
+      ? (await throttle(env, `nc:${targetId}`, CRITICAL_CAP[0], CRITICAL_CAP[1], now)).ok
+      : await mailAllowed(env, actorId, kind === 'email_otp' ? 'otp' : 'notice', now);
+    if (!allowed) {
       await audit(env, actorId, 'account.notice_skipped', target(actorId), { kind });
       return false;
     }
@@ -88,12 +101,22 @@ async function sendOne(env, actorId, to, message, kind) {
 }
 
 // A notice, after the answer when the request has a context. It never changes the answer.
-async function deliver(env, ctx, actorId, to, message, kind) {
-  const send = () => sendOne(env, actorId, to, message, kind);
+async function deliver(env, ctx, actorId, to, message, kind, targetId) {
+  const send = () => sendOne(env, actorId, to, message, kind, targetId);
   if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(send());
   else await send();
 }
-const notice = (env, ctx, actorId, u, to, kind) => deliver(env, ctx, actorId, to, accountNoticeEmail({ kind, name: u.name, at: Date.now() }), kind);
+const notice = (env, ctx, actorId, u, to, kind) => deliver(env, ctx, actorId, to, accountNoticeEmail({ kind, name: u.name, at: Date.now() }), kind, u.id);
+
+// Before a change that must be told: is there room for its security notice (the target's own cap and the CMS's daily pool)? Nothing is
+// counted here (the notice counts itself when it goes). No room: 503 notice_unavailable and nothing changes.
+async function needNoticeRoom(env, targetId) {
+  const now = Date.now();
+  const row = await env.DB.prepare('SELECT n, first_at FROM login_fails WHERE key = ?').bind(`nc:${targetId}`).first();
+  const full = row && row.first_at > now - CRITICAL_CAP[1] && row.n >= CRITICAL_CAP[0];
+  const day = await env.DB.prepare('SELECT n FROM mail_daily WHERE day = ?').bind(new Date(now).toISOString().slice(0, 10)).first();
+  if (full || (day?.n ?? 0) >= POOL_MAX) throw fixed(503, 'notice_unavailable', 'The notice email could not be sent, so nothing was changed. Try again later.');
+}
 
 // ---------- the step-up ----------
 
@@ -160,6 +183,7 @@ export async function myUsernameRoute(request, _m, env, ctx) {
   const refused = await checkCurrent(env, request, user, { key: b.key }, 'username_change', ctx);
   if (refused) return refused.res;
   if (await usernameClash(env, c.username, user.id)) return error(409, 'username_taken');
+  await needNoticeRoom(env, user.id);
   try {
     await env.DB.prepare('UPDATE users SET username = ? WHERE id = ?').bind(c.username, user.id).run();
   } catch (e) {
@@ -281,6 +305,7 @@ export async function myEmailConfirmRoute(request, _m, env, ctx) {
   await limit(env, user, 'emailconfirm');
   const b = await strictBody(request, ['otp']);
   if (b.otp.length > 40) return error(400, 'bad_request');
+  await needNoticeRoom(env, user.id);
   const got = await claimPending(env, user.id, b.otp);
   if (got.err) return error(400, got.err);
   if (!(await applyEmail(env, user, got.row.new_email, session.id, Date.now()))) return error(409, 'email_unavailable');
@@ -411,6 +436,7 @@ export async function teamIdentityRoute(request, m, env, ctx) {
     return json({ ...(await entry(env, u.id)), emailPending: true, expiresIn: EMAIL_OTP_MS / 1000 });
   }
 
+  await needNoticeRoom(env, u.id);
   const steps = [];
   const changed = [];
   const stillThere = "EXISTS (SELECT 1 FROM users WHERE id = ?1 AND role != 'owner')";
@@ -448,6 +474,7 @@ export async function teamEmailConfirmRoute(request, m, env, ctx) {
   const u = await member(env, m[1]);
   const b = await strictBody(request, ['otp']);
   if (b.otp.length > 40) return error(400, 'bad_request');
+  await needNoticeRoom(env, u.id);
   const got = await claimPending(env, u.id, b.otp);
   if (got.err) return error(400, got.err);
   if (!(await applyEmail(env, u, got.row.new_email, '', Date.now()))) return error(409, 'email_unavailable');
@@ -466,6 +493,7 @@ export async function teamAuthenticatorResetRoute(request, m, env, ctx) {
   const u = await member(env, m[1]);
   await peekOnce(env, user, session, 'authreset');
   if (u.totp_on !== 1 && !u.totp_enc && !u.totp_pending) return fixed(409, 'authenticator_off', 'This person has no authenticator to reset.');
+  await needNoticeRoom(env, u.id);
   await takeOnce(env, user, session, 'authreset');
   const now = Date.now();
   await env.DB.batch([

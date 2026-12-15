@@ -16,7 +16,7 @@ import { rememberDevice } from '../../cms-worker/src/devices.js';
 import { spyDb } from '../../cms-worker/test/db-spy.mjs';
 import { NOT_LAST_OWNER } from '../../cms-worker/src/owner-guard.js';
 import { BUDGETS } from '../../cms-worker/src/limits.js';
-import { MAIL_BUDGET, ONCE_MS, purgeAccount } from '../../cms-worker/src/account.js';
+import { MAIL_BUDGET, CRITICAL_CAP, CRITICAL_NOTICES, ONCE_MS, purgeAccount } from '../../cms-worker/src/account.js';
 import { usernameSkeleton } from '../../cms-worker/src/username.js';
 import cmsWorker from '../../cms-worker/src/index.js';
 import { ACCOUNT_NOTICE_KINDS } from '../../cms-worker/src/mail.js';
@@ -1302,4 +1302,78 @@ test('accounts last owner (M4): no route targets an owner, also with two owners 
   const left = (await env.DB.prepare("SELECT id, active FROM users WHERE role = 'owner'").all()).results;
   assert.ok(left.some((u) => u.id === p.admin.id && u.active === 1), 'the only active owner was not switched off');
   assert.ok(NOT_LAST_OWNER.includes("o.role = 'owner'"));
+});
+
+// ---------- follow-up: security notices are their own class (never starved by the sessions budget, fail closed) ----------
+
+test('accounts mail (security notices): burning the "sessions" budget does not silence the notices of a username change, an email change or the owner\'s edits', async () => {
+  const { env, mail } = site();
+  const p = await people(env);
+  assert.deepEqual([...CRITICAL_NOTICES].sort(), ['authenticator_owner', 'email_old', 'email_owner', 'identity', 'username']);
+  // the attacker's first move: spend the whole per-person notice budget with "sign out everywhere"
+  for (let i = 0; i < 6; i++) {
+    await second(env, p.pub);
+    assert.equal((await api(env, 'POST', '/v1/me/sessions/end-others', { token: p.pub.token })).status, 200);
+  }
+  assert.ok((await audits(env, 'account.notice_skipped')).length >= 1, 'the budget is burnt');
+  const told = (to, re) => outbox(mail, to).filter((m) => re.test(m.subject)).length;
+  const before = { u: told('pub@example.com', /sign-in name/i), e: told('pub@example.com', /email address/i) };
+  // a username change: still told
+  await stepUp(env, p.pub);
+  assert.equal((await putName(env, p.pub, 'burnt.budget')).status, 200);
+  assert.equal(told('pub@example.com', /sign-in name/i), before.u + 1, 'the username notice is sent');
+  // an email change: the OLD address is still told
+  await askEmail(env, p.pub, 'next.address@example.com');
+  assert.equal((await confirmEmail(env, p.pub, emailOtpOf(mail.sent.at(-1)))).status, 200);
+  assert.equal(told('pub@example.com', /email address/i), before.e + 1, 'the old address is told');
+  // the owner's edits of the member: name, authenticator reset
+  await stepUp(env, p.owner);
+  const ident = await api(env, 'PATCH', `/v1/team/${p.pub.id}/identity`, { token: p.owner.token, body: { name: 'Burnt Budget' } });
+  assert.equal(ident.status, 200, JSON.stringify(ident.json));
+  assert.equal(told('next.address@example.com', /owner changed/i), 1, 'the member is told of the owner\'s edit');
+  await grant(env, p.owner, 'authreset');
+  assert.equal((await api(env, 'POST', `/v1/team/${p.pub.id}/authenticator/reset`, { token: p.owner.token })).status, 200);
+  assert.equal(told('next.address@example.com', /reset the authenticator/i), 1);
+  // the cap is keyed by the account that is told, never by who acted
+  const keys = (await env.DB.prepare("SELECT key FROM login_fails WHERE key LIKE 'nc:%'").all()).results.map((r) => r.key);
+  assert.ok(keys.length >= 1 && keys.every((k) => k === `nc:${p.pub.id}`), JSON.stringify(keys));
+});
+
+test('accounts mail (security notices): when the security-notice cap or the daily pool has no room, the change is refused (503) and nothing changes', async () => {
+  assert.deepEqual(CRITICAL_CAP, [20, 86400000]);
+  for (const mode of ['cap', 'pool']) {
+    const { env, mail } = site();
+    const p = await people(env);
+    const full = async () => {
+      if (mode === 'cap') await env.DB.prepare('INSERT INTO login_fails (key, n, first_at, until, locks) VALUES (?, 20, ?, NULL, 0) ON CONFLICT(key) DO UPDATE SET n = 20, first_at = excluded.first_at').bind(`nc:${p.pub.id}`, Date.now()).run();
+      else await env.DB.prepare('INSERT INTO mail_daily (day, n) VALUES (?, 200) ON CONFLICT(day) DO UPDATE SET n = 200').bind(new Date().toISOString().slice(0, 10)).run();
+    };
+    const refused = (r, what) => assert.deepEqual([r.status, r.json.error], [503, 'notice_unavailable'], `${mode}: ${what}`);
+    // my username
+    const oldName = (await row(env, p.pub.id)).username;
+    await stepUp(env, p.pub);
+    await full();
+    refused(await putName(env, p.pub, 'no.room'), 'username');
+    assert.equal((await row(env, p.pub.id)).username, oldName);
+    // my email confirm: the pending change stays, the email stays
+    await env.DB.prepare('DELETE FROM mail_daily').run();
+    await env.DB.prepare("DELETE FROM login_fails WHERE key LIKE 'nc:%'").run();
+    await askEmail(env, p.pub, 'no.room@example.com');
+    const o = emailOtpOf(mail.sent.at(-1));
+    await full();
+    refused(await confirmEmail(env, p.pub, o), 'email confirm');
+    assert.equal((await row(env, p.pub.id)).email, 'pub@example.com');
+    assert.ok(await env.DB.prepare('SELECT 1 FROM email_changes WHERE user_id = ?').bind(p.pub.id).first(), 'the pending change is kept');
+    // the owner's name edit and authenticator reset (the proof is not used up)
+    await stepUp(env, p.owner);
+    refused(await api(env, 'PATCH', `/v1/team/${p.pub.id}/identity`, { token: p.owner.token, body: { name: 'No Room' } }), 'owner name');
+    assert.equal((await row(env, p.pub.id)).name, 'Peter Pub');
+    await grant(env, p.owner, 'authreset');
+    refused(await api(env, 'POST', `/v1/team/${p.pub.id}/authenticator/reset`, { token: p.owner.token }), 'owner reset');
+    assert.equal((await row(env, p.pub.id)).totp_on, 1, 'the authenticator is still on');
+    assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM step_up_once').first()).n, 1, 'the proof was not used up');
+    // low-risk notices are not fail-closed: a full cap does not stop "sign out everywhere"
+    await second(env, p.pub);
+    assert.equal((await api(env, 'POST', '/v1/me/sessions/end-others', { token: p.pub.token })).status, 200);
+  }
 });
