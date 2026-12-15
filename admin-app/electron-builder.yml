@@ -1,5 +1,9 @@
 # Production installer for the Mayobe Bros Admin app (Task P, 2026-12-15).
 # Build: CMS_URL=https://mayobe-cms.mattmclean763.workers.dev npm run build && npx electron-builder --linux deb AppImage --publish never
+# Updates (2026-12-15): `publish` below makes electron-builder write resources/app-update.yml into every build (where the app looks
+# for new versions) and latest.yml (Windows) / latest-linux.yml (Linux) next to the installers, even with --publish never. The files
+# are uploaded by .github/workflows/admin-app.yml, which also signs each installer (docs/admin-app-releases.md). A .deb does not
+# update itself; the AppImage (Linux) and the NSIS installer (Windows) do. macOS is not a target.
 appId: com.mayobebros.admin
 productName: Mayobe Bros Admin
 copyright: Mayobe Bros
@@ -66,3 +70,4 @@ publish:
   owner: Matt763
   repo: Mayobe-Bros-Web
   releaseType: release
+  channel: latest

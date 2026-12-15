@@ -14,6 +14,8 @@
 //   POST /v1/comments/:id/delete            { token }             delete your own comment (a comment with replies stays as "This comment was deleted.")
 //   POST /v1/comments/:id/like              { cid, on: true|false }  like or unlike any published comment, once per visitor
 //   GET  /v1/admin/comments?status=pending  (Authorization: Bearer ADMIN_TOKEN)
+//   GET  /v1/admin/comments/feed?since=<id>&limit=<n>  (Bearer ADMIN_TOKEN)  comments newer than `since` of any status, no names or emails: { rows, latest, more, counts: { pending, needsReply } } (no `since` = a baseline with no rows); src/comment-feed.js
+//   GET  /v1/admin/comments/inbox?view=pending|needs_reply|all&before=<id>  (Bearer ADMIN_TOKEN)  the same rows, newest first, for the admin app's Comments screen
 //   POST /v1/admin/comments/:id             { action: "approve" | "spam" | "delete" }
 //   POST /v1/admin/reply                    { parent, body, name? }  a published reply from the team (shows a Team badge)
 //   POST /v1/review                         { r }                 the approve / ignore button of the held-comment email (r = signed token from a /manage/#r= link) -> { ok, result: approved|already|kept, id, path }
@@ -36,6 +38,7 @@ import { SLUG_RE, TOKEN_RE, enc, now, reply, fail, sha, ipHash, visitorNet, same
 import { newsletterRoute, newsletterAdmin, runNewsletter } from './newsletter.js';
 import { looksLikeBot, looksTooBare, readerCode, PER_NETWORK_ARTICLE, countRead, alreadyCounted, popularNow, purgeReads } from './reads.js';
 import { hitRoute, purgeSalts } from './hit.js';
+import { commentFeed, commentInbox } from './comment-feed.js';
 import { sendMail, validEmail } from './mail.js';
 import { checkReviewToken, reviewLinks } from './review.js';
 import { manageLinkEmail, replyNoticeEmail, ownerAlertEmail, contactOwnerEmail, contactVisitorEmail, CONTACT_TYPES } from './mail-templates.js';
@@ -721,6 +724,8 @@ async function handle(request, env, ctx) {
       const rows = await env.DB.prepare('SELECT id, slug, parent_id, name, email, body, prev_body, edited_at, status, created, flag FROM comments WHERE status = ? ORDER BY created DESC LIMIT ?').bind(status, limit).all();
       return reply({ comments: rows.results || [] }, 200, cors);
     }
+    if (method === 'GET' && path === '/v1/admin/comments/feed') return reply(await commentFeed(env, url), 200, cors);
+    if (method === 'GET' && path === '/v1/admin/comments/inbox') return reply(await commentInbox(env, url), 200, cors);
     if (method === 'POST' && path === '/v1/admin/reply') {
       const b = await readJson(request);
       const body = String(b.body || '').replace(/\r\n?/g, '\n').trim();

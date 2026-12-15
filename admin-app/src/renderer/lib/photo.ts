@@ -1,6 +1,8 @@
 // The author photo, made in the renderer: the picked JPEG, PNG or WebP is cropped to its centre square, drawn at
-// 400 x 400 and encoded as WebP, the quality stepped down until it is at most 120 KB.
-import { MESSAGES, PHOTO_MAX_BYTES, PHOTO_PX, pickQuality } from './forms';
+// 512 x 512 and encoded as WebP, the quality stepped down until it is at most 120 KB.
+import { MESSAGES, PHOTO_MAX_BYTES, PHOTO_PX } from './forms';
+import { encodeToFit } from './picture';
+import { PICTURE_SPECS } from '../../shared/media';
 
 export const MIN_SOURCE_PX = 256;
 
@@ -35,21 +37,23 @@ export async function makePhoto(bytes: Uint8Array, type: string, shift = 0): Pro
   }
   try {
     if (Math.min(bmp.width, bmp.height) < MIN_SOURCE_PX) return { error: MESSAGES.photoSmall };
-    const canvas = document.createElement('canvas');
-    canvas.width = PHOTO_PX;
-    canvas.height = PHOTO_PX;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return { error: MESSAGES.photoRead };
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
     const { sx, sy, side } = centreSquare(bmp.width, bmp.height, shift);
-    ctx.drawImage(bmp, sx, sy, side, side, 0, 0, PHOTO_PX, PHOTO_PX);
-    const blob = await pickQuality(PHOTO_MAX_BYTES, (q) => toBlob(canvas, q));
-    if (!blob || blob.type !== 'image/webp') return { error: MESSAGES.photoHeavy };
-    const out = new Uint8Array(await blob.arrayBuffer());
-    return { bytes: out, url: await dataUrl(blob), size: out.byteLength, px: PHOTO_PX };
-  } catch {
-    return { error: MESSAGES.photoRead };
+    // the same ladder as every picture (lib/picture.ts): quality 86 down to 60, then 10% smaller, never under the minimum
+    const done = await encodeToFit(PHOTO_PX, PHOTO_PX, PHOTO_MAX_BYTES, (w, h, q) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return Promise.reject(new Error('canvas'));
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(bmp, sx, sy, side, side, 0, 0, w, h);
+      return toBlob(canvas, q);
+    }, PICTURE_SPECS.author.minWidth);
+    const out = new Uint8Array(await done.blob.arrayBuffer());
+    return { bytes: out, url: await dataUrl(done.blob), size: out.byteLength, px: done.width };
+  } catch (e) {
+    return { error: e instanceof Error && e.message === 'picture_too_small' ? MESSAGES.photoHeavy : MESSAGES.photoRead };
   } finally {
     bmp.close();
   }

@@ -40,7 +40,7 @@ describe('ROUTES matches the server route table', () => {
   const src = readFileSync(fileURLToPath(new URL('../../cms-worker/src/index.js', import.meta.url)), 'utf8');
   const server = [...src.matchAll(/\['(GET|POST|PUT|PATCH|DELETE)',\s*\/(.+?)\/,\s*\w+\]/g)].filter(([, , re]) => re.startsWith('^\\/v1\\/')).map(([, method, re]) => ({ method, re: new RegExp(re) })); // /passkey/ page routes are for browsers, not the app
   const SAMPLE: Record<string, string> = {
-    userId: '12', deviceId: '7', draftId: 'abcDEF_-12', sessionId: 'sess_ID-1', slug: 'my-post', name: 'cover.webp', n: '3', oid: 'a'.repeat(40), dim: 'country', secret: 'RESEND_API_KEY', plain: 'MAIL_FROM', passkeyId: '5',
+    userId: '12', deviceId: '7', draftId: 'abcDEF_-12', sessionId: 'sess_ID-1', slug: 'my-post', name: 'cover.webp', n: '3', oid: 'a'.repeat(40), dim: 'country', secret: 'RESEND_API_KEY', plain: 'MAIL_FROM', passkeyId: '5', group: 'details', id: '12',
   };
   const fill = (path: string) => path.replace(/:(\w+)/g, (_m, k: string) => SAMPLE[k] ?? `MISSING_${k}`);
 
@@ -139,6 +139,29 @@ describe('call', () => {
     fetch.mockResolvedValueOnce(new Response(JSON.stringify({ id: 'd1' }), { status: 201, headers: { 'content-type': 'application/json' } }));
     await api.call('drafts.create', {}, { slug: '', data: {}, body: '', clientKey: 'k'.repeat(20) + '_-AZ09' });
     expect(JSON.parse(String(fetch.mock.calls[0][1].body)).clientKey).toBe('k'.repeat(20) + '_-AZ09');
+  });
+
+  it('an unpublish carries a mode and a short note to the server, and refuses anything else before a request', async () => {
+    const { api, fetch } = await signedIn();
+    fetch.mockResolvedValueOnce(jsonRes({ commit: 'a'.repeat(40) }));
+    await api.call('posts.unpublish', { slug: 'first-post' }, { mode: 'review', note: 'We are checking one figure.' });
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ mode: 'review', note: 'We are checking one figure.' });
+    fetch.mockClear();
+    for (const body of [{ mode: 'gone' }, { mode: 'review', note: 'x'.repeat(141) }, { mode: 'review', extra: 1 }, { note: 5 }]) {
+      await expect(api.call('posts.unpublish', { slug: 'first-post' }, body)).rejects.toThrow();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('a website settings save accepts every group the server knows, and no other', async () => {
+    const { api, fetch } = await signedIn();
+    for (const group of ['details', 'contact', 'home', 'construction', 'switches']) {
+      fetch.mockResolvedValueOnce(jsonRes({ state: 'unchanged', group }));
+      await api.call('site.put', { group }, { rev: 'a'.repeat(16), values: {} });
+    }
+    expect(fetch).toHaveBeenCalledTimes(5);
+    await expect(api.call('site.put', { group: 'adsense' }, { rev: 'a'.repeat(16), values: {} })).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(5);
   });
 
   it('refuses slugs that are not the site slug shape, before any request', async () => {

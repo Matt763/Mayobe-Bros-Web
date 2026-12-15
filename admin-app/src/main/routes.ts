@@ -4,10 +4,12 @@
 // internal: only main may call it (it carries a password key or returns a token); the renderer's call() refuses it.
 import { CAPS, BODY_MAX, FIELD_MAX, REQUEST_MAX } from '../shared/caps';
 import { isReservedName } from '../shared/reserved';
+import { VIDEO_MAX_BYTES } from '../shared/media';
 import { VAULT_SECRETS, VAULT_PLAIN, VAULT_KEPT } from '../shared/vault';
 import { z } from 'zod';
 
 const MEDIA_MAX = 250 * 1024; // the server's picture limit (drafts.js PICTURE_MAX)
+const VIDEO_MAX = VIDEO_MAX_BYTES; // the server's video limit (media-spec.js MEDIA_KINDS)
 const PHOTO_MAX = 120 * 1024; // the server's photo limit (profile.js PHOTO_MAX)
 
 const str = (max: number) => z.string().max(max);
@@ -51,9 +53,14 @@ const P = {
   slug: z.strictObject({ slug: SLUG }),
   draftId: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/) }),
   restore: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/), n: pid(/^[0-9]{1,9}$/) }),
-  media: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/), name: z.string().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/).refine((v) => !isReservedName(v), 'reserved_name') }),
+  media: z.strictObject({ draftId: pid(/^[A-Za-z0-9_-]{1,64}$/), name: z.string().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*\.(?:webp|webm|mp4)$/).refine((v) => !isReservedName(v), 'reserved_name') }),
   audit: z.strictObject({ before: pid(/^[1-9][0-9]{0,15}$/).optional(), limit: pid(/^[1-9][0-9]{0,2}$/).optional() }),
   status: z.strictObject({ oid: pid(/^[0-9a-f]{40}$/), slug: SLUG.optional() }),
+  commentId: z.strictObject({ id: pid(/^[0-9]{1,15}$/) }),
+  commentFeed: z.strictObject({ since: pid(/^[0-9]{1,15}$/).optional() }),
+  commentList: z.strictObject({ status: z.enum(['pending', 'needs_reply', 'all']).optional(), cursor: pid(/^[0-9]{1,15}$/).optional() }),
+  pageSlug: z.strictObject({ slug: z.string().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) }),
+  siteGroup: z.strictObject({ group: z.enum(['details', 'contact', 'home', 'construction', 'switches']) }),
 };
 
 const key = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
@@ -68,6 +75,8 @@ const signInStep = {
 };
 const email = str(254);
 const reason = z.strictObject({ reason: str(2000).nullable().optional() }).optional();
+// What visitors see at an unpublished post's address (cms-worker publish.js UNPUBLISH_MODES): a notice (updating, review) or nothing (removed).
+const unpublish = z.strictObject({ reason: str(2000).nullable().optional(), mode: z.enum(['updating', 'review', 'removed']).optional(), note: str(140).nullable().optional() }).optional();
 const role = z.enum(['admin', 'publisher']);
 // Sizes (Electron review M3): the editor body is at most 1 MB, a front-matter value at most 20,000 characters, a whole
 // request at most 1.2 MB, all checked in main before anything is sent.
@@ -115,7 +124,7 @@ export interface RouteDef {
   /** Main only: carries a password key or answers a token. */
   internal?: boolean;
   /** The body is raw bytes of this type (not JSON). */
-  raw?: 'image/webp';
+  raw?: 'image/webp' | 'by-name';
   /** The answer is raw bytes (a picture). */
   bytes?: boolean;
   /** The renderer sends `password`; main swaps it for the derived `key`. */
@@ -125,6 +134,7 @@ export interface RouteDef {
 const r = (method: Method, path: string, params: z.ZodType, extra: Partial<RouteDef> = {}): RouteDef =>
   Object.freeze({ method, path, auth: true, params, ...extra });
 
+export { MEDIA_MAX };
 export const ROUTES = Object.freeze({
   // sign-in (main only)
   'auth.salt': r('POST', '/v1/auth/salt', P.none, { auth: false, internal: true, body: z.strictObject({ identifier: email }) }),
@@ -179,6 +189,37 @@ export const ROUTES = Object.freeze({
   'me.endOthers': r('POST', '/v1/me/sessions/end-others', P.none),
   'me.photoPut': r('PUT', '/v1/me/photo', P.none, { raw: 'image/webp', body: webp(PHOTO_MAX) }),
   'me.photoGet': r('GET', '/v1/me/photo', P.none, { bytes: true }),
+  // sends the author entry and picture to the website (cms-worker/src/site-sync.js): { state: published | unchanged | waits }
+  'me.site': r('POST', '/v1/me/site', P.none),
+  // Website settings (Phase B): the allowed parts of site.config.json, one group per save, one commit
+  'site.get': r('GET', '/v1/site/settings', P.none),
+  'site.put': r('PUT', '/v1/site/settings/:group', P.siteGroup, { body: z.strictObject({ rev: str(64), values: data }) }),
+  // Hero, page and category pictures (Phase D): the slots, and ONE commit holding the new WebP (base64, at most 400,000 characters
+  // = about 250 KB of picture) and the one changed picture path
+  'site.pictures': r('GET', '/v1/site/pictures', P.none),
+  'site.pictureSave': r('PUT', '/v1/site/pictures', P.none, {
+    body: z.strictObject({ slot: z.string().max(200).regex(/^(?:hero|cat):[A-Za-z0-9/_.-]+$/), rev: str(64), bytes: z.string().max(400_000).regex(/^[A-Za-z0-9+/]+={0,2}$/) }),
+  }),
+  // The texts of the site's pages (Phase E; owner and admin, a legal page owner only: the server decides). One commit with the body, and
+  // up to two page pictures (base64, at most 400,000 characters each) that the text uses. The reason (legal pages: 10+ characters) is a sentence.
+  'pages.list': r('GET', '/v1/pages', P.none),
+  'pages.get': r('GET', '/v1/pages/:slug', P.pageSlug),
+  'pages.put': r('PUT', '/v1/pages/:slug', P.pageSlug, {
+    body: z.strictObject({
+      body: z.string().min(1).max(210_000),
+      rev: str(64),
+      reason: z.string().max(600).optional(),
+      pictures: z.array(z.strictObject({ name: z.string().max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/), bytes: z.string().max(400_000).regex(/^[A-Za-z0-9+/]+={0,2}$/) })).max(2).optional(),
+    }),
+  }),
+  // Comments from the website (Phase C; owner and admin, the server refuses a publisher): a proxy of the engage Worker, so no token is here.
+  // The notifier in main (commentWatch.ts) asks comments.feed itself; the screen asks the list and acts. The reply is 2 to 1,500 characters.
+  'comments.feed': r('GET', '/v1/comments/feed', P.commentFeed),
+  'comments.list': r('GET', '/v1/comments', P.commentList),
+  'comments.approve': r('POST', '/v1/comments/:id/approve', P.commentId, { body: z.strictObject({ slug: SLUG.optional() }).optional() }),
+  'comments.spam': r('POST', '/v1/comments/:id/spam', P.commentId, { body: z.strictObject({ slug: SLUG.optional() }).optional() }),
+  'comments.delete': r('POST', '/v1/comments/:id/delete', P.commentId, { body: z.strictObject({ slug: SLUG.optional() }).optional() }),
+  'comments.reply': r('POST', '/v1/comments/:id/reply', P.commentId, { body: z.strictObject({ body: str(6000) }) }),
   // team (owner)
   'team.list': r('GET', '/v1/team', P.none),
   'team.invite': r('POST', '/v1/team/invite', P.none, { body: z.strictObject({ email, name: str(200), role, username: str(CAPS.username).optional() }) }),
@@ -230,7 +271,7 @@ export const ROUTES = Object.freeze({
   'posts.list': r('GET', '/v1/posts', P.none),
   'posts.get': r('GET', '/v1/posts/:slug', P.slug),
   'posts.delete': r('DELETE', '/v1/posts/:slug', P.slug, { body: reason }),
-  'posts.unpublish': r('POST', '/v1/posts/:slug/unpublish', P.slug, { body: reason }),
+  'posts.unpublish': r('POST', '/v1/posts/:slug/unpublish', P.slug, { body: unpublish }),
   'drafts.create': r('POST', '/v1/drafts', P.none, {
     body: z.union([
       z.strictObject({ fromLive: str(200) }),
@@ -244,7 +285,9 @@ export const ROUTES = Object.freeze({
   }),
   'drafts.versions': r('GET', '/v1/drafts/:draftId/versions', P.draftId),
   'drafts.restore': r('POST', '/v1/drafts/:draftId/restore/:n', P.restore),
-  'media.put': r('PUT', '/v1/drafts/:draftId/media/:name', P.media, { raw: 'image/webp', body: webp(MEDIA_MAX) }),
+  // a draft's file: a picture (.webp, at most 250 KB) or a converted video (.webm or .mp4, at most 8,000,000 bytes). The type is the
+  // name's extension (api.ts), the size limit of a picture is checked there too.
+  'media.put': r('PUT', '/v1/drafts/:draftId/media/:name', P.media, { raw: 'by-name', body: webp(VIDEO_MAX) }),
   'media.get': r('GET', '/v1/drafts/:draftId/media/:name', P.media, { bytes: true }),
   'media.delete': r('DELETE', '/v1/drafts/:draftId/media/:name', P.media),
   // rev: the draft's revision the person last loaded or saved (the server answers 409 draft_changed when it moved on);

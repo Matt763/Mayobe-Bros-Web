@@ -18,6 +18,8 @@ export const BUDGETS = {
   vault: [30, 10 * 60 * 1000], // Settings > Connections: every call of the screen, tests and changes together
   // The tests of a key (the outbound calls, and the real message of a Resend test) have their own small budget, apart from the mail
   // budget the sign-in OTPs need: 5 in 10 minutes and 30 a day for the owner.
+  comments: [200, 10 * 60 * 1000], // the Comments screen and the app's 60-second feed (a signed-in app asks about 10 times in 10 minutes)
+  commentact: [60, 10 * 60 * 1000], // approve, spam, delete and reply together
   vaulttest: [5, 10 * 60 * 1000],
   vaultday: [30, 24 * 60 * 60 * 1000],
 };

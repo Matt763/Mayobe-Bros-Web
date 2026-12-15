@@ -16,6 +16,7 @@
   import { ACCOUNT_TEXT, accountMessage, needsStepUp, usernameBad, emailOtpProblem, cleanEmailOtp } from '../lib/account';
   import StepUpDialog from './StepUpDialog.svelte';
   import PasskeysCard from './PasskeysCard.svelte';
+  import UpdatesCard from './UpdatesCard.svelte';
   import { OPT_OUT_URL, OPT_OUT_LINE, OPT_OUT_LABEL } from '../lib/optOut';
   import { TEAM_TEXT, asList, teamMessage, when, type Session, type Device } from '../lib/team';
   import ConfirmDialog from './ConfirmDialog.svelte';
@@ -513,6 +514,8 @@
           {/each}
         </ul>
       </section>
+
+      <UpdatesCard />
 
       <section class="card" aria-labelledby="oo-title" data-testid="opt-out">
         <h2 id="oo-title">Your own visits</h2>

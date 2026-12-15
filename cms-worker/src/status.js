@@ -66,7 +66,7 @@ const isJob = (j, name) => String(j.name ?? '').toLowerCase().startsWith(name);
 // When this CMS made the commit (its audit row), in ms, or null when unknown.
 async function commitTime(env, oid) {
   const row = await env.DB.prepare(
-    "SELECT at FROM audit WHERE action IN ('post.published', 'post.unpublished', 'post.deleted') AND instr(detail_json, ?) > 0 ORDER BY id DESC LIMIT 1",
+    "SELECT at FROM audit WHERE action IN ('post.published', 'post.unpublished', 'post.deleted', 'profile.published', 'site.settings', 'page.updated') AND instr(detail_json, ?) > 0 ORDER BY id DESC LIMIT 1",
   ).bind(oid).first();
   return row ? row.at : null;
 }

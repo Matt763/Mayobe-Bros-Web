@@ -3,6 +3,7 @@
 import type { CallResult } from '../../shared/ipc';
 import { checkPassword, firstMissing } from './passwordPolicy';
 import { isReservedName, RESERVED_SLUG_MESSAGE } from '../../shared/reserved';
+import { PICTURE_SPECS } from '../../shared/media';
 
 export type Setup = { password: boolean; totp: boolean; totpRequired: boolean; recoveryAcked?: boolean; profile: boolean };
 export type Social = Partial<Record<'facebook' | 'twitter' | 'instagram' | 'linkedin', string>>;
@@ -11,8 +12,8 @@ export type Me = { id: number; email: string; username?: string | null; name: st
 
 /** Character limits (the plan's Global Constraints; cms-worker/src/profile.js checks the same). */
 export const LIMITS = { name: [2, 60], slug: [2, 60], roleLine: [3, 80], bio: [150, 700], photoAlt: 140, link: 200 } as const;
-export const PHOTO_PX = 400;
-export const PHOTO_MAX_BYTES = 120 * 1024;
+export const PHOTO_PX = PICTURE_SPECS.author.maxSide;
+export const PHOTO_MAX_BYTES = PICTURE_SPECS.author.maxBytes;
 export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** Every sentence the screens show, in the site's visitor style (short; no apology, plea or exclamation mark).
@@ -260,17 +261,6 @@ export function setupStep(me: Me, freshCodes: string[] | null): Step {
 export function isSetUp(me: Me): boolean {
   const s = me.setup;
   return s.password && s.profile && (!s.totpRequired || s.totp) && (!s.totp || acked(s));
-}
-
-export const QUALITIES = [0.9, 0.82, 0.74, 0.66, 0.58, 0.5, 0.42, 0.34] as const;
-
-/** Encodes at falling qualities until the result is at most `limit` bytes; null when even the lowest is too big. */
-export async function pickQuality<T extends { size: number }>(limit: number, encode: (q: number) => Promise<T>): Promise<T | null> {
-  for (const q of QUALITIES) {
-    const r = await encode(q);
-    if (r.size <= limit) return r;
-  }
-  return null;
 }
 
 /** A Me from the server's answer, or null when it does not have the expected shape. */

@@ -1,27 +1,50 @@
-// Post pictures made to the site's rules in the renderer, before upload (CLAUDE.md "Publishing a post" and
-// "Pictures"; spec 7.4 and 7.8): WebP, longest side at most 1400 px, at most 250 KB. Canvas, not sharp: there is no
-// native module to ship on two systems. Also the pure helpers of the picker: file names, the Markdown of an inline
-// picture with its credit line, and the words shown.
-// Only type imports: e2e/picture.spec.ts bundles this file alone and runs toWebp in Electron.
+// The ONE place a picture is made for the site (Phase D): every upload (a post's cover, an inline picture, a hero or page picture,
+// the author photo) goes through convertPicture() / toWebp(), which produce a WebP at the budget of its kind (shared/media.ts
+// PICTURE_SPECS): the longest side at most the kind's, quality stepped down from 86 until the file fits, never under 60, then
+// 10% smaller sides, never under the kind's minimum width, and a refusal with the numbers when even that cannot fit. Canvas, not
+// sharp: there is no native module to ship (docs/media-conversion.md has the measurement against sharp).
+// What comes out: no EXIF or other metadata (the canvas has none), the photo's own orientation applied (createImageBitmap reads it),
+// sRGB, and never larger than the picture that went in. How close it is to the original is measured (SSIM, lib/ssim.ts).
+// Also the pure helpers of the picker: file names, the Markdown of an inline picture with its credit line, and the words shown.
+// Only type imports of the renderer: e2e/picture.spec.ts bundles this file alone and runs toWebp in Electron.
 import { isReservedName } from '../../shared/reserved';
 import type { CallResult } from '../../shared/ipc';
+import { PICTURE_SPECS, QUALITY_LADDER, SHRINK_STEP, SSIM_GATE, type ConvertKind } from '../../shared/media';
+import { ssimRgba } from './ssim';
 import { serverErrorText } from './serverErrors';
 
-export const MAX_SIDE = 1400;
-export const MAX_BYTES = 250_000;
-export const MIN_WIDTH = 600;
-/** Quality 0.86, then 0.06 lower each step, down to 0.5. */
-export const QUALITIES: readonly number[] = Object.freeze([86, 80, 74, 68, 62, 56, 50].map((q) => q / 100));
+export const MAX_SIDE = PICTURE_SPECS.cover.maxSide;
+export const MAX_BYTES = PICTURE_SPECS.cover.maxBytes;
+export const MIN_WIDTH = PICTURE_SPECS.cover.minWidth;
+/** The quality ladder as canvas wants it (0 to 1): 0.86 down to the floor, 0.6. */
+export const QUALITIES: readonly number[] = Object.freeze(QUALITY_LADDER.map((q) => q / 100));
 /** The site's link-preview focus when a post sets none (scripts/lib/validate.mjs). */
 export const DEFAULT_FOCUS = 40;
+export { SSIM_GATE };
 
-export type Converted = { blob: Blob; width: number; height: number; quality: number };
+export type Converted = {
+  blob: Blob;
+  width: number;
+  height: number;
+  quality: number;
+  /** Structural similarity to the original at the same size, 0 to 1 (undefined when it could not be measured). */
+  ssim?: number;
+  sourceBytes?: number;
+  sourceWidth?: number;
+  sourceHeight?: number;
+};
+/** The kind of a post picture (its file name and place); the conversion kind of the same picture is `kindOf()`. */
 export type PictureKind = 'cover' | 'hero' | 'email' | 'inline';
+/** A post's hero picture is made as a hero (1920 px); the email picture and the cover as a cover. */
+export const convertKindOf = (kind: PictureKind): ConvertKind => (kind === 'hero' ? 'hero' : kind === 'inline' ? 'inline' : 'cover');
 
 export const PICTURE_TEXT = Object.freeze({
   tooSmall: 'Picture is too small. Use one at least 600 px wide.',
+  tooSmallFor: (min: number) => `Picture is too small. Use one at least ${min} px wide.`,
   unreadable: 'The picture could not be read.',
   tooHeavy: 'The picture cannot be made small enough. Try a simpler one.',
+  tooHeavyFor: (bytes: number, width: number, budget: number) =>
+    `The picture cannot be made small enough: the smallest version is ${kb(bytes)} at ${width.toLocaleString('en-US')} px wide, and the limit is ${kb(budget)}. Try a simpler picture.`,
   fileTooBig: 'Picture must be 10 MB or smaller.',
   tooManyPx: 'Picture is too large. Use one of at most 8000 pixels a side.',
   notImage: 'Picture must be a JPEG, PNG or WebP file.',
@@ -39,75 +62,132 @@ export const PICTURE_TEXT = Object.freeze({
   removeFailed: 'The picture could not be removed. Try again.',
 });
 
+/** 250,000 bytes as "244 KB" is wrong for a budget written in KB: the site's budgets are decimal, so "250 KB". */
+export function kb(bytes: number): string {
+  return bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.round(bytes / 1000)} KB`;
+}
+
+/** The words for a structural-similarity number: how close the converted picture is to the original. */
+export function ssimWords(v: number | undefined): string {
+  if (v === undefined) return '';
+  if (v >= SSIM_GATE) return 'Looks the same as the original.';
+  if (v >= 0.95) return 'Very close to the original.';
+  return 'Some fine detail is softer than the original.';
+}
+
+/** An error from the conversion: `message` is the code (picture_too_small, picture_unreadable), `detail` the numbers. */
+export class PictureError extends Error {
+  detail?: { bytes: number; width: number; budget: number; minWidth: number };
+  constructor(code: string, detail?: PictureError['detail']) {
+    super(code);
+    this.detail = detail;
+  }
+}
+
 /** The size that fits the longest side into maxSide (never larger than the picture). */
 export function fitSize(w: number, h: number, maxSide: number): { width: number; height: number } {
   const s = Math.min(1, maxSide / Math.max(w, h));
   return { width: Math.max(1, Math.round(w * s)), height: Math.max(1, Math.round(h * s)) };
 }
 
-/** Encodes at each quality of the ladder until one fits maxBytes; then 10% smaller sides, the ladder again. The width
- * of what comes out is never under MIN_WIDTH: a picture that would be narrower (a tall portrait fitted into 1400 px,
- * or one shrunk that far) throws picture_too_small; picture_unreadable when the encoder gives no WebP. */
+/** Encodes at each quality of the ladder until one fits maxBytes; then 10% smaller sides, the ladder again. The width of what
+ * comes out is never under minWidth: a picture that would be narrower (a tall portrait fitted into its longest side, or one
+ * shrunk that far) throws picture_too_small, with the numbers of the smallest try in `detail`; picture_unreadable when the
+ * encoder gives no WebP. */
 export async function encodeToFit(
   width: number,
   height: number,
   maxBytes: number,
   encode: (w: number, h: number, q: number) => Promise<Blob>,
+  minWidth = MIN_WIDTH,
 ): Promise<Converted> {
-  if (width < MIN_WIDTH) throw new Error('picture_too_small');
+  if (width < minWidth) throw new PictureError('picture_too_small', { bytes: 0, width, budget: maxBytes, minWidth });
   let w = width;
   let h = height;
+  let smallest = 0;
   for (;;) {
     for (const quality of QUALITIES) {
       const blob = await encode(w, h, quality);
-      if (blob.type !== 'image/webp') throw new Error('picture_unreadable');
+      if (blob.type !== 'image/webp') throw new PictureError('picture_unreadable');
       if (blob.size <= maxBytes) return { blob, width: w, height: h, quality };
+      smallest = blob.size; // the ladder falls, so the last try of a size is its smallest
     }
-    const nw = Math.round(w * 0.9);
-    const nh = Math.round(h * 0.9);
-    if (nw < MIN_WIDTH) throw new Error('picture_too_small');
+    const nw = Math.round(w * SHRINK_STEP);
+    const nh = Math.round(h * SHRINK_STEP);
+    if (nw < minWidth) throw new PictureError('picture_too_small', { bytes: smallest, width: w, budget: maxBytes, minWidth });
     w = nw;
     h = nh;
   }
 }
 
-/** The picked file as a site picture. Throws Error('picture_too_small') when it is, or would end, under MIN_WIDTH px
- * wide (also when only a narrower picture fits maxBytes), 'picture_unreadable' when it cannot be decoded. */
-export async function toWebp(file: Blob, { maxSide = MAX_SIDE, maxBytes = MAX_BYTES }: { maxSide?: number; maxBytes?: number } = {}): Promise<Converted> {
+export type ConvertOpts = { kind?: ConvertKind; maxSide?: number; maxBytes?: number; minWidth?: number };
+
+/** How close the WebP is to what was drawn: SSIM of the luma of the two at w x h, or undefined when it cannot be measured. */
+async function similarity(reference: OffscreenCanvas, webp: Blob, w: number, h: number): Promise<number | undefined> {
+  try {
+    const bmp = await createImageBitmap(webp);
+    const c = new OffscreenCanvas(w, h);
+    const g = c.getContext('2d');
+    const ref = reference.getContext('2d');
+    if (!g || !ref) {
+      bmp.close();
+      return undefined;
+    }
+    g.drawImage(bmp, 0, 0, w, h);
+    bmp.close();
+    return ssimRgba(ref.getImageData(0, 0, w, h).data, g.getImageData(0, 0, w, h).data, w, h);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The picked file as a site picture of `opts.kind` (default cover). Throws PictureError('picture_too_small') when it is, or would
+ * end, under the kind's minimum width (also when only a narrower picture fits the budget; `detail` has the numbers),
+ * PictureError('picture_unreadable') when it cannot be decoded. The result carries its SSIM and the source's size. */
+export async function toWebp(file: Blob, opts: ConvertOpts = {}): Promise<Converted> {
+  const spec = PICTURE_SPECS[opts.kind ?? 'cover'];
+  const maxSide = opts.maxSide ?? spec.maxSide;
+  const maxBytes = opts.maxBytes ?? spec.maxBytes;
+  const minWidth = opts.minWidth ?? spec.minWidth;
   let probe: ImageBitmap;
   try {
     probe = await createImageBitmap(file);
   } catch {
-    throw new Error('picture_unreadable');
+    throw new PictureError('picture_unreadable');
   }
   const sw = probe.width;
   const sh = probe.height;
   probe.close();
-  if (sw < MIN_WIDTH) throw new Error('picture_too_small');
+  if (sw < minWidth) throw new PictureError('picture_too_small', { bytes: 0, width: sw, budget: maxBytes, minWidth });
   const first = fitSize(sw, sh, maxSide);
   let drawn: { w: number; h: number; canvas: OffscreenCanvas } | null = null;
-  return encodeToFit(first.width, first.height, maxBytes, async (w, h, quality) => {
+  const out = await encodeToFit(first.width, first.height, maxBytes, async (w, h, quality) => {
     if (!drawn || drawn.w !== w || drawn.h !== h) {
       // the browser's own high-quality resize at decode time, then one plain draw
       let bmp: ImageBitmap;
       try {
         bmp = await createImageBitmap(file, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
       } catch {
-        throw new Error('picture_unreadable');
+        throw new PictureError('picture_unreadable');
       }
       const canvas = new OffscreenCanvas(w, h);
       const ctx = canvas.getContext('2d');
       if (!ctx) {
         bmp.close();
-        throw new Error('picture_unreadable');
+        throw new PictureError('picture_unreadable');
       }
       ctx.drawImage(bmp, 0, 0, w, h);
       bmp.close();
       drawn = { w, h, canvas };
     }
     return drawn.canvas.convertToBlob({ type: 'image/webp', quality });
-  });
+  }, minWidth);
+  const ssim = drawn ? await similarity((drawn as { canvas: OffscreenCanvas }).canvas, out.blob, out.width, out.height) : undefined;
+  return { ...out, ssim, sourceBytes: file.size, sourceWidth: sw, sourceHeight: sh };
 }
+
+/** One entry point by kind: convertPicture(file, 'hero'). */
+export const convertPicture = (file: Blob, kind: ConvertKind): Promise<Converted> => toWebp(file, { kind });
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/;
@@ -175,11 +255,17 @@ export function focusOf(v: unknown): number {
 }
 
 /** The message for a conversion error (toWebp's Error message). */
-export function convertError(code: string): string {
-  if (code === 'picture_too_small') return PICTURE_TEXT.tooSmall;
+export function convertError(code: string, detail?: PictureError['detail']): string {
+  if (code === 'picture_too_small') {
+    if (detail && detail.bytes > 0) return PICTURE_TEXT.tooHeavyFor(detail.bytes, detail.width, detail.budget); // it fit no budget: the numbers
+    return detail ? PICTURE_TEXT.tooSmallFor(detail.minWidth) : PICTURE_TEXT.tooSmall;
+  }
   if (code === 'picture_too_heavy') return PICTURE_TEXT.tooHeavy;
   return PICTURE_TEXT.unreadable;
 }
+
+/** The message for whatever toWebp threw. */
+export const convertErrorOf = (e: unknown): string => (e instanceof Error ? convertError(e.message, (e as PictureError).detail) : PICTURE_TEXT.unreadable);
 
 /** The message for a failed upload (the server's answer to PUT /v1/drafts/:id/media/:name). */
 export function uploadError(r: Extract<CallResult, { ok: false }>): string {

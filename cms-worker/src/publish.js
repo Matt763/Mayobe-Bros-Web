@@ -17,6 +17,7 @@ import { authorEntry, nameKey } from './profile.js';
 import { parseProfile } from './auth.js';
 import { checkData, APP_SLUG_RE, blobOid, PICTURE_PATH_RE, RESERVED_ALIASES } from './drafts.js';
 import { guardChange, guardSystemChange, resolveAuthor, STATS_RATE_PATH } from './guards.js';
+import { checkMedia } from './media-spec.js';
 import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
 import { writeFrontMatter } from '../../scripts/lib/frontmatter-write.mjs';
 import { checkPost, checkAuthor, lintable, SLUG_RE } from '../../scripts/lib/validate.mjs';
@@ -44,15 +45,15 @@ const pictureTaken = (field) => invalid(['That picture belongs to another post.'
 const local = (p) => String(p).replace(/^\//, '');
 const listOf = (v) => (Array.isArray(v) ? v.map(String) : v ? [String(v)] : []);
 
-function b64(bytes) {
+export function b64(bytes) {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 }
-const textAddition = (path, text) => ({ path, contents: b64(enc.encode(text)) });
+export const textAddition = (path, text) => ({ path, contents: b64(enc.encode(text)) });
 
 // GitHub or the site could not be reached: 503, never a stack or a token. HeadMoved and ready answers pass through.
-async function site(fn) {
+export async function site(fn) {
   try {
     return await fn();
   } catch (e) {
@@ -63,7 +64,7 @@ async function site(fn) {
 
 // Runs attempt() and, when GitHub reports that the head moved, once more (attempt() reads the catalog itself, so the
 // second run checks everything against the new head). A second move is 409 try_again.
-async function withRetry(attempt) {
+export async function withRetry(attempt) {
   for (let n = 0; ; n++) {
     try {
       return await attempt();
@@ -111,7 +112,7 @@ function headlineOf(verb, title) {
   return prefix + [...clean].slice(0, HEADLINE_MAX - [...prefix].length).join('').trimEnd();
 }
 
-function message(verb, title, user, reason) {
+export function message(verb, title, user, reason) {
   const body = [`Published-by: ${displayName(user)} (${user.role})`];
   if (reason) body.push(`Reason: ${reason}`);
   return { headline: headlineOf(verb, title), body: body.join('\n') };
@@ -119,9 +120,9 @@ function message(verb, title, user, reason) {
 
 // Every guarded commit goes through here: guardChange, then one createCommitOnBranch on the head the checks used.
 // files: path -> current text of each post file the commit replaces or deletes (the guard's pre-image).
-async function guardedCommit(env, c, msg, additions, deletions, files = {}) {
+export async function guardedCommit(env, c, msg, additions, deletions, files = {}) {
   try {
-    guardChange(additions, deletions, { siteConfig: c.configText, files });
+    guardChange(additions, deletions, { siteConfig: c.configText, categoriesText: c.categoriesText, files });
   } catch {
     throw error(422, 'blocked');
   }
@@ -160,6 +161,10 @@ function pictureRefs(data, body) {
   for (const m of String(body).matchAll(BODY_PICTURE_RE)) names.add(m[1]);
   return names;
 }
+
+// The names under assets/video/ that the body's ::video lines show (the clip, its extra sizes and its captions).
+const BODY_VIDEO_RE = /assets\/video\/([a-z0-9]+(?:-[a-z0-9]+)*\.(?:webm|mp4|vtt))/g;
+const videoRefs = (body) => new Set([...String(body).matchAll(BODY_VIDEO_RE)].map((m) => m[1]));
 
 // The build's localizeHtml for this site (basePath ''): relative picture addresses become root-absolute, so lint
 // messages read exactly as the build's.
@@ -363,6 +368,23 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
     uploads.set(name, { bytes, oid });
   }
 
+  // 4b. the post's own video files (assets/video/<name>.webm|mp4|vtt): an upload of this draft, or a file already on the site
+  const videos = new Map(); // name -> bytes of the draft videos the post refers to
+  for (const name of [...videoRefs(body)].sort()) {
+    const path = `assets/video/${name}`;
+    if (media.has(name)) {
+      const obj = await env.MEDIA.get(`drafts/${row.id}/${name}`);
+      if (!obj) throw invalid([`video not found: ${path}`]);
+      const bytes = new Uint8Array(await obj.arrayBuffer());
+      if (!checkMedia(name.slice(name.lastIndexOf('.') + 1), bytes).ok) throw invalid([`video file is not valid: ${path}`]);
+      const f = await site(() => gh(env).file(path, c.headOid));
+      if (f && f.oid !== (await blobOid(bytes))) throw json({ error: 'picture_exists', name }, 409);
+      if (!f) videos.set(name, bytes);
+    } else if (!(await site(() => gh(env).file(path, c.headOid)))) {
+      throw invalid([`video not found: ${path}`]);
+    }
+  }
+
   // 5. site.config.json (the author's entry) and the author's photo
   const additions = [];
   let config = c.config;
@@ -371,13 +393,13 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
     const entry = authorEntry(authorUser);
     let merged = { text: c.configText, photo: null };
     try {
-      merged = resolveAuthor(c.configText, entry, authorUser.author_slug);
+      merged = resolveAuthor(c.configText, entry, authorUser.author_slug, { keepPhoto: !entry.photo });
     } catch { /* a config without an authors list is left alone; checkAuthor warns below */ }
     if (merged.text !== c.configText) {
       additions.push(textAddition('site.config.json', merged.text));
       config = JSON.parse(merged.text);
     }
-    if (merged.photo && authorUser.photo_key) photo = { path: merged.photo, key: authorUser.photo_key };
+    if (entry.photo && merged.photo && authorUser.photo_key) photo = { path: merged.photo, key: authorUser.photo_key };
   }
 
   // 6. warnings need a reason
@@ -393,6 +415,7 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
     if (live !== undefined && live !== oid) throw json({ error: 'picture_exists', name }, 409);
     if (live === undefined) additions.push({ path: `assets/posts/${name}`, contents: b64(bytes) });
   }
+  for (const [name, bytes] of videos) additions.push({ path: `assets/video/${name}`, contents: b64(bytes) });
   if (photo) {
     const obj = await env.MEDIA.get(photo.key);
     if (obj) {
@@ -503,14 +526,38 @@ async function changeable(env, c, slug) {
   return live;
 }
 
-// The file with "draft: true" in its front matter and every other byte as it was, or null when there is no front matter.
-function withDraftTrue(text) {
+// What an unpublish tells visitors: 'updating' and 'review' leave a notice page at the old address (the build writes it from
+// the three front matter keys below), 'removed' leaves nothing (the old address answers 404, as before this existed).
+export const UNPUBLISH_MODES = ['updating', 'review', 'removed'];
+const NOTE_MAX = 140;
+const HIDDEN_NOTE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+// {mode, note} from an unpublish request body. THROWS 400 bad_data / 422 invalid.
+function unpublishOf(input) {
+  const mode = input.mode === undefined || input.mode === null ? 'removed' : input.mode;
+  if (typeof mode !== 'string' || !UNPUBLISH_MODES.includes(mode)) throw error(400, 'bad_data');
+  if (input.note === undefined || input.note === null || input.note === '') return { mode, note: '' };
+  if (typeof input.note !== 'string' || HIDDEN_NOTE.test(input.note.replace(/\s/g, ' '))) throw error(400, 'bad_data');
+  const note = input.note.replace(/\s+/g, ' ').trim();
+  if (/[<>]/.test(note)) throw invalid(['Note cannot hold < or >.'], { note: 'Note cannot hold < or >.' });
+  if ([...note].length > NOTE_MAX) throw invalid(['Note is too long.'], { note: `Note can have at most ${NOTE_MAX} characters.` });
+  return { mode, note };
+}
+
+// The file with "draft: true" in its front matter and every other byte as it was, or null when there is no front matter (plus the notice keys of `marks`, see above).
+function withDraftTrue(text, marks = null) {
   const m = /^(﻿?---[ \t]*(\r?\n))([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))/.exec(text);
   if (!m) return null;
   const nl = m[2];
   let fm = m[3];
   if (/^[ \t]*draft[ \t]*:.*$/m.test(fm)) fm = fm.replace(/^[ \t]*draft[ \t]*:.*$/m, 'draft: true');
   else fm = `${fm}${nl}draft: true`;
+  fm = fm.replace(/^[ \t]*unpublished(?:Note|At)?[ \t]*:.*(?:\r?\n|$)/gm, '').replace(/(?:\r?\n)+$/, '');
+  if (marks && marks.mode !== 'removed') {
+    fm += `${nl}unpublished: ${marks.mode}`;
+    if (marks.note) fm += `${nl}unpublishedNote: '${marks.note.replace(/'/g, "''")}'`;
+    fm += `${nl}unpublishedAt: ${marks.at}`;
+  }
   return m[1] + fm + m[4] + text.slice(m[0].length);
 }
 
@@ -519,19 +566,21 @@ function withDraftTrue(text) {
 export async function unpublishRoute(request, m, env) {
   const { user } = await requireSession(env, request, { roles: PRIVILEGED });
   await limit(env, user, 'publish');
-  const reason = reasonOf(await optionalJson(request));
+  const input = await optionalJson(request);
+  const reason = reasonOf(input);
+  const marks = { ...unpublishOf(input), at: new Date().toISOString().slice(0, 10) };
   const slug = m[1];
   const commit = await withRetry(async () => {
     const c = await site(() => catalog(env));
     const live = await changeable(env, c, slug);
     if (live.data.draft === true) throw error(409, 'not_live');
-    const text = withDraftTrue(live.text);
+    const text = withDraftTrue(live.text, marks);
     if (text === null || parseFrontMatter(text).data.draft !== true || parseFrontMatter(text).body !== live.body) throw error(422, 'blocked');
     const title = typeof live.data.title === 'string' && live.data.title ? live.data.title : slug;
     const path = `content/posts/${slug}.md`;
     return guardedCommit(env, c, message('Unpublish', title, user, reason), [textAddition(path, text)], [], { [path]: live.text });
   });
-  await audit(env, user.id, 'post.unpublished', `post:${slug}`, reason ? { commit, reason } : { commit });
+  await audit(env, user.id, 'post.unpublished', `post:${slug}`, { commit, mode: marks.mode, ...(reason ? { reason } : {}) });
   return json({ commit });
 }
 

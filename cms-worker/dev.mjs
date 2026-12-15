@@ -8,7 +8,10 @@
 //     one JSON line {to, subject, text, at}) and an email OTP is printed: "[mail] to=<address> code=<code>".
 //     MAYOBE_CMS_DEV_MAIL_FAIL=1 makes every send fail with E_SENDER_NOT_VERIFIED (to try mail_unavailable).
 // Secrets (PEPPER, TOTP_KEY) are made once and kept in ~/.cache/mayobe-cms-dev/secrets.json (mode 600), never printed.
-//   node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset] [--seed-stats]
+//   node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset] [--seed-stats] [--comments]
+// --comments (development only): the engage Worker's comment admin routes are a fake held in memory (cms-worker/test/fake-engage.mjs: six
+//   comments, three of them waiting, one question without a Team reply), reached through env.ENGAGE with a made-up token, so the app's
+//   Comments screen, bell and notice can be tried. No cache for the feed, so a new comment shows at the next ask. Nothing leaves this computer.
 // --seed-stats (development only): fills the stats tables of migration 0014 with 400 made-up days ending yesterday
 //   (Dar es Salaam days; three sampled days, one failed rollup day = a gap, one day with consent-accept and Do Not
 //   Track readers) and answers Analytics Engine with a fake (cms-worker/test/fake-ae.mjs) holding today's views and
@@ -34,6 +37,8 @@
 //        (good), 80% indexed (low), the same but 20 days old (stale) or none (e2e/stats.spec.ts). No Google call is ever made.
 //   POST /__dev/cwa {connected?: bool, data?: "empty"|"full", failing?: bool}  with --seed-stats: Cloudflare Web Analytics as connected or not (the site tag is
 //        taken out and put back), data "empty" (connected, no day saved) or "full" (45 made-up UTC days, one gap, one day without speed). No Cloudflare call is made.
+//   POST /__dev/comments/arrive {slug?, body?}  with --comments: a new held comment arrives on the fake engage Worker (the app's bell and
+//        notice tests); GET /__dev/comments/state lists the fake's comments (id, status), GET /__dev/comments/log the calls it received
 //   GET  /__dev/requests  how many times each /v1 route was asked (the e2e tests check that a refused form sent nothing)
 //   GET  /__dev/stats/calls  with --seed-stats: { realtime, ae }, the real-time questions (the ones by minute) and all
 //        Analytics Engine questions asked so far (e2e/stats.spec.ts proves Real time stops asking without focus)
@@ -50,6 +55,7 @@ import { wrapD1 } from '../scripts/lib/d1-shim.mjs';
 import { makeR2 } from './test/helpers.mjs';
 import { FakeGitHub } from './test/fake-github.mjs';
 import { fakeAe, point, ACCOUNT } from './test/fake-ae.mjs';
+import { createFakeEngage, DEV_ENGAGE_TOKEN } from './test/fake-engage.mjs';
 import { ownerInviteSql, ownerFirstRunSql } from './scripts/owner-invite.mjs';
 import { latestDay, addDays as gscAddDay, ARTICLE_PATH_RE } from './src/stats/gsc.js';
 import { latestDay as cwaLatestDay } from './src/stats/cwa.js';
@@ -76,6 +82,7 @@ function args() {
         'seed-stats': { type: 'boolean', default: false },
         'first-run': { type: 'boolean', default: false },
         passkeys: { type: 'boolean', default: false },
+        comments: { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -252,7 +259,7 @@ export function devKeyServices(env, inner = null) {
   return env;
 }
 
-const DEV_PATH_RE = /^(?:content\/posts\/[a-z0-9]+(?:-[a-z0-9]+)*\.md|site\.config\.json|data\/[a-z-]+\.json)$/;
+const DEV_PATH_RE = /^(?:content\/posts\/[a-z0-9]+(?:-[a-z0-9]+)*\.md|content\/pages\/[a-z0-9-]+\.html|site\.config\.json|data\/[a-z-]+\.json)$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
 const RUN_STATES = new Set(['queued', 'in_progress', 'success', 'failure']);
 const POST_PATH_RE = /^content\/posts\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
@@ -281,7 +288,7 @@ const requestLog = new Map();
 export const isLoopback = (addr) => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 
 // The dev-only controls of the fake GitHub (see the top of this file). Answers {status, json}.
-export async function devControl(fake, method, url, body = {}, failing = null, slow = null, stats = null, fail = null, gsc = null, cwa = null) {
+export async function devControl(fake, method, url, body = {}, failing = null, slow = null, stats = null, fail = null, gsc = null, cwa = null, engage = null) {
   const path = new URL(url, 'http://dev').pathname;
   const bad = (msg) => ({ status: 400, json: { error: 'bad_request', message: msg } });
   const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -346,6 +353,20 @@ export async function devControl(fake, method, url, body = {}, failing = null, s
   if (method === 'GET' && path === '/__dev/stats/calls' && stats) {
     return { status: 200, json: { realtime: stats.counts.realtime, ae: stats.counts.ae } };
   }
+  if (engage && method === 'POST' && path === '/__dev/comments/arrive') {
+    const extra = {};
+    if (input.slug !== undefined) {
+      if (typeof input.slug !== 'string' || !/^[a-z0-9-]{1,100}$/.test(input.slug)) return bad('slug');
+      extra.slug = input.slug;
+    }
+    if (input.body !== undefined) {
+      if (typeof input.body !== 'string' || input.body.length < 2 || input.body.length > 500) return bad('body');
+      extra.body = input.body;
+    }
+    return { status: 200, json: { id: engage.arrive(extra) } };
+  }
+  if (engage && method === 'GET' && path === '/__dev/comments/state') return { status: 200, json: { comments: engage.state(), counts: engage.counts() } };
+  if (engage && method === 'GET' && path === '/__dev/comments/log') return { status: 200, json: { log: engage.log } };
   if (method === 'GET' && path === '/__dev/requests') {
     return { status: 200, json: Object.fromEntries(requestLog) };
   }
@@ -356,8 +377,9 @@ export async function devControl(fake, method, url, body = {}, failing = null, s
       additions: (c.fileChanges?.additions ?? []).map((a) => {
         const bytes = Buffer.from(a.contents, 'base64');
         const out = { path: a.path };
-        if (/\.(md|json)$/.test(a.path)) out.text = bytes.toString('utf8');
+        if (/\.(md|json|html)$/.test(a.path)) out.text = bytes.toString('utf8');
         out.bytes = bytes.length;
+        out.magic = bytes.subarray(0, 12).toString('latin1'); // RIFF....WEBP for a picture (tests read the kind of file)
         return out;
       }),
       deletions: (c.fileChanges?.deletions ?? []).map((d) => d.path),
@@ -834,6 +856,14 @@ async function main() {
 
   if (!opt['seed-stats']) devKeyServices(env);
 
+  // --comments (development only): the engage Worker's comment routes as an in-memory fake (see the top of this file)
+  let engage = null;
+  if (opt.comments) {
+    const slugs = [...files.keys()].filter((k) => k.startsWith('content/posts/')).map((k) => k.slice(14, -3)).slice(0, 2);
+    engage = createFakeEngage(slugs.length === 2 ? slugs : undefined);
+    Object.assign(env, { ENGAGE: engage, ENGAGE_ADMIN_TOKEN: DEV_ENGAGE_TOKEN, COMMENTS_CACHE_MS: 0 });
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       const method = req.method || 'GET';
@@ -852,7 +882,7 @@ async function main() {
           } catch {
             input = null;
           }
-          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input, failing, slow, stats, fail, gsc, cwa);
+          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input, failing, slow, stats, fail, gsc, cwa, engage);
         }
         res.writeHead(out.status, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(out.json));

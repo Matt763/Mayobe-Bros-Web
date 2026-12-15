@@ -888,3 +888,27 @@ routes can stay (they only answer 204). Rollup tables are kept; deleting them is
 | Web Analytics site tag | C3 | from the Cloudflare dashboard |
 | AdSense OAuth (consent screen In production) | C4 | Desktop OAuth client, one sign-in on the owner's computer |
 | Raise or lower `stats.budget`, or move to Workers Paid | any time | owner's decision |
+
+---
+
+## Amendment A (2026-12-13): presentation research folded in (owner's request)
+
+Source: `docs/stats-presentation-research.md` (read it; section 7 lists every change with MUST/SHOULD/COULD). Rulings:
+- **Do all MUST and SHOULD items. Defer COULD** (custom date range and step arrows, hour x weekday heatmap, small multiples of top posts, optional 7-day average line). No map and no donut anywhere.
+- The five rules above still bind: every number shows its source, sources never added together, estimated days dashed and named, gaps are gaps never zero, no identifiers.
+- A comparison chip ("vs previous 7 days", arrow, word and percent) uses COMPLETE days only (today left out of both sides), is never shown when either side has estimated hours, a gap or fewer than 50 views (tooltip says why), and compares a source only with itself.
+- "Today so far, until HH:MM" is a separate style from estimated (dotted last segment) and is never compared with a full day.
+- Small counts show "fewer than 5"; shares are whole percents; a footer on charts says "Days: Dar es Salaam time (UTC+3)"; weeks start on Monday.
+
+### Task B1b: Comparison and sparkline data (server)
+**Files:** `cms-worker/src/stats/routes.js` (and `rollup.js` if needed), tests `scripts/tests/cms-stats-*.test.mjs`. **No migration unless unavoidable (if so, number 0016).**
+Adds to the B1 answers, each with its own `estimated`/`gaps`, same one-batch D1 budget: (1) previous same-length range totals and daily series on `overview`; (2) visitors per day on `overview`; (3) previous-range totals on `dim/:dim` and `events`; (4) per-post last-30-days daily series on `posts` (about 30 numbers x at most 200 rows, or `posts?spark=1`); (5) first and last seen day per 404 path (`MIN(day)`, `MAX(day)`). Publisher scope, whitelists, role rules and error ids of B1 are unchanged and re-tested; never add a visitor identifier; the previous range of `all` is `null`.
+
+### Task B4b: Overview and Real time upgrades (app)
+Chart kit: `Sparkline`, a `partial` (so far) style next to `estimated` in `splitPath`, previous-period faint dotted line (`fold: 'none'`), publishing ticks and gap/outage ticks on the time axis from the app's own post list and `states`, `ColumnChart` (Real time as 30 time-ordered columns, current minute dotted), CSV download on every `DataTable`. Overview: comparison chips (rules above), sparklines in the Views and Average daily visitors cards, "Today so far", one-sentence summary above the chart, Day/Week granularity on Month/Year/All time (Monday weeks), the weekly summary card ("Last 7 complete days", five sentences), UTC+3 footer. Real time: headline "Views in the last 30 minutes: N", "fewer than 5" rows.
+
+### Additions to B5 to B8 (read research section 7 for each)
+- **B5:** one-line rule under each tab; Rising/Falling rows show the absolute change first and the percent only when the smaller side is 50 or more; row age and 30-day sparkline; "Not enough data yet" under 20 views; per-post view with a day-0 "published" marker, "first 7 days vs last 7 days" in words, top 5 sources, engagement as a separate card.
+- **B6:** channels as a named bar list with whole-percent shares; countries as the sentence "N% of views came from Tanzania" plus a bar list, then regions with the network-location note; devices as a 3-4 row bar list; a "vs previous" column on each table (floors above); pages with section bars first and CSV.
+- **B7:** "fewer than 5" and a word mark for "no results"; 404 rows show first and last seen; a data-quality strip calendar of the range from `states`/`estimated`; engagement cards get the same chips; dashboard cards "Views today (so far)" and "Average daily visitors (7 days)" with sparkline and no percent.
+- **B8:** contrast checks for comparison lines, dotted "so far" segments (3:1) and change chips (4.5:1); long labels truncate with an ellipsis and the full text in tooltip and table; one number-format helper (grouping, 24-hour time, `TSh` 0 decimals for Part C).

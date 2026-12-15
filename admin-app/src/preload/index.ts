@@ -31,8 +31,20 @@ const cms = Object.freeze({
   setThemePref: (pref: string) => ipcRenderer.invoke(CHANNELS.setTheme, pref),
   /** Passkey sign-in: 'available' | 'begin' (answers {url, number, expiresIn}) | 'poll' | 'deviceOtp' (arg: the email OTP) | 'cancel'. */
   passkey: (op: string, arg?: string) => (arg === undefined ? ipcRenderer.invoke(CHANNELS.passkey, op) : ipcRenderer.invoke(CHANNELS.passkey, op, arg)),
+  /** The comment notifier's counts { state, pending, needsReply } (never a name or text). `true` asks the server again first. */
+  commentCounts: (refresh?: boolean) => (refresh === true ? ipcRenderer.invoke(CHANNELS.commentCounts, true) : ipcRenderer.invoke(CHANNELS.commentCounts)),
+  /** Video for a post, made in main with ffmpeg: 'tools' | 'pick' | 'start' (arg: { height: 720 | 480, keepSound }) | 'status' | 'take' | 'cancel' | 'discard'. */
+  video: (op: string, arg?: unknown) => (arg === undefined ? ipcRenderer.invoke(CHANNELS.video, op) : ipcRenderer.invoke(CHANNELS.video, op, arg)),
+  /** App updates: each answers the whole state (idle, checking, none, available, downloading, verifying, ready, error, unsupported). The state moving is the event 'app:update-state'. */
+  update: Object.freeze({
+    state: () => ipcRenderer.invoke(CHANNELS.update, 'state'),
+    check: () => ipcRenderer.invoke(CHANNELS.update, 'check'),
+    download: () => ipcRenderer.invoke(CHANNELS.update, 'download'),
+    install: () => ipcRenderer.invoke(CHANNELS.update, 'install'),
+    later: () => ipcRenderer.invoke(CHANNELS.update, 'later'),
+  }),
   state: () => ipcRenderer.invoke(CHANNELS.state),
-  /** Listens to one of APP_EVENTS (signed out, account off, device removed, the daily end, the unlock end, locked); the callback gets no arguments. Returns an unsubscribe function. */
+  /** Listens to one of APP_EVENTS (signed out, account off, device removed, the daily end, the unlock end, locked, comments changed, open comments); the callback gets no arguments. Returns an unsubscribe function. */
   on: (event: string, cb: () => void): (() => void) => {
     if (!APP_EVENTS.includes(event)) throw new Error('unknown event');
     if (typeof cb !== 'function') throw new Error('callback must be a function');

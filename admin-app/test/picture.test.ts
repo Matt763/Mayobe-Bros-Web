@@ -4,12 +4,13 @@
 import { describe, it, expect } from 'vitest';
 import {
   QUALITIES, fitSize, encodeToFit, pictureName, pictureBlock, insertAt, removePicture, ownCredit, picturesInBody,
-  uploadError, PICTURE_TEXT, MIN_WIDTH, focusOf, putFreeName,
+  uploadError, PICTURE_TEXT, MIN_WIDTH, focusOf, putFreeName, PictureError, convertErrorOf, kb, ssimWords,
 } from '../src/renderer/lib/picture';
 
 describe('the quality ladder and the size', () => {
-  it('starts at 0.86 and steps down by 0.06 to 0.5', () => {
-    expect(QUALITIES).toEqual([0.86, 0.8, 0.74, 0.68, 0.62, 0.56, 0.5]);
+  it('starts at 0.86 and steps down to the floor, 0.6, never lower', () => {
+    expect(QUALITIES).toEqual([0.86, 0.82, 0.78, 0.74, 0.7, 0.66, 0.62, 0.6]);
+    expect(Math.min(...QUALITIES)).toBe(0.6);
   });
   it('fits the longest side into 1400 px and never enlarges', () => {
     expect(fitSize(3000, 2000, 1400)).toEqual({ width: 1400, height: 933 });
@@ -31,13 +32,13 @@ describe('encodeToFit', () => {
     expect(r.quality).toBe(0.74);
     expect([r.width, r.height]).toEqual([1400, 933]);
     expect(r.blob.size).toBeLessThanOrEqual(250_000);
-    expect(calls.map((c) => c[2])).toEqual([0.86, 0.8, 0.74]);
+    expect(calls.map((c) => c[2])).toEqual([0.86, 0.82, 0.78, 0.74]);
   });
-  it('shrinks the side by 10% when even 0.5 is too big', async () => {
+  it('shrinks the side by 10% when even the floor (0.6) is too big', async () => {
     const calls: Array<[number, number, number]> = [];
     const r = await encodeToFit(1400, 1400, 250_000, fake(2, calls));
     expect(r.width).toBeLessThan(1400);
-    expect(calls.filter((c) => c[0] === 1400)).toHaveLength(7);
+    expect(calls.filter((c) => c[0] === 1400)).toHaveLength(8);
     expect(calls.find((c) => c[0] !== 1400)).toEqual([1260, 1260, 0.86]);
     expect(r.blob.size).toBeLessThanOrEqual(250_000);
   });
@@ -45,6 +46,24 @@ describe('encodeToFit', () => {
     const calls: Array<[number, number, number]> = [];
     await expect(encodeToFit(1400, 1400, 10, fake(1, calls))).rejects.toThrow('picture_too_small');
     expect(Math.min(...calls.map((c) => c[0]))).toBeGreaterThanOrEqual(600);
+  });
+  it('a refusal carries the numbers: the smallest size tried, its width and the budget', async () => {
+    const calls: Array<[number, number, number]> = [];
+    const e = (await encodeToFit(1400, 1400, 10, fake(1, calls)).catch((x) => x)) as PictureError;
+    expect(e).toBeInstanceOf(PictureError);
+    expect(e.detail?.budget).toBe(10);
+    expect(e.detail?.bytes).toBeGreaterThan(10);
+    expect(e.detail?.width).toBeGreaterThanOrEqual(600);
+    expect(convertErrorOf(e)).toMatch(/smallest version is \d+ KB at [\d,]+ px wide, and the limit is 0 KB/);
+    expect(convertErrorOf(await encodeToFit(500, 300, 250_000, fake(4, [])).catch((x) => x))).toBe('Picture is too small. Use one at least 600 px wide.');
+  });
+  it('each kind has its own minimum width: a hero under 1280 px is too small, and the step-down stops there', async () => {
+    const calls: Array<[number, number, number]> = [];
+    await expect(encodeToFit(1000, 600, 250_000, fake(4, calls), 1280)).rejects.toThrow('picture_too_small');
+    expect(calls).toHaveLength(0);
+    const e = (await encodeToFit(1920, 1080, 10, fake(1, []), 1280).catch((x) => x)) as PictureError;
+    expect(e.detail?.minWidth).toBe(1280);
+    expect(e.detail?.width).toBeGreaterThanOrEqual(1280);
   });
   it('a portrait whose width would end under 600 px is too small (800 x 2000 fits as 560 x 1400)', async () => {
     const { width, height } = fitSize(800, 2000, 1400);
@@ -153,7 +172,7 @@ describe('words', () => {
     expect(uploadError({ ok: false, status: 409, error: 'picture_in_use', slug: null, title: null, place: 'draft' })).toBe('This picture is already used on another draft.');
     expect(uploadError({ ok: false, status: 0, error: 'network' })).toBe('The picture could not be uploaded.');
     for (const t of Object.values(PICTURE_TEXT)) {
-      const s = typeof t === 'function' ? t('x') : t;
+      const s = typeof t === 'function' ? (t as (...a: never[]) => string)(...([300_000, 900, 250_000] as never[])) : t;
       expect(s).not.toMatch(/Sorry|Please|!/);
     }
   });

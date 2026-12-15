@@ -8,7 +8,7 @@ import { open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CHANNELS, type AppState, type CallResult, type PhotoPick, type SaveResult, type ThemePref } from '../shared/ipc';
+import { CHANNELS, UPDATE_OPS, type AppState, type CallResult, type CommentCounts, type PhotoPick, type SaveResult, type ThemePref, type UpdateOp, type UpdateState } from '../shared/ipc';
 import { MAX_PHOTO_PICK, PHOTO_EXT, isWebp, checkPhoto } from '../shared/photo';
 export { MAX_PHOTO_PICK, MAX_PHOTO_SIDE, MAX_PHOTO_PIXELS, imageSize } from '../shared/photo';
 
@@ -69,6 +69,12 @@ export interface IpcDeps {
   setThemePref: (pref: ThemePref) => void;
   /** Main's current choice (null when it has none yet), answered to the preload on every load of the page. */
   themeNow: () => ThemePref | null;
+  /** The comment notifier's counts; `refresh` asks the server again first (after an action on the Comments screen). */
+  commentCounts?: (refresh: boolean) => Promise<CommentCounts>;
+  /** Video for a post (video.ts). Answers plain data; `take` answers the made files. */
+  video?: (event: IpcMainInvokeEvent | EventLike, op: string, arg?: { height: 720 | 480; keepSound: boolean }) => Promise<unknown>;
+  /** App updates (updater.ts): the op asked for; answers the whole state. */
+  update?: (op: UpdateOp) => UpdateState | Promise<UpdateState>;
   isTrusted: (event: EventLike) => boolean;
 }
 
@@ -91,6 +97,12 @@ const ARGS = {
   copyText: z.tuple([s(MAX_COPY_TEXT), z.boolean().optional()]),
   setTheme: z.tuple([z.enum(['light', 'dark', 'system'])]),
   state: z.tuple([]),
+  commentCounts: z.union([z.tuple([]), z.tuple([z.boolean()])]),
+  video: z.union([
+    z.tuple([z.enum(['tools', 'pick', 'status', 'take', 'cancel', 'discard'])]),
+    z.tuple([z.literal('start'), z.strictObject({ height: z.union([z.literal(720), z.literal(480)]), keepSound: z.boolean() })]),
+  ]),
+  update: z.tuple([z.enum(UPDATE_OPS)]),
   passkey: z.union([z.tuple([z.enum(['available', 'begin', 'poll', 'cancel'])]), z.tuple([z.literal('deviceOtp'), s(CAPS.otp).optional()])]),
 };
 
@@ -100,7 +112,7 @@ function args<T>(schema: z.ZodType<T>, a: unknown[]): T {
   return r.data;
 }
 
-export function registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setThemePref, themeNow, isTrusted }: IpcDeps): void {
+export function registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setThemePref, themeNow, commentCounts, video, update, isTrusted }: IpcDeps): void {
   const guard = (fn: (event: IpcMainInvokeEvent | EventLike, a: unknown[]) => unknown): Handler => (event, ...a) => {
     if (!isTrusted(event as EventLike)) throw new Error('forbidden');
     return fn(event, a);
@@ -108,6 +120,14 @@ export function registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setTh
   ipcMain.handle(CHANNELS.call, guard((_e, a) => {
     const [name, params, body] = args(ARGS.call, a);
     return api.call(name as never, params, body);
+  }));
+  ipcMain.handle(CHANNELS.video, guard((e, a) => {
+    const [op, arg] = args(ARGS.video, a);
+    return video ? video(e, op, arg as { height: 720 | 480; keepSound: boolean } | undefined) : { error: 'no_ffmpeg' };
+  }));
+  ipcMain.handle(CHANNELS.update, guard((_e, a) => {
+    const [op] = args(ARGS.update, a);
+    return update ? update(op) : { current: '', lastChecked: null, state: 'idle' };
   }));
   ipcMain.handle(CHANNELS.passkey, guard((_e, a) => {
     const [op, arg] = args(ARGS.passkey, a);
@@ -150,6 +170,10 @@ export function registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setTh
     args(ARGS.state, a);
     const { signedIn, locked, canRemember } = api.state();
     return { signedIn, locked, canRemember };
+  }));
+  ipcMain.handle(CHANNELS.commentCounts, guard(async (_e, a) => {
+    const [refresh] = args(ARGS.commentCounts, a);
+    return commentCounts ? commentCounts(refresh === true) : { state: 'none', pending: 0, needsReply: 0 };
   }));
   ipcMain.handle(CHANNELS.pickPhoto, guard((e, a) => {
     args(ARGS.pickPhoto, a);

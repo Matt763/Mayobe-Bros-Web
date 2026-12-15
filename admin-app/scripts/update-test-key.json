@@ -1,0 +1,5 @@
+{
+  "_about": "TEST KEY ONLY. This private seed is public on purpose: tests and scripts/fake-update-server.mjs sign with it, and src/shared/updateKey.ts holds its public half while UPDATE_KEY_IS_TEST is true. Never use it for a real release: make your own with scripts/make-update-keys.mjs.",
+  "privateSeed": "Yvyl5uv8QucQB/Sq4VYws4NLydZfoONRUI3Upb1xymI=",
+  "publicKey": "jcL1d5S6b9+E2RY1OU/lJRd0qU1XXH15/Vq87vtgInY="
+}

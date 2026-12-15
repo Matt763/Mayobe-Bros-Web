@@ -1,6 +1,6 @@
 {
   "name": "mayobe-admin",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "description": "Mayobe Bros desktop admin app",
   "type": "module",
@@ -33,6 +33,7 @@
     "@codemirror/view": "6.44.2",
     "@lezer/highlight": "1.2.5",
     "codemirror": "6.0.2",
+    "electron-updater": "6.8.11",
     "hash-wasm": "4.13.0",
     "zod": "4.6.7"
   },

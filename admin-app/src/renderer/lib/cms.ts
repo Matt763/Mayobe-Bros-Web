@@ -1,6 +1,6 @@
 // The typed view of the preload's window.cms bridge (src/preload/index.ts).
 import { writable } from 'svelte/store';
-import type { AppState, CallResult, OtpInput, PhotoPick, SaveResult, ThemePref } from '../../shared/ipc';
+import type { AppState, CallResult, OtpInput, PhotoPick, SaveResult, ThemePref, UpdateState } from '../../shared/ipc';
 
 export type Fail = Extract<CallResult, { ok: false }>;
 
@@ -17,8 +17,15 @@ export interface CmsBridge {
   createPassword(identifier: string, temp: string, next: string): Promise<CallResult>;
   state(): Promise<AppState>;
   passkey(op: 'available' | 'begin' | 'poll' | 'cancel' | 'deviceOtp', arg?: string): Promise<CallResult>;
-  on(event: 'app:signed-out' | 'app:account-off' | 'app:device-removed' | 'app:session-daily' | 'app:session-unlock' | 'app:locked', cb: () => void): () => void;
+  on(event: 'app:signed-out' | 'app:account-off' | 'app:device-removed' | 'app:session-daily' | 'app:session-unlock' | 'app:locked' | 'app:comments-changed' | 'app:open-comments' | 'app:update-state', cb: () => void): () => void;
+  /** The waiting-comment counts main keeps; `refresh` asks the server first. */
+  commentCounts(refresh?: boolean): Promise<import('../../shared/ipc').CommentCounts>;
   pickPhoto(): Promise<PhotoPick>;
+  /** Video made in main with ffmpeg (src/main/video.ts). */
+  video(op: 'tools' | 'pick' | 'status' | 'take' | 'cancel' | 'discard'): Promise<unknown>;
+  video(op: 'start', arg: { height: 720 | 480; keepSound: boolean }): Promise<unknown>;
+  /** App updates (main/updater.ts). Every method answers the whole state; the event 'app:update-state' says it moved. */
+  update: { state(): Promise<UpdateState>; check(): Promise<UpdateState>; download(): Promise<UpdateState>; install(): Promise<UpdateState>; later(): Promise<UpdateState> };
   saveText(suggestedName: string, text: string): Promise<SaveResult>;
   copyText(text: string, secret?: boolean): Promise<void>;
   /** Main keeps the choice too, so the window and the splash wear it on the next launch's first frame. */

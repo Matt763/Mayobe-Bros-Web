@@ -18,6 +18,12 @@ export const CHANNELS = Object.freeze({
   state: 'cms:state',
   /** Passkey sign-in: one channel, ops available | begin | poll | deviceOtp | cancel (the pairing stays in main). */
   passkey: 'cms:passkey',
+  /** What the comment notifier in main knows: the counts of what waits (commentWatch.ts). With `true` it asks the server again first. */
+  commentCounts: 'cms:comment-counts',
+  /** Video made by ffmpeg in main (video.ts): ops tools | pick | start | status | take | cancel | discard. */
+  video: 'cms:video',
+  /** App updates (updater.ts): ops state | check | download | install | later. Answers the whole UpdateState. */
+  update: 'cms:update',
 } as const);
 
 /** Events main sends to every window; the only ones the renderer may listen to. A sign-out sends exactly one of
@@ -37,7 +43,44 @@ export const EVENTS = Object.freeze({
 } as const);
 
 export type AppEvent = (typeof EVENTS)[keyof typeof EVENTS];
-export const APP_EVENTS: readonly string[] = Object.freeze(Object.values(EVENTS));
+
+/** Events of the comment notifier. They are not session events (a sign-out never sends them). `changed`: the counts moved, ask
+ * commentCounts(); `open`: the person pressed the operating system's notice, show the Comments screen. */
+export const COMMENT_EVENTS = Object.freeze({
+  changed: 'app:comments-changed',
+  open: 'app:open-comments',
+} as const);
+
+/** The updater's event: the state moved, ask update.state(). It carries no data. */
+export const UPDATE_EVENTS = Object.freeze({ changed: 'app:update-state' } as const);
+
+export const APP_EVENTS: readonly string[] = Object.freeze([...Object.values(EVENTS), ...Object.values(COMMENT_EVENTS), ...Object.values(UPDATE_EVENTS)]);
+
+/** The operations of the update channel. */
+export const UPDATE_OPS = Object.freeze(['state', 'check', 'download', 'install', 'later'] as const);
+export type UpdateOp = (typeof UPDATE_OPS)[number];
+
+/** What the renderer may know about updates (main sends plain text only: no release-note markup). `current` is this app's
+ * version, `lastChecked` the time (ms) of the last answer from the server or null.
+ *  idle: nothing asked yet · checking · none: up to date · available: a newer version (`notes` plain text, at most 600 characters) ·
+ *  downloading: `percent` 0 to 100 · verifying: the file is checked against our own signature · ready: downloaded and verified
+ *  (`onQuit`: it installs when the app is closed; `notice`: why the restart did not start) · error: `reason` is a plain sentence ·
+ *  unsupported: this kind of install cannot update itself (`url`: where to get the new version). */
+export type UpdateState = { current: string; lastChecked: number | null } & (
+  | { state: 'idle' }
+  | { state: 'checking' }
+  | { state: 'none' }
+  | { state: 'available'; version: string; notes?: string }
+  | { state: 'downloading'; version: string; percent: number }
+  | { state: 'verifying'; version: string }
+  | { state: 'ready'; version: string; onQuit: boolean; notice?: string }
+  | { state: 'error'; reason: string; version?: string }
+  | { state: 'unsupported'; reason: string; url: string }
+);
+
+/** The notifier's counts (never a name, an address or comment text). `state`: none (signed out, locked, or a role without comments),
+ * ok, not_connected (the server has no comments address or key yet), unavailable (the last asks failed). */
+export type CommentCounts = { state: 'none' | 'ok' | 'not_connected' | 'unavailable'; pending: number; needsReply: number };
 
 /** What every server call answers. `data` is parsed JSON, a Uint8Array for pictures, or null for 204. */
 export type CallResult =

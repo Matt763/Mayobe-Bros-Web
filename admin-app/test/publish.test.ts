@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   PUBLISH_TEXT, STEPS, REASON_MIN, reasonLength, stepStates, stageLine, etaText, asStatus, postUrl, lineDiff, sideBySide,
-  fieldRows, clearLocalCopies, publishProblem, removeProblem, isPublished, asPublished, asConflict,
+  fieldRows, clearLocalCopies, publishProblem, removeProblem, isPublished, asPublished, asConflict, unpublishBody, noteLength,
 } from '../src/renderer/lib/publish';
 
 function memStore(init: Record<string, string> = {}) {
@@ -32,9 +32,20 @@ describe('publish wording', () => {
     expect(PUBLISH_TEXT.unpublishText).toBe('It goes back to a draft and leaves the site.');
     expect(PUBLISH_TEXT.deleteTitle('A post')).toBe('Delete “A post”?');
   });
+  it('builds the unpublish body: a note only goes with a notice page', () => {
+    expect(unpublishBody('removed', 'ignored')).toEqual({ mode: 'removed' });
+    expect(unpublishBody('updating', '   ')).toEqual({ mode: 'updating' });
+    expect(unpublishBody('review', '  We are  checking\n one figure. ')).toEqual({ mode: 'review', note: 'We are checking one figure.' });
+    expect(noteLength('a  b\n c')).toBe(5);
+  });
   it('has no "Sorry", "Please" or "!" in any message', () => {
     const all: string[] = [];
-    for (const v of Object.values(PUBLISH_TEXT)) all.push(typeof v === 'function' ? (v as (s: string) => string)('x') : v);
+    const walk = (v: unknown): void => {
+      if (typeof v === 'function') all.push((v as (s: string) => string)('x'));
+      else if (typeof v === 'string') all.push(v);
+      else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+    };
+    Object.values(PUBLISH_TEXT).forEach(walk);
     for (const c of ['not_found', 'not_live', 'read_only', 'try_again', 'catalog_unavailable', 'forbidden', 'x']) all.push(removeProblem(c));
     for (const e of ['busy', 'already_published', 'not_open', 'try_again', 'picture_exists', 'catalog_unavailable', 'index_stale', 'forbidden', 'blocked', 'network', 'x']) {
       all.push(publishProblem({ ok: false, status: 409, error: e, name: 'a.webp' }).message);

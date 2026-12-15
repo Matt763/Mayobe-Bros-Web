@@ -24,12 +24,12 @@ export interface PreviewOptions {
 }
 
 // Root-relative addresses inside the stylesheet (background pictures) point at the live site too.
-const CSS = siteCss.replace(/url\((['"]?)\/(?!\/)/g, `url($1${SITE_ORIGIN}/`);
+export const CSS = siteCss.replace(/url\((['"]?)\/(?!\/)/g, `url($1${SITE_ORIGIN}/`);
 
 // Only what the preview needs on top of the site's rules: the article column centred, no motion.
 // No entrance animations: the page is drawn again after every pause in typing, and the site's hero would fade in
 // each time.
-const EXTRA = `
+export const EXTRA = `
 *, *::before, *::after { animation: none !important; transition: none !important; }
 body { min-height: 100vh; }
 .preview-main { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }

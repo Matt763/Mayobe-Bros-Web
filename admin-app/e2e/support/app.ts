@@ -23,11 +23,13 @@ export type LaunchOptions = {
   args?: string[];
   /** Playwright emulates a light computer by default; null leaves prefers-color-scheme to the app (nativeTheme). */
   colorScheme?: null | 'light' | 'dark';
+  /** Extra environment variables for the app (for example MB_UPDATE_FEED_URL for the update tests). */
+  env?: Record<string, string>;
 };
 
 /** `cmsUrl`: another dev server than the run's (default: the one from global-setup). */
 export async function launch(dir = userDir(), cmsUrl = process.env.CMS_URL ?? '', opts: LaunchOptions = {}): Promise<ElectronApplication> {
-  const env: Record<string, string> = { ...(process.env as Record<string, string>), CMS_URL: cmsUrl };
+  const env: Record<string, string> = { ...(process.env as Record<string, string>), CMS_URL: cmsUrl, ...(opts.env ?? {}) };
   if (opts.splash) delete env.MB_SPLASH;
   else env.MB_SPLASH = 'off';
   return electron.launch({

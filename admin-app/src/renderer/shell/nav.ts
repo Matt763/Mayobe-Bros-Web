@@ -18,7 +18,7 @@ export interface NavSection {
 
 const MENU: NavSection[] = [
   { label: 'Main', items: [{ id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard' }] },
-  { label: 'Content', items: [{ id: 'posts', label: 'Posts', icon: 'file-text' }] },
+  { label: 'Content', items: [{ id: 'posts', label: 'Posts', icon: 'file-text' }, { id: 'site', label: 'Website', icon: 'globe' }, { id: 'pages', label: 'Pages', icon: 'file-text' }, { id: 'comments', label: 'Comments', icon: 'message-square' }] },
   {
     label: 'Insight',
     items: [

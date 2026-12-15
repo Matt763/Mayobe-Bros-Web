@@ -26,12 +26,19 @@
   import Settings from './Settings.svelte';
   import Account from './Account.svelte';
   import Profile from './Profile.svelte';
+  import Site from './Site.svelte';
+  import Pages from './Pages.svelte';
+  import Comments from './Comments.svelte';
+  import { commentCounts, watchCommentCounts, clearCommentCounts } from '../lib/commentStore';
+  import { waiting } from '../lib/comments';
   import Palette from '../ui/Palette.svelte';
   import ShortcutsHelp from '../ui/ShortcutsHelp.svelte';
   import { commandsFor } from '../lib/palette';
   import { matchShortcut } from '../lib/shortcuts';
   import Loader from '../ui/Loader.svelte';
   import { reveal } from '../lib/reveal';
+  import UpdateBanner from '../shell/UpdateBanner.svelte';
+  import { answerRestart, restartAsk, UPDATE_TEXT, watchUpdates } from '../lib/updates';
 
   // rise: the shell comes in right after a sign-in (or setup): the sidebar, the top bar, then the page rise in once.
   // Not at launch with a remembered session (the splash reveals the app then) and never after an unlock (the shell
@@ -177,6 +184,32 @@
     });
   });
 
+  // Comments from the website: main keeps the counts and says when they move; the Comments item and the bell show them. A notice
+  // pressed in the operating system opens the screen. Only owner and admin have the item (a publisher's counts stay none).
+  const mayOpenComments = $derived($me?.role === 'owner' || $me?.role === 'admin');
+  $effect(() => {
+    const stop = watchCommentCounts(cms);
+    const open = cms.on('app:open-comments', () => {
+      if (mayOpenComments) void go('comments');
+    });
+    return () => {
+      stop();
+      open();
+      clearCommentCounts();
+    };
+  });
+  $effect(() => {
+    const n = mayOpenComments && $commentCounts.state === 'ok' ? waiting($commentCounts) : 0;
+    badges.update((b) => {
+      const { comments: _drop, ...rest } = b;
+      return n > 0 ? { ...rest, comments: n } : rest;
+    });
+  });
+
+  // App updates: main tells when the state moves (a new version found, a download done); the banner and the Account card read it.
+  $effect(() => watchUpdates(cms));
+  const appVersion = (window as unknown as { mayobe?: { version?: string } }).mayobe?.version ?? '';
+
   /** A post by its slug (the Dashboard, the Calendar, the bell): opened in the editor when it can be; otherwise Posts. */
   // "Open post" (bell, Dashboard, Calendar): waits for the shared list when it is not loaded yet, then opens the post
   let openingPost = $state(false);
@@ -262,11 +295,11 @@
 <div class="shell" use:reveal={{ off: !rise, pick: RISE, step: 60 }}>
   <TopBar role={$me?.role ?? ''} {menuLabel} menuExpanded={mode === 'drawer' ? drawerOpen : side === 'open'} menuControls={SIDE_ID}
     onMenu={toggleMenu} onSearch={() => paletteOpen.set(true)} connection={$connection} bind:menuButton>
-    {#snippet bell()}<Bell items={$publishAlert ? [$publishAlert] : []} onOpen={openPostBySlug} />{/snippet}
+    {#snippet bell()}<Bell items={$publishAlert ? [$publishAlert] : []} onOpen={openPostBySlug} comments={mayOpenComments && $commentCounts.state === 'ok' ? $commentCounts : null} onComments={() => void go('comments')} />{/snippet}
   </TopBar>
   <div class="body {mode}">
     <Sidebar id={SIDE_ID} {sections} current={$screen} {mode} {drawerOpen} badges={$badges} role={$me?.role ?? ''}
-      name={$me?.profile?.name ?? $me?.name ?? ''} {avatar} pref={$themePref} {leaving}
+      name={$me?.profile?.name ?? $me?.name ?? ''} {avatar} pref={$themePref} {leaving} version={appVersion}
       onGo={(p) => void go(p)} onClose={closeDrawer} onPref={(p) => themePref.set(p)} onSignOut={signOut} />
     <main class="page">
       {#if $connection === 'offline'}
@@ -293,6 +326,12 @@
         <Settings />
       {:else if $screen === 'account'}
         <Account />
+      {:else if $screen === 'site'}
+        <Site />
+      {:else if $screen === 'pages'}
+        <Pages />
+      {:else if $screen === 'comments'}
+        <Comments />
       {:else if $screen === 'profile'}
         <Profile />
       {:else}
@@ -301,6 +340,10 @@
     </main>
   </div>
 </div>
+<UpdateBanner />
+{#if $restartAsk}
+  <ConfirmDialog title={UPDATE_TEXT.unsavedTitle} text={UPDATE_TEXT.unsaved} confirmLabel={UPDATE_TEXT.restartAnyway} onConfirm={() => void answerRestart(cms, true)} onCancel={() => void answerRestart(cms, false)} />
+{/if}
 {#if askLeave}
   <ConfirmDialog title="Leave?" text={AUTOSAVE_TEXT.leave} confirmLabel="Leave" onConfirm={() => { const next = askLeave; askLeave = null; if (next) void next(); }} onCancel={() => (askLeave = null)} />
 {/if}

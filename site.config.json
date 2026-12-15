@@ -28,6 +28,8 @@
       "gender": "male",
       "role": "Writer and editor, Mayobe Bros",
       "email": "mclean@mayobebros.com",
+      "photo": "assets/img/authors/mclean-mbaga.webp",
+      "photoAlt": "Portrait of Mclean Mbaga, a young man with short hair in a black T-shirt, resting his chin on his hand and looking to the side, lit with green light",
       "bio": "Mclean Mbaga writes and edits Mayobe Bros, a blog about education, careers, business and technology for readers in Tanzania. Articles are checked against official sources where they exist, and mistakes are corrected openly. Questions and corrections are welcome by email."
     }
   ],
@@ -77,6 +79,7 @@
   "commentsApi": "https://mayobe-engage.mattmclean763.workers.dev",
   "turnstileSiteKey": "0x4AAAAAAF41k4B_JXhi2wiP",
   "stats": { "enabled": false, "consent": "none", "budget": 50000 },
+  "maintenance": { "enabled": false, "scope": "site", "pages": [], "title": "We are making the site better", "message": "Mayobe Bros is being updated. The articles will be back in a few minutes.", "eta": "" },
 
   "sitemapUrlsPerFile": 200,
 

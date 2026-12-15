@@ -8,12 +8,13 @@
   import { TOOLS, COMMANDS, tooltip, shortcutLine, type ToolKind, type Command } from '../../lib/toolbar';
   import { shortcutHint } from '../../lib/shortcuts';
 
-  let { onTool, onCommand, onLinkPost, pictureOpen, focusMode }: {
+  let { onTool, onCommand, onLinkPost, pictureOpen, videoOpen = false, focusMode }: {
     onTool: (kind: ToolKind) => void;
     onCommand: (id: Command['id']) => void;
     /** "Link to a post" (Plan 1b Task 8): opens the editor's LinksHelper dialog. */
     onLinkPost: () => void;
     pictureOpen: boolean;
+    videoOpen?: boolean;
     focusMode: boolean;
   } = $props();
 
@@ -70,7 +71,8 @@
       {:else if it.kind === 'tool'}
         <button type="button" tabindex={indexOf(k) === current ? 0 : -1} aria-label={it.tool.label} title={tooltip(it.tool)}
           onclick={() => onTool(it.tool.kind)}
-          aria-expanded={it.tool.kind === 'picture' ? pictureOpen : undefined} aria-controls={it.tool.kind === 'picture' ? 'inline-picture' : undefined}>
+          aria-expanded={it.tool.kind === 'picture' ? pictureOpen : it.tool.kind === 'video' ? videoOpen : undefined}
+          aria-controls={it.tool.kind === 'picture' ? 'inline-picture' : it.tool.kind === 'video' ? 'inline-video' : undefined}>
           <Icon name={it.tool.icon} size={17} />
         </button>
       {:else if it.kind === 'post-link'}

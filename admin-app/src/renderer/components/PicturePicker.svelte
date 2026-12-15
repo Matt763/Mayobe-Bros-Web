@@ -9,9 +9,10 @@
   // file (a picture already on the site is only unlinked) and clears the fields.
   import { cms, safe } from '../lib/cms';
   import {
-    toWebp, convertError, putFreeName, pictureName, pictureBlock, ownCredit, focusOf, dataUrlOf, PICTURE_TEXT, type PictureKind,
+    toWebp, convertErrorOf, convertKindOf, ssimWords, kb as kbOf, putFreeName, pictureName, pictureBlock, ownCredit, focusOf, dataUrlOf, PICTURE_TEXT, type PictureKind,
   } from '../lib/picture';
   import { SITE_ORIGIN } from '../lib/preview';
+  import { PICTURE_SPECS } from '../../shared/media';
   import { photoFromFile } from '../lib/drop';
   import type { PhotoPick } from '../../shared/ipc';
   import Button from '../ui/Button.svelte';
@@ -81,7 +82,7 @@
 
   let pending = $state<{ blob: Blob; url: string; width: number; height: number; quality: number } | null>(null);
   // what the last picture became (shown until another is chosen or it is removed)
-  let made = $state<{ width: number; height: number; size: number; quality: number; uploaded: boolean } | null>(null);
+  let made = $state<{ width: number; height: number; size: number; quality: number; uploaded: boolean; before?: number; ssim?: number } | null>(null);
   let busy = $state<'' | 'making' | 'uploading' | 'removing'>('');
   let error = $state('');
   let altError = $state('');
@@ -121,11 +122,11 @@
     }
     busy = 'making';
     try {
-      const out = await toWebp(new Blob([pick.bytes as Uint8Array<ArrayBuffer>], { type: pick.type }));
+      const out = await toWebp(new Blob([pick.bytes as Uint8Array<ArrayBuffer>], { type: pick.type }), { kind: convertKindOf(kind) });
       pending = { ...out, url: await dataUrlOf(out.blob) };
-      made = { width: out.width, height: out.height, size: out.blob.size, quality: out.quality, uploaded: false };
+      made = { width: out.width, height: out.height, size: out.blob.size, quality: out.quality, uploaded: false, before: out.sourceBytes, ssim: out.ssim };
     } catch (e) {
-      error = convertError(e instanceof Error ? e.message : '');
+      error = convertErrorOf(e);
     } finally {
       busy = '';
     }
@@ -212,7 +213,7 @@
     creditError = '';
   }
 
-  const kb = (n: number) => `${Math.round(n / 1024)} KB`;
+  const kb = kbOf;
   const describedAlt = $derived(`${id(k.alt)}-hint${altError ? ` ${id(k.alt)}-err` : ''}`);
 </script>
 
@@ -228,7 +229,7 @@
         <label class="visually-hidden" for={id(k.path)}>{k.title} file</label>
         <input id={id(k.path)} type="text" value={path} oninput={(e) => put(k.path, e.currentTarget.value)} placeholder="assets/posts/name.webp"
           aria-describedby="{id(k.path)}-hint" spellcheck="false" autocomplete="off" />
-        <p class="hint" id="{id(k.path)}-hint">WebP, at most 1400 px and 250 KB. A picture you choose is made to fit.</p>
+        <p class="hint" id="{id(k.path)}-hint">WebP, at most {PICTURE_SPECS[convertKindOf(kind)].maxSide} px and 250 KB. A picture you choose is made to fit.</p>
       {/if}
       <div class="buttons">
         <Button size="sm" icon="plus" onclick={choose} disabled={!!busy}>{shown && kind !== 'inline' ? 'Choose another picture' : 'Choose a picture'}</Button>
@@ -245,6 +246,8 @@
   {#if made && (pending || kind !== 'inline')}
     <div class="result" role="status" data-testid="picture-result-{kind}">
       <span>{made.uploaded ? 'Uploaded' : 'Ready'}</span><span>{made.width} x {made.height} px</span><span>{kb(made.size)}</span><span>Quality {Math.round(made.quality * 100)}%</span>
+      {#if made.before}<span data-testid="picture-before">From {kb(made.before)}</span>{/if}
+      {#if made.ssim !== undefined}<span data-testid="picture-ssim">Match {made.ssim.toFixed(3)}. {ssimWords(made.ssim)}</span>{/if}
     </div>
   {/if}
 

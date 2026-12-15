@@ -228,7 +228,7 @@ test('first login: invite, email OTP, authenticator, backup OTPs, profile, then 
     }, PHOTO);
     await win.getByRole('button', { name: 'Choose photo' }).click();
     await expect(win.locator('.author-box img.ap-photo')).toBeVisible();
-    await expect(win.getByText(/^Photo ready: 400 × 400, \d+ KB$/)).toBeVisible();
+    await expect(win.getByText(/^Photo ready: 512 × 512, \d+ KB$/)).toBeVisible();
     await win.getByRole('button', { name: 'Save profile' }).click();
     await expect(win.getByText('Alt text is required.')).toBeVisible();
     await win.getByLabel('Photo alt text').fill('The Mayobe Bros logo mark');

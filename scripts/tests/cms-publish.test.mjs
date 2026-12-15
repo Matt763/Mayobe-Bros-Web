@@ -223,12 +223,18 @@ test('cms guard: site.config.json may differ only inside the authors array', () 
   assert.doesNotThrow(() => guardChange([{ path: 'site.config.json', contents: b64(changedAuthors) }], [], before));
   // the same text is fine too
   assert.doesNotThrow(() => guardChange([{ path: 'site.config.json', contents: b64(REAL_CONFIG) }], [], before));
-  // anything outside authors
+  // the app's own settings groups are allowed, each with its shape rule
+  for (const ok of [
+    REAL_CONFIG.replace('"newsletterAction": "api"', '"newsletterAction": ""'),
+    REAL_CONFIG.replace('"homeRecentCount": 6', '"homeRecentCount": 7'),
+  ]) assert.doesNotThrow(() => guardChange([{ path: 'site.config.json', contents: b64(ok) }], [], before));
+  // anything outside authors and those settings
   for (const bad of [
     REAL_CONFIG.replace('"postsPerPage": 15', '"postsPerPage": 16'),
-    REAL_CONFIG.replace('"newsletterAction": "api"', '"newsletterAction": ""'),
+    REAL_CONFIG.replace('"newsletterAction": "api"', '"newsletterAction": "x"'),
+    REAL_CONFIG.replace('"autoAds": false', '"autoAds": true'), // never an app setting
+    REAL_CONFIG.replace('"homeRecentCount": 6', '"homeRecentCount": 99'),
     `${REAL_CONFIG} `,
-    changedAuthors.replace('"homeRecentCount": 6', '"homeRecentCount": 7'),
     'not json',
     REAL_CONFIG.slice(0, span.start) + '{"a":1}' + REAL_CONFIG.slice(span.end), // authors must stay a list of objects
   ]) {
@@ -240,10 +246,11 @@ test('cms guard: site.config.json may differ only inside the authors array', () 
 test('cms guard: the authors merge keeps the real file byte-identical when nothing changes', () => {
   const span = authorsSpan(REAL_CONFIG);
   assert.ok(span, 'authors found');
-  const same = mergeAuthor(REAL_CONFIG, { name: realMclean.name, slug: realMclean.slug, role: realMclean.role, bio: realMclean.bio });
+  const pic = realMclean.photo ? { photo: realMclean.photo, photoAlt: realMclean.photoAlt } : {}; // the real entry may carry its picture
+  const same = mergeAuthor(REAL_CONFIG, { name: realMclean.name, slug: realMclean.slug, role: realMclean.role, bio: realMclean.bio, ...pic });
   assert.equal(same, REAL_CONFIG, 'no-op merge: zero diff');
   // a changed entry keeps every other key (email, gender) and every other byte of the file
-  const changed = mergeAuthor(REAL_CONFIG, { name: realMclean.name, slug: realMclean.slug, role: 'Editor', bio: realMclean.bio });
+  const changed = mergeAuthor(REAL_CONFIG, { name: realMclean.name, slug: realMclean.slug, role: 'Editor', bio: realMclean.bio, ...pic });
   const after = authorsSpan(changed);
   assert.equal(changed.slice(0, after.start), REAL_CONFIG.slice(0, span.start));
   assert.equal(changed.slice(after.end), REAL_CONFIG.slice(span.end));
@@ -601,9 +608,46 @@ test('cms unpublish: sets draft: true and changes nothing else in the file; owne
   assert.equal(c.message.body, 'Published-by: Mclean Mbaga (owner)\nReason: Out of date.');
   const text = added(c, 'content/posts/first-post.md').toString();
   assert.equal(text, FIRST_MD.replace('custom: kept as written\n', 'custom: kept as written\ndraft: true\n'));
-  assert.deepEqual(JSON.parse((await audits(env, 'post.unpublished'))[0].detail_json), { commit: fake.head, reason: 'Out of date.' });
+  assert.deepEqual(JSON.parse((await audits(env, 'post.unpublished'))[0].detail_json), { commit: fake.head, mode: 'removed', reason: 'Out of date.' });
   // already unpublished
   assert.equal((await call(env, 'POST', '/v1/posts/first-post/unpublish', { token: owner.token, body: {} })).status, 409);
+});
+
+test('cms unpublish: a mode leaves the three notice keys for the build; "removed" and no mode leave only draft: true', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  {
+    const { env, fake } = setup();
+    const { owner } = await team(env);
+    const r = await call(env, 'POST', '/v1/posts/first-post/unpublish', { token: owner.token, body: { mode: 'review', note: "We're checking one figure." } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const text = added(fake.commits[0], 'content/posts/first-post.md').toString();
+    assert.equal(text, FIRST_MD.replace('custom: kept as written\n', `custom: kept as written\ndraft: true\nunpublished: review\nunpublishedNote: 'We''re checking one figure.'\nunpublishedAt: ${today}\n`));
+    assert.deepEqual(JSON.parse((await audits(env, 'post.unpublished'))[0].detail_json), { commit: fake.head, mode: 'review' });
+  }
+  {
+    const { env, fake } = setup();
+    const { owner } = await team(env);
+    const r = await call(env, 'POST', '/v1/posts/first-post/unpublish', { token: owner.token, body: { mode: 'updating' } });
+    assert.equal(r.status, 200);
+    assert.equal(added(fake.commits[0], 'content/posts/first-post.md').toString(), FIRST_MD.replace('custom: kept as written\n', `custom: kept as written\ndraft: true\nunpublished: updating\nunpublishedAt: ${today}\n`));
+  }
+  {
+    const { env, fake } = setup();
+    const { owner } = await team(env);
+    assert.equal((await call(env, 'POST', '/v1/posts/first-post/unpublish', { token: owner.token, body: { mode: 'removed', note: 'ignored' } })).status, 200);
+    assert.equal(added(fake.commits[0], 'content/posts/first-post.md').toString(), FIRST_MD.replace('custom: kept as written\n', 'custom: kept as written\ndraft: true\n'));
+  }
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  for (const body of [{ mode: 'gone' }, { mode: 7 }, { mode: 'review', note: 5 }, { mode: 'review', note: 'a\u0000b' }]) {
+    assert.equal((await call(env, 'POST', '/v1/posts/first-post/unpublish', { token: owner.token, body })).status, 400, JSON.stringify(body));
+  }
+  for (const body of [{ mode: 'review', note: '<b>x</b>' }, { mode: 'review', note: 'x'.repeat(141) }]) {
+    const r = await call(env, 'POST', '/v1/posts/first-post/unpublish', { token: owner.token, body });
+    assert.equal(r.status, 422, JSON.stringify(body));
+    assert.ok(r.json.fields.note);
+  }
+  assert.equal(fake.commits.length, 0);
 });
 
 test('cms delete: removes the post and only its own pictures that no other post shows', async () => {

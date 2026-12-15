@@ -18,6 +18,7 @@
   } from '../lib/posts';
   import Editor from './Editor.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
+import UnpublishDialog from './UnpublishDialog.svelte';
   import Dialog from '../ui/Dialog.svelte';
   import SharePack from '../components/editor/SharePack.svelte';
   import BuildStatus from '../components/BuildStatus.svelte';
@@ -26,7 +27,7 @@
   import Chip from '../ui/Chip.svelte';
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/icons';
-  import { PUBLISH_TEXT, asPublished, removeProblem } from '../lib/publish';
+  import { PUBLISH_TEXT, asPublished, removeProblem, unpublishBody, type UnpublishMode } from '../lib/publish';
   import Loader from '../ui/Loader.svelte';
   import { reveal, riseOnce } from '../lib/reveal';
   import { waitFlag } from '../lib/loading';
@@ -157,12 +158,12 @@
   let asking = $state<{ kind: Kind; row: PostRow } | null>(null);
   let removed = $state<{ kind: Kind; commit: string; title: string } | null>(null);
 
-  async function remove(kind: Kind, row: PostRow) {
+  async function remove(kind: Kind, row: PostRow, how: { mode: UnpublishMode; note: string } = { mode: 'removed', note: '' }) {
     asking = null;
     if (busy) return;
     busy = true;
     actionError = '';
-    const r = await safe(() => (kind === 'unpublish' ? cms.call('posts.unpublish', { slug: row.slug }, {}) : cms.call('posts.delete', { slug: row.slug }, {})));
+    const r = await safe(() => (kind === 'unpublish' ? cms.call('posts.unpublish', { slug: row.slug }, unpublishBody(how.mode, how.note)) : cms.call('posts.delete', { slug: row.slug }, {})));
     busy = false;
     const done = r.ok ? asPublished(r.data) : null;
     if (done) {
@@ -305,10 +306,11 @@
 
 <svelte:window onpointerdown={onWindowPointer} onresize={() => closeMenu()} onscroll={() => closeMenu()} />
 
-{#if asking}
-  <ConfirmDialog title={asking.kind === 'unpublish' ? PUBLISH_TEXT.unpublishTitle(asking.row.title || asking.row.slug) : PUBLISH_TEXT.deleteTitle(asking.row.title || asking.row.slug)}
-    text={asking.kind === 'unpublish' ? PUBLISH_TEXT.unpublishText : PUBLISH_TEXT.deleteText}
-    confirmLabel={asking.kind === 'unpublish' ? 'Unpublish' : 'Delete'}
+{#if asking?.kind === 'unpublish'}
+  <UnpublishDialog title={PUBLISH_TEXT.unpublishTitle(asking.row.title || asking.row.slug)}
+    onConfirm={(mode, note) => asking && remove('unpublish', asking.row, { mode, note })} onCancel={() => (asking = null)} />
+{:else if asking}
+  <ConfirmDialog title={PUBLISH_TEXT.deleteTitle(asking.row.title || asking.row.slug)} text={PUBLISH_TEXT.deleteText} confirmLabel="Delete"
     onConfirm={() => asking && remove(asking.kind, asking.row)} onCancel={() => (asking = null)} />
 {/if}
 

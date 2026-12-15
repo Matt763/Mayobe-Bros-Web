@@ -3,7 +3,7 @@
   // The author profile: name, slug (suggested from the name), role line, bio, optional photo (cropped square,
   // 400 px WebP, at most 120 KB) with alt text, optional social links. A live preview draws the byline and the
   // author box with the site's own classes (css: ../../author-preview.css).
-  import { untrack } from 'svelte';
+  import { untrack, onMount } from 'svelte';
   import { cms, safe } from '../../lib/cms';
   import {
     LIMITS, MESSAGES, SOCIAL_KEYS, generalMessage, profileProblems, slugify, type Me, type Social,
@@ -31,6 +31,19 @@
   });
   let photo = $state<Photo | null>(null);
   let photoBusy = $state(false);
+  // The photo already saved on the server (read as bytes), shown until a new one is chosen.
+  let savedUrl = $state<string | null>(null);
+  onMount(() => {
+    let live = true;
+    void safe(() => cms.call('me.photoGet')).then((r) => {
+      if (!live || !r.ok || !(r.data instanceof Uint8Array) || !r.data.byteLength) return;
+      let s = '';
+      for (let i = 0; i < r.data.length; i += 0x8000) s += String.fromCharCode(...r.data.subarray(i, i + 0x8000));
+      savedUrl = `data:image/webp;base64,${btoa(s)}`;
+    });
+    return () => { live = false; };
+  });
+  const shownPhoto = $derived(photo?.url ?? savedUrl);
   let errors = $state<Record<string, string>>({});
   let formError = $state('');
   let busy = $state(false);
@@ -112,6 +125,7 @@
       };
       const r = await safe(() => cms.call('me.profile', {}, body));
       if (!r.ok) return await refused(r);
+      if (photo) savedUrl = photo.url;
       await onDone();
     } finally {
       busy = false;
@@ -166,11 +180,11 @@
       <legend class="label">Photo (optional)</legend>
       <div class="photo-row">
         <button id="pf-photo-btn" type="button" class="btn btn-secondary" onclick={choosePhoto} disabled={photoBusy}
-          aria-describedby={describedBy('pf-photo-hint', errors.photo && 'pf-photo-error')}>{photo ? 'Choose another photo' : 'Choose photo'}</button>
+          aria-describedby={describedBy('pf-photo-hint', errors.photo && 'pf-photo-error')}>{photo || savedUrl ? 'Choose another photo' : 'Choose photo'}</button>
         {#if photo}<button type="button" class="link-btn" onclick={removePhoto}>Remove photo</button>{/if}
       </div>
       <p class="hint" id="pf-photo-hint">JPEG, PNG or WebP up to 10 MB. The centre square is used, made 400 × 400.</p>
-      <p class="status" role="status">{photoBusy ? 'Preparing the photo…' : photo ? `Photo ready: ${photo.px} × ${photo.px}, ${Math.ceil(photo.size / 1024)} KB` : ''}</p>
+      <p class="status" role="status">{photoBusy ? 'Preparing the photo…' : photo ? `Photo ready: ${photo.px} × ${photo.px}, ${Math.ceil(photo.size / 1024)} KB` : savedUrl ? 'Your saved photo is shown.' : ''}</p>
       {#if errors.photo}<p class="field-error" id="pf-photo-error">{errors.photo}</p>{/if}
       <div class="field">
         <label for="pf-photoAlt">Photo alt text</label>
@@ -211,8 +225,8 @@
     <div class="post">
       <div class="author-box">
         <span class="ap-ring ap-sm">
-          {#if photo}
-            <img class="ap-avatar ap-photo" src={photo.url} alt={photoAlt.trim() || `Portrait of ${shownName}`} width="256" height="256" />
+          {#if shownPhoto}
+            <img class="ap-avatar ap-photo" src={shownPhoto} alt={photoAlt.trim() || `Portrait of ${shownName}`} width="256" height="256" />
           {:else}
             <span class="ap-avatar" aria-hidden="true">{initials}</span>
           {/if}

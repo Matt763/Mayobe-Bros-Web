@@ -39,6 +39,8 @@ export const PUBLISH_TEXT = Object.freeze({
   checkAgain: 'Check again',
   checkFailed: 'The build status could not be read. Trying again.',
   view: 'View on the site',
+  viewAuthor: 'View your author page',
+  viewSite: 'View the website',
   conflictTitle: 'The published post changed after this draft started',
   conflictText: 'Someone changed the live post. Compare the two versions, then choose which one goes out.',
   conflictGone: 'The published post was removed from the site after this draft started.',
@@ -52,6 +54,16 @@ export const PUBLISH_TEXT = Object.freeze({
   replaced: 'The draft now holds the live version.',
   unpublishTitle: (t: string) => `Unpublish “${t}”?`,
   unpublishText: 'It goes back to a draft and leaves the site.',
+  unpublishChoose: 'What should visitors see at its address?',
+  unpublishModes: {
+    updating: { label: 'Back soon', hint: 'A calm notice: “This article is not available right now”. Use it while you fix or update the post.' },
+    review: { label: 'Under review', hint: 'A notice that the article is being checked. Use it while a report or a comment about it is looked at.' },
+    removed: { label: 'Gone', hint: 'No page at all. Search engines see the address as removed.' },
+  },
+  unpublishNote: 'Public note (optional)',
+  unpublishNoteHint: 'One short sentence visitors can read on the notice. No links.',
+  unpublishNoteLimit: 140,
+  unpublishConfirm: 'Unpublish',
   deleteTitle: (t: string) => `Delete “${t}”?`,
   // deleteRoute removes the post file and only the pictures named after the post that no other post or draft shows
   deleteText: 'This removes the post file from the site. Its own pictures go too, unless another post or draft shows them.',
@@ -377,6 +389,17 @@ export function publishProblem(r: Fail): { message: string; errors: string[]; wa
 }
 
 /** A refused unpublish or delete. */
+export type UnpublishMode = 'updating' | 'review' | 'removed';
+
+/** The body of an unpublish request: a note only goes with a notice page, and is sent trimmed on one line. */
+export function unpublishBody(mode: UnpublishMode, note: string): { mode: UnpublishMode; note?: string } {
+  const n = note.replace(/\s+/g, ' ').trim();
+  return mode === 'removed' || !n ? { mode } : { mode, note: n };
+}
+
+/** The note's length as the server counts it (characters, spaces collapsed). */
+export const noteLength = reasonLength;
+
 export function removeProblem(error: string): string {
   switch (error) {
     case 'not_found': return 'The post is no longer on the site.';

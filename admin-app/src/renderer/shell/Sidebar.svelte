@@ -12,7 +12,7 @@
   import type { Pref } from '../theme/tokens';
 
   let {
-    id, sections, current, mode, drawerOpen, badges, role, name, avatar, pref, leaving,
+    id, sections, current, mode, drawerOpen, badges, role, name, avatar, pref, leaving, version = '',
     onGo, onClose, onPref, onSignOut,
   }: {
     id: string;
@@ -26,6 +26,8 @@
     avatar: string | null;
     pref: Pref;
     leaving: boolean;
+    /** The app's version, shown small at the foot of the menu. */
+    version?: string;
     onGo: (p: Page) => void;
     onClose: () => void;
     onPref: (p: Pref) => void;
@@ -154,6 +156,7 @@
       <button type="button" class="tool out" onclick={onSignOut} disabled={leaving} aria-label={rail ? 'Sign out' : undefined}
         title={rail ? 'Sign out' : undefined}><Icon name="log-out" size={16} /><span class="label">Sign out</span></button>
     </div>
+    {#if version && !rail}<p class="ver" data-testid="app-version">Version {version}</p>{/if}
   </div>
 </aside>
 
@@ -178,6 +181,7 @@
   .close:hover { background: var(--t-accent-soft); }
   .close:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 1px; }
   .scrim { position: fixed; inset: 0; z-index: 55; background: var(--t-scrim); }
+  .ver { margin: 0.5rem 0 0; font-size: 0.75rem; color: var(--t-text-muted); text-align: center; }
 
   .full {
     display: flex; align-items: center; gap: 0.5rem; margin: 0; padding: 0.45rem 0.7rem; border-radius: 8px; flex: none;

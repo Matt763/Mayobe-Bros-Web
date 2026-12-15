@@ -28,6 +28,8 @@
   import Loader from '../ui/Loader.svelte';
   import { reveal } from '../lib/reveal';
   import { waitFlag } from '../lib/loading';
+  import { commentCounts } from '../lib/commentStore';
+  import { waiting as commentsWaiting, waitingLine } from '../lib/comments';
 
   let { onGo, onNewPost, onOpenPost }: { onGo: (p: Page) => void; onNewPost: () => void; onOpenPost: (want: PostWant) => void } = $props();
 
@@ -153,6 +155,16 @@
       {#if $connection === 'live'}<span class="live" title="Last request reached the CMS server"><span class="dot" aria-hidden="true"></span>Live</span>{/if}
     {/snippet}
   </PageHeader>
+
+  {#if $commentCounts.state === 'ok' && commentsWaiting($commentCounts) > 0 && (role === 'owner' || role === 'admin')}
+    <section class="card needs" aria-labelledby="needs-comments-title" data-testid="needs-comments">
+      <h2 id="needs-comments-title"><Icon name="message-square" size={18} />Comments waiting</h2>
+      <div class="need">
+        <p>{waitingLine($commentCounts)}.</p>
+        <Button variant="secondary" size="sm" icon="message-square" onclick={() => onGo('comments')}>Open comments</Button>
+      </div>
+    </section>
+  {/if}
 
   {#if $publishAlert}
     <section class="card needs" aria-labelledby="needs-title" data-testid="needs-you">

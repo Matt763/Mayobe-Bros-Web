@@ -6,14 +6,22 @@
   import { tick } from 'svelte';
   import Icon from './Icon.svelte';
   import type { PublishAlert } from '../lib/lastPublish';
+  import { waiting, waitingLine } from '../lib/comments';
 
-  let { items, onOpen }: { items: PublishAlert[]; onOpen: (slug: string) => void } = $props();
+  let { items, onOpen, comments = null, onComments }: {
+    items: PublishAlert[];
+    onOpen: (slug: string) => void;
+    /** Held comments and unanswered questions (owner and admin); null when there is nothing to show. */
+    comments?: { pending: number; needsReply: number } | null;
+    onComments?: () => void;
+  } = $props();
 
   const uid = `bell-${Math.random().toString(36).slice(2, 8)}`;
   let open = $state(false);
   let button: HTMLButtonElement | undefined = $state();
   let panel: HTMLElement | undefined = $state();
-  const n = $derived(items.length);
+  const cn = $derived(comments ? waiting(comments) : 0);
+  const n = $derived(items.length + cn); // the red count: alerts plus every waiting comment
 
   async function toggle() {
     open = !open;
@@ -71,6 +79,13 @@
         <p class="none">Nothing needs you.</p>
       {:else}
         <ul>
+          {#if cn > 0 && comments}
+            <li class="cm" data-testid="bell-comments">
+              <span class="ico"><Icon name="message-square" size={16} /></span>
+              <span class="txt">{waitingLine(comments)}</span>
+              <button type="button" class="go" onclick={() => { close(); onComments?.(); }}>Open comments</button>
+            </li>
+          {/if}
           {#each items as a (a.slug + a.text)}
             <li>
               <span class="ico"><Icon name="circle-alert" size={16} /></span>
@@ -108,6 +123,8 @@
     background: var(--t-danger-bg);
   }
   .ico { color: var(--t-danger); padding-top: 0.1rem; }
+  li.cm { background: var(--t-accent-soft); }
+  li.cm .ico { color: var(--t-text); }
   .txt { font-size: 0.875rem; overflow-wrap: anywhere; }
   .go {
     grid-column: 2; justify-self: start; padding: 0.3rem 0.7rem; font: inherit; font-size: 0.875rem; font-weight: 600; color: var(--t-text);

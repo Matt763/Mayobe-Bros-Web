@@ -14,6 +14,7 @@ import { audit } from './audit.js';
 import { catalog, postIndex, liveAliases } from './catalog.js';
 import { gh, ghFetch } from './github.js';
 import { webpStrict } from './webp.js';
+import { VIDEO_NAME_RE, MEDIA_KINDS, checkMedia } from './media-spec.js';
 import { limit } from './limits.js';
 import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
 import { POST_KEY_ORDER } from '../../scripts/lib/frontmatter-write.mjs';
@@ -491,8 +492,15 @@ function pictureName(raw) {
   } catch {
     return null;
   }
-  return name.length <= NAME_MAX && NAME_RE.test(name) && !isWindowsReserved(name) ? name : null;
+  return name.length <= NAME_MAX && (NAME_RE.test(name) || VIDEO_NAME_RE.test(name)) && !isWindowsReserved(name) ? name : null;
 }
+
+// A draft's media is a WebP picture (assets/posts/<name>) or a video file (assets/video/<name>: .webm, .mp4, or .vtt captions).
+const VIDEO_PER_DRAFT = 6;
+export const VIDEO_BYTES_PER_DRAFT = 18 * 1024 * 1024; // two 8 MB videos, a poster and captions
+export const VIDEO_BYTES_PER_PERSON = 40 * 1024 * 1024;
+const MEDIA_TYPE = { webp: 'image/webp', mp4: 'video/mp4', webm: 'video/webm', vtt: 'text/vtt' };
+const extOf = (name) => name.slice(name.lastIndexOf('.') + 1);
 
 // The git blob id GitHub gives these bytes: SHA-1 of "blob <length>\0" + bytes.
 export async function blobOid(bytes) {
@@ -545,44 +553,59 @@ export async function mediaPutRoute(request, m, env) {
   if (!name) return error(422, 'bad_name');
   if (row.status !== 'draft') return error(409, 'not_open');
   const type = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-  if (type !== 'image/webp') return error(415, 'unsupported_type');
-  const bytes = await readBytes(request, PICTURE_MAX);
-  const info = webpStrict(bytes);
-  if (info.error === 'bad') return error(415, 'unsupported_type');
-  if (info.error) return error(422, 'picture_not_allowed'); // animated, or EXIF, XMP or a large ICC profile inside
-  if (Math.max(info.width, info.height) > PICTURE_MAX_PX) return error(422, 'too_wide');
+  const ext = extOf(name);
+  if (type !== MEDIA_TYPE[ext]) return error(415, 'unsupported_type');
+  const video = ext !== 'webp';
+  const bytes = await readBytes(request, video ? MEDIA_KINDS[ext].max : PICTURE_MAX);
+  let info = { width: undefined, height: undefined };
+  if (video) {
+    // a video, or its captions: judged by its own bytes (media-spec.js), never by its name or the type the sender claims
+    const r = checkMedia(ext, bytes);
+    if (!r.ok) return error(r.error === 'too_large' ? 413 : 415, r.error === 'too_large' ? 'too_large' : 'unsupported_type');
+  } else {
+    info = webpStrict(bytes);
+    if (info.error === 'bad') return error(415, 'unsupported_type');
+    if (info.error) return error(422, 'picture_not_allowed'); // animated, or EXIF, XMP or a large ICC profile inside
+    if (Math.max(info.width, info.height) > PICTURE_MAX_PX) return error(422, 'too_wide');
+  }
   const taken = await env.DB.prepare(`SELECT 1 FROM draft_media m JOIN drafts d ON d.id = m.draft_id
     WHERE m.name = ? AND m.draft_id != ? AND d.status = 'draft' LIMIT 1`).bind(name, row.id).first();
   if (taken) return error(409, 'picture_exists');
-  const c = await fromSite(() => catalog(env));
-  const liveOid = c.assetOids ? c.assetOids.get(name) : (c.assetNames.has(name) ? '' : undefined);
-  const oid = await blobOid(bytes);
-  if (liveOid !== undefined && liveOid !== oid) return error(409, 'picture_exists');
   const sha = hex(await crypto.subtle.digest('SHA-256', bytes));
-  const inUse = await pictureInUse(env, user, c, row.id, name, oid, sha);
-  if (inUse) return json({ error: 'picture_in_use', ...inUse }, 409);
+  if (!video) {
+    const c = await fromSite(() => catalog(env));
+    const liveOid = c.assetOids ? c.assetOids.get(name) : (c.assetNames.has(name) ? '' : undefined);
+    const oid = await blobOid(bytes);
+    if (liveOid !== undefined && liveOid !== oid) return error(409, 'picture_exists');
+    const inUse = await pictureInUse(env, user, c, row.id, name, oid, sha);
+    if (inUse) return json({ error: 'picture_in_use', ...inUse }, 409);
+  }
 
   // One statement checks the caps and stores the row, so two uploads at once cannot both pass: at most 10 pictures and 2 MB
   // in the draft, and 10 MB in all the open drafts of the draft's author (a picture replaced under its own name is not counted twice).
+  // Videos and captions have their own count and totals (?9 = 1 for a picture, 0 for the others), so a video never uses up the
+  // room of the pictures.
   const added = await env.DB.prepare(`INSERT OR REPLACE INTO draft_media (draft_id, name, bytes, sha256)
     SELECT ?1, ?2, ?3, ?4
-    WHERE (SELECT COUNT(*) FROM draft_media WHERE draft_id = ?1 AND name != ?2) < ?5
-      AND (SELECT COALESCE(SUM(bytes), 0) FROM draft_media WHERE draft_id = ?1 AND name != ?2) + ?3 <= ?6
+    WHERE (SELECT COUNT(*) FROM draft_media WHERE draft_id = ?1 AND name != ?2 AND (name LIKE '%.webp') = ?9) < ?5
+      AND (SELECT COALESCE(SUM(bytes), 0) FROM draft_media WHERE draft_id = ?1 AND name != ?2 AND (name LIKE '%.webp') = ?9) + ?3 <= ?6
       AND (SELECT COALESCE(SUM(m.bytes), 0) FROM draft_media m JOIN drafts d ON d.id = m.draft_id
-           WHERE d.author_id = ?7 AND d.status = 'draft' AND NOT (m.draft_id = ?1 AND m.name = ?2)) + ?3 <= ?8`)
-    .bind(row.id, name, bytes.byteLength, sha, PICTURES_PER_DRAFT, BYTES_PER_DRAFT, row.author_id, BYTES_PER_PERSON).run();
+           WHERE d.author_id = ?7 AND d.status = 'draft' AND (m.name LIKE '%.webp') = ?9 AND NOT (m.draft_id = ?1 AND m.name = ?2)) + ?3 <= ?8`)
+    .bind(row.id, name, bytes.byteLength, sha, video ? VIDEO_PER_DRAFT : PICTURES_PER_DRAFT, video ? VIDEO_BYTES_PER_DRAFT : BYTES_PER_DRAFT,
+      row.author_id, video ? VIDEO_BYTES_PER_PERSON : BYTES_PER_PERSON, video ? 0 : 1).run();
   if (!added.meta?.changes) {
-    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM draft_media WHERE draft_id = ? AND name != ?').bind(row.id, name).first();
+    const n = await env.DB.prepare(`SELECT COUNT(*) AS n FROM draft_media WHERE draft_id = ? AND name != ? AND (name LIKE '%.webp') = ?`).bind(row.id, name, video ? 0 : 1).first();
+    if (video) return error(422, n.n >= VIDEO_PER_DRAFT ? 'too_many_files' : 'files_too_large');
     return error(422, n.n >= PICTURES_PER_DRAFT ? 'too_many_pictures' : 'pictures_too_large');
   }
   try {
-    await env.MEDIA.put(`drafts/${row.id}/${name}`, bytes, { httpMetadata: { contentType: 'image/webp' } });
+    await env.MEDIA.put(`drafts/${row.id}/${name}`, bytes, { httpMetadata: { contentType: MEDIA_TYPE[ext] } });
   } catch (e) {
     await env.DB.prepare('DELETE FROM draft_media WHERE draft_id = ? AND name = ?').bind(row.id, name).run();
     throw e;
   }
   await audit(env, user.id, 'media.add', `draft:${row.id}`, { name, bytes: bytes.byteLength, width: info.width, height: info.height });
-  return json({ path: `assets/posts/${name}` });
+  return json({ path: video ? `assets/video/${name}` : `assets/posts/${name}` });
 }
 
 // GET /v1/drafts/:id/media/:name -> the WebP, or 404.
@@ -596,7 +619,7 @@ export async function mediaGetRoute(request, m, env) {
   if (!obj) return error(404, 'not_found');
   return new Response(await obj.arrayBuffer(), {
     status: 200,
-    headers: { 'content-type': 'image/webp', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
+    headers: { 'content-type': MEDIA_TYPE[extOf(name)], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
   });
 }
 

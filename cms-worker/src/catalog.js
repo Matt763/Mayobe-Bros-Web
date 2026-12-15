@@ -71,6 +71,9 @@ async function titlesFor(env) {
   return titles;
 }
 
+// The live titles alone (slug -> { t, u, e, ... }, 5 minutes in memory; an empty map when search.json cannot be read): no repository call.
+export const liveTitles = titlesFor;
+
 function readRepo(repo, key) {
   if (typeof repo.categories?.text !== 'string') throw new Error('content/categories.json is missing.');
   if (typeof repo.config?.text !== 'string') throw new Error('site.config.json is missing.');
@@ -84,7 +87,7 @@ function readRepo(repo, key) {
   for (const e of repo.assets?.entries ?? []) {
     if (e.type === 'blob') assetOids.set(e.name, e.oid);
   }
-  return { key, categories, config, configText: repo.config.text, postFiles, assetOids };
+  return { key, categories, categoriesText: repo.categories.text, config, configText: repo.config.text, postFiles, assetOids };
 }
 
 export async function catalog(env) {
@@ -110,6 +113,7 @@ export async function catalog(env) {
   return {
     headOid,
     categories: structuredClone(repoCache.categories),
+    categoriesText: repoCache.categoriesText, // the file as written (a picture change is made in the text, byte for byte)
     config,
     configText: repoCache.configText, // the file as written (publish merges authors into it, byte for byte)
     authors: Array.isArray(config.authors) ? config.authors : [],

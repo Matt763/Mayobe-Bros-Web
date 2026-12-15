@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  COMMON_PASSWORDS, passwordProblem, canCreate, createMessage, nameProblem, slugify, profileProblems, groupSecret, setupStep, isSetUp, pickQuality,
+  COMMON_PASSWORDS, passwordProblem, canCreate, createMessage, nameProblem, slugify, profileProblems, groupSecret, setupStep, isSetUp,
   signInMessage, unlockMessage, MESSAGES, LIMITS, LONG_MESSAGES, capsLockOn,
 } from '../src/renderer/lib/forms';
 
@@ -103,22 +103,6 @@ describe('setup steps', () => {
     expect(isSetUp(me({ totpRequired: false, totp: true, recoveryAcked: true, profile: true }))).toBe(true);
     expect(isSetUp(me({ totp: true, profile: true }))).toBe(true);
     expect(isSetUp(me({ profile: true }))).toBe(false);
-  });
-});
-
-describe('pickQuality', () => {
-  it('steps the quality down until the picture fits', async () => {
-    const tried: number[] = [];
-    const r = await pickQuality(120 * 1024, async (q) => {
-      tried.push(q);
-      return { size: Math.round(q * 200 * 1024) };
-    });
-    expect(r?.size).toBeLessThanOrEqual(120 * 1024);
-    expect(tried[0]).toBe(0.9);
-    expect(tried.every((q, i) => i === 0 || q < tried[i - 1])).toBe(true);
-  });
-  it('gives up with null when even the lowest quality is too big', async () => {
-    expect(await pickQuality(10, async () => ({ size: 11 }))).toBeNull();
   });
 });
 

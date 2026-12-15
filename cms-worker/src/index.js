@@ -9,6 +9,10 @@ import { purgeLoginFails } from './lockout.js';
 import { loginRoute, unlockRoute, logoutRoute, passwordRoute } from './login.js';
 import { meRoute, sessionsRoute, endSessionRoute } from './session.js';
 import { teamListRoute, inviteRoute, patchRoute, resetRoute, unlockMemberRoute, teamSessionsRoute, teamEndSessionsRoute, auditRoute } from './team.js';
+import { siteSyncRoute } from './site-sync.js';
+import { getSettingsRoute, putSettingsRoute } from './site-settings.js';
+import { getPicturesRoute, putPicturesRoute } from './site-pictures.js';
+import { listPagesRoute, getPageRoute, putPageRoute } from './pages.js';
 import { totpStartRoute, totpConfirmRoute, profileRoute, photoPutRoute, photoGetRoute, recoveryAckRoute, recoveryRegenerateRoute, myRecoveryRoute } from './profile.js';
 import {
   siteRoute, postsRoute, postRoute, createDraftRoute, getDraftRoute, saveDraftRoute, versionsRoute, restoreRoute,
@@ -22,6 +26,7 @@ import {
   teamIdentityRoute, teamEmailConfirmRoute, teamAuthenticatorResetRoute, teamDeleteRoute, purgeAccount,
 } from './account.js';
 import { withVault } from './vault.js';
+import { feedRoute as commentsFeedRoute, listRoute as commentsListRoute, approveRoute as commentApproveRoute, spamRoute as commentSpamRoute, deleteRoute as commentDeleteRoute, replyRoute as commentReplyRoute } from './comments.js';
 import {
   connectionsRoute, stepUpRoute, putSecretRoute, testSecretRoute, deleteSecretRoute, restoreSecretRoute, putPlainRoute, deletePlainRoute,
 } from './settings.js';
@@ -104,6 +109,14 @@ const ROUTES = [
   ['PUT', /^\/v1\/me\/profile$/, profileRoute],
   ['PUT', /^\/v1\/me\/photo$/, photoPutRoute],
   ['GET', /^\/v1\/me\/photo$/, photoGetRoute],
+  ['POST', /^\/v1\/me\/site$/, siteSyncRoute],
+  ['GET', /^\/v1\/site\/settings$/, getSettingsRoute],
+  ['PUT', /^\/v1\/site\/settings\/([a-z]{1,20})$/, putSettingsRoute],
+  ['GET', /^\/v1\/site\/pictures$/, getPicturesRoute],
+  ['PUT', /^\/v1\/site\/pictures$/, putPicturesRoute],
+  ['GET', /^\/v1\/pages$/, listPagesRoute],
+  ['GET', /^\/v1\/pages\/([a-z0-9-]{1,80})$/, getPageRoute],
+  ['PUT', /^\/v1\/pages\/([a-z0-9-]{1,80})$/, putPageRoute],
   ['GET', /^\/v1\/team$/, teamListRoute],
   ['POST', /^\/v1\/team\/invite$/, inviteRoute],
   ['PATCH', /^\/v1\/team\/([0-9]{1,12})$/, patchRoute],
@@ -136,6 +149,13 @@ const ROUTES = [
   ['POST', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/publish$/, publishRoute],
   ['GET', /^\/v1\/status\/([^/]{1,100})$/, statusRoute],
   ['GET', /^\/v1\/readiness$/, readinessRoute],
+  // Comments from the website (owner and admin, enforced in comments.js): a proxy of the engage Worker's admin routes.
+  ['GET', /^\/v1\/comments\/feed$/, commentsFeedRoute],
+  ['GET', /^\/v1\/comments$/, commentsListRoute],
+  ['POST', /^\/v1\/comments\/([0-9]{1,15})\/approve$/, commentApproveRoute],
+  ['POST', /^\/v1\/comments\/([0-9]{1,15})\/spam$/, commentSpamRoute],
+  ['POST', /^\/v1\/comments\/([0-9]{1,15})\/delete$/, commentDeleteRoute],
+  ['POST', /^\/v1\/comments\/([0-9]{1,15})\/reply$/, commentReplyRoute],
   // Settings > Connections (owner only, enforced in settings.js): the key vault.
   ['GET', /^\/v1\/settings\/connections$/, connectionsRoute],
   ['POST', /^\/v1\/settings\/step-up$/, stepUpRoute],

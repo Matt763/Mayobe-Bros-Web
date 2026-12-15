@@ -55,6 +55,7 @@ describe('registerIpc', () => {
   const copyText = vi.fn(() => undefined);
   const setThemePref = vi.fn(() => undefined);
   const themeNow = vi.fn((): 'light' | 'dark' | 'system' | null => 'dark');
+  const update = vi.fn(async (op: string) => ({ current: '0.2.1', lastChecked: null, state: 'idle' as const, op }));
   const own = { senderFrame: frame('app://own') };
   const foreign = { senderFrame: frame('https://evil.example/') };
 
@@ -62,7 +63,7 @@ describe('registerIpc', () => {
     handlers.clear();
     syncs.clear();
     vi.clearAllMocks();
-    registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setThemePref, themeNow, isTrusted: (e) => (e as typeof own).senderFrame?.url === 'app://own' });
+    registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setThemePref, themeNow, update: update as never, isTrusted: (e) => (e as typeof own).senderFrame?.url === 'app://own' });
   });
 
   it('registers exactly the agreed channels, all with the fixed prefix', () => {
@@ -97,6 +98,16 @@ describe('registerIpc', () => {
     expect(saveText).not.toHaveBeenCalled();
     expect(copyText).not.toHaveBeenCalled();
     expect(setThemePref).not.toHaveBeenCalled();
+  });
+
+  it('update takes exactly one of the five operations, from the app\'s own frame only', async () => {
+    for (const op of ['state', 'check', 'download', 'install', 'later']) expect(await handlers.get(CHANNELS.update)!(own, op)).toMatchObject({ op });
+    expect(update.mock.calls.map((c) => c[0])).toEqual(['state', 'check', 'download', 'install', 'later']);
+    for (const bad of [['restart'], ['Check'], [''], [1], [null], [], ['check', 'install'], [{ op: 'check' }]]) {
+      await expect(Promise.resolve().then(() => handlers.get(CHANNELS.update)!(own, ...bad)), JSON.stringify(bad)).rejects.toThrow();
+    }
+    await expect(Promise.resolve().then(() => handlers.get(CHANNELS.update)!(foreign, 'install'))).rejects.toThrow();
+    expect(update).toHaveBeenCalledTimes(5);
   });
 
   it('setThemePref takes exactly one of light, dark or system and answers nothing', async () => {

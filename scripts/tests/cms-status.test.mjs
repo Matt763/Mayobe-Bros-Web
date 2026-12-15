@@ -431,7 +431,7 @@ test('cms dev server: the dev-only GitHub controls (move the head with a change,
   assert.equal(JSON.parse(fake.files.get('build.json')).commit, fake.head);
   fake.commits.push({ message: { headline: 'Publish: A', body: 'x' }, fileChanges: { additions: [{ path: 'content/posts/a.md', contents: Buffer.from('three\n').toString('base64') }], deletions: [{ path: 'content/posts/c.md' }] } });
   r = await devControl(fake, 'GET', '/__dev/github/commits');
-  assert.deepEqual(r.json.commits, [{ headline: 'Publish: A', body: 'x', additions: [{ path: 'content/posts/a.md', text: 'three\n', bytes: 6 }], deletions: ['content/posts/c.md'] }]);
+  assert.deepEqual(r.json.commits, [{ headline: 'Publish: A', body: 'x', additions: [{ path: 'content/posts/a.md', text: 'three\n', bytes: 6, magic: 'three\n' }], deletions: ['content/posts/c.md'] }]);
   for (const bad of [['POST', '/__dev/github/run', { sha: 'zz', state: 'in_progress' }], ['POST', '/__dev/github/run', { sha: fake.head, state: 'odd' }],
     ['POST', '/__dev/github/live', { sha: 1 }], ['POST', '/__dev/github/move-head', { files: { '../x': 'y' } }], ['GET', '/__dev/nothing']]) {
     assert.ok((await devControl(fake, ...bad)).status >= 400, JSON.stringify(bad));

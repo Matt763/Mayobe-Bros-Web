@@ -1,21 +1,28 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, powerMonitor, safeStorage, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, Notification, powerMonitor, safeStorage, screen, shell } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { existsSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { windowOptions, hardenApp, debugSwitch, externalHosts, rendererDevUrl, cancelSignInWith } from './window';
 import { readBounds, writeBounds, clampToDisplays, type Rect } from './windowState';
 import { createVault } from './vault';
 import { appMenuTemplate } from './menu';
 import { createClipboardGuard } from './clipboardGuard';
+import { createVideo } from './video';
 import { createApi, cmsBaseUrl } from './api';
 import { registerIpc, senderCheck, pickPhotoFile, saveTextFile } from './ipc';
 import { startIdleLock } from './idle';
 import { deviceIdStore, deviceName } from './device';
 import { readThemeChoice, rendererQuery, saveThemeChoice, windowBackground, type ThemePref } from './theme';
-import { EVENTS, type AppEvent } from '../shared/ipc';
+import { createCommentWatch, pollEvery, readCursors, writeCursors } from './commentWatch';
+import { createUpdater, supportFor, updateFeedFrom } from './updater';
+import { createElectronDriver } from './updaterElectron';
+import { ROUTES, isRouteName } from './routes';
+import { UPDATE_PUBLIC_KEY, UPDATE_TEST_PUBLIC_KEY } from '../shared/updateKey';
+import { COMMENT_EVENTS, EVENTS, UPDATE_EVENTS, type AppEvent } from '../shared/ipc';
 
 declare const __ALLOW_DEBUG__: boolean; // false in every shipped build (see electron.vite.config.ts)
+declare const __APP_VERSION__: string; // package.json's version, set by electron.vite.config.ts
 declare const __CMS_URL__: string; // set at build time from CMS_URL by electron.vite.config.ts ('' when unset)
 
 // The installed app opens no debugging door: a remote-debugging or inspector switch ends it before anything else runs.
@@ -25,7 +32,7 @@ if (app.isPackaged && !__ALLOW_DEBUG__ && debugSwitch(process.argv.slice(1))) ap
 app.enableSandbox();
 // Linux: the window's app id (Wayland) and desktop file are 'mayobe-admin', so the dock, Alt-Tab and the launcher use the installed icon.
 if (process.platform === 'linux') app.setDesktopName('mayobe-admin.desktop');
-hardenApp(app, { openExternal: (url) => shell.openExternal(url), hosts: externalHosts(__CMS_URL__) });
+hardenApp(app, { openExternal: (url) => shell.openExternal(url), hosts: [...externalHosts(__CMS_URL__), 'github.com'] }); // github.com: the "download the new version" link of an install that cannot update itself
 
 const RENDERER_FILE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
 const devUrl = rendererDevUrl(app.isPackaged, process.env.ELECTRON_RENDERER_URL);
@@ -36,6 +43,47 @@ function emit(event: AppEvent): void {
   for (const w of BrowserWindow.getAllWindows()) {
     if (!w.isDestroyed()) w.webContents.send(event);
   }
+}
+
+/** An event with no payload to every window (the comment notifier's own events; a session event goes through emit above). */
+function emitTo(channel: string): void {
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w.isDestroyed()) w.webContents.send(channel);
+  }
+}
+
+/** Notices that are on screen: a reference is kept so none is garbage collected before it is pressed. */
+const liveNotices = new Set<Notification>();
+
+/** The operating system's notice for new comments. `text` is the whole of it (commentWatch.ts: a count or a post title, never a
+ * name or comment text). MB_NOTIFY_LOG (a development build only, never a packaged one) also appends the text to that file, which is
+ * how the tests see what was asked. A system without notices, or one that refuses, is not an error. */
+function showCommentNotice(text: string): void {
+  const log = app.isPackaged ? undefined : process.env.MB_NOTIFY_LOG;
+  if (log) {
+    try {
+      appendFileSync(log, `${JSON.stringify({ text })}\n`);
+    } catch {
+      /* a test seam only */
+    }
+  }
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: text, body: 'Mayobe Bros Admin' });
+  liveNotices.add(n);
+  const done = () => void liveNotices.delete(n);
+  n.on('close', done);
+  n.on('failed', done);
+  n.on('click', () => {
+    done();
+    const [win] = BrowserWindow.getAllWindows();
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+    emitTo(COMMENT_EVENTS.open);
+  });
+  n.show();
 }
 
 /** Gives up a sign-in waiting for its codes (set once the api exists). */
@@ -101,9 +149,67 @@ async function start(): Promise<void> {
     deviceId: deviceIdStore(join(app.getPath('userData'), 'device.json')),
   });
   await api.restore();
+  // comments from the website: counts for the bell and the dock, and one notice when something new arrives (commentWatch.ts)
+  const cursorFile = join(app.getPath('userData'), 'comments-cursor.json');
+  const watch = createCommentWatch({
+    call: (name, params) => api.call(name, params),
+    state: () => api.state(),
+    notify: showCommentNotice,
+    onChange: (c) => {
+      try {
+        app.setBadgeCount(c.state === 'ok' ? c.pending + c.needsReply : 0); // dock or launcher count where the system has one
+      } catch {
+        /* no badge on this system */
+      }
+      emitTo(COMMENT_EVENTS.changed);
+    },
+    readCursors: () => readCursors(cursorFile),
+    writeCursors: (m) => writeCursors(cursorFile, m),
+    pollMs: pollEvery(process.env.MB_COMMENT_POLL_MS, app.isPackaged),
+    tickMs: Math.min(5000, pollEvery(process.env.MB_COMMENT_POLL_MS, app.isPackaged)),
+  });
+  app.on('before-quit', () => watch.stop());
+  // App updates (updater.ts): idle = not locked and no save or publish from the window in flight
+  let inflight = 0;
+  const tracked = {
+    ...api,
+    call: async (name: Parameters<typeof api.call>[0], params?: unknown, body?: unknown) => {
+      const writes = isRouteName(name) && ROUTES[name].method !== 'GET';
+      if (writes) inflight += 1;
+      try {
+        return await api.call(name, params, body);
+      } finally {
+        if (writes) inflight -= 1;
+      }
+    },
+  };
+  const feedUrl = updateFeedFrom(process.env.MB_UPDATE_FEED_URL, app.isPackaged);
+  const updater = createUpdater({
+    support: supportFor({ packaged: app.isPackaged, platform: process.platform, appImage: process.env.APPIMAGE, feedUrl }),
+    current: __APP_VERSION__, // package.json's version (an unpackaged run's app.getVersion() is Electron's)
+    driver: () =>
+      createElectronDriver({
+        owner: 'Matt763',
+        repo: 'Mayobe-Bros-Web',
+        ...(feedUrl ? { current: __APP_VERSION__ } : {}),
+        ...(feedUrl ? { feed: { url: feedUrl, configDir: app.getPath('userData') } } : {}),
+        ...(feedUrl && process.env.MB_UPDATE_INSTALL_LOG ? { installLog: process.env.MB_UPDATE_INSTALL_LOG } : {}),
+      }),
+    idle: () => !api.isLocked() && inflight === 0,
+    emit: () => emitTo(UPDATE_EVENTS.changed),
+    fetch: (url, init) => net.fetch(url, init as RequestInit) as never,
+    publicKey: feedUrl ? UPDATE_TEST_PUBLIC_KEY : UPDATE_PUBLIC_KEY,
+    ...(feedUrl ? { allowInsecureLoopback: true } : {}),
+    ...(feedUrl && process.env.MB_UPDATE_FIRST_CHECK_MS && /^\d{1,6}$/.test(process.env.MB_UPDATE_FIRST_CHECK_MS) ? { firstCheckMs: Number(process.env.MB_UPDATE_FIRST_CHECK_MS) } : {}),
+  });
+  app.on('before-quit', () => updater.stop());
+  const video = createVideo({ resourcesPath: process.resourcesPath });
+  // a lock or a sign-out forgets the picked file and anything made
+  app.on('before-quit', () => void video.discard());
   registerIpc({
     ipcMain,
-    api,
+    api: tracked,
+    update: (op) => (op === 'state' ? updater.state() : op === 'check' ? updater.check() : op === 'download' ? updater.download() : op === 'install' ? updater.install() : updater.later()),
     pickPhoto: (event) => pickPhotoFile(dialog, windowOf(event)),
     saveText: (event, name, text) => saveTextFile(dialog, windowOf(event), name, text),
     copyText: (text, secret) => clipboardGuard.copy(text, secret),
@@ -117,6 +223,25 @@ async function start(): Promise<void> {
       for (const w of BrowserWindow.getAllWindows()) w.setBackgroundColor(bg);
     },
     themeNow: () => themeNow,
+    commentCounts: (refresh) => (refresh ? watch.refresh() : Promise.resolve(watch.counts())),
+    video: async (event, op, arg) => {
+      if (op === 'tools') return video.tools();
+      if (op === 'pick') {
+        // the only way a path reaches video.ts: the system file dialog
+        const options = { title: 'Choose a video', properties: ['openFile' as const], filters: [{ name: 'Video', extensions: ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi'] }] };
+        const win = windowOf(event);
+        const show = dialog.showOpenDialog as (...a: unknown[]) => Promise<{ canceled: boolean; filePaths: string[] }>;
+        const res = await (win ? show(win, options) : show(options));
+        if (res.canceled || res.filePaths.length !== 1) return null;
+        return video.setPicked(res.filePaths[0]);
+      }
+      if (op === 'start' && arg) return video.start(arg);
+      if (op === 'status') return video.status();
+      if (op === 'take') return video.take();
+      if (op === 'cancel') return video.cancel();
+      if (op === 'discard') return video.discard();
+      return null;
+    },
     isTrusted: senderCheck({ rendererFile: RENDERER_FILE, devUrl }),
   });
   cancelSignIn = () => api.cancelSignIn();
@@ -135,6 +260,8 @@ async function start(): Promise<void> {
     },
   });
   createWindow();
+  watch.start();
+  updater.start(); // the first check comes 30 seconds from now
 }
 
 if (!app.requestSingleInstanceLock()) {

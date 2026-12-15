@@ -11,7 +11,7 @@
 // it) and ends it 24 hours after the full sign-in (401 session_ended, reason daily).
 import { CAPS, PASSWORD_UNITS, cpLen } from '../shared/caps';
 import { z } from 'zod';
-import { ROUTES, isRouteName, buildPath, type RouteName, type RouteDef } from './routes';
+import { ROUTES, MEDIA_MAX, isRouteName, buildPath, type RouteName, type RouteDef } from './routes';
 import { deriveKey, checkKdf } from './kdf';
 import { checkPassword } from '../renderer/lib/passwordPolicy';
 import { plainText } from '../renderer/lib/format';
@@ -291,7 +291,8 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     let payload: BodyInit | undefined;
     if (body !== undefined) {
       if (def.raw) {
-        headers.set('content-type', def.raw);
+        const ext = String(params.name ?? '').split('.').pop();
+        headers.set('content-type', def.raw === 'by-name' ? (ext === 'webm' ? 'video/webm' : ext === 'mp4' ? 'video/mp4' : 'image/webp') : def.raw);
         payload = body as Uint8Array<ArrayBuffer>;
       } else {
         headers.set('content-type', 'application/json');
@@ -539,6 +540,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       let b: unknown;
       if (def.body) b = check(def.body, body, 'body');
       else if (body !== undefined && body !== null) throw new Error('bad_body: no body expected');
+      if (name === 'media.put' && String(p.name).endsWith('.webp') && (b as Uint8Array).byteLength > MEDIA_MAX) throw new Error('bad_body: picture too big');
       if (name === 'auth.logout') return signOut(); // the one call allowed while locked; always forgets locally
       if (locked) return fail(423, 'locked');
       if (name === 'passkey.poll') {

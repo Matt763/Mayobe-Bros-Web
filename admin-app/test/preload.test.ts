@@ -24,13 +24,19 @@ describe('preload', () => {
   it('exposes only window.cms (and the app version) and nothing else', () => {
     expect([...exposed.keys()].sort()).toEqual(['cms', 'mayobe']);
     const cms = exposed.get('cms');
-    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'cancelSignIn', 'changePassword', 'copyText', 'createPassword', 'deriveAndLogin', 'on', 'passkey', 'pickPhoto', 'resendCode', 'saveText', 'setThemePref', 'state', 'submitCodes', 'unlock']);
+    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'cancelSignIn', 'changePassword', 'commentCounts', 'copyText', 'createPassword', 'deriveAndLogin', 'on', 'passkey', 'pickPhoto', 'resendCode', 'saveText', 'setThemePref', 'state', 'submitCodes', 'unlock', 'update', 'video']);
     expect(Object.isFrozen(cms)).toBe(true);
     expect(Object.keys(exposed.get('mayobe'))).toEqual(['version', 'theme']);
     expect(Object.isFrozen(exposed.get('mayobe'))).toBe(true);
     // main's current choice, asked synchronously on load
     expect(exposed.get('mayobe').theme).toBe('dark');
-    for (const v of Object.values(cms)) expect(typeof v).toBe('function');
+    // the update group is the one frozen object: five functions and nothing else
+    expect(Object.isFrozen(cms.update)).toBe(true);
+    expect(Object.keys(cms.update).sort()).toEqual(['check', 'download', 'install', 'later', 'state']);
+    for (const [k, v] of Object.entries(cms)) {
+      if (k === 'update') for (const f of Object.values(cms.update)) expect(typeof f).toBe('function');
+      else expect(typeof v).toBe('function');
+    }
   });
 
   it('forwards to the fixed channels', async () => {
@@ -63,6 +69,10 @@ describe('preload', () => {
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.copyText, 'ABCDE23456');
     await cms.setThemePref('dark');
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.setTheme, 'dark');
+    for (const op of ['state', 'check', 'download', 'install', 'later']) {
+      await cms.update[op]();
+      expect(invoke).toHaveBeenLastCalledWith(CHANNELS.update, op);
+    }
   });
 
   it('on() takes only the allowed events, hides the IPC event and can unsubscribe', () => {
@@ -81,5 +91,6 @@ describe('preload', () => {
     expect(typeof cms.on(EVENTS.deviceRemoved, () => {})).toBe('function');
     expect(typeof cms.on(EVENTS.sessionDaily, () => {})).toBe('function');
     expect(typeof cms.on(EVENTS.sessionUnlock, () => {})).toBe('function');
+    expect(typeof cms.on('app:update-state', () => {})).toBe('function');
   });
 });

@@ -17,18 +17,18 @@
     "MAIL_FROM": "Mayobe Bros Admin <admin@mayobebros.com>",
     // Stats (Phase 4): the Cloudflare account that holds the engage Worker's Analytics Engine dataset. Not a secret (it
     // is in every dashboard address), but the owner fills it in: the 32-character id under Account Home > Account details.
-    "CF_ACCOUNT_ID": "FILL-IN-cloudflare-account-id",
+    "CF_ACCOUNT_ID": "0adc90867e4de32f672f38ea91105c7f",
     // The engage Worker (comments, reactions, reads, sign-ups); the cron reads one day's figures from its admin route.
     "ENGAGE_ORIGIN": "https://mayobe-engage.mattmclean763.workers.dev",
     // The Analytics Engine dataset the engage Worker writes page views and events to (worker/wrangler.jsonc).
     "STATS_DATASET": "mayobe_hits",
     // Stats (Task C1): the Search Console property, exactly as Search Console names it ("sc-domain:mayobebros.com" or
     // "https://mayobebros.com/"). A placeholder: the owner fills it in. Not a secret. README: "Google Search Console".
-    "GSC_PROPERTY": "FILL-IN-search-console-property",
+    "GSC_PROPERTY": "sc-domain:mayobebros.com",
     // Stats (Task C3): the Cloudflare Web Analytics site tag of mayobebros.com (32 hex characters; Cloudflare dashboard >
     // Web Analytics > the site, or the "token" in its beacon snippet). A placeholder: the owner fills it in. Not a secret.
     // The job also needs CF_ACCOUNT_ID and CF_API_TOKEN (Account Analytics Read). README: "Cloudflare Web Analytics".
-    "CWA_SITE_TAG": "FILL-IN-web-analytics-site-tag"
+    "CWA_SITE_TAG": "0082ead8a13a4f5cb940c36800583630"
   },
   // Every 15 minutes: the stats cron (src/stats/cron.js: budget guard, rollup, engagement, outside sources). One of the
   // 5 cron triggers a Workers Free account may have (the engage Worker uses 1). Phase 2 scheduling shares this trigger.

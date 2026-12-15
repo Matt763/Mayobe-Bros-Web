@@ -22,14 +22,14 @@
   }: {
     commit: string;
     title: string;
-    kind?: 'publish' | 'unpublish' | 'delete';
+    kind?: 'publish' | 'unpublish' | 'delete' | 'profile' | 'site' | 'page';
     /** The post's slug: the server then answers the page address once it is live. */
     slug?: string | null;
     /** The post's address on the site (publish only). */
     url?: string | null;
   } = $props();
 
-  const HEADING = { publish: 'Publishing', unpublish: 'Unpublishing', delete: 'Deleting' } as const;
+  const HEADING = { publish: 'Publishing', unpublish: 'Unpublishing', delete: 'Deleting', profile: 'Updating', site: 'Updating', page: 'Updating' } as const;
   const WORD: Record<StepState, string> = { done: 'Done', now: 'Now', waiting: 'Waiting', failed: 'Failed' };
 
   const started = Date.now();
@@ -47,7 +47,7 @@
 
   const states = $derived(stepStates(stage, last));
   const finished = $derived(stage === 'live' || stage === 'failed');
-  const viewUrl = $derived(kind === 'publish' ? liveUrl ?? url : null);
+  const viewUrl = $derived(kind === 'publish' ? liveUrl ?? url : (kind === 'profile' || kind === 'site' || kind === 'page') ? url : null);
   const line = $derived(gaveUp && !finished ? PUBLISH_TEXT.tooLong : stageLine(stage));
 
   async function poll() {
@@ -139,7 +139,7 @@
   {/if}
   {#if stage === 'live'}
     {#if viewUrl}
-      <p><a class="btn btn-primary" href={viewUrl} target="_blank" rel="noopener noreferrer">{PUBLISH_TEXT.view}</a></p>
+      <p><a class="btn btn-primary" href={viewUrl} target="_blank" rel="noopener noreferrer">{kind === 'profile' ? PUBLISH_TEXT.viewAuthor : kind === 'site' ? PUBLISH_TEXT.viewSite : kind === 'page' ? 'View the page' : PUBLISH_TEXT.view}</a></p>
     {/if}
     <p class="note">{PUBLISH_TEXT.cache}</p>
   {/if}

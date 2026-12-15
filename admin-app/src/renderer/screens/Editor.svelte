@@ -42,6 +42,7 @@
   import { brokenLinks, liveRows, linkPath, linkMarkdown } from '../lib/links';
   import Preview from '../components/Preview.svelte';
   import PicturePicker from '../components/PicturePicker.svelte';
+  import VideoPicker from '../components/VideoPicker.svelte';
   import { insertAt, picturesInBody, removePicture, PICTURE_TEXT } from '../lib/picture';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import PublishDialog from '../components/PublishDialog.svelte';
@@ -210,6 +211,7 @@
 
   // ---------- pictures ----------
   let pictureOpen = $state(false);
+  let videoOpen = $state(false);
   let pictureError = $state('');
   const fieldPicture = (v: unknown) => /^\/?assets\/posts\/([a-z0-9]+(?:-[a-z0-9]+)*\.webp)$/.exec(typeof v === 'string' ? v : '')?.[1];
   // every name a new picture may not take: the site's pictures, this draft's files, names in the text and the fields
@@ -246,6 +248,7 @@
     const end = e.from + e.insert.length;
     view.dispatch({ changes: e, selection: { anchor: end }, scrollIntoView: true });
     pictureOpen = false;
+    videoOpen = false;
     view.focus();
   }
 
@@ -309,6 +312,12 @@
       // a picture from this computer: the picker (made to the site's rules, uploaded, then put at the cursor)
       pictureOpen = !pictureOpen;
       if (pictureOpen) void tick().then(() => document.getElementById('inline-picture')?.querySelector('button')?.focus());
+      return true;
+    }
+    if (kind === 'video') {
+      // a video from this computer: converted by ffmpeg in main, uploaded with its poster, then its ::video line goes at the cursor
+      videoOpen = !videoOpen;
+      if (videoOpen) void tick().then(() => document.getElementById('inline-video')?.querySelector('button')?.focus());
       return true;
     }
     const sel = view.state.selection.main;
@@ -966,9 +975,14 @@
           </div>
         </div>
         <div class="tools">
-          <Toolbar onTool={applyTool} onCommand={applyCommand} onLinkPost={openLinks} {pictureOpen} {focusMode} />
+          <Toolbar onTool={applyTool} onCommand={applyCommand} onLinkPost={openLinks} {pictureOpen} {videoOpen} {focusMode} />
         </div>
         <div class="paper text">
+          <div id="inline-video" hidden={!videoOpen}>
+            {#if videoOpen}
+              <VideoPicker {slug} {taken} {body} {ensureDraft} {onMedia} onInsert={insertPicture} />
+            {/if}
+          </div>
           <div id="inline-picture" hidden={!pictureOpen}>
             {#if pictureOpen}
               <PicturePicker kind="inline" bind:data {slug} {taken} {media} ownName={(typeof data.author === 'string' && data.author) || myName}
