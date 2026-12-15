@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
+// E2E_EXECUTABLE=<path to an unpacked electron-builder app>: drive the PACKAGED binary instead of out/main/index.js.
+const EXEC = process.env.E2E_EXECUTABLE;
 export const MAIN = fileURLToPath(new URL('../../out/main/index.js', import.meta.url));
 // Only for machines whose chrome-sandbox helper is not setuid root; the app itself never turns the sandbox off.
 const extra = process.env.E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : [];
@@ -29,7 +31,8 @@ export async function launch(dir = userDir(), cmsUrl = process.env.CMS_URL ?? ''
   if (opts.splash) delete env.MB_SPLASH;
   else env.MB_SPLASH = 'off';
   return electron.launch({
-    args: [...extra, ...(opts.args ?? []), `--user-data-dir=${dir}`, MAIN],
+    ...(EXEC ? { executablePath: EXEC } : {}),
+    args: [...extra, ...(opts.args ?? []), `--user-data-dir=${dir}`, ...(EXEC ? [] : [MAIN])],
     env,
     ...('colorScheme' in opts ? { colorScheme: opts.colorScheme } : {}),
   });

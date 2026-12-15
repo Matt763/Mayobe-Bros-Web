@@ -11,7 +11,9 @@ const siteImg = here('../assets/img'); // the top bar's logo (bundled into the a
 
 export default defineConfig({
   main: {
-    define: { __CMS_URL__: JSON.stringify(process.env.CMS_URL ?? '') },
+    // __ALLOW_DEBUG__: true only in the throw-away build the packaging tests drive with Playwright (ALLOW_DEBUG_SWITCHES=1);
+    // the shipped build never sets it, so the installed app quits when given a remote-debugging or inspector switch.
+    define: { __CMS_URL__: JSON.stringify(process.env.CMS_URL ?? ''), __ALLOW_DEBUG__: JSON.stringify(process.env.ALLOW_DEBUG_SWITCHES === '1') },
   },
   preload: {
     define: { __APP_VERSION__: JSON.stringify(pkg.version) },

@@ -64,6 +64,16 @@ export function allowExternal(url: string, msSinceInput: number, hosts: readonly
   return u.href;
 }
 
+/** Chromium switches that open a debugging door (remote debugging, the Node inspector). The fuses switch off the Node
+ * ones; Chromium reads --remote-debugging-port before any app code runs, so the packaged app quits at once when one is given. */
+export function debugSwitch(argv: readonly string[]): string | null {
+  for (const a of argv) {
+    const m = /^--(remote-debugging-[a-z-]+|remote-allow-origins|inspect(?:-brk|-port|-publish-uid)?|debug(?:-port)?)(?:=|$)/.exec(a);
+    if (m) return `--${m[1]}`;
+  }
+  return null;
+}
+
 /** The dev server address to load, or null for the built files: only unpackaged, only http on localhost or 127.0.0.1. */
 export function rendererDevUrl(isPackaged: boolean, envUrl: string | undefined): string | null {
   if (isPackaged || !envUrl) return null;

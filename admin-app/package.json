@@ -17,6 +17,7 @@
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@types/qrcode": "1.5.6",
     "electron": "45.6.1",
+    "electron-builder": "26.18.0",
     "electron-vite": "6.0.0",
     "lucide-static": "1.89.0",
     "qrcode": "1.5.4",
@@ -34,5 +35,12 @@
     "codemirror": "6.0.2",
     "hash-wasm": "4.13.0",
     "zod": "4.6.7"
-  }
+  },
+  "homepage": "https://mayobebros.com",
+  "author": {
+    "name": "Mayobe Bros",
+    "email": "noreply@mayobebros.com"
+  },
+  "license": "UNLICENSED",
+  "desktopName": "mayobe-admin.desktop"
 }

@@ -1,0 +1,67 @@
+# Production installer for the Mayobe Bros Admin app (Task P, 2026-12-15).
+# Build: CMS_URL=https://mayobe-cms.mattmclean763.workers.dev npm run build && npx electron-builder --linux deb AppImage --publish never
+appId: com.mayobebros.admin
+productName: Mayobe Bros Admin
+copyright: Mayobe Bros
+asar: true
+compression: normal
+artifactName: Mayobe-Admin-${version}-${arch}.${ext}
+directories:
+  output: release
+  buildResources: build
+# Only the built app, its package.json, the window icon and the two packages main needs at run time (zod, hash-wasm).
+# The renderer's libraries (CodeMirror and friends) are already inside out/renderer, so they are left out.
+files:
+  - out/**
+  - package.json
+  - build/icon.png
+  - "!node_modules/codemirror/**"
+  - "!node_modules/@codemirror/**"
+  - "!node_modules/@lezer/**"
+  - "!node_modules/crelt/**"
+  - "!node_modules/style-mod/**"
+  - "!node_modules/w3c-keyname/**"
+  - "!node_modules/@marijn/**"
+  - "!**/*.map"
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  # true on purpose: with it off the packaged window stays blank (ERR_FILE_NOT_FOUND loading out/renderer/index.html
+  # from app.asar, measured 2026-12-15 on Linux). Moving the renderer to a custom protocol would let it go off.
+  grantFileProtocolExtraPrivileges: true
+linux:
+  target:
+    - deb
+    - AppImage
+  category: Office
+  maintainer: Mayobe Bros <noreply@mayobebros.com>
+  synopsis: Mayobe Bros Admin
+  description: Desktop app for writing and publishing posts on mayobebros.com.
+  icon: build/icon.png
+  executableName: mayobe-admin
+  syncDesktopName: true
+  desktop:
+    entry:
+      Name: Mayobe Bros Admin
+      Comment: Write and publish posts on mayobebros.com
+      StartupWMClass: Mayobe Bros Admin
+deb:
+  packageName: mayobe-admin
+win:
+  target:
+    - target: nsis
+      arch: x64
+  icon: build/icon.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+publish:
+  provider: github
+  owner: Matt763
+  repo: Mayobe-Bros-Web
+  releaseType: release

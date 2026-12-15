@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { windowOptions, hardenApp, externalHosts, rendererDevUrl, cancelSignInWith } from './window';
+import { windowOptions, hardenApp, debugSwitch, externalHosts, rendererDevUrl, cancelSignInWith } from './window';
 import { readBounds, writeBounds, clampToDisplays, type Rect } from './windowState';
 import { createVault } from './vault';
 import { appMenuTemplate } from './menu';
@@ -15,7 +15,11 @@ import { deviceIdStore, deviceName } from './device';
 import { readThemeChoice, rendererQuery, saveThemeChoice, windowBackground, type ThemePref } from './theme';
 import { EVENTS, type AppEvent } from '../shared/ipc';
 
+declare const __ALLOW_DEBUG__: boolean; // false in every shipped build (see electron.vite.config.ts)
 declare const __CMS_URL__: string; // set at build time from CMS_URL by electron.vite.config.ts ('' when unset)
+
+// The installed app opens no debugging door: a remote-debugging or inspector switch ends it before anything else runs.
+if (app.isPackaged && !__ALLOW_DEBUG__ && debugSwitch(process.argv.slice(1))) app.exit(1);
 
 // Every renderer runs in the OS sandbox; must be called before 'ready'.
 app.enableSandbox();

@@ -10,6 +10,18 @@ import { fileURLToPath } from 'node:url';
 
 const DEV = fileURLToPath(new URL('../../../cms-worker/dev.mjs', import.meta.url));
 
+/** E2E_FIXED_PORT=<port>: the packaged app has its server address baked in (CMS_URL at build time, no override), so a
+ * test of the packaged binary needs the dev server on exactly that port. Used when the port is free; else null. */
+async function fixedPort(): Promise<number | null> {
+  const want = Number(process.env.E2E_FIXED_PORT || 0);
+  if (!want) return null;
+  return new Promise((resolve) => {
+    const s = createServer();
+    s.once('error', () => resolve(null));
+    s.listen(want, '127.0.0.1', () => s.close(() => resolve(want)));
+  });
+}
+
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const s = createServer();
@@ -43,7 +55,7 @@ export type DevServer = {
 /** One dev server with its data in `dataDir` (made fresh with --reset). `env` is added to its environment; `extra` are
  * more dev.mjs options (e2e/stats.spec.ts passes --seed-stats). */
 export async function startDevServer(dataDir: string, env: Record<string, string> = {}, extra: string[] = []): Promise<DevServer> {
-  return run(dataDir, env, await freePort(), true, { code: '', name: '' }, extra);
+  return run(dataDir, env, (await fixedPort()) ?? (await freePort()), true, { code: '', name: '' }, extra);
 }
 
 async function run(dataDir: string, env: Record<string, string>, port: number, reset: boolean, known: { code: string; name: string }, extra: string[] = []): Promise<DevServer> {
