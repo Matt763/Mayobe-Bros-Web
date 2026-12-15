@@ -52,6 +52,7 @@ export interface IpcApi {
   changePassword(current: unknown, next: unknown, totp?: unknown, backup?: unknown): Promise<CallResult>;
   createPassword(identifier: unknown, temp: unknown, next: unknown): Promise<CallResult>;
   state(): AppState;
+  passkey(op: unknown, arg?: unknown): Promise<CallResult>;
 }
 
 type Handler = (event: IpcMainInvokeEvent | EventLike, ...args: unknown[]) => unknown;
@@ -90,6 +91,7 @@ const ARGS = {
   copyText: z.tuple([s(MAX_COPY_TEXT), z.boolean().optional()]),
   setTheme: z.tuple([z.enum(['light', 'dark', 'system'])]),
   state: z.tuple([]),
+  passkey: z.union([z.tuple([z.enum(['available', 'begin', 'poll', 'cancel'])]), z.tuple([z.literal('deviceOtp'), s(CAPS.otp).optional()])]),
 };
 
 function args<T>(schema: z.ZodType<T>, a: unknown[]): T {
@@ -106,6 +108,10 @@ export function registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setTh
   ipcMain.handle(CHANNELS.call, guard((_e, a) => {
     const [name, params, body] = args(ARGS.call, a);
     return api.call(name as never, params, body);
+  }));
+  ipcMain.handle(CHANNELS.passkey, guard((_e, a) => {
+    const [op, arg] = args(ARGS.passkey, a);
+    return api.passkey(op, arg);
   }));
   ipcMain.handle(CHANNELS.login, guard((_e, a) => {
     const [email, pw] = args(ARGS.login, a);

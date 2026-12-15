@@ -16,6 +16,7 @@ export interface CmsBridge {
   changePassword(current: string, next: string, totp?: string, backup?: string): Promise<CallResult>;
   createPassword(identifier: string, temp: string, next: string): Promise<CallResult>;
   state(): Promise<AppState>;
+  passkey(op: 'available' | 'begin' | 'poll' | 'cancel' | 'deviceOtp', arg?: string): Promise<CallResult>;
   on(event: 'app:signed-out' | 'app:account-off' | 'app:device-removed' | 'app:session-daily' | 'app:session-unlock' | 'app:locked', cb: () => void): () => void;
   pickPhoto(): Promise<PhotoPick>;
   saveText(suggestedName: string, text: string): Promise<SaveResult>;

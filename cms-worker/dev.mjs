@@ -62,7 +62,7 @@ const DEV_FILES = new Set(['cms.sqlite', 'cms.sqlite-wal', 'cms.sqlite-shm', 'cm
 const CODE_LINE = /^ *([23456789A-HJKMNP-Z]{3}) ([23456789A-HJKMNP-Z]{2}) *$/m; // the code line of a sign-in email
 const BODY_MAX =32 * 1024 * 1024; // the Worker applies its own, smaller limits
 
-const USAGE = `Usage: node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset] [--seed-stats] [--first-run]
+const USAGE = `Usage: node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset] [--seed-stats] [--first-run] [--passkeys]
 Local development server for the CMS Worker. It listens on ${HOST} only and talks to a fake GitHub
 loaded from the local repository: nothing is committed to the real repository or sent anywhere.`;
 
@@ -75,6 +75,7 @@ function args() {
         reset: { type: 'boolean', default: false },
         'seed-stats': { type: 'boolean', default: false },
         'first-run': { type: 'boolean', default: false },
+        passkeys: { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -804,6 +805,10 @@ async function main() {
     MAIL_FROM: 'Mayobe Bros Admin <admin@dev.local>',
     ...secrets(dir),
   };
+  // --passkeys (development only): passkeys on for http://localhost:<port> (a browser treats localhost as a secure place; the real
+  // server needs an https host, PASSKEY_ALLOW_LOCALHOST is accepted only with this exact pair). The ceremony is done by a real
+  // browser page with Chromium's virtual authenticator in the tests (e2e/passkey*.spec.ts): there is no fake in this server.
+  if (opt.passkeys) Object.assign(env, { PASSKEY_RP_ID: 'localhost', PASSKEY_ORIGIN: `http://localhost:${port}`, PASSKEY_ALLOW_LOCALHOST: '1' });
   let stats = null;
   let gsc = null;
   let cwa = null;

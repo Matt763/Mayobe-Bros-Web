@@ -29,6 +29,8 @@ const cms = Object.freeze({
   copyText: (text: string, secret?: boolean) => (secret ? ipcRenderer.invoke(CHANNELS.copyText, text, true) : ipcRenderer.invoke(CHANNELS.copyText, text)),
   /** Tells main the Light / Dark / System choice ('light' | 'dark' | 'system'), kept for the window's first paint. Answers nothing. */
   setThemePref: (pref: string) => ipcRenderer.invoke(CHANNELS.setTheme, pref),
+  /** Passkey sign-in: 'available' | 'begin' (answers {url, number, expiresIn}) | 'poll' | 'deviceOtp' (arg: the email OTP) | 'cancel'. */
+  passkey: (op: string, arg?: string) => (arg === undefined ? ipcRenderer.invoke(CHANNELS.passkey, op) : ipcRenderer.invoke(CHANNELS.passkey, op, arg)),
   state: () => ipcRenderer.invoke(CHANNELS.state),
   /** Listens to one of APP_EVENTS (signed out, account off, device removed, the daily end, the unlock end, locked); the callback gets no arguments. Returns an unsubscribe function. */
   on: (event: string, cb: () => void): (() => void) => {

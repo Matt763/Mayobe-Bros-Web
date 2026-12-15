@@ -26,13 +26,15 @@ export const ASSET_HEADERS = Object.freeze({ ...COMMON });
 const TEXT = {
   register: {
     title: 'Add a passkey',
-    lead: 'Press the button, then use the fingerprint, face, PIN or security key of this device. The passkey stays in this device\'s own store. Mayobe Bros keeps only its public part.',
+    lead: 'Press the button, then use the fingerprint, face, PIN or security key of this device. Then type the number the Mayobe Bros Admin app shows. The passkey stays in this device\'s own store. Mayobe Bros keeps only its public part.',
     go: 'Create the passkey',
+    warn: 'Only continue if you started this yourself in the Mayobe Bros Admin app. If someone sent you this link, close the page.',
   },
   login: {
     title: 'Sign in with a passkey',
     lead: 'Press the button and use your passkey. Then type the number that the Mayobe Bros Admin app shows.',
     go: 'Use my passkey',
+    warn: 'Only approve if you started this sign-in yourself on your own computer. If someone sent you this link, close the page.',
   },
 };
 
@@ -53,6 +55,9 @@ export function PAGE_HTML(kind) {
 <p class="brand">Mayobe Bros Admin</p>
 <h1 id="title">${t.title}</h1>
 <p id="lead">${t.lead}</p>
+<p id="device" hidden></p>
+<p id="asker" hidden></p>
+<p id="warn" class="warn">${t.warn}</p>
 <p id="status" role="status" aria-live="polite"></p>
 <button id="go" type="button" disabled>${t.go}</button>
 <form id="numform" hidden>
@@ -76,6 +81,9 @@ main{width:min(26rem,calc(100vw - 2rem));background:var(--card);border:1px solid
 .brand{margin:0 0 .25rem;font-size:.85rem;color:var(--muted)}
 h1{margin:0 0 .75rem;font-size:1.4rem;line-height:1.25}
 p{margin:0 0 1rem}
+#device{font-weight:600}
+#asker{color:var(--muted)}
+.warn{border-left:4px solid var(--bad);padding:.25rem .75rem;font-weight:600}
 #status{min-height:1.5rem;font-weight:600}
 #status[data-tone="bad"]{color:var(--bad)}
 #status[data-tone="ok"]{color:var(--ok)}
@@ -127,16 +135,17 @@ export const PAGE_JS = String.raw`(function () {
       return r.json().catch(function () { return {}; }).then(function (j) { return { status: r.status, body: j }; });
     });
   }
-  var DEAD = 'This link is not valid or has run out. Start again in the app.';
+  var DEAD = 'This link is not valid, has run out, or this page was reloaded. Start again in the app.';
   var FAILED = 'This did not work. Close this page and start again in the app.';
 
   if (!link || !window.PublicKeyCredential || !navigator.credentials) {
     say(!link ? DEAD : 'This browser cannot use passkeys. Open the link in another browser.', 'bad');
     return;
   }
-  go.disabled = false;
+  var deviceEl = el('device');
   var busy = false;
   var assertion = null;
+  var opts = null;
 
   function creationOptions(o) {
     var pk = o.publicKey;
@@ -173,10 +182,16 @@ export const PAGE_JS = String.raw`(function () {
       if (r.body && r.body.error === 'number_wrong') {
         var left = r.body.left;
         if (left > 0) {
-          say('That number is not right. ' + left + (left === 1 ? ' try left.' : ' tries left.') + ' Check the app and type it again.', 'bad');
+          // the challenge was made again on the server: the passkey is asked for once more, then the number
+          form.hidden = true;
+          go.hidden = false;
+          go.disabled = true;
+          busy = false;
+          assertion = null;
           confirmEl.disabled = false;
           numberEl.value = '';
-          numberEl.focus();
+          say('That number is not right. ' + left + (left === 1 ? ' try left.' : ' tries left.') + ' Press the button again, then type the number shown in the app.', 'bad');
+          loadOptions(true);
           return;
         }
       }
@@ -191,32 +206,60 @@ export const PAGE_JS = String.raw`(function () {
     });
   }
 
+  var askerEl = el('asker');
+  function showWho(o) {
+    if (typeof o.label === 'string' && o.label) {
+      deviceEl.textContent = (kind === 'register' ? 'Adding the passkey: ' : 'Signing in to the app on: ') + o.label;
+      deviceEl.hidden = false;
+    }
+    var f = o.from || {};
+    var bits = [];
+    if (f.place) { bits.push('near ' + f.place); }
+    if (f.browser) { bits.push(f.browser); }
+    if (f.at) { try { bits.push('at ' + new Date(f.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })); } catch (e) { /* no time */ } }
+    askerEl.textContent = 'Asked from: ' + (bits.length ? bits.join(', ') : 'a place we could not tell');
+    askerEl.hidden = false;
+  }
+
+  // The page asks for its options as soon as it opens: that also shows WHO is asking and WHAT is being added or signed in, so the
+  // person can see it before pressing the button. It asks again after a wrong number (the challenge is made again).
+  function loadOptions(again) {
+    return post('/passkey/options', { id: link.id, one: link.one }).then(function (r) {
+      if (r.status !== 200 || !r.body || !r.body.publicKey) {
+        say(r.status === 429 ? 'Too many tries. Wait a few minutes and start again in the app.' : DEAD, 'bad');
+        return;
+      }
+      opts = r.body;
+      showWho(opts);
+      go.disabled = false;
+      if (again) { go.focus(); }
+    }).catch(function () { say('The connection failed. Check the network and reload this page.', 'bad'); });
+  }
+  loadOptions(false);
+
   go.addEventListener('click', function () {
-    if (busy) { return; }
+    if (busy || !opts) { return; }
     busy = true;
     go.disabled = true;
     say('Waiting for your passkey.');
-    post('/passkey/options', { id: link.id, one: link.one }).then(function (r) {
-      if (r.status !== 200 || !r.body || !r.body.publicKey) {
-        go.hidden = true;
-        say(r.status === 429 ? 'Too many tries. Wait a few minutes and start again in the app.' : DEAD, 'bad');
-        return null;
-      }
-      if (r.body.kind === 'register') {
-        return navigator.credentials.create(creationOptions(r.body)).then(function (c) {
-          return send({ id: c.id, rawId: b64e(c.rawId), type: c.type, response: { clientDataJSON: b64e(c.response.clientDataJSON), attestationObject: b64e(c.response.attestationObject) } });
-        });
-      }
-      return navigator.credentials.get(requestOptions(r.body)).then(function (c) {
+    var run;
+    if (opts.kind === 'register') {
+      run = navigator.credentials.create(creationOptions(opts)).then(function (c) {
+        assertion = { id: c.id, rawId: b64e(c.rawId), type: c.type, response: { clientDataJSON: b64e(c.response.clientDataJSON), attestationObject: b64e(c.response.attestationObject) } };
+      });
+    } else {
+      run = navigator.credentials.get(requestOptions(opts)).then(function (c) {
         var r2 = c.response;
         assertion = { id: c.id, rawId: b64e(c.rawId), type: c.type, response: {
           clientDataJSON: b64e(r2.clientDataJSON), authenticatorData: b64e(r2.authenticatorData), signature: b64e(r2.signature),
           userHandle: r2.userHandle ? b64e(r2.userHandle) : null } };
-        go.hidden = true;
-        form.hidden = false;
-        say('Passkey accepted. Type the 6-digit number shown in the app.');
-        numberEl.focus();
       });
+    }
+    run.then(function () {
+      go.hidden = true;
+      form.hidden = false;
+      say('Passkey accepted. Type the 6-digit number shown in the app.');
+      numberEl.focus();
     }).catch(function (err) {
       var name = err && err.name;
       say(name === 'NotAllowedError' || name === 'AbortError' ? 'The passkey was not approved. Press the button to try again.' : 'This device could not make or use the passkey. Try another device.', 'bad');

@@ -7,8 +7,9 @@
 //   sign in    app: POST /v1/auth/passkey/begin -> {id, url, poll, number}; the app shows the QR of `url` and the 6-digit `number`;
 //              the browser (a phone, or this computer) opens `url`, asks for the passkey, and the person TYPES the number on the
 //              page; app: POST /v1/auth/passkey/poll {id, poll} until it answers a session (or the new-device email OTP step).
-//   add one    app (signed in, password + a fresh authenticator OTP): POST /v1/me/passkeys/begin -> {id, url, poll}; the browser page
-//              creates the passkey; app: GET /v1/me/passkeys/poll.
+//   add one    app (signed in, password + a fresh authenticator OTP): POST /v1/me/passkeys/begin -> {id, url, poll, number, label}; the
+//              browser page creates the passkey and the person TYPES the number shown in the app (the same number matching as a
+//              sign-in); app: GET /v1/me/passkeys/poll.
 //
 // The link carries a one-time value in its #fragment (never sent to a server by the browser), the poll secret stays in the app, the
 // number is never in a link, a QR or the page. All three are stored only as HMAC(PEPPER, ...). A pairing lives 2 minutes, is single
@@ -17,14 +18,13 @@ import { json, error, readJson, noContent } from './http.js';
 import { hmacHex, safeEqual, randomToken, sha256Hex } from './crypto.js';
 import { requireSession } from './session.js';
 import { checkCurrent, finish, deviceOf } from './login.js';
-import { reserve, refundAll, fail, succeeded, lockedAnswer, requestNet, accountKey, throttle } from './lockout.js';
-import { openChallenge, openRow, issueEmail, takeTry, codeMatches, claim, isDeviceId, isChallengeId, countDaily } from './challenge.js';
+import { reserve, refundAll, fail, lockedAnswer, requestNet, throttle } from './lockout.js';
+import { openChallenge, openRow, issueEmail, takeTry, codeMatches, claim, isDeviceId, isChallengeId } from './challenge.js';
 import { deviceNeedsEmail } from './devices.js';
-import { sendMail, accountNoticeEmail } from './mail.js';
 import { audit } from './audit.js';
 import { tidy, HIDDEN } from './profile.js';
 import { member, target } from './team.js';
-import { CRITICAL_CAP } from './account.js';
+import { needNoticeRoom, notify, notifyFirst } from './passkey-guard.js';
 import {
   verifyRegistration, verifyAssertion, counterVerdict, passkeyConfig, unb64url, b64url, PasskeyError,
 } from './passkey.js';
@@ -37,8 +37,6 @@ export const MAX_TRIES = 5;
 export const MAX_PASSKEYS = 5;
 const OPTIONS_MAX = 10; // how many times one page may ask for its options
 const ONCE_MS = 2 * 60 * 1000; // the step-up proof for one action (the same life as account.js)
-const NOTICE_CAP = CRITICAL_CAP; // the critical-notice class of account.js: its own per-account cap, never the per-actor budget or the sign-in OTP pool
-const POOL_MAX = 200; // the CMS's daily mail total (challenge.js PER_DAY)
 const NO_HASH = '0'.repeat(64);
 const ID_RE = /^[A-Za-z0-9_-]{22}$/;
 const POLL_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -84,49 +82,22 @@ function randomNumber() {
 
 const dayOf = (now) => new Date(now).toISOString().slice(0, 10);
 
-// ---------- notices (the person and the owner), with their own small budget ----------
-
-// Is there room for the security notice of a passkey change? (the person's own cap and the CMS's daily pool; nothing is counted here)
-async function needNoticeRoom(env, userId) {
-  const now = Date.now();
-  const row = await env.DB.prepare('SELECT n, first_at FROM login_fails WHERE key = ?').bind(`nc:${userId}`).first();
-  const full = row && row.first_at > now - NOTICE_CAP[1] && row.n >= NOTICE_CAP[0];
-  const day = await env.DB.prepare('SELECT n FROM mail_daily WHERE day = ?').bind(dayOf(now)).first();
-  if (full || (day?.n ?? 0) >= POOL_MAX) throw error(503, 'notice_unavailable', 'The notice email could not be sent, so nothing was changed. Try again later.');
-}
-
-// A fixed-text notice about user `userId` to the person and, when it is not the owner, to the owner. After the answer when ctx
-// allows. Never throws, never changes the answer; a failed send is audited with its error code only.
-async function notify(env, ctx, userId, kind) {
-  const send = async () => {
-    try {
-      const u = await env.DB.prepare('SELECT id, email, name, role FROM users WHERE id = ?').bind(userId).first();
-      if (!u) return;
-      const to = [u.email];
-      if (u.role !== 'owner' && kind !== 'passkey_removed_owner') {
-        const o = await env.DB.prepare("SELECT email FROM users WHERE role = 'owner' AND active = 1").first();
-        if (o?.email && o.email !== u.email) to.push(o.email);
-      }
-      for (const address of to) {
-        const now = Date.now();
-        if (!(await throttle(env, `nc:${userId}`, NOTICE_CAP[0], NOTICE_CAP[1], now)).ok) {
-          await audit(env, userId, 'passkey.notice_skipped', target(userId), { kind });
-          return;
-        }
-        const r = (await countDaily(env, now)) ? await sendMail(env, { to: address, ...accountNoticeEmail({ kind, name: u.name, at: now }) }) : { ok: false, code: 'E_DAILY_LIMIT_CMS' };
-        if (!r.ok) await audit(env, userId, 'mail.fail', target(userId), { code: r.code });
-      }
-    } catch {
-      // a notice never turns into an error
-    }
-  };
-  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(send());
-  else await send();
-}
-
 // ---------- pairings ----------
 
+// Who is asking, as the SERVER saw it: country and city from Cloudflare (request.cf) and a coarse browser and system kind. Shown on the
+// approving page. Never the address, never the full User-Agent.
+export function askerOf(request) {
+  const cf = request.cf || {};
+  const clean = (v, max) => (typeof v === 'string' ? v.replace(/[^\p{L}\p{N} .'-]/gu, '').trim().slice(0, max) : '');
+  const place = [clean(cf.city, 40), clean(cf.country, 2)].filter(Boolean).join(', ');
+  const ua = request.headers.get('user-agent') || '';
+  const system = /Windows/i.test(ua) ? 'Windows' : /Android/i.test(ua) ? 'Android' : /iPhone|iPad|iOS/i.test(ua) ? 'iOS' : /Mac OS X|Macintosh/i.test(ua) ? 'macOS' : /Linux|X11/i.test(ua) ? 'Linux' : '';
+  const app = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  return { place, browser: [app, system].filter(Boolean).join(' on ') };
+}
+
 async function newPairing(env, request, { kind, userId = null, label = '', deviceHash = null, withNumber = false }) {
+  const who = askerOf(request);
   const now = Date.now();
   const id = randomToken(16);
   const one = randomToken(16);
@@ -137,14 +108,14 @@ async function newPairing(env, request, { kind, userId = null, label = '', devic
     // one registration in progress per person: an earlier one ends
     ...(kind === 'register' ? [env.DB.prepare("UPDATE passkey_pairings SET state = 'dead' WHERE user_id = ? AND kind = 'register' AND state IN ('wait', 'ready')").bind(userId)] : []),
     env.DB.prepare(
-      `INSERT INTO passkey_pairings (id, kind, user_id, link_hash, poll_hash, number_hash, challenge, state, tries, opts, device_label, device_hash, expires_at, created_at, net_hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'wait', 0, 0, ?, ?, ?, ?, ?)`,
+      `INSERT INTO passkey_pairings (id, kind, user_id, link_hash, poll_hash, number_hash, challenge, state, tries, opts, device_label, device_hash, expires_at, created_at, net_hash, place, browser)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'wait', 0, 0, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       id, kind, userId, await pairingHash.link(env, one), await pairingHash.poll(env, poll),
-      number == null ? null : await pairingHash.number(env, id, number), randomToken(32), label, deviceHash, now + LIFE_MS, now, await pairingHash.net(env, request),
+      number == null ? null : await pairingHash.number(env, id, number), randomToken(32), label, deviceHash, now + LIFE_MS, now, await pairingHash.net(env, request), who.place, who.browser,
     ),
   ]);
-  return { id, one, poll, number };
+  return { id, one, poll, number, from: { place: who.place, browser: who.browser, at: now } };
 }
 
 const pageUrl = (cfg, kind, id, one) => `${cfg.origin}/passkey/${kind === 'register' ? 'r' : 'l'}#${id}.${one}`;
@@ -166,17 +137,23 @@ async function pairingForLink(env, id, one, now) {
   return row;
 }
 
+const fromOf = (row) => ({ place: row.place || '', browser: row.browser || '', at: row.created_at });
+
 const statusOf = (row, now) => (row.expires_at <= now && row.state === 'wait' ? 'expired' : row.state === 'dead' ? 'failed' : row.state);
 
 // ---------- passkey rows ----------
 
-const publicOf = (p) => ({
+const publicOf = (p, rpId) => ({
   id: p.id, name: p.name, createdAt: p.created_at, lastUsedAt: p.last_used_at ?? null,
   synced: p.backed_up === 1, // BS: the authenticator says it is backed up, so it is on more than one device
+  // made for another relying party (the RP ID was changed): it cannot sign in any more; remove it and add it again
+  needsAdding: rpId !== undefined && p.rp_id !== rpId,
 });
-const listOf = async (env, userId) => (await env.DB.prepare(
-  'SELECT id, name, created_at, last_used_at, backed_up FROM passkeys WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at, id',
-).bind(userId).all()).results.map(publicOf);
+const listOf = async (env, userId, rpId) => (await env.DB.prepare(
+  'SELECT id, name, created_at, last_used_at, backed_up, rp_id FROM passkeys WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at, id',
+).bind(userId).all()).results.map((p) => publicOf(p, rpId));
+// how many count toward the limit: only those of the current relying party
+const activeCount = async (env, userId, rpId) => (await env.DB.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ? AND revoked_at IS NULL AND rp_id = ?').bind(userId, rpId).first()).n;
 
 async function handleOf(env, userId) {
   await env.DB.prepare('INSERT OR IGNORE INTO passkey_users (user_id, handle) VALUES (?, ?)').bind(userId, randomToken(32)).run();
@@ -225,8 +202,10 @@ async function dummyKey() {
   return dummy.key;
 }
 
-// POST /passkey/options {id, one} -> {kind, publicKey}: what navigator.credentials.create() or .get() needs. Does not consume anything
-// (the page may be reloaded), but is limited per pairing and per network.
+// POST /passkey/options {id, one} -> {kind, label, from, publicKey}: what navigator.credentials.create() or .get() needs, and who is
+// asking (`from`: place and browser as the server saw them, the time; `label`: the computer's or the new passkey's name). Consumes
+// nothing but one of 10 asks of this pairing and is limited per network. The link's one-time value is removed from the address bar by
+// the page, so a reload shows "start again in the app" (the value is not kept anywhere).
 export async function optionsRoute(request, _m, env) {
   const cfg = needConfig(env);
   sameOrigin(request, cfg);
@@ -239,14 +218,16 @@ export async function optionsRoute(request, _m, env) {
   if (!taken) return failure();
   const timeout = Math.max(10000, row.expires_at - now);
   if (row.kind === 'login') {
-    return json({ kind: 'login', publicKey: { challenge: row.challenge, rpId: cfg.rpId, timeout, userVerification: 'required', allowCredentials: [] } });
+    return json({ kind: 'login', label: row.device_label, from: fromOf(row), publicKey: { challenge: row.challenge, rpId: cfg.rpId, timeout, userVerification: 'required', allowCredentials: [] } });
   }
   const u = await env.DB.prepare('SELECT id, name, username, email FROM users WHERE id = ? AND active = 1').bind(row.user_id).first();
   if (!u) return failure();
-  const exclude = (await env.DB.prepare('SELECT credential_id FROM passkeys WHERE user_id = ? AND revoked_at IS NULL').bind(u.id).all()).results
+  const exclude = (await env.DB.prepare('SELECT credential_id FROM passkeys WHERE user_id = ? AND revoked_at IS NULL AND rp_id = ?').bind(u.id, cfg.rpId).all()).results
     .map((r) => ({ type: 'public-key', id: r.credential_id }));
   return json({
     kind: 'register',
+    label: row.device_label,
+    from: fromOf(row),
     publicKey: {
       rp: { id: cfg.rpId, name: 'Mayobe Bros Admin' },
       user: { id: await handleOf(env, u.id), name: u.username || u.name, displayName: u.name },
@@ -284,7 +265,7 @@ export async function finishRoute(request, _m, env, ctx) {
   const tries = await takeTryOf(env, row.id, now);
   if (tries == null) return failure();
   try {
-    return row.kind === 'login' ? await finishLogin(env, ctx, cfg, row, b, tries, now) : await finishRegister(env, ctx, cfg, row, b, now);
+    return row.kind === 'login' ? await finishLogin(env, ctx, cfg, row, b, tries, now) : await finishRegister(env, ctx, cfg, row, b, tries, now);
   } catch (e) {
     if (e instanceof Response) throw e;
     if (!(e instanceof PasskeyError) && !(e instanceof TypeError) && !(e instanceof RangeError)) throw e;
@@ -295,12 +276,9 @@ export async function finishRoute(request, _m, env, ctx) {
 }
 
 async function finishLogin(env, ctx, cfg, row, b, tries, now) {
-  const given = typeof b.number === 'string' && NUMBER_RE.test(b.number) ? b.number : 'x';
-  const numberOk = safeEqual(await pairingHash.number(env, row.id, given), row.number_hash ?? NO_HASH) && given !== 'x';
+  const wrong = await numberRefusal(env, row, b, tries);
   const cred = isObj(b.credential) && isObj(b.credential.response) ? b.credential : null;
-  if (!numberOk) {
-    return json({ error: 'number_wrong', left: Math.max(0, MAX_TRIES - tries) }, 400);
-  }
+  if (wrong) return wrong;
   if (!cred || typeof cred.id !== 'string' || cred.id.length > 700) throw new PasskeyError('shape');
   const r = cred.response;
   const stored = await env.DB.prepare(
@@ -317,11 +295,12 @@ async function finishLogin(env, ctx, cfg, row, b, tries, now) {
     await verifyAssertion(parts, expect, await dummyKey()).catch(() => {}); // the same work for an unknown or revoked passkey
     throw new PasskeyError('unknown');
   }
-  if (r.userHandle !== undefined && r.userHandle !== null && r.userHandle !== '') {
-    const h = await env.DB.prepare('SELECT handle FROM passkey_users WHERE user_id = ?').bind(stored.user_id).first();
-    if (!h || !safeEqual(String(r.userHandle), h.handle)) throw new PasskeyError('handle');
-  }
-  const res = await verifyAssertion(parts, expect, stored.public_key);
+  // The sign-in names nobody, so the authenticator must send back the user handle (L3 7.2 step 6) and it must be this person's.
+  if (typeof r.userHandle !== 'string' || r.userHandle === '') throw new PasskeyError('handle');
+  const h = await env.DB.prepare('SELECT handle FROM passkey_users WHERE user_id = ?').bind(stored.user_id).first();
+  if (!h || !safeEqual(r.userHandle, h.handle)) throw new PasskeyError('handle');
+  if (stored.rp_id !== cfg.rpId) throw new PasskeyError('rp_id');
+  const res = await verifyAssertion(parts, { ...expect, eligible: stored.eligible === 1 }, stored.public_key);
   if (counterVerdict(stored.counter, res.counter) === 'suspect') {
     await env.DB.prepare('UPDATE passkeys SET suspect = 1, revoked_at = ? WHERE id = ? AND revoked_at IS NULL').bind(now, stored.id).run();
     await env.DB.prepare("UPDATE passkey_pairings SET state = 'dead' WHERE id = ?").bind(row.id).run();
@@ -331,8 +310,8 @@ async function finishLogin(env, ctx, cfg, row, b, tries, now) {
   }
   // the counter is moved only from the value that was read (two replays of one assertion: one wins)
   const moved = await env.DB.prepare(
-    'UPDATE passkeys SET counter = ?, backed_up = ?, eligible = ?, last_used_at = ? WHERE id = ? AND counter = ? AND revoked_at IS NULL RETURNING id',
-  ).bind(res.counter, res.backedUp ? 1 : 0, res.backupEligible ? 1 : 0, now, stored.id, stored.counter).first();
+    'UPDATE passkeys SET counter = ?, backed_up = ?, last_used_at = ? WHERE id = ? AND counter = ? AND revoked_at IS NULL RETURNING id', // BE is never overwritten
+  ).bind(res.counter, res.backedUp ? 1 : 0, now, stored.id, stored.counter).first();
   if (!moved) throw new PasskeyError('race');
   const won = await env.DB.prepare(
     "UPDATE passkey_pairings SET state = 'ready', approved_credential = ?, user_id = ? WHERE id = ? AND state = 'wait' AND expires_at > ? RETURNING id",
@@ -342,7 +321,20 @@ async function finishLogin(env, ctx, cfg, row, b, tries, now) {
   return json({ ok: true });
 }
 
-async function finishRegister(env, ctx, cfg, row, b, now) {
+// The number the app shows, typed on the page: the same for sign-in and for adding a passkey. A wrong, missing or malformed one is a
+// counted try (taken before this runs); the 5th ends the pairing.
+async function numberRefusal(env, row, b, tries) {
+  const given = typeof b.number === 'string' && NUMBER_RE.test(b.number) ? b.number : 'x';
+  const ok = safeEqual(await pairingHash.number(env, row.id, given), row.number_hash ?? NO_HASH) && given !== 'x';
+  if (ok) return null;
+  // the challenge is made again: the assertion that was sent with the wrong number cannot be tried a second time
+  await env.DB.prepare("UPDATE passkey_pairings SET challenge = ? WHERE id = ? AND state = 'wait'").bind(randomToken(32), row.id).run();
+  return json({ error: 'number_wrong', left: Math.max(0, MAX_TRIES - tries) }, 400);
+}
+
+async function finishRegister(env, _ctx, cfg, row, b, tries, now) {
+  const wrong = await numberRefusal(env, row, b, tries);
+  if (wrong) return wrong;
   const cred = isObj(b.credential) && isObj(b.credential.response) ? b.credential : null;
   if (!cred || typeof cred.id !== 'string') throw new PasskeyError('shape');
   const u = await env.DB.prepare('SELECT id FROM users WHERE id = ? AND active = 1').bind(row.user_id).first();
@@ -352,25 +344,30 @@ async function finishRegister(env, ctx, cfg, row, b, now) {
     { challenge: row.challenge, origin: cfg.origin, rpId: cfg.rpId },
   );
   if (cred.id !== out.credentialId) throw new PasskeyError('credential_id');
+  // The notice goes out BEFORE the passkey exists: a person who cannot be told never gets a new passkey (fail closed).
+  await notifyFirst(env, row.user_id, 'passkey_added');
   const [ins] = await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO passkeys (user_id, credential_id, public_key, counter, backed_up, eligible, name, created_at)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+      `INSERT INTO passkeys (user_id, credential_id, public_key, counter, backed_up, eligible, name, created_at, rp_id)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?11
        WHERE EXISTS (SELECT 1 FROM passkey_pairings WHERE id = ?9 AND state = 'wait' AND expires_at > ?8)
-         AND (SELECT COUNT(*) FROM passkeys WHERE user_id = ?1 AND revoked_at IS NULL) < ?10
+         AND (SELECT COUNT(*) FROM passkeys WHERE user_id = ?1 AND revoked_at IS NULL AND rp_id = ?11) < ?10
        RETURNING id`,
-    ).bind(row.user_id, out.credentialId, out.publicKey, out.counter, out.backedUp ? 1 : 0, out.backupEligible ? 1 : 0, row.device_label || 'Passkey', now, row.id, MAX_PASSKEYS),
+    ).bind(row.user_id, out.credentialId, out.publicKey, out.counter, out.backedUp ? 1 : 0, out.backupEligible ? 1 : 0, row.device_label || 'Passkey', now, row.id, MAX_PASSKEYS, cfg.rpId),
     env.DB.prepare(
       "UPDATE passkey_pairings SET state = 'ready', approved_credential = (SELECT id FROM passkeys WHERE credential_id = ?1 AND user_id = ?2) WHERE id = ?3 AND state = 'wait' AND EXISTS (SELECT 1 FROM passkeys WHERE credential_id = ?1 AND user_id = ?2 AND created_at = ?4)",
     ).bind(out.credentialId, row.user_id, row.id, now),
-  ]).catch((e) => {
+  ]).catch(async (e) => {
+    await audit(env, row.user_id, 'passkey.notice_without_change', target(row.user_id), { kind: 'passkey_added' });
     if (/UNIQUE|constraint/i.test(String(e?.message))) throw new PasskeyError('duplicate');
     throw e;
   });
   const created = ins?.results?.[0];
-  if (!created) throw new PasskeyError('not_added');
+  if (!created) {
+    await audit(env, row.user_id, 'passkey.notice_without_change', target(row.user_id), { kind: 'passkey_added' }); // the person was told, nothing was added
+    throw new PasskeyError('not_added');
+  }
   await audit(env, row.user_id, 'passkey.added', target(row.user_id), { passkey: created.id, synced: out.backedUp });
-  await notify(env, ctx, row.user_id, 'passkey_added');
   return json({ ok: true });
 }
 
@@ -388,12 +385,17 @@ export async function availableRoute(_request, _m, env) {
 // POST /v1/auth/passkey/begin {deviceId, deviceName?} -> {id, url, poll, number, expiresIn: 120}. No username: the passkey says who.
 export async function loginBeginRoute(request, _m, env) {
   const cfg = needConfig(env);
-  await rateNet(env, request, 'begin', 10, 10 * 60e3);
+  // Three limits: per network (its own bucket, not the sign-in's), per computer (the device id the app sends), and for everybody in a
+  // day, so nobody can fill the table or use up a shared network's room (rows live 24 hours).
+  await rateNet(env, request, 'begin', 30, 10 * 60e3);
+  await rate(env, 'pk:begin:all', 2000, 86400e3);
   const b = await readJson(request, SMALL);
   const device = deviceOf(b.deviceName);
   if (!isDeviceId(b.deviceId) || device === null) return error(400, 'bad_request');
-  const p = await newPairing(env, request, { kind: 'login', label: device, deviceHash: await sha256Hex(b.deviceId), withNumber: true });
-  return json({ id: p.id, url: pageUrl(cfg, 'login', p.id, p.one), poll: p.poll, number: p.number, expiresIn: LIFE_MS / 1000 });
+  const deviceHash = await sha256Hex(b.deviceId);
+  await rate(env, `pk:begin:dev:${deviceHash}`, 10, 10 * 60e3);
+  const p = await newPairing(env, request, { kind: 'login', label: device, deviceHash, withNumber: true });
+  return json({ id: p.id, url: pageUrl(cfg, 'login', p.id, p.one), poll: p.poll, number: p.number, label: device, from: p.from, expiresIn: LIFE_MS / 1000 });
 }
 
 // The user a pairing was approved for, with the passkey that did it; null when either is gone.
@@ -425,8 +427,10 @@ export async function loginPollRoute(request, _m, env, ctx) {
   const a = await approvedFor(env, row);
   if (!a) return json({ status: 'failed' });
   const { u } = a;
-  // the account's lockout and the network's apply as for a password sign-in
-  const { wait, slots } = await reserve(env, [requestNet(request), accountKey(u.email)], now);
+  // DECISION (review I-3): a passkey sign-in is NOT held back by the password backoff of the account, or anybody who knows a team email
+  // could lock the person out of the phishing-resistant method by guessing passwords. Still in force: the owner-cleared hard lock
+  // below, deactivation, the network's limits, and the pairing's own number and try counters.
+  const { wait, slots } = await reserve(env, [requestNet(request)], now);
   if (wait) return lockedAnswer(wait);
   if (u.otp_locked_at != null) {
     await refundAll(env, slots);
@@ -466,7 +470,7 @@ export async function deviceOtpRoute(request, _m, env, ctx) {
   const a = row && row.device_hash === deviceHash ? await approvedFor(env, row) : null;
   if (!a || a.p.revoked_at != null || a.u.active !== 1) return error(401, 'email_otp_expired');
   const { u } = a;
-  const { wait, slots } = await reserve(env, [requestNet(request), accountKey(u.email)], now);
+  const { wait, slots } = await reserve(env, [requestNet(request)], now); // see the poll route: not the account's password backoff
   if (wait) return lockedAnswer(wait);
   if (u.otp_locked_at != null) {
     await refundAll(env, slots);
@@ -526,9 +530,9 @@ async function takeProof(env, user, session) {
 
 // GET /v1/me/passkeys -> {passkeys: [{id, name, createdAt, lastUsedAt, synced}], max}. Never key material.
 export async function listRoute(request, _m, env) {
-  needConfig(env);
+  const cfg = needConfig(env);
   const { user } = await requireSession(env, request);
-  return json({ passkeys: await listOf(env, user.id), max: MAX_PASSKEYS });
+  return json({ passkeys: await listOf(env, user.id, cfg.rpId), max: MAX_PASSKEYS });
 }
 
 // POST /v1/me/passkeys/begin {key, name} -> {id, url, poll, expiresIn}. The password AND a fresh passkey step-up proof; at most 5.
@@ -541,15 +545,15 @@ export async function registerBeginRoute(request, _m, env, ctx) {
   if (typeof b.key !== 'string' || typeof b.name !== 'string') return error(400, 'bad_request');
   const name = cleanName(b.name);
   if (!name) return json({ error: 'invalid', fields: { name: 'Name needs 1 to 40 letters or digits.' } }, 422);
-  if ((await listOf(env, user.id)).length >= MAX_PASSKEYS) return error(409, 'too_many_passkeys');
+  if ((await activeCount(env, user.id, cfg.rpId)) >= MAX_PASSKEYS) return error(409, 'too_many_passkeys');
   await peekProof(env, user, session);
   const refused = await checkCurrent(env, request, user, { key: b.key }, 'passkey_add', ctx);
   if (refused) return refused.res;
   await takeProof(env, user, session);
   await needNoticeRoom(env, user.id);
-  const p = await newPairing(env, request, { kind: 'register', userId: user.id, label: name });
+  const p = await newPairing(env, request, { kind: 'register', userId: user.id, label: name, withNumber: true });
   await audit(env, user.id, 'passkey.begin', target(user.id), {});
-  return json({ id: p.id, url: pageUrl(cfg, 'register', p.id, p.one), poll: p.poll, expiresIn: LIFE_MS / 1000 });
+  return json({ id: p.id, url: pageUrl(cfg, 'register', p.id, p.one), poll: p.poll, number: p.number, label: name, from: p.from, expiresIn: LIFE_MS / 1000 });
 }
 
 // GET /v1/me/passkeys/poll?id=<pairing id> with the header X-Poll (the poll secret) -> {status: 'wait' | 'expired' | 'failed' | 'ready',
@@ -572,21 +576,22 @@ export async function registerPollRoute(request, _m, env) {
 
 // PATCH /v1/me/passkeys/:id {name} -> {passkey}. 404 for another person's or an ended one.
 export async function renameRoute(request, m, env) {
-  needConfig(env);
-  const { user } = await requireSession(env, request);
+  const cfg = needConfig(env);
+  const { user, session } = await requireSession(env, request);
   await rate(env, `rl:passkey:${user.id}`, 10, 3600e3);
   const b = await readJson(request, SMALL);
   const name = typeof b.name === 'string' ? cleanName(b.name) : null;
   if (!name) return json({ error: 'invalid', fields: { name: 'Name needs 1 to 40 letters or digits.' } }, 422);
-  const row = await env.DB.prepare('UPDATE passkeys SET name = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL RETURNING id, name, created_at, last_used_at, backed_up')
+  await takeProof(env, user, session); // a renamed passkey can hide which device it is: the same fresh authenticator OTP as adding or removing
+  const row = await env.DB.prepare('UPDATE passkeys SET name = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL RETURNING id, name, created_at, last_used_at, backed_up, rp_id')
     .bind(name, Number(m[1]), user.id).first();
   if (!row) return error(404, 'not_found');
   await audit(env, user.id, 'passkey.renamed', target(user.id), { passkey: row.id });
-  return json({ passkey: publicOf(row) });
+  return json({ passkey: publicOf(row, cfg.rpId) });
 }
 
 // DELETE /v1/me/passkeys/:id -> 204; the "passkey" step-up proof is used up. 403 step_up_required, 404 not_found, 503 notice_unavailable.
-export async function removeRoute(request, m, env, ctx) {
+export async function removeRoute(request, m, env) {
   needConfig(env);
   const { user, session } = await requireSession(env, request);
   await rate(env, `rl:passkey:${user.id}`, 10, 3600e3);
@@ -596,10 +601,13 @@ export async function removeRoute(request, m, env, ctx) {
   if (!mine) return error(404, 'not_found');
   await needNoticeRoom(env, user.id);
   await takeProof(env, user, session);
+  await notifyFirst(env, user.id, 'passkey_removed'); // the notice first: 503 notice_unavailable leaves the passkey as it is
   const r = await env.DB.prepare('UPDATE passkeys SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL RETURNING id').bind(Date.now(), id, user.id).first();
-  if (!r) return error(404, 'not_found');
+  if (!r) {
+    await audit(env, user.id, 'passkey.notice_without_change', target(user.id), { kind: 'passkey_removed' });
+    return error(404, 'not_found');
+  }
   await audit(env, user.id, 'passkey.removed', target(user.id), { passkey: id });
-  await notify(env, ctx, user.id, 'passkey_removed');
   return noContent();
 }
 
@@ -607,22 +615,24 @@ export async function removeRoute(request, m, env, ctx) {
 
 // GET /v1/team/:id/passkeys (owner only) -> {passkeys}. DELETE /v1/team/:id/passkeys/:pid (owner only) -> 204, audited, the member is told.
 export async function teamListRoute(request, m, env) {
-  needConfig(env);
+  const cfg = needConfig(env);
   await requireSession(env, request, { roles: ['owner'] });
   const u = await member(env, m[1], { allowOwner: true });
-  return json({ passkeys: await listOf(env, u.id) });
+  return json({ passkeys: await listOf(env, u.id, cfg.rpId) });
 }
-export async function teamRemoveRoute(request, m, env, ctx) {
+export async function teamRemoveRoute(request, m, env) {
   needConfig(env);
   const { user } = await requireSession(env, request, { roles: ['owner'] });
-  const u = await member(env, m[1], { allowOwner: true });
+  const u = await member(env, m[1]); // never an owner: the owner's own passkeys go through /v1/me/passkeys (fresh proof, notice)
   const mine = await env.DB.prepare('SELECT id FROM passkeys WHERE id = ? AND user_id = ? AND revoked_at IS NULL').bind(Number(m[2]), u.id).first();
   if (!mine) return error(404, 'not_found');
-  await needNoticeRoom(env, u.id);
+  await notifyFirst(env, u.id, 'passkey_removed_owner'); // the member is told first; no room, no removal
   const r = await env.DB.prepare('UPDATE passkeys SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL RETURNING id').bind(Date.now(), mine.id, u.id).first();
-  if (!r) return error(404, 'not_found');
+  if (!r) {
+    await audit(env, user.id, 'passkey.notice_without_change', target(u.id), { kind: 'passkey_removed_owner' });
+    return error(404, 'not_found');
+  }
   await audit(env, user.id, 'passkey.removed_by_owner', target(u.id), { passkey: mine.id });
-  if (u.id !== user.id) await notify(env, ctx, u.id, 'passkey_removed_owner');
   return noContent();
 }
 

@@ -15,6 +15,7 @@ import {
   openChallenge, openRow, bumpTry, toEmailStage, claimAt, issueEmail, takeTry, codeMatches, claim, isDeviceId, isChallengeId,
   mailFailedRecently,
 } from './challenge.js';
+import { passkeysRemainCheck, passkeysRemainNotice } from './passkey-guard.js';
 import { rememberDevice, forgetNewDevice, newDeviceAlerts, deviceNeedsEmail, securityNotice } from './devices.js';
 
 export { netKey };
@@ -352,11 +353,13 @@ export async function passwordRoute(request, _m, env, ctx) {
   if (!isKey(key) || !isKey(newKey)) return error(400, 'bad_key');
   const refused = await checkCurrent(env, request, user, { key, code: user.totp_on === 1, totp, backup }, 'password_change', ctx);
   if (refused) return refused.res;
+  const remain = await passkeysRemainCheck(env, user.id); // passkeys stay after a change of one's own password: say so (fail closed)
   await env.DB.batch([
     env.DB.prepare('UPDATE users SET pw_hash = ? WHERE id = ?').bind(await hmacHex(env.PEPPER, newKey), user.id),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').bind(user.id, session.id),
   ]);
   await audit(env, user.id, 'auth.password_changed', `user:${user.id}`);
   await securityNotice(env, ctx, user, 'password');
+  if (remain) await passkeysRemainNotice(env, ctx, user.id);
   return noContent();
 }

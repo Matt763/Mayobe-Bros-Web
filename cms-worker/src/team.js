@@ -17,6 +17,7 @@ import { sendMail, tempPasswordEmail } from './mail.js';
 import { countDaily } from './challenge.js';
 import { limit } from './limits.js';
 import { NOT_LAST_OWNER } from './owner-guard.js';
+import { endPasskeys } from './passkey-guard.js';
 
 const JSON_LIMIT = 64 * 1024; // same as JSON_LIMIT in index.js (not imported: index.js imports this file)
 const TEAM_ROLES = ['admin', 'publisher']; // the roles the owner can give; never a second owner
@@ -173,7 +174,7 @@ export async function patchRoute(request, m, env) {
     notes.push(['team.active', { active: active === 1 }]);
   }
   // a deactivated person's app is told why (account_off); a role change only signs out
-  if (active === 0) steps.push(...recordEnds(env, 'deactivated', 'user_id = ?', [u.id]));
+  if (active === 0) steps.push(...recordEnds(env, 'deactivated', 'user_id = ?', [u.id]), ...endPasskeys(env, u.id)); // passkeys end with the account's access
   if (notes.some(([a]) => a === 'team.role') || active === 0) steps.push(env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id));
   // deactivation forgets the person's devices too, so a sign-in after reactivation alerts again
   if (active === 0) steps.push(env.DB.prepare('UPDATE devices SET removed_at = ? WHERE user_id = ? AND removed_at IS NULL').bind(Date.now(), u.id));
@@ -204,6 +205,7 @@ export async function resetRoute(request, m, env) {
     env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind(accountKey(u.email)),
     env.DB.prepare('DELETE FROM recovery_codes WHERE user_id = ?').bind(u.id),
     ...recordEnds(env, 'reset', 'user_id = ?', [u.id]),
+    ...endPasskeys(env, u.id, now), // a reset is a recovery: passkeys do not outlive it
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id),
     env.DB.prepare('UPDATE devices SET removed_at = ? WHERE user_id = ? AND removed_at IS NULL').bind(now, u.id),
     env.DB.prepare(TEMP_UPSERT).bind(u.id, await tempHash(env.PEPPER, temp), now + TEMP_RESET_MS, now),

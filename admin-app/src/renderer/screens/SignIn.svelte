@@ -14,7 +14,7 @@
   //   invite   accept an invitation (username, invitation key, a new password): unchanged flow, same checklist.
   // then the OTP steps (OtpStep.svelte). Passwords live only in this component and are cleared as soon as they are sent:
   // main keeps the derived key for the OTP steps.
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { cms, safe, type Fail } from '../lib/cms';
   import { firstFieldToFix } from '../lib/passwordChecklist';
   import { asMe, canCreate, createMessage, isSetUp, nameProblem, passwordProblem, signInMessage, MESSAGES, type Me } from '../lib/forms';
@@ -26,9 +26,11 @@
   import GatedButton from '../ui/GatedButton.svelte';
   import OtpStep, { type Start } from './OtpStep.svelte';
   import Icon from '../ui/Icon.svelte';
+  import PasskeySignIn from './PasskeySignIn.svelte';
+  import { PASSKEY_TEXT } from '../lib/passkeys';
   import type { OtpStep as Step, TempStep } from '../../shared/ipc';
 
-  type Mode = 'signin' | 'invite' | 'temp' | 'check' | 'create';
+  type Mode = 'signin' | 'invite' | 'temp' | 'check' | 'create' | 'passkey';
   let mode = $state<Mode>('signin');
   /** Where "create" came from, so a wrong temporary password goes back to its field. */
   let from = $state<'temp' | 'check'>('temp');
@@ -59,6 +61,13 @@
     timer = null;
   }
   onDestroy(stopTimer);
+
+  /** Whether the server has passkeys switched on: the button shows only then (never a button that cannot work). */
+  let passkeysOn = $state(false);
+  onMount(async () => {
+    const r = await safe(() => cms.passkey('available'));
+    passkeysOn = r.ok && (r.data as { available?: unknown } | null)?.available === true;
+  });
 
   function startWait(seconds: number) {
     stopTimer();
@@ -294,7 +303,7 @@
   );
 </script>
 
-<main class="screen" class:compact={!otp && (mode === 'create' || mode === 'invite')}>
+<main class="screen" class:compact={!otp && (mode === 'create' || mode === 'invite')} class:wide={mode === 'passkey'}>
   <div class="auth-head">
     <span class="auth-badge"><Icon name={otp ? 'shield-check' : mode === 'create' || mode === 'check' ? 'key-round' : 'lock-keyhole'} size={28} /></span>
     <p class="brand">Mayobe Bros Admin</p>
@@ -303,6 +312,8 @@
   <section class="panel auth-card" aria-labelledby={otp ? 'otp-title' : 'si-title'}>
     {#if otp}
       <OtpStep kind={otp.kind} start={otp.start} onSignedIn={signedIn} onBack={back} />
+    {:else if mode === 'passkey'}
+      <PasskeySignIn onSignedIn={signedIn} onBack={() => goto('signin', 'si-email')} />
     {:else}
       <h1 id="si-title" tabindex="-1">{heading}</h1>
       {#if mode === 'signin'}
@@ -319,6 +330,11 @@
           </GatedButton>
           {#if formError}<p class="form-error" id="si-form-error" role="alert">{formError}</p>{/if}
         </form>
+        {#if passkeysOn}
+          <button type="button" class="btn btn-secondary btn-block passkey-btn" data-testid="passkey-signin" onclick={() => goto('passkey', 'si-title')}>
+            <Icon name="key-round" size={17} />{PASSKEY_TEXT.signInButton}
+          </button>
+        {/if}
         <p class="hint forgot">{MESSAGES.forgot}</p>
         <div class="actions">
           <button type="button" class="link-btn" onclick={() => goto('temp', 'si-email')}>I have a temporary password</button>
@@ -396,6 +412,8 @@
 
 <style>
   .forgot { margin-top: 1rem; }
+  .passkey-btn { margin-top: 0.75rem; }
+  main.wide :global(.auth-card) { width: min(46rem, 100%); }
   .muted { color: var(--text-3); white-space: nowrap; }
   .panel > h1 { margin-bottom: 1.25rem; }
   .panel > .actions { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--t-hairline); }

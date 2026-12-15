@@ -13,6 +13,7 @@
     TEAM_TEXT, asTeam, asList, inviteMessage, teamMessage, usernameProblem, resetResult, emailedLine, SHOWN_MS, when, day, type Member, type Session, type Device,
   } from '../lib/team';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import TeamPasskeys from './TeamPasskeys.svelte';
   import StepUpDialog from './StepUpDialog.svelte';
   import Dialog from '../ui/Dialog.svelte';
   import { ACCOUNT_TEXT, accountMessage, needsStepUp, identityChanges, identityProblems, namesMatch, deleteBlock, emailOtpProblem, cleanEmailOtp } from '../lib/account';
@@ -602,6 +603,7 @@
               onclick={() => { if (!delBlock) askDelete(); }}>Delete</button>
             {#if delBlock}<p class="muted" id="del-why">{delBlock}</p>{/if}
           </div>
+          {#key open.id}<TeamPasskeys userId={open.id} name={open.name} />{/key}
           {#if pendingEmail}
             <form class="edit" novalidate onsubmit={confirmEmail} aria-label="Confirm the new email of {open.name}">
               <div class="field">

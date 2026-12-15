@@ -5,6 +5,8 @@
 -- `passkeys`: one row per registered credential. Everything here is PUBLIC data (the credential id and the public key): a leak of this
 -- table cannot sign anybody in. `public_key` is the 65-byte uncompressed P-256 point, base64url. `counter` is the last signature
 -- counter seen (0 stays 0 for synced passkeys). `backed_up` is the authenticator's BS flag (a synced passkey), `eligible` its BE flag.
+-- `rp_id` is the relying party the credential was made for: after a change of PASSKEY_RP_ID the old ones are listed as "needs adding again"
+-- and no longer count toward the limit of 5 (the owner or the person removes them).
 -- `suspect` is set when a counter went backwards (the credential is ended, `revoked_at`, and the owner is told).
 CREATE TABLE IF NOT EXISTS passkeys (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -18,7 +20,8 @@ CREATE TABLE IF NOT EXISTS passkeys (
   created_at    INTEGER NOT NULL,
   last_used_at  INTEGER,
   revoked_at    INTEGER,
-  suspect       INTEGER NOT NULL DEFAULT 0 CHECK (suspect IN (0, 1))
+  suspect       INTEGER NOT NULL DEFAULT 0 CHECK (suspect IN (0, 1)),
+  rp_id         TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys(user_id, revoked_at);
 
@@ -34,7 +37,9 @@ CREATE TABLE IF NOT EXISTS passkey_users (
 --   link_hash      HMAC(PEPPER, "pkl:" + the one-time value in the page link); the link is `<origin>/passkey/{r|l}#<id>.<one-time>`
 --   poll_hash      HMAC(PEPPER, "pkp:" + the poll secret that only the app holds)
 --   number_hash    login only: HMAC(PEPPER, "pkn:<id>:<the 6-digit number shown in the app>")
---   challenge      32 random bytes, base64url; made again after a wrong number
+--   challenge      32 random bytes, base64url; made again after a wrong number (the page then asks for its options again)
+--   place, browser who asked, as the SERVER saw it when the pairing was made (Cloudflare country and city; a coarse browser and system
+--                  kind from the User-Agent): shown on the approving page so the person can tell who is asking
 --   state          wait -> ready (a browser proved a passkey) -> used (the app collected it); dead: too many tries
 --   tries          wrong numbers and failed proofs; the 5th ends the pairing (dead)
 --   opts           how many times the page asked for the options (a small cap)
@@ -55,6 +60,8 @@ CREATE TABLE IF NOT EXISTS passkey_pairings (
   tries               INTEGER NOT NULL DEFAULT 0,
   opts                INTEGER NOT NULL DEFAULT 0,
   device_label        TEXT    NOT NULL DEFAULT '',
+  place               TEXT    NOT NULL DEFAULT '',
+  browser             TEXT    NOT NULL DEFAULT '',
   device_hash         TEXT,
   device_challenge    TEXT,
   expires_at          INTEGER NOT NULL,

@@ -47,6 +47,7 @@ describe('registerIpc', () => {
     cancelSignIn: vi.fn(() => undefined),
     unlock: vi.fn(async () => ({ ok: true as const, data: null })),
     changePassword: vi.fn(async () => ({ ok: true as const, data: null })),
+    passkey: vi.fn(async () => ({ ok: true as const, data: { available: false } })),
     state: vi.fn(() => ({ signedIn: false, locked: false, canRemember: true })),
   };
   const pickPhoto = vi.fn(async () => null);

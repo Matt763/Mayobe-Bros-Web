@@ -260,6 +260,13 @@ const ACCOUNT_NOTICES = {
     intro: ['The owner removed a passkey from your Mayobe Bros Admin account. It can no longer be used to sign in. Your password and authenticator still work.'],
     notYou: ['Questions?', 'If this surprises you, ask the owner.'],
   },
+  passkeys_remain: {
+    subject: 'Your passkeys still work on Mayobe Bros Admin',
+    kick: 'Security notice',
+    title: 'Your passkeys still work',
+    intro: ['You changed your password or authenticator for Mayobe Bros Admin. Passkeys added to your account still work after this change.'],
+    notYou: ['Was this not you?', 'Remove every passkey you do not know in Account, change your password and tell the owner.'],
+  },
   passkey_suspect: {
     subject: 'A passkey of a Mayobe Bros Admin account was ended for safety',
     kick: 'Security notice',

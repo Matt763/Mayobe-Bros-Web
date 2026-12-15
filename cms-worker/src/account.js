@@ -38,6 +38,7 @@ import { countDaily } from './challenge.js';
 import { catalog, postAuthors } from './catalog.js';
 import { sendMail, accountNoticeEmail, emailChangeOtpEmail, oneLine } from './mail.js';
 import { NOT_LAST_OWNER } from './owner-guard.js';
+import { endPasskeys } from './passkey-guard.js';
 
 const SMALL = 4 * 1024; // every body here is a few short fields
 const EMAIL_OTP_LEN = 8;
@@ -258,7 +259,7 @@ async function claimPending(env, userId, text) {
 // Puts the claimed address on the person and ends their sessions (all of them but `keepSession`), in one batch; the later statements
 // run only when the change went through. Devices are kept (a trusted computer stays trusted: the person did not lose it, and the
 // new address already proved itself with the OTP). Returns true, or false when another account holds the address meanwhile.
-async function applyEmail(env, subject, newEmail, keepSession, now) {
+async function applyEmail(env, subject, newEmail, keepSession, now, { endKeys = false } = {}) {
   const same = 'EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ?)';
   let out;
   try {
@@ -268,6 +269,8 @@ async function applyEmail(env, subject, newEmail, keepSession, now) {
       ...recordEnds(env, 'reset', `user_id = ? AND id != ? AND ${same}`, [subject.id, keepSession, subject.id, newEmail], now),
       env.DB.prepare(`DELETE FROM sessions WHERE user_id = ? AND id != ? AND ${same}`).bind(subject.id, keepSession, subject.id, newEmail),
       env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind(accountKey(subject.email)),
+      // the owner changed the email: that is a recovery, so passkeys end too (only while the change really happened)
+      ...(endKeys ? endPasskeys(env, subject.id, now).map((st) => st) : []),
     ]);
   } catch (e) {
     if (/UNIQUE/i.test(String(e?.message))) return false;
@@ -448,6 +451,7 @@ export async function teamIdentityRoute(request, m, env, ctx) {
   }
   if (username) {
     steps.push(env.DB.prepare(`UPDATE users SET username = ?2 WHERE id = ?1 AND ${stillThere}`).bind(u.id, username));
+    steps.push(...endPasskeys(env, u.id)); // the owner changed how they sign in: passkeys end with it
     changed.push('username');
   }
   try {
@@ -477,7 +481,7 @@ export async function teamEmailConfirmRoute(request, m, env, ctx) {
   await needNoticeRoom(env, u.id);
   const got = await claimPending(env, u.id, b.otp);
   if (got.err) return error(400, got.err);
-  if (!(await applyEmail(env, u, got.row.new_email, '', Date.now()))) return error(409, 'email_unavailable');
+  if (!(await applyEmail(env, u, got.row.new_email, '', Date.now(), { endKeys: true }))) return error(409, 'email_unavailable');
   await audit(env, user.id, 'team.email', target(u.id), { fields: ['email'], sessionsEnded: true });
   await notice(env, ctx, user.id, u, u.email, 'email_owner'); // the OLD address, only now that the change is made
   return json(await entry(env, u.id));
@@ -502,6 +506,7 @@ export async function teamAuthenticatorResetRoute(request, m, env, ctx) {
     ).bind(u.id),
     env.DB.prepare('DELETE FROM recovery_codes WHERE user_id = ?').bind(u.id),
     env.DB.prepare('UPDATE devices SET email_ok_at = NULL WHERE user_id = ?').bind(u.id),
+    ...endPasskeys(env, u.id, now), // an owner's reset of the authenticator is a recovery: passkeys end with it
     ...recordEnds(env, 'reset', 'user_id = ?', [u.id], now),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id),
   ]);

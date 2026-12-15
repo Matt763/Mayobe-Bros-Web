@@ -15,6 +15,7 @@
   import { backupSignIn, locked, me, reloadMe, signedOut, syncState } from '../lib/stores';
   import { ACCOUNT_TEXT, accountMessage, needsStepUp, usernameBad, emailOtpProblem, cleanEmailOtp } from '../lib/account';
   import StepUpDialog from './StepUpDialog.svelte';
+  import PasskeysCard from './PasskeysCard.svelte';
   import { OPT_OUT_URL, OPT_OUT_LINE, OPT_OUT_LABEL } from '../lib/optOut';
   import { TEAM_TEXT, asList, teamMessage, when, type Session, type Device } from '../lib/team';
   import ConfirmDialog from './ConfirmDialog.svelte';
@@ -623,6 +624,8 @@
           </form>
         {/if}
       </section>
+
+      <PasskeysCard />
 
       <section class="card" aria-labelledby="ot-title" data-testid="others-card">
         <h2 id="ot-title">Sign out everywhere else</h2>

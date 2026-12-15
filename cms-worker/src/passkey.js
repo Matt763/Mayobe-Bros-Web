@@ -148,6 +148,21 @@ export function derToRaw(sig) {
   return out;
 }
 
+// P-256 group order. A signature (r, s) and (r, n - s) both verify; the low-S form is the one used, so a high-S signature is made
+// the same as its twin before it is verified (nothing in this design keys on the signature bytes; refusing high-S would lock out
+// authenticators that legitimately make it).
+const N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+function lowS(raw) {
+  let s = 0n;
+  for (let i = 32; i < 64; i++) s = (s << 8n) | BigInt(raw[i]);
+  if (s === 0n || s >= N) refuse('sig');
+  if (s > N / 2n) {
+    s = N - s;
+    for (let i = 63; i >= 32; i--) { raw[i] = Number(s & 0xffn); s >>= 8n; }
+  }
+  return raw;
+}
+
 // ---------- the pieces of a response ----------
 
 async function sha256(bytes) {
@@ -232,7 +247,7 @@ export async function verifyRegistration(response, expect) {
 export async function verifyAssertion(response, expect, publicKey) {
   checkClientData(response.clientDataJSON, 'webauthn.get', expect.challenge, expect.origin);
   const a = await parseAuthData(response.authenticatorData, expect.rpId, { attested: false });
-  const raw = derToRaw(response.signature);
+  const raw = lowS(derToRaw(response.signature));
   const key = await importPoint(unb64url(publicKey, 65)).catch(() => refuse('key'));
   const hash = await sha256(response.clientDataJSON);
   const data = new Uint8Array(response.authenticatorData.length + 32);
@@ -240,6 +255,9 @@ export async function verifyAssertion(response, expect, publicKey) {
   data.set(hash, response.authenticatorData.length);
   const ok = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, raw, data).catch(() => false);
   if (!ok) refuse('signature');
+  // L3 7.2: the BE flag is a permanent property of a credential. A change means another kind of authenticator, an emulator or
+  // tampering; BS (backed up) may change, e.g. when a passkey starts syncing.
+  if (typeof expect.eligible === 'boolean' && a.backupEligible !== expect.eligible) refuse('flags');
   return { counter: a.counter, backedUp: a.backedUp, backupEligible: a.backupEligible };
 }
 
@@ -248,6 +266,13 @@ export async function verifyAssertion(response, expect, publicKey) {
 export const counterVerdict = (stored, next) => ((stored !== 0 || next !== 0) && next <= stored ? 'suspect' : 'ok');
 
 // ---------- the configuration ----------
+
+// A parent every site of which shares: a passkey for one of these would be valid for strangers. A small built-in list, not the whole
+// public suffix list (the owner uses one exact host, README "Passkeys").
+export const PUBLIC_SUFFIXES = new Set([
+  'workers.dev', 'pages.dev', 'github.io', 'vercel.app', 'netlify.app', 'herokuapp.com', 'azurewebsites.net', 'web.app', 'firebaseapp.com',
+  'co.uk', 'org.uk', 'com.au', 'co.tz', 'or.tz', 'go.tz', 'ac.tz', 'ne.tz', 'sc.tz', 'co.ke', 'co.za', 'co.in', 'com.br',
+]);
 
 const HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 
@@ -263,7 +288,7 @@ export function passkeyConfig(env) {
   try { url = new URL(originRaw); } catch { return { error: 'misconfigured' }; }
   const dev = env.PASSKEY_ALLOW_LOCALHOST === '1' && rpId === 'localhost' && url.hostname === 'localhost' && url.protocol === 'http:';
   if (!dev) {
-    if (url.protocol !== 'https:' || !HOST_RE.test(rpId) || /^[0-9.]+$/.test(rpId)) return { error: 'misconfigured' };
+    if (url.protocol !== 'https:' || !HOST_RE.test(rpId) || /^[0-9.]+$/.test(rpId) || PUBLIC_SUFFIXES.has(rpId)) return { error: 'misconfigured' };
   }
   if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return { error: 'misconfigured' };
   if (!dev && url.port) return { error: 'misconfigured' };

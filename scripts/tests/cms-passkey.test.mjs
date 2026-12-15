@@ -90,7 +90,7 @@ class Authenticator {
     const sig = o.sig ?? rawToDer(raw);
     return {
       id: o.credId ?? this.credId, rawId: o.credId ?? this.credId, type: 'public-key',
-      response: { clientDataJSON: b64url(cdj), authenticatorData: b64url(ad), signature: b64url(sig), userHandle: o.userHandle === undefined ? null : o.userHandle },
+      response: { clientDataJSON: b64url(cdj), authenticatorData: b64url(ad), signature: b64url(sig), userHandle: o.userHandle === undefined ? (this.handle ?? null) : o.userHandle },
     };
   }
 }
@@ -302,10 +302,11 @@ async function addPasskey(env, u, { name = 'Pixel 8', authn, flags = 0x45 } = {}
   const { id, one } = split(b.json.url);
   const o = await browser(env, '/passkey/options', { id, one });
   assert.equal(o.status, 200, JSON.stringify(o.json));
-  const f = await browser(env, '/passkey/finish', { id, one, credential: await authn.create(o.json.publicKey.challenge, { flags }) });
+  const f = await browser(env, '/passkey/finish', { id, one, number: b.json.number, credential: await authn.create(o.json.publicKey.challenge, { flags }) });
   assert.equal(f.status, 200, JSON.stringify(f.json));
   const p = await api(env, 'GET', `/v1/me/passkeys/poll?id=${id}`, { token: u.token, headers: { 'X-Poll': b.json.poll } });
   assert.equal(p.json.status, 'ready', JSON.stringify(p.json));
+  authn.handle = (await env.DB.prepare('SELECT handle FROM passkey_users WHERE user_id = ?').bind(u.id).first()).handle; // a real device keeps it
   return { authn, passkey: p.json.passkey, pairing: { id, one, poll: b.json.poll } };
 }
 
@@ -320,7 +321,9 @@ const loginPoll = (env, b, opts = {}) => api(env, 'POST', '/v1/auth/passkey/poll
 async function approve(env, b, authn, { number = b.number, counter, over = {}, keep } = {}) {
   const o = await browser(env, '/passkey/options', { id: b.id, one: b.one }, { keep });
   if (o.status !== 200) return o;
-  return browser(env, '/passkey/finish', { id: b.id, one: b.one, number, credential: await authn.get(o.json.publicKey.challenge, { counter, ...over }) }, { keep });
+  // a real authenticator sends the user handle of a discoverable credential back
+  const h = await env.DB.prepare('SELECT h.handle FROM passkey_users h JOIN passkeys p ON p.user_id = h.user_id WHERE p.credential_id = ?').bind(authn.credId).first();
+  return browser(env, '/passkey/finish', { id: b.id, one: b.one, number, credential: await authn.get(o.json.publicKey.challenge, { counter, userHandle: h?.handle ?? b64url(crypto.getRandomValues(new Uint8Array(32))), ...over }) }, { keep });
 }
 const rowOf = (env, id) => env.DB.prepare('SELECT * FROM passkey_pairings WHERE id = ?').bind(id).first();
 const audits = (env, action) => env.DB.prepare('SELECT * FROM audit WHERE action = ? ORDER BY id').bind(action).all().then((r) => r.results);
@@ -431,7 +434,7 @@ test('adding a passkey: the whole ceremony, the list, the notices, nothing secre
   assert.equal(passkey.synced, true);
   const l = await api(env, 'GET', '/v1/me/passkeys', { token: pub.token });
   assert.equal(l.status, 200);
-  assert.deepEqual(Object.keys(l.json.passkeys[0]).sort(), ['createdAt', 'id', 'lastUsedAt', 'name', 'synced']);
+  assert.deepEqual(Object.keys(l.json.passkeys[0]).sort(), ['createdAt', 'id', 'lastUsedAt', 'name', 'needsAdding', 'synced']);
   assert.equal(l.json.passkeys.length, 1);
   assert.equal(l.json.max, 5);
   // the row holds only public data; the pairing's secrets are only HMACs
@@ -509,7 +512,7 @@ test('registration: a passkey already registered, the same credential twice, a s
   assert.equal(o.json.publicKey.attestation, 'none');
   assert.equal(o.json.publicKey.rp.id, RP);
   // the same credential id for the same or another person is refused as one generic failure
-  const again = await browser(env, '/passkey/finish', { id, one, credential: await mine.authn.create(o.json.publicKey.challenge) });
+  const again = await browser(env, '/passkey/finish', { id, one, number: b.number, credential: await mine.authn.create(o.json.publicKey.challenge) });
   assert.equal(again.status, 400);
   assert.equal(again.json.error, 'passkey_failed');
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM passkeys').first()).n, 1);
@@ -517,11 +520,11 @@ test('registration: a passkey already registered, the same credential twice, a s
   const b2 = (await api(env, 'POST', '/v1/me/passkeys/begin', { token: owner.token, body: { key: KEY, name: 'O' } })).json;
   const p2 = split(b2.url);
   const o2 = await browser(env, '/passkey/options', p2);
-  const clash = await browser(env, '/passkey/finish', { id: p2.id, one: p2.one, credential: await mine.authn.create(o2.json.publicKey.challenge) });
+  const clash = await browser(env, '/passkey/finish', { id: p2.id, one: p2.one, number: b2.number, credential: await mine.authn.create(o2.json.publicKey.challenge) });
   assert.equal(clash.json.error, 'passkey_failed');
   // a challenge that belongs to another pairing
   const fresh = await newAuthn();
-  const wrongChallenge = await browser(env, '/passkey/finish', { id, one, credential: await fresh.create(o2.json.publicKey.challenge) });
+  const wrongChallenge = await browser(env, '/passkey/finish', { id, one, number: b.number, credential: await fresh.create(o2.json.publicKey.challenge) });
   assert.equal(wrongChallenge.json.error, 'passkey_failed');
 });
 
@@ -547,9 +550,13 @@ test('a person can rename and remove only their own passkey; removal needs its o
   const { env, owner, pub } = await setup();
   const mine = await addPasskey(env, pub, { name: 'Old name' });
   const theirs = await addPasskey(env, owner, { name: 'Owner key' });
+  assert.equal((await api(env, 'PATCH', `/v1/me/passkeys/${mine.passkey.id}`, { token: pub.token, body: { name: 'New name' } })).status, 403, 'a rename needs the fresh proof too');
+  await stepUp(env, pub);
   const r = await api(env, 'PATCH', `/v1/me/passkeys/${mine.passkey.id}`, { token: pub.token, body: { name: 'New name' } });
   assert.equal(r.json.passkey.name, 'New name');
+  assert.equal((await api(env, 'PATCH', `/v1/me/passkeys/${mine.passkey.id}`, { token: pub.token, body: { name: 'Again' } })).status, 403, 'the proof is used up');
   assert.equal((await api(env, 'PATCH', `/v1/me/passkeys/${mine.passkey.id}`, { token: pub.token, body: { name: '' } })).status, 422);
+  await stepUp(env, pub);
   assert.equal((await api(env, 'PATCH', `/v1/me/passkeys/${theirs.passkey.id}`, { token: pub.token, body: { name: 'x' } })).status, 404);
   assert.equal((await api(env, 'DELETE', `/v1/me/passkeys/${mine.passkey.id}`, { token: pub.token })).status, 403); // no proof
   await stepUp(env, pub);
@@ -578,7 +585,7 @@ test('a passkey sign-in: the number and the link are separate, and the session i
   assert.ok(!JSON.stringify(await rowOf(env, b.id)).includes(b.number));
   assert.ok(!PAGE_HTML('login').includes(b.number));
   assert.equal(b.expiresIn, 120);
-  assert.deepEqual(Object.keys(b).sort(), ['expiresIn', 'id', 'number', 'one', 'poll', 'url']);
+  assert.deepEqual(Object.keys(b).sort(), ['expiresIn', 'from', 'id', 'label', 'number', 'one', 'poll', 'url']);
   const w = await loginPoll(env, b);
   assert.equal(w.json.status, 'wait');
   assert.equal((await approve(env, b, authn)).status, 200);
@@ -848,28 +855,28 @@ test('a mismatched user handle is refused', async () => {
 test('lockout and the locked account apply as for a password sign-in', async () => {
   const { env, pub } = await setup();
   const { authn } = await addPasskey(env, pub);
-  // the account is locked by wrong passwords: the poll answers 429 and issues nothing
+  // DECISION (review I-3): the password backoff of the ACCOUNT does not hold a passkey sign-in back, or guessing passwords would lock
+  // the person out of the strongest method. Their own lock of wrong passwords is on, the passkey still signs in.
   const b = await loginBegin(env);
   await approve(env, b, authn);
   await env.DB.prepare("INSERT INTO login_fails (key, n, first_at, until, locks) VALUES (?, 10, ?, ?, 1) ON CONFLICT(key) DO UPDATE SET until = excluded.until").bind(`acct:${pub.email}`, Date.now(), Date.now() + 600e3).run();
-  const locked = await loginPoll(env, b);
-  assert.equal(locked.status, 429);
-  assert.equal(locked.json.error, 'locked');
-  assert.equal((await rowOf(env, b.id)).state, 'ready', 'a locked try does not use the pairing up');
+  const wasLocked = await loginPoll(env, b);
+  assert.equal(wasLocked.json.status, 'signed_in', 'a password lock does not stop a passkey');
+  assert.equal((await env.DB.prepare('SELECT until FROM login_fails WHERE key = ?').bind(`acct:${pub.email}`).first()).until > Date.now(), true, 'and the password lock itself is left as it was');
   await env.DB.prepare('DELETE FROM login_fails WHERE key LIKE ?').bind('acct:%').run();
+  const b0 = await loginBegin(env);
+  await approve(env, b0, authn);
   // the lock after 100 wrong OTPs
   await env.DB.prepare('UPDATE users SET otp_locked_at = ? WHERE id = ?').bind(Date.now(), pub.id).run();
-  const l2 = await loginPoll(env, b);
+  const l2 = await loginPoll(env, b0);
   assert.equal(l2.status, 403);
   assert.equal(l2.json.error, 'account_locked');
   await env.DB.prepare('UPDATE users SET otp_locked_at = NULL WHERE id = ?').bind(pub.id).run();
   // a network that is locked is refused first
   await env.DB.prepare("INSERT INTO login_fails (key, n, first_at, until, locks) VALUES ('net:203.0.113.7', 5, ?, ?, 1) ON CONFLICT(key) DO UPDATE SET until = excluded.until").bind(Date.now(), Date.now() + 600e3).run();
-  assert.equal((await loginPoll(env, b)).status, 429);
+  assert.equal((await loginPoll(env, b0)).status, 429);
   await env.DB.prepare("DELETE FROM login_fails WHERE key = 'net:203.0.113.7'").run();
-  assert.equal((await loginPoll(env, b)).json.status, 'signed_in');
-  // a successful sign-in clears the account's count
-  assert.equal((await env.DB.prepare('SELECT n FROM login_fails WHERE key = ?').bind(`acct:${pub.email}`).first())?.n ?? 0, 0);
+  assert.equal((await loginPoll(env, b0)).json.status, 'signed_in');
 });
 
 test('a new device still needs the email OTP; a known one does not', async () => {
@@ -952,12 +959,23 @@ test('rate limits: beginning, the browser page and polling are limited per netwo
   const { env, pub } = await setup();
   const { authn } = await addPasskey(env, pub);
   await free(env);
+  const dev = (i) => Buffer.from(`device-${i}`.padEnd(32, 'x')).toString('base64url');
   let last;
+  // one computer: 10 in 10 minutes
   for (let i = 0; i < 11; i++) last = await api(env, 'POST', '/v1/auth/passkey/begin', { body: { deviceId: DEVICE_ID }, keep: true });
   assert.equal(last.status, 429);
   assert.equal(last.json.error, 'rate_limited');
   assert.ok(Number(last.headers.get('retry-after')) > 0);
-  assert.equal((await api(env, 'POST', '/v1/auth/passkey/begin', { body: { deviceId: DEVICE_ID }, ip: '198.51.100.9', keep: true })).status, 200, 'another network is not held back');
+  // one network: 30 in 10 minutes, whatever the computers
+  await free(env);
+  for (let i = 0; i < 30; i++) assert.equal((await api(env, 'POST', '/v1/auth/passkey/begin', { body: { deviceId: dev(i) }, keep: true })).status, 200, `begin ${i}`);
+  assert.equal((await api(env, 'POST', '/v1/auth/passkey/begin', { body: { deviceId: dev(99) }, keep: true })).status, 429);
+  assert.equal((await api(env, 'POST', '/v1/auth/passkey/begin', { body: { deviceId: dev(98) }, ip: '198.51.100.9', keep: true })).status, 200, 'another network is not held back');
+  // everybody, in a day
+  await free(env);
+  await env.DB.prepare("INSERT INTO login_fails (key, n, first_at, until, locks) VALUES ('pk:begin:all', 2000, ?, NULL, 0) ON CONFLICT(key) DO UPDATE SET n = 2000, first_at = excluded.first_at").bind(Date.now()).run();
+  assert.equal((await api(env, 'POST', '/v1/auth/passkey/begin', { body: { deviceId: dev(97) }, ip: '198.51.100.10', keep: true })).status, 429, 'a daily cap for anonymous pairings');
+  await env.DB.prepare("DELETE FROM login_fails WHERE key = 'pk:begin:all'").run();
   await free(env);
   const b = await loginBegin(env);
   let o;
@@ -1088,4 +1106,340 @@ test('the browser page cannot be used with another pairing\'s link value or a ma
   assert.equal(bad.json.error, 'passkey_failed');
   const junk = await browser(env, '/passkey/finish', { id: b.id, one: b.one, number: b.number, credential: 'nope' });
   assert.equal(junk.json.error, 'passkey_failed');
+});
+
+// ---------- recovery: passkeys do not outlive it; the team route never touches the owner's own ----------
+
+const shared = async (env, u, purpose) => {
+  await env.DB.prepare('UPDATE users SET totp_last_step = 0 WHERE id = ?').bind(u.id).run();
+  const r = await api(env, 'POST', '/v1/me/step-up', { token: u.token, body: { otp: await otp(u), ...(purpose ? { purpose } : {}) } });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+};
+const active = (env, id) => env.DB.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ? AND revoked_at IS NULL').bind(id).first().then((r) => r.n);
+// A member with a passkey, a register pairing in progress and a sign-in the passkey already approved but the app has not collected.
+async function withOpenWork(env, owner, pub) {
+  const a = await addPasskey(env, pub);
+  await stepUp(env, pub);
+  const reg = (await api(env, 'POST', '/v1/me/passkeys/begin', { token: pub.token, body: { key: KEY, name: 'Second' } })).json;
+  const login = await loginBegin(env);
+  assert.equal((await approve(env, login, a.authn)).status, 200);
+  assert.equal(await active(env, pub.id), 1);
+  return { a, reg, login };
+}
+async function ended(env, pub, w) {
+  assert.equal(await active(env, pub.id), 0, 'every passkey ended');
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM passkey_pairings WHERE state IN ('wait', 'ready') AND (user_id = ? OR approved_credential IN (SELECT id FROM passkeys WHERE user_id = ?))").bind(pub.id, pub.id).first()).n, 0, 'no pairing left open');
+  assert.equal((await loginPoll(env, w.login)).json.status, 'failed', 'the approved sign-in was not left usable');
+  const b = await loginBegin(env);
+  assert.equal((await approve(env, b, w.a.authn)).json.error, 'passkey_failed', 'the generic failure');
+}
+
+test('recovery: the owner\'s reset of a member\'s password ends their passkeys and open pairings', async () => {
+  const { env, owner, pub } = await setup();
+  const w = await withOpenWork(env, owner, pub);
+  assert.equal((await api(env, 'POST', `/v1/team/${pub.id}/reset`, { token: owner.token })).status, 200);
+  await ended(env, pub, w);
+});
+
+test('recovery: the owner\'s reset of a member\'s authenticator ends their passkeys and open pairings', async () => {
+  const { env, owner, pub } = await setup();
+  const w = await withOpenWork(env, owner, pub);
+  await shared(env, owner, 'authreset');
+  assert.equal((await api(env, 'POST', `/v1/team/${pub.id}/authenticator/reset`, { token: owner.token })).status, 200);
+  await ended(env, pub, w);
+});
+
+test('recovery: the owner changing a member\'s username or email, or deactivating them, ends their passkeys', async () => {
+  const { env, owner, pub } = await setup();
+  const w = await withOpenWork(env, owner, pub);
+  await shared(env, owner);
+  assert.equal((await api(env, 'PATCH', `/v1/team/${pub.id}/identity`, { token: owner.token, body: { username: 'peter.new' } })).status, 200);
+  await ended(env, pub, w);
+  await addPasskey(env, pub, { name: 'After' });
+  // the email path: the OTP goes to the new address and the owner types it
+  await shared(env, owner, 'email');
+  const started = await api(env, 'PATCH', `/v1/team/${pub.id}/identity`, { token: owner.token, body: { email: 'peter.new@example.com' } });
+  assert.equal(started.status, 200, JSON.stringify(started.json));
+  assert.equal(await active(env, pub.id), 1, 'nothing changes until the OTP is typed');
+  const msg = env.MAILBOX.sent.filter((m) => m.to === 'peter.new@example.com').at(-1);
+  const code = /^ *([23456789A-HJKMNP-Z]{4}) ([23456789A-HJKMNP-Z]{4}) *$/m.exec(msg.text).slice(1).join('');
+  assert.equal((await api(env, 'POST', `/v1/team/${pub.id}/email/confirm`, { token: owner.token, body: { otp: code } })).status, 200);
+  assert.equal(await active(env, pub.id), 0, 'the email change ended them');
+  // deactivation (the email change ended their sessions: a new one)
+  await addPasskey(env, { ...pub, token: await startSession(env, pub.id, 'Again') }, { name: 'Again' });
+  assert.equal((await api(env, 'PATCH', `/v1/team/${pub.id}`, { token: owner.token, body: { active: false } })).status, 200);
+  assert.equal(await active(env, pub.id), 0);
+});
+
+test('recovery: deleting an account removes its passkeys with it (foreign keys)', async () => {
+  const { env, pub } = await setup();
+  await addPasskey(env, pub);
+  // a delete of the person cascades: every table of this feature is tied to users with ON DELETE CASCADE
+  for (const t of ['passkeys', 'passkey_users', 'passkey_pairings']) {
+    const sql = (await env.DB.prepare('SELECT sql FROM sqlite_master WHERE name = ?').bind(t).first()).sql;
+    assert.match(sql, /REFERENCES users\(id\) ON DELETE CASCADE/, t);
+  }
+});
+
+test('recovery: a person changing their OWN password keeps their passkeys and is told they remain; no room for the notice refuses the change', async () => {
+  const { env, pub } = await setup();
+  const a = await addPasskey(env, pub);
+  const NEWKEY = Buffer.alloc(32, 9).toString('base64url');
+  const sent = env.MAILBOX.sent.length;
+  await env.DB.prepare('UPDATE users SET totp_last_step = 0 WHERE id = ?').bind(pub.id).run();
+  const r = await api(env, 'POST', '/v1/me/password', { token: pub.token, body: { key: KEY, newKey: NEWKEY, totp: await otp(pub) } });
+  assert.equal(r.status, 204, JSON.stringify(r.json));
+  assert.equal(await active(env, pub.id), 1, 'the passkey stays');
+  const told = env.MAILBOX.sent.slice(sent).filter((m) => m.to === 'pub@example.com' && /passkeys still work/i.test(m.subject));
+  assert.equal(told.length, 1);
+  assert.ok(!told[0].text.includes(a.authn.credId));
+  const b = await loginBegin(env);
+  assert.equal((await approve(env, b, a.authn)).status, 200, 'and it still signs in');
+  // the cap of critical notices is full: refused, nothing changed
+  await env.DB.prepare("INSERT INTO login_fails (key, n, first_at, until, locks) VALUES (?, 20, ?, NULL, 0) ON CONFLICT(key) DO UPDATE SET n = 20, first_at = excluded.first_at").bind(`nc:${pub.id}`, Date.now()).run();
+  await env.DB.prepare('UPDATE users SET totp_last_step = 0 WHERE id = ?').bind(pub.id).run();
+  const pw = (await env.DB.prepare('SELECT pw_hash FROM users WHERE id = ?').bind(pub.id).first()).pw_hash;
+  const refused = await api(env, 'POST', '/v1/me/password', { token: pub.token, body: { key: NEWKEY, newKey: KEY, totp: await otp(pub) }, keep: true });
+  assert.equal(refused.status, 503);
+  assert.equal(refused.json.error, 'notice_unavailable');
+  assert.equal((await env.DB.prepare('SELECT pw_hash FROM users WHERE id = ?').bind(pub.id).first()).pw_hash, pw, 'the password did not change');
+});
+
+test('recovery: the critical-notice cap here equals account.js\'s', async () => {
+  const { CRITICAL_CAP } = await import('../../cms-worker/src/account.js');
+  const { NOTICE_CAP } = await import('../../cms-worker/src/passkey-guard.js');
+  assert.deepEqual([...NOTICE_CAP], [...CRITICAL_CAP]);
+});
+
+test('the team route can never remove the owner\'s own passkey; a member\'s removal always notifies', async () => {
+  const { env, owner, pub } = await setup();
+  const mine = await addPasskey(env, owner, { name: 'Owner key' });
+  const sent = env.MAILBOX.sent.length;
+  assert.equal((await api(env, 'DELETE', `/v1/team/${owner.id}/passkeys/${mine.passkey.id}`, { token: owner.token })).status, 403);
+  assert.equal(await active(env, owner.id), 1, 'nothing was removed');
+  assert.equal(env.MAILBOX.sent.length, sent);
+  const stolen = await startSession(env, owner.id, 'Stolen');
+  assert.equal((await api(env, 'DELETE', `/v1/team/${owner.id}/passkeys/${mine.passkey.id}`, { token: stolen })).status, 403);
+  // the one way is the person's own route with its proof, and it notifies
+  await stepUp(env, owner);
+  assert.equal((await api(env, 'DELETE', `/v1/me/passkeys/${mine.passkey.id}`, { token: owner.token })).status, 204);
+  assert.ok(env.MAILBOX.sent.slice(sent).some((m) => m.to === 'owner@example.com' && /removed/i.test(m.subject)));
+  const theirs = await addPasskey(env, pub);
+  const before = env.MAILBOX.sent.length;
+  assert.equal((await api(env, 'DELETE', `/v1/team/${pub.id}/passkeys/${theirs.passkey.id}`, { token: owner.token })).status, 204);
+  assert.ok(env.MAILBOX.sent.slice(before).some((m) => m.to === 'pub@example.com'));
+});
+
+// ---------- adding a passkey needs the number, as a sign-in does ----------
+
+test('adding: the number is shown to the app only, is not in the link or the page, and the passkey is not added without it', async () => {
+  const { env, pub } = await setup();
+  await stepUp(env, pub);
+  const b = (await api(env, 'POST', '/v1/me/passkeys/begin', { token: pub.token, body: { key: KEY, name: 'Office laptop' } })).json;
+  assert.match(b.number, /^[0-9]{6}$/);
+  assert.equal(b.label, 'Office laptop');
+  assert.ok(!b.url.includes(b.number));
+  const { id, one } = split(b.url);
+  assert.ok(!JSON.stringify(await rowOf(env, id)).includes(b.number));
+  assert.ok(!PAGE_HTML('register').includes(b.number));
+  const o = await browser(env, '/passkey/options', { id, one });
+  assert.equal(o.json.label, 'Office laptop', 'the page can show what is being added');
+  assert.ok(!JSON.stringify(o.json).includes(b.number));
+  const a = await newAuthn();
+  const cred = await a.create(o.json.publicKey.challenge);
+  // no number, a malformed one, a wrong one: refused, counted, nothing inserted
+  const wrong = b.number === '000000' ? '111111' : '000000';
+  for (const [i, number] of [undefined, '12', 'abcdef', wrong].entries()) {
+    const r = await browser(env, '/passkey/finish', { id, one, number, credential: cred }, { keep: true });
+    assert.equal(r.status, 400);
+    assert.equal(r.json.error, 'number_wrong');
+    assert.equal(r.json.left, 4 - i);
+  }
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM passkeys').first()).n, 0);
+  // the challenge was made again with the wrong number: the old assertion is no use, the page asks for its options and the device again
+  const o2 = await browser(env, '/passkey/options', { id, one });
+  assert.notEqual(o2.json.publicKey.challenge, o.json.publicKey.challenge);
+  const ok = await browser(env, '/passkey/finish', { id, one, number: b.number, credential: await a.create(o2.json.publicKey.challenge) }, { keep: true });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM passkeys').first()).n, 1);
+});
+
+test('adding: five wrong numbers end the pairing; the right one afterwards adds nothing', async () => {
+  const { env, pub } = await setup();
+  await stepUp(env, pub);
+  const b = (await api(env, 'POST', '/v1/me/passkeys/begin', { token: pub.token, body: { key: KEY, name: 'Phone' } })).json;
+  const { id, one } = split(b.url);
+  const o = await browser(env, '/passkey/options', { id, one });
+  const cred = await (await newAuthn()).create(o.json.publicKey.challenge);
+  const wrong = b.number === '000000' ? '111111' : '000000';
+  for (let i = 0; i < 5; i++) assert.equal((await browser(env, '/passkey/finish', { id, one, number: wrong, credential: cred }, { keep: true })).json.error, 'number_wrong');
+  assert.equal((await rowOf(env, id)).state, 'dead');
+  assert.equal((await browser(env, '/passkey/finish', { id, one, number: b.number, credential: cred }, { keep: true })).json.error, 'passkey_failed');
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM passkeys').first()).n, 0);
+});
+
+test('a wrong number makes the challenge again: the assertion made for the old one is refused with the right number', async () => {
+  const { env, pub } = await setup();
+  const { authn } = await addPasskey(env, pub);
+  const b = await loginBegin(env);
+  const o = await browser(env, '/passkey/options', { id: b.id, one: b.one });
+  const cred = await authn.get(o.json.publicKey.challenge);
+  const wrong = b.number === '000000' ? '111111' : '000000';
+  assert.equal((await browser(env, '/passkey/finish', { id: b.id, one: b.one, number: wrong, credential: cred }, { keep: true })).json.error, 'number_wrong');
+  assert.equal((await browser(env, '/passkey/finish', { id: b.id, one: b.one, number: b.number, credential: cred }, { keep: true })).json.error, 'passkey_failed');
+  const o2 = await browser(env, '/passkey/options', { id: b.id, one: b.one });
+  assert.notEqual(o2.json.publicKey.challenge, o.json.publicKey.challenge);
+});
+
+// ---------- the review of the server commit (2026-12-15): each attack kept as a regression test ----------
+
+const NN = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+const noRoom = (env, id) => env.DB.prepare("INSERT INTO login_fails (key, n, first_at, until, locks) VALUES (?, 20, ?, NULL, 0) ON CONFLICT(key) DO UPDATE SET n = 20, first_at = excluded.first_at").bind(`nc:${id}`, Date.now()).run();
+
+test('I-1: deactivating then reactivating a member does not bring their old passkeys back', async () => {
+  const { env, owner, pub } = await setup();
+  const a = await addPasskey(env, pub);
+  assert.equal((await api(env, 'PATCH', `/v1/team/${pub.id}`, { token: owner.token, body: { active: false } })).status, 200);
+  assert.equal((await api(env, 'PATCH', `/v1/team/${pub.id}`, { token: owner.token, body: { active: true } })).status, 200);
+  assert.equal(await active(env, pub.id), 0, 'a reactivated account starts with no passkeys');
+  const b = await loginBegin(env);
+  assert.equal((await approve(env, b, a.authn)).json.error, 'passkey_failed');
+});
+
+test('I-2: the approving page can say who is asking, and warns; the server vouches for the place, the app-chosen name is secondary', async () => {
+  const { askerOf } = await import('../../cms-worker/src/passkey-routes.js');
+  const who = askerOf({ cf: { country: 'TZ', city: 'Dar es Salaam' }, headers: new Headers({ 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64) AppleWebKit/537.36 Chrome/120 Safari/537.36' }) });
+  assert.deepEqual(who, { place: 'Dar es Salaam, TZ', browser: 'Chrome on Windows' });
+  assert.equal(askerOf({ cf: { city: '<script>x</script>', country: 'T<Z' }, headers: new Headers() }).place, 'scriptxscript, TZ');
+  assert.deepEqual(askerOf({ headers: new Headers() }), { place: '', browser: '' });
+  const { env } = await setup();
+  const r = await api(env, 'POST', '/v1/auth/passkey/begin', { body: { deviceId: DEVICE_ID, deviceName: 'Front desk' }, headers: { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) Firefox/121.0' } });
+  assert.equal(r.json.from.browser, 'Firefox on Linux');
+  assert.equal(r.json.label, 'Front desk');
+  const o = await browser(env, '/passkey/options', split(r.json.url));
+  assert.equal(o.json.from.browser, 'Firefox on Linux');
+  assert.equal(o.json.label, 'Front desk');
+  assert.equal(typeof o.json.from.at, 'number');
+  assert.match(PAGE_HTML('login'), /Only approve if you started this sign-in yourself on your own computer\. If someone sent you this link, close the page\./);
+  assert.match(PAGE_HTML('register'), /Only continue if you started this yourself in the Mayobe Bros Admin app\. If someone sent you this link, close the page\./);
+  // what the server sends is shown as text, never as markup
+  assert.ok(/askerEl\.textContent/.test(PAGE_JS) && /deviceEl\.textContent/.test(PAGE_JS) && !/innerHTML|insertAdjacentHTML|document\.write/.test(PAGE_JS));
+});
+
+test('I-4: the BE flag is permanent: a sign-in with another BE is refused and the stored flags are not overwritten; BS may change', async () => {
+  const { env, pub } = await setup();
+  const { authn } = await addPasskey(env, pub, { flags: 0x45 | 0x08 | 0x10 }); // eligible and backed up
+  const stored = async () => ({ ...(await env.DB.prepare('SELECT eligible, backed_up FROM passkeys WHERE user_id = ?').bind(pub.id).first()) });
+  assert.deepEqual(await stored(), { eligible: 1, backed_up: 1 });
+  const ask = async (flags) => approve(env, await loginBegin(env), authn, { over: { flags } });
+  assert.equal((await ask(0x05)).json.error, 'passkey_failed', 'BE 1 -> 0');
+  assert.deepEqual(await stored(), { eligible: 1, backed_up: 1 });
+  assert.equal((await ask(0x05 | 0x10)).json.error, 'passkey_failed', 'BS without BE is impossible');
+  assert.equal((await ask(0x05 | 0x08)).status, 200, 'BS 1 -> 0 is allowed and stored');
+  assert.deepEqual(await stored(), { eligible: 1, backed_up: 0 });
+  assert.equal((await ask(0x05 | 0x08 | 0x10)).status, 200);
+  assert.deepEqual(await stored(), { eligible: 1, backed_up: 1 });
+  // a credential that was never eligible cannot become so
+  const two = await addPasskey(env, pub, { name: 'Key', flags: 0x45 });
+  const row = () => env.DB.prepare('SELECT eligible FROM passkeys WHERE credential_id = ?').bind(two.authn.credId).first();
+  assert.equal((await row()).eligible, 0);
+  assert.equal((await approve(env, await loginBegin(env), two.authn, { over: { flags: 0x05 | 0x08 } })).json.error, 'passkey_failed');
+  assert.equal((await row()).eligible, 0);
+});
+
+test('I-5: the notice goes out before the change; a notice that cannot go leaves everything as it was (adding, removing, the owner removing)', async () => {
+  const { env, owner, pub } = await setup();
+  // adding: the room is there at the start and gone at the end
+  await stepUp(env, pub);
+  const b = (await api(env, 'POST', '/v1/me/passkeys/begin', { token: pub.token, body: { key: KEY, name: 'Late' } })).json;
+  const { id, one } = split(b.url);
+  const o = await browser(env, '/passkey/options', { id, one });
+  const a = await newAuthn();
+  await noRoom(env, pub.id);
+  const full = await browser(env, '/passkey/finish', { id, one, number: b.number, credential: await a.create(o.json.publicKey.challenge) }, { keep: true });
+  assert.deepEqual([full.status, full.json.error], [503, 'notice_unavailable']);
+  assert.equal(await active(env, pub.id), 0, 'no passkey without the notice');
+  await env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind(`nc:${pub.id}`).run();
+  // the mail itself fails
+  env.MAILBOX.failWith = 'E_UNKNOWN';
+  const down = await browser(env, '/passkey/finish', { id, one, number: b.number, credential: await a.create(o.json.publicKey.challenge) }, { keep: true });
+  assert.deepEqual([down.status, down.json.error], [503, 'notice_unavailable']);
+  assert.equal(await active(env, pub.id), 0);
+  env.MAILBOX.failWith = null;
+  const sent = env.MAILBOX.sent.length;
+  const done = await browser(env, '/passkey/finish', { id, one, number: b.number, credential: await a.create(o.json.publicKey.challenge) }, { keep: true });
+  assert.equal(done.status, 200, JSON.stringify(done.json));
+  assert.ok(env.MAILBOX.sent.slice(sent).some((m) => m.to === 'pub@example.com'), 'the person was told');
+  assert.equal(await active(env, pub.id), 1);
+  // removing
+  const only = (await env.DB.prepare('SELECT id FROM passkeys WHERE user_id = ?').bind(pub.id).first()).id;
+  await stepUp(env, pub);
+  env.MAILBOX.failWith = 'E_UNKNOWN';
+  const rm = await api(env, 'DELETE', `/v1/me/passkeys/${only}`, { token: pub.token });
+  assert.deepEqual([rm.status, rm.json.error], [503, 'notice_unavailable']);
+  assert.equal(await active(env, pub.id), 1, 'the passkey is still there');
+  // the owner removing a member's
+  const rm2 = await api(env, 'DELETE', `/v1/team/${pub.id}/passkeys/${only}`, { token: owner.token });
+  assert.deepEqual([rm2.status, rm2.json.error], [503, 'notice_unavailable']);
+  assert.equal(await active(env, pub.id), 1);
+  env.MAILBOX.failWith = null;
+  assert.equal((await api(env, 'DELETE', `/v1/team/${pub.id}/passkeys/${only}`, { token: owner.token })).status, 204);
+  assert.equal(await active(env, pub.id), 0);
+});
+
+test('M-1: a public suffix is not an RP ID', () => {
+  const c = (rp, origin) => passkeyConfig({ PASSKEY_RP_ID: rp, PASSKEY_ORIGIN: origin });
+  for (const [rp, origin] of [['workers.dev', 'https://x.workers.dev'], ['pages.dev', 'https://a.pages.dev'], ['co.uk', 'https://admin.co.uk'], ['co.tz', 'https://admin.co.tz']]) {
+    assert.deepEqual(c(rp, origin), { error: 'misconfigured' }, rp);
+  }
+  assert.deepEqual(c('admin.example.com', 'https://admin.example.com'), { rpId: 'admin.example.com', origin: 'https://admin.example.com' });
+});
+
+test('M-2: passkeys made for another RP ID are listed as needing to be added again, do not count toward the limit, and cannot sign in', async () => {
+  const { env, owner, pub } = await setup();
+  const old = [];
+  for (let i = 0; i < 5; i++) old.push(await addPasskey(env, pub, { name: `Old ${i}` }));
+  env.PASSKEY_RP_ID = 'example.com'; // the parent: the page's origin is still a subdomain of it
+  const l = await api(env, 'GET', '/v1/me/passkeys', { token: pub.token });
+  assert.deepEqual(l.json.passkeys.map((p) => p.needsAdding), [true, true, true, true, true]);
+  await stepUp(env, pub);
+  assert.equal((await api(env, 'POST', '/v1/me/passkeys/begin', { token: pub.token, body: { key: KEY, name: 'New' } })).status, 200, 'five stale ones do not fill the limit');
+  const b = await loginBegin(env);
+  // even an authenticator that now signs for the new RP ID is refused: the credential belongs to the old one
+  assert.equal((await approve(env, b, old[0].authn, { over: { rpId: 'example.com' } })).json.error, 'passkey_failed');
+  // the owner can remove a stale one, as the README says
+  const t = await api(env, 'GET', `/v1/team/${pub.id}/passkeys`, { token: owner.token });
+  assert.equal(t.json.passkeys[0].needsAdding, true);
+  assert.equal((await api(env, 'DELETE', `/v1/team/${pub.id}/passkeys/${t.json.passkeys[0].id}`, { token: owner.token })).status, 204);
+});
+
+test('M-3: a sign-in must send the user handle back', async () => {
+  const { env, pub } = await setup();
+  const { authn } = await addPasskey(env, pub);
+  for (const userHandle of [null, '']) assert.equal((await approve(env, await loginBegin(env), authn, { over: { userHandle } })).json.error, 'passkey_failed');
+  assert.equal((await approve(env, await loginBegin(env), authn)).status, 200);
+});
+
+test('M-8: a high-S signature is the same signature as its low-S twin', async () => {
+  const a = await newAuthn();
+  const stored = (await reg(a, CH)).publicKey;
+  const cred = await a.get(CH);
+  const raw = derToRaw(unb64url(cred.response.signature));
+  let s = 0n;
+  for (let i = 32; i < 64; i++) s = (s << 8n) | BigInt(raw[i]);
+  const twin = Uint8Array.from(raw);
+  for (let i = 63, v = NN - s; i >= 32; i--, v >>= 8n) twin[i] = Number(v & 0xffn);
+  const swapped = { ...cred, response: { ...cred.response, signature: b64url(rawToDer(twin)) } };
+  await asrt(cred, CH, stored);
+  await asrt(swapped, CH, stored);
+});
+
+test('M-7: a reload is told to start again in the app, not left blank', () => {
+  assert.match(PAGE_JS, /start again in the app/i);
+  assert.ok(/replaceState/.test(PAGE_JS), 'the one-time value is taken out of the address bar');
+  // the page shows the number form after the passkey is accepted (adding and signing in alike), who is asking, and asks again after a wrong number
+  assert.match(PAGE_JS, /form\.hidden = false;\s*say\('Passkey accepted\./);
+  assert.match(PAGE_JS, /deviceEl\.hidden = false/);
+  assert.match(PAGE_JS, /askerEl\.hidden = false/);
+  assert.match(PAGE_JS, /loadOptions\(true\)/);
 });

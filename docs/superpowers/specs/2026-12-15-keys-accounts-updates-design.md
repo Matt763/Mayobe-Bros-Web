@@ -75,7 +75,7 @@ design). Added now:
 - **Never:** auto-update from any other host, an update without a signature, downgrade, an update that skips the fuses and sandbox
   rules, a helper that stores credentials.
 
-_Status 2026-12-15: Part P server, browser page, migration 0021, main routes and server tests are built locally; the app screens (SignIn QR, Account, Team) and the browser tests with the virtual authenticator are still open. Not deployed._
+_Status 2026-12-15: Part P is built locally, server and app: the server, browser page, migration 0021 and tests; the SignIn QR screen, the Account passkeys card and the Team view; browser tests with Chromium's virtual authenticator (`admin-app/e2e/passkey.spec.ts`). Registration uses the same number matching as sign-in; recovery paths end passkeys; alerts go before the change. Real phones, Windows Hello, Touch ID and the live host are not verified. Not deployed._
 
 ## Part P: passkeys (sign in with the phone or computer's own unlock: fingerprint, face, PIN or a security key)
 Owner's request (2026-12-15): passkeys that a phone or device can scan and save, so a user signs in by confirming on the device. Research (2026-12-15):

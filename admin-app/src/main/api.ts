@@ -200,6 +200,10 @@ const tempAnswer = z.object({
   resendIn: z.number().int().min(0).max(3600),
 });
 const tempDone = z.object({ ok: z.literal(true), username: z.string().nullable().optional() });
+const pairingAnswer = z.object({
+  id: z.string().max(64), poll: z.string().max(64), url: z.string().max(500), number: z.string().regex(/^[0-9]{6}$/), expiresIn: z.number().int().min(1).max(600),
+  label: z.string().max(120).optional(), from: z.object({ place: z.string().max(120), browser: z.string().max(120), at: z.number() }).optional(),
+});
 const unlockEmail = z.string().trim().min(3).max(254).optional();
 
 export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, derive = deriveKey, now = Date.now }: ApiDeps) {
@@ -209,6 +213,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
   let busy = false; // a password flow (Argon2id) or a code step is running; a second one is refused, never queued
   let flow: Flow | null = null; // the sign-in waiting for its codes (key and challenge stay here, in main)
   let flowTimer: ReturnType<typeof setTimeout> | null = null; // drops the flow after FLOW_MS
+  let pk: { id: string; poll: string; challenge: string | null; until: number } | null = null; // the passkey sign-in's pairing
   let gen = 0; // bumped by every end of a flow (cancel, lock, sign-out): a derivation started earlier is dropped
 
   /** Ends the open flow (its key and challenge leave memory) and anything still on its way to start one. */
@@ -587,6 +592,83 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     /** Ends the open flow: its key and challenge are forgotten. */
     cancelSignIn(): void {
       endFlow();
+      pk = null;
+    },
+
+    /** Passkey sign-in (the pairing lives here: the poll secret never reaches the renderer). ops: available, begin, poll,
+     * deviceOtp (a computer this person never used: the email OTP still follows), cancel. */
+    async passkey(op: unknown, arg?: unknown): Promise<CallResult> {
+      if (op === 'cancel') {
+        pk = null;
+        return { ok: true, data: null };
+      }
+      if (op === 'available') {
+        const r = await send('passkey.available', {}, undefined);
+        const a = r.ok ? z.object({ available: z.boolean() }).safeParse(r.data) : null;
+        return { ok: true, data: { available: !!a?.success && a.data.available } };
+      }
+      if (op === 'begin') {
+        endFlow();
+        if (token) await signOut();
+        const id = await deviceId();
+        const body = check(ROUTES['passkey.loginBegin'].body!, { deviceId: id, ...(device ? { deviceName: device } : {}) }, 'body');
+        const r = await send('passkey.loginBegin', {}, body);
+        if (!r.ok) return r;
+        const a = pairingAnswer.safeParse(r.data);
+        if (!a.success) return fail(0, 'bad_answer');
+        pk = { id: a.data.id, poll: a.data.poll, challenge: null, until: now() + a.data.expiresIn * 1000 };
+        return { ok: true, data: { url: a.data.url, number: a.data.number, expiresIn: a.data.expiresIn, label: a.data.label ?? '', from: a.data.from ?? null } };
+      }
+      if (!pk) return fail(0, 'flow_gone');
+      const cur = pk;
+      const finish = async (r: CallResult): Promise<CallResult> => {
+        const a = r.ok ? signInAnswer.safeParse(r.data) : null;
+        if (!a?.success) return r.ok ? fail(0, 'bad_answer') : r;
+        if (pk !== cur) {
+          await send('auth.logout', {}, undefined, a.data.token); // cancelled while the request ran
+          return fail(0, 'flow_gone');
+        }
+        pk = null;
+        await startSession(a.data.token);
+        const m = meAnswer.safeParse(a.data.me);
+        if (m.success) account = idOf(m.data);
+        return { ok: true, data: { status: 'signed_in', me: a.data.me } };
+      };
+      if (op === 'poll') {
+        const r = await send('passkey.loginPoll', {}, { id: cur.id, poll: cur.poll });
+        if (!r.ok) {
+          if (r.status !== 0 && r.error !== 'network' && r.error !== 'timeout') pk = null; // a refusal ends the pairing
+          return r;
+        }
+        const st = (r.data as { status?: unknown } | null)?.status;
+        if (st === 'wait') return { ok: true, data: { status: 'wait' } };
+        if (st === 'expired' || st === 'failed') {
+          pk = null;
+          return { ok: true, data: { status: st } };
+        }
+        if (st === 'device_otp') {
+          const ch = (r.data as { challenge?: unknown }).challenge;
+          if (typeof ch !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(ch)) return fail(0, 'bad_answer');
+          cur.challenge = ch;
+          return { ok: true, data: { status: 'device_otp' } };
+        }
+        if (st === 'signed_in') return finish(r);
+        return fail(0, 'bad_answer');
+      }
+      if (op === 'deviceOtp') {
+        if (!cur.challenge) return fail(0, 'wrong_step');
+        const emailOtp = arg === undefined || arg === null ? undefined : normOtp(check(z.string().max(CAPS.otp), arg, 'otp'));
+        const id = await deviceId();
+        const body = check(ROUTES['passkey.deviceOtp'].body!, { challenge: cur.challenge, deviceId: id, ...(device ? { deviceName: device } : {}), ...(emailOtp ? { emailOtp } : {}) }, 'body');
+        const r = await send('passkey.deviceOtp', {}, body);
+        if (!r.ok && r.error === 'otp_needed') {
+          const masked = typeof r.maskedEmail === 'string' ? r.maskedEmail : '';
+          return { ok: true, data: { status: 'email', masked } };
+        }
+        if (!r.ok && !['email_otp_wrong', 'email_otp_expired', 'otp_wait', 'mail_unavailable', 'rate_limited'].includes(r.error) && r.status !== 0 && r.status !== 429) pk = null; // a wait or a busy mail server keeps the sign-in
+        return r.ok ? finish(r) : r;
+      }
+      return fail(0, 'bad_request');
     },
 
     /** Whether a sign-in is waiting for an OTP (for tests and the window hooks; never the key). */

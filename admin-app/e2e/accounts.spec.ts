@@ -98,6 +98,7 @@ test('Account shows the new sections; a sign-in name change asks for the authent
   await nav('Account & Security').click();
   await expect(win.getByRole('heading', { name: 'Account & Security', level: 1 })).toBeVisible();
   for (const h of ['Sign-in name', 'Email', 'Sign out everywhere else', 'Set up a new authenticator']) await expect(win.getByRole('heading', { name: h, level: 2 })).toBeVisible();
+  await expect(win.getByTestId('passkeys-off')).toContainText('Not available yet'); // this server has passkeys off
   await shoot('account');
   await checkContrast(win, 'main', 'Account: sign-in name, email, sessions, authenticator', { roles: ['owner'] });
   await win.emulateMedia({ colorScheme: 'light' });

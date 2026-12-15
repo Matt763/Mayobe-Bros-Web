@@ -1,6 +1,7 @@
 // First-login setup that is not the password: the authenticator (TOTP) with its backup OTPs (stored as recovery_codes),
 // the author profile and
 // the profile photo. Also authorEntry(), the user's entry for site.config.json "authors".
+import { passkeysRemainCheck, passkeysRemainNotice } from './passkey-guard.js';
 import { json, error, readJson, readBytes, noContent } from './http.js';
 import { newTotpSecret, totpCode, safeEqual, seal, unseal, normOtp, backupHash } from './crypto.js';
 import { meOf, normEmail, parseProfile, randomCode, isKey } from './auth.js';
@@ -114,6 +115,7 @@ export async function totpConfirmRoute(request, _m, env, ctx) {
   if (refused) return refused.res.status === 401 ? error(400, 'code_invalid') : refused.res;
 
   const wasOn = user.totp_on === 1;
+  const remain = wasOn && (await passkeysRemainCheck(env, user.id)); // passkeys stay after a change of one's own authenticator: say so (fail closed)
   const codes = recoveryCodes();
   const still = 'EXISTS (SELECT 1 FROM users WHERE id = ? AND totp_pending = ?)';
   const results = await env.DB.batch([
@@ -129,6 +131,7 @@ export async function totpConfirmRoute(request, _m, env, ctx) {
   await audit(env, user.id, 'totp.on', `user:${user.id}`, { replaced: wasOn });
   await audit(env, user.id, 'recovery.made', `user:${user.id}`, { count: RECOVERY_COUNT });
   if (wasOn) await securityNotice(env, ctx, user, 'authenticator');
+  if (remain) await passkeysRemainNotice(env, ctx, user.id);
   return json({ recoveryCodes: codes });
 }
 
