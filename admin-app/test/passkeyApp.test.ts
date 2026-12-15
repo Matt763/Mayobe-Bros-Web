@@ -126,3 +126,66 @@ describe('renderer: what the screens read', () => {
     expect(passkeyMessage({ ok: false, status: 503, error: 'notice_unavailable' } as never)).toBe('The security alert could not be sent, so nothing was changed. Try again later.');
   });
 });
+
+describe('main: the pairing of a passkey being ADDED (Account) keeps its poll secret too', () => {
+  const addBegin = { id: ID, poll: POLL, url: `http://localhost:8790/passkey/r#${ID}.${'o'.repeat(30)}`, number: '482913', expiresIn: 120, label: 'Office laptop', from: { place: 'Dar es Salaam, TZ', browser: 'Chrome on Linux', at: 1_000_000 } };
+  async function signedIn(answer: (c: Call) => Response) {
+    const s = setup((c) => {
+      if (path(c) === '/v1/auth/passkey/begin') return res(begin);
+      if (path(c) === '/v1/auth/salt') return res({ salt: 'S'.repeat(22), kdf: { alg: 'argon2id', m: 65536, t: 3, p: 4, len: 32 } });
+      if (path(c) === '/v1/auth/passkey/poll') return res({ status: 'signed_in', token: TOKEN, me: { email: 'owner@example.com', username: 'owner' } });
+      return answer(c);
+    });
+    await s.api.passkey('begin');
+    expect((await s.api.passkey('poll')).ok).toBe(true);
+    return s;
+  }
+
+  it('the answer to begin has no id and no poll secret; the poll asks with nothing and sends the secret in a header', async () => {
+    const { api, calls } = await signedIn((c) => (path(c) === '/v1/me/passkeys/begin' ? res(addBegin) : res({ status: 'wait' })));
+    const r = await api.call('passkey.begin', {}, { password: 'x'.repeat(12), name: 'Office laptop' });
+    expect(r.ok).toBe(true);
+    const data = (r as { data: Record<string, unknown> }).data;
+    expect(Object.keys(data).sort()).toEqual(['expiresIn', 'from', 'label', 'number', 'url']);
+    expect(JSON.stringify(r)).not.toContain(POLL);
+    expect(JSON.stringify(r)).not.toContain(`"id":"${ID}"`);
+    const p = await api.call('passkey.poll', {});
+    expect(p).toEqual({ ok: true, data: { status: 'wait' } });
+    const last = calls.filter((c) => path(c) === '/v1/me/passkeys/poll').at(-1)!;
+    expect(new Headers(last.init.headers).get('x-poll')).toBe(POLL);
+    expect(last.url).not.toContain(POLL);
+    // the screen cannot choose another pairing: ids and secrets it sends are refused
+    await expect(api.call('passkey.poll', { id: ID, poll: POLL })).rejects.toThrow();
+  });
+
+  it('with no pairing the poll answers flow_gone; a finished, refused or cancelled pairing is forgotten', async () => {
+    let status: unknown = 'wait';
+    const { api } = await signedIn((c) => (path(c) === '/v1/me/passkeys/begin' ? res(addBegin) : status === 'err' ? res({ error: 'passkey_failed' }, 400) : res({ status })));
+    expect(await api.call('passkey.poll', {})).toMatchObject({ ok: false, error: 'flow_gone' });
+    const begin2 = () => api.call('passkey.begin', {}, { password: 'x'.repeat(12), name: 'A' });
+    await begin2();
+    status = 'ready';
+    expect((await api.call('passkey.poll', {})).ok).toBe(true);
+    expect(await api.call('passkey.poll', {})).toMatchObject({ ok: false, error: 'flow_gone' });
+    await begin2();
+    status = 'err';
+    expect((await api.call('passkey.poll', {})).ok).toBe(false);
+    expect(await api.call('passkey.poll', {})).toMatchObject({ ok: false, error: 'flow_gone' });
+    status = 'wait';
+    await begin2();
+    await api.passkey('cancel');
+    expect(await api.call('passkey.poll', {})).toMatchObject({ ok: false, error: 'flow_gone' });
+  });
+
+  it('locking the app or signing out forgets it', async () => {
+    const { api } = await signedIn((c) => (path(c) === '/v1/me/passkeys/begin' ? res(addBegin) : res({ status: 'wait' })));
+    await api.call('passkey.begin', {}, { password: 'x'.repeat(12), name: 'A' });
+    api.lock();
+    expect(await api.call('passkey.poll', {})).toMatchObject({ ok: false });
+    expect((await api.unlock('x'.repeat(12))).ok).toBe(true);
+    expect(await api.call('passkey.poll', {})).toMatchObject({ ok: false, error: 'flow_gone' }); // not picked up again after the unlock
+    await api.call('passkey.begin', {}, { password: 'x'.repeat(12), name: 'A' });
+    await api.call('auth.logout');
+    expect(await api.call('passkey.poll', {})).toMatchObject({ ok: false });
+  });
+});

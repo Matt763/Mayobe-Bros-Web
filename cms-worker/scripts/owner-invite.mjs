@@ -90,7 +90,7 @@ export function ownerUnlockSql({ email }) {
 
 // The owner's break-glass: like the team reset (POST /v1/team/:id/reset) but for the owner, who has nobody above them.
 // Clears the password (new salt), the authenticator and its backup OTPs and the account lockout, ends every session,
-// forgets the devices, and makes a new 7-day invitation. Keeps the profile, name and drafts. Every statement applies
+// forgets the devices, ends every passkey and open pairing, and makes a new 7-day invitation. Keeps the profile, name and drafts. Every statement applies
 // only to the active owner with that email. Returns { code, salt, sql, commands }.
 export function ownerResetSql({ email, pepper, now = Date.now(), rand = randomBytes }) {
   const e = checkEmail(email);
@@ -103,6 +103,9 @@ export function ownerResetSql({ email, pepper, now = Date.now(), rand = randomBy
     `UPDATE users SET pw_hash = NULL, salt = ${sqlText(salt)}, totp_enc = NULL, totp_on = 0, totp_pending = NULL, totp_pending_at = NULL, totp_last_step = 0, bootstrap_hash = NULL, bootstrap_expires_at = NULL WHERE id = ${owner};`,
     `DELETE FROM recovery_codes WHERE user_id = ${owner};`,
     `DELETE FROM sessions WHERE user_id = ${owner};`,
+    // Passkeys do not outlive a compromise recovery (the same two statements as endPasskeys() in src/passkey-guard.js; a test keeps them equal).
+    `UPDATE passkey_pairings SET state = 'dead' WHERE state IN ('wait', 'ready') AND (user_id = ${owner} OR approved_credential IN (SELECT id FROM passkeys WHERE user_id = ${owner}));`,
+    `UPDATE passkeys SET revoked_at = ${t} WHERE user_id = ${owner} AND revoked_at IS NULL;`,
     `UPDATE devices SET removed_at = ${t} WHERE user_id = ${owner} AND removed_at IS NULL;`,
     ...ownerUnlockSql({ email: e }).sql,
     `INSERT INTO invites (user_id, code_hash, expires_at, kind, tries, created_at) SELECT id, ${sqlText(hash)}, ${t + INVITE_MS}, 'invite', 0, ${t} FROM users WHERE id = ${owner} ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, kind = 'invite', tries = 0, locked_until = NULL, created_at = excluded.created_at;`,

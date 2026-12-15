@@ -405,6 +405,14 @@ async function approvedFor(env, row) {
   return p && u ? { p, u } : null;
 }
 
+
+// The conditions a passkey sign-in's session needs AT THE MOMENT it is written (one statement with the insert): the passkey that
+// approved is still active and the pairing is still the one that was collected (review N-7).
+const issueGuard = (passkeyId, pairingId) => ({
+  sql: "EXISTS (SELECT 1 FROM passkeys WHERE id = ? AND revoked_at IS NULL) AND EXISTS (SELECT 1 FROM passkey_pairings WHERE id = ? AND state = 'used')",
+  binds: [passkeyId, pairingId],
+});
+
 const sessionAnswer = async (res) => {
   if (!res.ok) return res;
   return json({ status: 'signed_in', ...(await res.json()) });
@@ -451,7 +459,7 @@ export async function loginPollRoute(request, _m, env, ctx) {
     await refundAll(env, slots);
     return json({ status: 'device_otp', challenge });
   }
-  return sessionAnswer(await finish(env, ctx, u, slots, now, { deviceHash, device: row.device_label, method: 'passkey', emailOk: false }));
+  return sessionAnswer(await finish(env, ctx, u, slots, now, { deviceHash, device: row.device_label, method: 'passkey', emailOk: false, guard: issueGuard(a.p.id, row.id) }));
 }
 
 // POST /v1/auth/passkey/device-otp {challenge, deviceId, deviceName?, emailOtp?}: the new-device email OTP after a passkey. Without
@@ -491,7 +499,7 @@ export async function deviceOtpRoute(request, _m, env, ctx) {
     await refundAll(env, slots);
     return error(401, 'email_otp_expired');
   }
-  return sessionAnswer(await finish(env, ctx, u, slots, now, { deviceHash, device: device || row.device_label, method: 'passkey+email', emailOk: true }));
+  return sessionAnswer(await finish(env, ctx, u, slots, now, { deviceHash, device: device || row.device_label, method: 'passkey+email', emailOk: true, guard: issueGuard(a.p.id, row.id) }));
 }
 
 // ---------- the app: my passkeys ----------

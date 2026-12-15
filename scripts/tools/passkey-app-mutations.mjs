@@ -14,6 +14,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const APP = join(ROOT, 'admin-app');
 const API = 'src/main/api.ts';
 const LIB = 'src/renderer/lib/passkeys.ts';
+const ROUTES = 'src/main/routes.ts';
 const TESTS = ['test/passkeyApp.test.ts', 'test/wording.test.ts', 'test/passkeyErrors.test.ts'];
 const SAVE = join(homedir(), '.cache', 'mayobe-passkey-app-mutations');
 mkdirSync(SAVE, { recursive: true });
@@ -42,6 +43,13 @@ const MUTATIONS = [
   ['a refused poll does not end the pairing', API, "if (r.status !== 0 && r.error !== 'network' && r.error !== 'timeout') pk = null; // a refusal ends the pairing", ''],
   ['cancel does not forget the pairing', API, "if (op === 'cancel') {\n        pk = null;", "if (op === 'cancel') {"],
   ['an expired pairing is kept', API, "if (st === 'expired' || st === 'failed') {\n          pk = null;", "if (st === 'expired' || st === 'failed') {"],
+  // review round 3: the pairing of a passkey being added keeps its poll secret in main
+  ['the add pairing secret reaches the screen', API, "return { ok: true, data: rest };", "return { ok: true, data: r.data };"],
+  ['a finished add pairing is kept', API, "if (add === cur && st !== 'wait') add = null;", ''],
+  ['a refused add pairing is kept', API, "&& add === cur) add = null; // a refusal ends the pairing", "&& add === cur) { /* kept */ }"],
+  ['cancel keeps the add pairing', API, "        pk = null;\n        add = null;", "        pk = null;"],
+  ['locking keeps the add pairing', API, "      endFlow(); // a sign-in waiting for an OTP is given up too\n      add = null;", "      endFlow(); // a sign-in waiting for an OTP is given up too"],
+  ['the screen may name the pairing to poll', ROUTES, "'passkey.poll': r('GET', '/v1/me/passkeys/poll', P.none)", "'passkey.poll': r('GET', '/v1/me/passkeys/poll', z.strictObject({ id: z.string(), poll: z.string() }))"],
 ];
 
 const original = new Map();

@@ -214,6 +214,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
   let flow: Flow | null = null; // the sign-in waiting for its codes (key and challenge stay here, in main)
   let flowTimer: ReturnType<typeof setTimeout> | null = null; // drops the flow after FLOW_MS
   let pk: { id: string; poll: string; challenge: string | null; until: number } | null = null; // the passkey sign-in's pairing
+  let add: { id: string; poll: string } | null = null; // the pairing of a passkey being ADDED (Account): its poll secret stays here too
   let gen = 0; // bumped by every end of a flow (cancel, lock, sign-out): a derivation started earlier is dropped
 
   /** Ends the open flow (its key and challenge leave memory) and anything still on its way to start one. */
@@ -222,6 +223,18 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     gen++;
     if (flowTimer) clearTimeout(flowTimer);
     flowTimer = null;
+  }
+
+  /** The answer of passkey.begin carries the pairing's id and poll secret: they stay here and the screen gets the rest. */
+  function keepAdd(name: RouteName, r: CallResult): CallResult {
+    if (name !== 'passkey.begin') return r;
+    add = null;
+    if (!r.ok) return r;
+    const a = z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{22}$/), poll: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).safeParse(r.data);
+    if (!a.success) return fail(0, 'bad_answer');
+    add = { id: a.data.id, poll: a.data.poll };
+    const { id: _id, poll: _poll, ...rest } = r.data as Record<string, unknown>;
+    return { ok: true, data: rest };
   }
 
   function setFlow(f: Flow): void {
@@ -249,6 +262,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     token = null;
     locked = false;
     account = null;
+    add = null;
     endFlow();
     await vault.clear().catch(() => {});
     if (tell) emit(tell);
@@ -334,6 +348,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       if (error === 'locked') {
         // idle for over an hour: the server keeps the session but takes only the password (unlock) or sign-out
         endFlow();
+        add = null;
         if (!locked) {
           locked = true;
           emit(EVENTS.locked);
@@ -526,6 +541,19 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       else if (body !== undefined && body !== null) throw new Error('bad_body: no body expected');
       if (name === 'auth.logout') return signOut(); // the one call allowed while locked; always forgets locally
       if (locked) return fail(423, 'locked');
+      if (name === 'passkey.poll') {
+        // the pairing's id and poll secret are kept here; the screen asks with nothing and learns only the status
+        if (!add) return fail(0, 'flow_gone');
+        const cur = add;
+        const r = await send(name, { id: cur.id, poll: cur.poll }, undefined);
+        if (!r.ok) {
+          if (r.status !== 0 && r.error !== 'network' && r.error !== 'timeout' && add === cur) add = null; // a refusal ends the pairing
+          return r;
+        }
+        const st = (r.data as { status?: unknown } | null)?.status;
+        if (add === cur && st !== 'wait') add = null;
+        return r;
+      }
       // a change of the sign-in name or of the email changes what reaches the account: the name kept for the next key is renewed
       const renew = async (r: CallResult): Promise<CallResult> => {
         if (r.ok && (name === 'me.username' || name === 'me.emailConfirm')) {
@@ -541,10 +569,10 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
           if ('fail' in me) return me.fail;
           const k = await keyFor(me.email, pw);
           if ('fail' in k) return k.fail;
-          return renew(await send(name, p, { ...restBody, key: k.key }));
+          return keepAdd(name, await renew(await send(name, p, { ...restBody, key: k.key })));
         });
       }
-      return renew(await send(name, p, b));
+      return keepAdd(name, await renew(await send(name, p, b)));
     },
 
     /** Sign-in, step 1: answers {step:'totp', email, emailNext}, {step:'email', ...} (no authenticator yet), {me}
@@ -600,6 +628,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     async passkey(op: unknown, arg?: unknown): Promise<CallResult> {
       if (op === 'cancel') {
         pk = null;
+        add = null;
         return { ok: true, data: null };
       }
       if (op === 'available') {
@@ -748,6 +777,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     /** Locks the app (idle or the computer locked). The token stays; unlock() needs the password. */
     lock(): boolean {
       endFlow(); // a sign-in waiting for an OTP is given up too
+      add = null;
       if (!token || locked) return false;
       locked = true;
       return true;

@@ -55,8 +55,9 @@ export function PAGE_HTML(kind) {
 <p class="brand">Mayobe Bros Admin</p>
 <h1 id="title">${t.title}</h1>
 <p id="lead">${t.lead}</p>
-<p id="device" hidden></p>
 <p id="asker" hidden></p>
+<p id="device" hidden></p>
+<p id="unverified" hidden></p>
 <p id="warn" class="warn">${t.warn}</p>
 <p id="status" role="status" aria-live="polite"></p>
 <button id="go" type="button" disabled>${t.go}</button>
@@ -207,18 +208,25 @@ export const PAGE_JS = String.raw`(function () {
   }
 
   var askerEl = el('asker');
+  var unverifiedEl = el('unverified');
   function showWho(o) {
-    if (typeof o.label === 'string' && o.label) {
-      deviceEl.textContent = (kind === 'register' ? 'Adding the passkey: ' : 'Signing in to the app on: ') + o.label;
-      deviceEl.hidden = false;
-    }
+    // The place and the time are what our server saw. The computer's name and the browser are chosen by whoever started this and are
+    // not checked: they are shown second, and the page says so.
     var f = o.from || {};
     var bits = [];
     if (f.place) { bits.push('near ' + f.place); }
-    if (f.browser) { bits.push(f.browser); }
     if (f.at) { try { bits.push('at ' + new Date(f.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })); } catch (e) { /* no time */ } }
-    askerEl.textContent = 'Asked from: ' + (bits.length ? bits.join(', ') : 'a place we could not tell');
+    askerEl.textContent = 'Our server saw this request ' + (bits.length ? bits.join(', ') : 'from a place we could not tell') + '.';
     askerEl.hidden = false;
+    var named = [];
+    if (typeof o.label === 'string' && o.label) { named.push((kind === 'register' ? 'Passkey name: ' : 'Computer name: ') + o.label); }
+    if (f.browser) { named.push('Browser: ' + f.browser); }
+    if (named.length) {
+      deviceEl.textContent = named.join('. ') + '.';
+      deviceEl.hidden = false;
+      unverifiedEl.textContent = 'The name and the browser are given by whoever started this. They are not checked.';
+      unverifiedEl.hidden = false;
+    }
   }
 
   // The page asks for its options as soon as it opens: that also shows WHO is asking and WHAT is being added or signed in, so the

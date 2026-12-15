@@ -181,4 +181,5 @@ secrets, the site switch, rollback) is `docs/superpowers/plans/2026-12-14-stats-
 4. Rebuild the app with `CMS_URL` set to that host if it is new.
 5. Use the exact admin host as `PASSKEY_RP_ID` (not a shared parent domain and never a `workers.dev` address: those are refused). Do not use `PASSKEY_ALLOW_LOCALHOST` in production.
 6. Check on a real phone and computer: add a passkey in Account (the browser opens on the admin address, you type the number the app shows), sign in with it on a computer the account never used (the email OTP still follows), rename it, remove it. Nothing about the Chrome phone QR flow, Windows Hello or Touch ID has been tried by the build.
-7. If you ever change the host later, every passkey must be removed and added again (the Account list marks them "needs adding again").
+7. Known limits (not fixed, on purpose): the host check refuses only a built-in list of 23 common shared suffixes and hosts, not the whole public suffix list, so choose the exact admin host yourself and never a parent or shared domain. The daily cap on starting passkey sign-ins can be filled by junk requests (password sign-in keeps working): add a Cloudflare rate-limit rule on `/v1/auth/passkey/begin`.
+8. If you ever change the host later, every passkey must be removed and added again (the Account list marks them "needs adding again").

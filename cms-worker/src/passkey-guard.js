@@ -33,13 +33,34 @@ export async function hasPasskeys(env, userId) {
   return Boolean(r);
 }
 
-// Is there room for the security notice of a passkey change? (the person's own cap and the CMS's daily pool; nothing is counted here)
-export async function needNoticeRoom(env, userId) {
+// Who is told about a passkey change of user `userId`: the person and, for a member, the owner (the owner's removal of a member's
+// passkey tells the member only). Returns { user, to } or null.
+async function recipientsOf(env, userId, kind) {
+  const u = await env.DB.prepare('SELECT id, email, name, role FROM users WHERE id = ?').bind(userId).first();
+  if (!u) return null;
+  const to = [u.email];
+  if (u.role !== 'owner' && kind !== 'passkey_removed_owner') {
+    const o = await env.DB.prepare("SELECT email FROM users WHERE role = 'owner' AND active = 1").first();
+    if (o?.email && o.email !== u.email) to.push(o.email);
+  }
+  return { user: u, to };
+}
+
+// Is there room for ALL the copies of one notice (the person's own and the owner's) in the person's critical-notice cap and in the
+// CMS's daily pool? A notice is never sent when only part of it would fit (review N-3: the person's copy went out at counter 19 and
+// the owner's was skipped while the change went ahead).
+async function roomFor(env, userId, count) {
   const now = Date.now();
   const row = await env.DB.prepare('SELECT n, first_at FROM login_fails WHERE key = ?').bind(`nc:${userId}`).first();
-  const full = row && row.first_at > now - NOTICE_CAP[1] && row.n >= NOTICE_CAP[0];
+  const used = row && row.first_at > now - NOTICE_CAP[1] ? row.n : 0;
   const day = await env.DB.prepare('SELECT n FROM mail_daily WHERE day = ?').bind(dayOf(now)).first();
-  if (full || (day?.n ?? 0) >= POOL_MAX) throw error(503, 'notice_unavailable', 'The notice email could not be sent, so nothing was changed. Try again later.');
+  return used + count <= NOTICE_CAP[0] && (day?.n ?? 0) + count <= POOL_MAX;
+}
+
+// Is there room for the security notice of a passkey change? (nothing is counted here)
+export async function needNoticeRoom(env, userId, kind = 'passkey_added') {
+  const r = await recipientsOf(env, userId, kind);
+  if (!(await roomFor(env, userId, r ? r.to.length : 1))) throw error(503, 'notice_unavailable', 'The notice email could not be sent, so nothing was changed. Try again later.');
 }
 
 // A fixed-text notice about user `userId` to the person and, when it is not the owner, to the owner. After the answer when ctx
@@ -48,12 +69,13 @@ export async function needNoticeRoom(env, userId) {
 async function deliver(env, userId, kind) {
   let own = false;
   try {
-    const u = await env.DB.prepare('SELECT id, email, name, role FROM users WHERE id = ?').bind(userId).first();
-    if (!u) return false;
-    const to = [u.email];
-    if (u.role !== 'owner' && kind !== 'passkey_removed_owner') {
-      const o = await env.DB.prepare("SELECT email FROM users WHERE role = 'owner' AND active = 1").first();
-      if (o?.email && o.email !== u.email) to.push(o.email);
+    const r0 = await recipientsOf(env, userId, kind);
+    if (!r0) return false;
+    const { user: u, to } = r0;
+    if (!(await roomFor(env, userId, to.length))) {
+      // all copies or none: a half-sent notice (the owner's copy skipped) is the case this refuses
+      await audit(env, userId, 'passkey.notice_skipped', `user:${userId}`, { kind });
+      return false;
     }
     for (const [i, address] of to.entries()) {
       const now = Date.now();
@@ -81,7 +103,7 @@ export async function notify(env, ctx, userId, kind) {
 // BEFORE a change is committed: the notice is sent first and the change is made only when the person's own notice went out (fail
 // closed: 503 notice_unavailable and nothing changed). If the change then fails, the caller audits that a notice went out for nothing.
 export async function notifyFirst(env, userId, kind) {
-  await needNoticeRoom(env, userId);
+  await needNoticeRoom(env, userId, kind);
   if (!(await deliver(env, userId, kind))) throw error(503, 'notice_unavailable', 'The security alert could not be sent, so nothing was changed. Try again later.');
 }
 
@@ -89,7 +111,7 @@ export async function notifyFirst(env, userId, kind) {
  * (throws 503 notice_unavailable and nothing changes). Answers whether the notice is due after the change. */
 export async function passkeysRemainCheck(env, userId) {
   if (!(await hasPasskeys(env, userId))) return false;
-  await needNoticeRoom(env, userId);
+  await needNoticeRoom(env, userId, 'passkeys_remain');
   return true;
 }
 /** AFTER that change: the notice (the person only, fixed text). */

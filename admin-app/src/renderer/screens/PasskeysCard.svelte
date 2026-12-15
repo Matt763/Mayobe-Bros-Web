@@ -145,8 +145,7 @@
       return;
     }
     const p = asPairing(r.data);
-    const d = r.data as { id?: unknown; poll?: unknown } | null;
-    if (!p || typeof d?.id !== 'string' || typeof d.poll !== 'string') {
+    if (!p) {
       error = PASSKEY_TEXT.generic;
       return;
     }
@@ -156,16 +155,16 @@
     const endsAt = Date.now() + p.expiresIn * 1000;
     left = p.expiresIn;
     ticker = setInterval(() => { left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000)); }, 1000);
-    watch(d.id, d.poll);
+    watch();
   }
 
-  function watch(id: string, poll: string) {
+  function watch() {
     poller = setTimeout(async () => {
       if (gone || !pairing) return;
-      const r = await safe(() => cms.call('passkey.poll', { id, poll }));
+      const r = await safe(() => cms.call('passkey.poll'));
       if (gone || !pairing) return;
       if (!r.ok) {
-        if (r.error === 'network' || r.error === 'timeout') return watch(id, poll);
+        if (r.error === 'network' || r.error === 'timeout') return watch();
         stopPairing();
         error = passkeyMessage(r);
         return;
@@ -187,7 +186,7 @@
         error = PASSKEY_TEXT.addNotApproved;
         return;
       }
-      watch(id, poll);
+      watch();
     }, 2000);
   }
 
@@ -222,6 +221,7 @@
 
   async function cancelPairing() {
     stopPairing();
+    await safe(() => cms.passkey('cancel')); // main forgets the pairing's poll secret
     error = '';
     status = '';
   }

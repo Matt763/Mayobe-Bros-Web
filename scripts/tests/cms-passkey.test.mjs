@@ -14,6 +14,7 @@ import {
 import { purgePairings } from '../../cms-worker/src/passkey-routes.js';
 import { PAGE_CSP, PAGE_HTML, PAGE_JS, PAGE_CSS } from '../../cms-worker/src/passkey-page.js';
 import cmsWorker from '../../cms-worker/src/index.js';
+import { ownerResetSql, ownerUnlockSql, ownerRenewFirstRunSql } from '../../cms-worker/scripts/owner-invite.mjs';
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url) => { throw new Error(`a real network call was made: ${String(url)}`); };
@@ -1442,4 +1443,141 @@ test('M-7: a reload is told to start again in the app, not left blank', () => {
   assert.match(PAGE_JS, /deviceEl\.hidden = false/);
   assert.match(PAGE_JS, /askerEl\.hidden = false/);
   assert.match(PAGE_JS, /loadOptions\(true\)/);
+});
+
+// ---------- review round 3 ----------
+
+// A DB whose statement `INSERT INTO sessions ...` (or any other matched by `re`) first runs `hook()`: what lands between the
+// route's earlier reads and the write that issues the session.
+function interleave(env, re, hook) {
+  const real = env.DB;
+  env.DB = new Proxy(real, {
+    get(t, k) {
+      if (k === 'prepare') return (sql) => { if (re.test(sql) && hook) { const h = hook; hook = null; h(); } return t.prepare(sql); };
+      const v = t[k];
+      return typeof v === 'function' ? v.bind(t) : v;
+    },
+  });
+}
+
+test('N-1: the owner\'s break-glass reset (owner-invite --reset) ends the owner\'s passkeys and open pairings', async () => {
+  const { env, owner } = await setup();
+  const w = await withOpenWork(env, owner, owner); // a passkey, a registration in progress, a sign-in approved but not collected
+  for (const st of ownerResetSql({ email: 'owner@example.com', pepper: env.PEPPER }).sql) env.DB.raw.exec(st);
+  assert.equal(await active(env, owner.id), 0, 'every passkey of the owner is revoked');
+  assert.ok((await env.DB.prepare('SELECT revoked_at FROM passkeys WHERE user_id = ?').bind(owner.id).first()).revoked_at > 0, 'revoked_at is set');
+  const open = await env.DB.prepare("SELECT COUNT(*) AS n FROM passkey_pairings WHERE state IN ('wait', 'ready') AND (user_id = ?1 OR approved_credential IN (SELECT id FROM passkeys WHERE user_id = ?1))").bind(owner.id).first();
+  assert.equal(open.n, 0, 'no pairing of the owner is left open');
+  assert.equal((await loginPoll(env, w.login)).json.status, 'failed', 'the approved sign-in cannot be collected');
+  // the reset touches only the active OWNER with that email: a member with the same kind of data is left alone
+  const { env: e2, owner: o2, pub: p2 } = await setup();
+  await addPasskey(e2, p2);
+  for (const st of ownerResetSql({ email: 'owner@example.com', pepper: e2.PEPPER }).sql) e2.DB.raw.exec(st);
+  assert.equal(await active(e2, p2.id), 1, 'a member\'s passkey is not the owner\'s reset\'s business');
+  assert.ok(o2.id);
+});
+
+test('N-1: the other owner commands are not recoveries: unlock keeps passkeys; the first-run commands only reach an account with no password yet', async () => {
+  const { env, owner } = await setup();
+  await addPasskey(env, owner);
+  for (const st of ownerUnlockSql({ email: 'owner@example.com' }).sql) env.DB.raw.exec(st);
+  assert.equal(await active(env, owner.id), 1, 'unlock only clears the lockout');
+  // renew-first-run applies to `pw_hash IS NULL` accounts only: this owner has set a password, so nothing happens to it
+  const r = await ownerRenewFirstRunSql({ email: 'owner@example.com', pepper: env.PEPPER, password: 'a-made-up-initial-1', derive: async () => 'k'.repeat(43) });
+  for (const st of r.sql) env.DB.raw.exec(st);
+  assert.equal(await active(env, owner.id), 1);
+  assert.ok(r.sql.every((q) => !/passkey/i.test(q)) && r.sql.some((q) => /pw_hash IS NULL/.test(q)));
+});
+
+test('N-7: a revoked passkey, a dead pairing or a deactivated person between the read and the session issue no session', async () => {
+  for (const hook of [
+    (env, pub, row) => env.DB.raw.exec('UPDATE passkeys SET revoked_at = 1 WHERE user_id = ' + pub.id),
+    (env, pub, row) => env.DB.raw.exec("UPDATE passkey_pairings SET state = 'dead' WHERE id = '" + row.id + "'"),
+    (env, pub) => env.DB.raw.exec('UPDATE users SET active = 0 WHERE id = ' + pub.id),
+  ]) {
+    const { env, pub } = await setup();
+    const { authn } = await addPasskey(env, pub);
+    const b = await loginBegin(env);
+    assert.equal((await approve(env, b, authn)).status, 200);
+    const before = (await env.DB.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?').bind(pub.id).first()).n;
+    const row = await rowOf(env, b.id);
+    interleave(env, /^INSERT INTO sessions/, () => hook(env, pub, row));
+    const out = await loginPoll(env, b);
+    assert.notEqual(out.json.status, 'signed_in', JSON.stringify(out.json));
+    assert.equal(out.json.token, undefined, 'no token');
+    assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?').bind(pub.id).first()).n, before, 'no session row');
+  }
+});
+
+test('N-7: the same holds after the new-device email OTP', async () => {
+  const { env, pub } = await setup();
+  const { authn } = await addPasskey(env, pub);
+  const b = await loginBegin(env, NEW_DEVICE);
+  assert.equal((await approve(env, b, authn)).status, 200);
+  const p = await loginPoll(env, b);
+  assert.equal(p.json.status, 'device_otp', JSON.stringify(p.json));
+  await ageMail(env);
+  const sent = await api(env, 'POST', '/v1/auth/passkey/device-otp', { body: { challenge: p.json.challenge, deviceId: NEW_DEVICE, deviceName: 'Test computer' } });
+  assert.equal(sent.status, 401, JSON.stringify(sent.json));
+  const mail = [...env.MAILBOX.sent].reverse().find((m) => m.to === pub.email && /one-time password/i.test(m.subject + m.text));
+  const code = /^ *([23456789A-HJKMNP-Z]{3}) ([23456789A-HJKMNP-Z]{2}) *$/m.exec(mail.text).slice(1).join('');
+  const before = (await env.DB.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?').bind(pub.id).first()).n;
+  interleave(env, /^INSERT INTO sessions/, () => env.DB.raw.exec('UPDATE passkeys SET revoked_at = 1 WHERE user_id = ' + pub.id));
+  const done = await api(env, 'POST', '/v1/auth/passkey/device-otp', { body: { challenge: p.json.challenge, deviceId: NEW_DEVICE, deviceName: 'Test computer', emailOtp: code } });
+  assert.equal(done.json.token, undefined, JSON.stringify(done.json));
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?').bind(pub.id).first()).n, before);
+});
+
+test('N-3: a notice is all or nothing: with room for the person\'s copy only, nothing is sent and nothing changes', async () => {
+  const { env, owner, pub } = await setup();
+  const a = await addPasskey(env, pub);
+  const id = (await env.DB.prepare('SELECT id FROM passkeys WHERE user_id = ?').bind(pub.id).first()).id;
+  const setN = (n) => env.DB.prepare("INSERT INTO login_fails (key, n, first_at, until, locks) VALUES (?, ?, ?, NULL, 0) ON CONFLICT(key) DO UPDATE SET n = excluded.n, first_at = excluded.first_at").bind(`nc:${pub.id}`, n, Date.now()).run();
+  await setN(19); // room for one copy, not two
+  await stepUp(env, pub);
+  const sent = env.MAILBOX.sent.length;
+  const rm = await api(env, 'DELETE', `/v1/me/passkeys/${id}`, { token: pub.token });
+  assert.deepEqual([rm.status, rm.json.error], [503, 'notice_unavailable']);
+  assert.equal(await active(env, pub.id), 1, 'the passkey is still there');
+  assert.equal(env.MAILBOX.sent.length, sent, 'no half-sent notice');
+  await setN(18); // room for both
+  await stepUp(env, pub);
+  assert.equal((await api(env, 'DELETE', `/v1/me/passkeys/${id}`, { token: pub.token })).status, 204);
+  const to = env.MAILBOX.sent.slice(sent).map((m) => m.to);
+  assert.ok(to.includes('pub@example.com') && to.includes('owner@example.com'), 'the person and the owner were both told');
+  assert.ok(owner.id && a.authn);
+});
+
+test('N-3: when the write loses a race after the notice went out, the row is audited notice_without_change and the answer is the plain not found', async () => {
+  const { env, pub } = await setup();
+  await addPasskey(env, pub);
+  const id = (await env.DB.prepare('SELECT id FROM passkeys WHERE user_id = ?').bind(pub.id).first()).id;
+  await stepUp(env, pub);
+  interleave(env, /^UPDATE passkeys SET revoked_at = \? WHERE id = \? AND user_id = \? AND revoked_at IS NULL RETURNING id/, () => env.DB.raw.exec('UPDATE passkeys SET revoked_at = 1 WHERE user_id = ' + pub.id));
+  const rm = await api(env, 'DELETE', `/v1/me/passkeys/${id}`, { token: pub.token });
+  assert.equal(rm.status, 404);
+  const rows = await audits(env, 'passkey.notice_without_change');
+  assert.equal(rows.length, 1);
+  assert.deepEqual(JSON.parse(rows[0].detail_json).kind, 'passkey_removed');
+});
+
+test('N-4: the approve page puts what the server saw first and says the name and the browser are given by the requester and not checked', () => {
+  assert.ok(PAGE_HTML('login').indexOf('id="asker"') < PAGE_HTML('login').indexOf('id="device"'), 'the server-seen line comes first');
+  assert.match(PAGE_JS, /given by whoever started this\. They are not checked\./);
+  assert.match(PAGE_JS, /Our server saw this request/);
+  for (const t of [PAGE_JS, PAGE_HTML('login'), PAGE_HTML('register')]) assert.ok(!/\bPlease\b/.test(t) && !/[A-Za-z]!(?!=)/.test(t.replace(/!==|!=|<!DOCTYPE|<!--/g, '')), 'no Please, no exclamation mark');
+});
+
+test('N-3: the after-the-fact notice of a counter rollback is also all or nothing for a member (person and owner), and the passkey still ends', async () => {
+  const { env, pub } = await setup();
+  const z = await addPasskey(env, pub, { name: 'Counting' });
+  const ok = await loginBegin(env);
+  assert.equal((await approve(env, ok, z.authn, { counter: 7 })).status, 200);
+  await env.DB.prepare("INSERT INTO login_fails (key, n, first_at, until, locks) VALUES (?, 19, ?, NULL, 0) ON CONFLICT(key) DO UPDATE SET n = 19, first_at = excluded.first_at").bind(`nc:${pub.id}`, Date.now()).run();
+  const sent = env.MAILBOX.sent.length;
+  const bad = await loginBegin(env);
+  assert.equal((await approve(env, bad, z.authn, { counter: 3 })).status, 400);
+  assert.equal((await env.DB.prepare('SELECT suspect FROM passkeys WHERE id = ?').bind(z.passkey.id).first()).suspect, 1, 'the passkey ended');
+  assert.equal(env.MAILBOX.sent.length, sent, 'no half-sent notice');
+  assert.ok((await audits(env, 'passkey.notice_skipped')).length >= 1, 'the skip is audited');
 });

@@ -206,7 +206,7 @@ export const ROUTES = Object.freeze({
   'passkey.stepUp': r('POST', '/v1/me/passkeys/step-up', P.none, { body: z.strictObject({ otp: str(CAPS.otp) }) }),
   'passkey.list': r('GET', '/v1/me/passkeys', P.none),
   'passkey.begin': r('POST', '/v1/me/passkeys/begin', P.none, { passwordKey: true, body: z.strictObject({ password: str(1024), name: str(80) }) }),
-  'passkey.poll': r('GET', '/v1/me/passkeys/poll', z.strictObject({ id: z.string().regex(/^[A-Za-z0-9_-]{22}$/), poll: z.string().regex(/^[A-Za-z0-9_-]{43}$/) })),
+  'passkey.poll': r('GET', '/v1/me/passkeys/poll', P.none), // the id and poll secret of the pairing are kept in main (api.ts `add`)
   'passkey.rename': r('PATCH', '/v1/me/passkeys/:passkeyId', z.strictObject({ passkeyId: pid(/^[0-9]{1,12}$/) }), { body: z.strictObject({ name: str(80) }) }),
   'passkey.remove': r('DELETE', '/v1/me/passkeys/:passkeyId', z.strictObject({ passkeyId: pid(/^[0-9]{1,12}$/) })),
   'team.passkeys': r('GET', '/v1/team/:userId/passkeys', P.userId),

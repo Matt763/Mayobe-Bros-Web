@@ -241,14 +241,14 @@ export async function loginRoute(request, _m, env, ctx) {
 
 // Everything right: the device remembered (emailOk: an email OTP was accepted on it now; a new one alerts after the
 // answer), the session started on it, the account's lockout count and doubling cleared.
-export async function finish(env, ctx, u, slots, now, { deviceHash, device, method, emailOk }) {
+export async function finish(env, ctx, u, slots, now, { deviceHash, device, method, emailOk, guard = null }) {
   const dev = await rememberDevice(env, u.id, deviceHash, device, now, emailOk);
   // Only while the password checked is still the user's (a reset or deactivation may have landed since): else the
   // same answer as a wrong password.
-  const token = await startSession(env, u.id, device, { pwHash: u.pw_hash, deviceId: dev.id, now });
+  const token = await startSession(env, u.id, device, { pwHash: u.pw_hash, deviceId: dev.id, now, guard });
   if (!token) {
     if (dev.isNew) await forgetNewDevice(env, dev.id, now);
-    return (await fail(env, slots, now, u.id, 'password', undefined, ctx)).res;
+    return (await fail(env, slots, now, u.id, guard ? 'passkey' : 'password', undefined, ctx)).res;
   }
   await succeeded(env, slots, { full: true });
   await env.DB.prepare('UPDATE users SET otp_fails = 0 WHERE id = ? AND otp_fails != 0').bind(u.id).run();

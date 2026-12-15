@@ -16,6 +16,8 @@ const G = 'cms-worker/src/passkey-guard.js';
 const T = 'cms-worker/src/team.js';
 const A = 'cms-worker/src/account.js';
 const L = 'cms-worker/src/login.js';
+const S = 'cms-worker/src/session.js';
+const O = 'cms-worker/scripts/owner-invite.mjs';
 
 // [name, file, find, replace]; `find` must occur in the file (the first occurrence is replaced).
 const MUTATIONS = [
@@ -99,6 +101,19 @@ const MUTATIONS = [
   ['page without a referrer policy', P, "'referrer-policy': 'no-referrer',", ''],
   ['fragment kept in the address bar', P, 'history.replaceState(', 'history.noop('],
   ['proof table refuses the passkey purpose', M, "('email', 'authreset', 'delete', 'passkey')", "('email', 'authreset', 'delete')"],
+  // review round 3
+  ['owner reset leaves passkeys alive', O, "`UPDATE passkeys SET revoked_at = ${t} WHERE user_id = ${owner} AND revoked_at IS NULL;`,", ''],
+  ['owner reset leaves open pairings alive', O, "`UPDATE passkey_pairings SET state = 'dead' WHERE state IN ('wait', 'ready') AND (user_id = ${owner} OR approved_credential IN (SELECT id FROM passkeys WHERE user_id = ${owner}));`,", ''],
+  ['session issue ignores the extra conditions', S, "(guard ? ` AND (${guard.sql})` : '')", "''"],
+  ['finish does not pass the conditions on', L, 'deviceId: dev.id, now, guard });', 'deviceId: dev.id, now });'],
+  ['poll route does not give the conditions', R, "method: 'passkey', emailOk: false, guard: issueGuard(a.p.id, row.id) }", "method: 'passkey', emailOk: false }"],
+  ['email OTP route does not give the conditions', R, "method: 'passkey+email', emailOk: true, guard: issueGuard(a.p.id, row.id) }", "method: 'passkey+email', emailOk: true }"],
+  ['conditions forget the passkey', R, "EXISTS (SELECT 1 FROM passkeys WHERE id = ? AND revoked_at IS NULL) AND ", ''],
+  ['conditions forget the pairing', R, " AND EXISTS (SELECT 1 FROM passkey_pairings WHERE id = ? AND state = 'used')", ''],
+  ['notice room counts one copy only', G, 'return used + count <= NOTICE_CAP[0]', 'return used + 1 <= NOTICE_CAP[0]'],
+  ['half a notice may be sent', G, "if (!(await roomFor(env, userId, to.length))) {", 'if (false) {'],
+  ['approve page lists the requester-chosen name first', P, '<p id="asker" hidden></p>\n<p id="device" hidden></p>', '<p id="device" hidden></p>\n<p id="asker" hidden></p>'],
+  ['approve page does not say the name is unchecked', P, 'The name and the browser are given by whoever started this. They are not checked.', 'The name and the browser.'],
 ];
 
 if (process.argv.includes('--list')) {

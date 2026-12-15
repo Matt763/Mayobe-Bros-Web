@@ -69,6 +69,7 @@
     stage = 'waiting';
     tick1 = setInterval(() => {
       left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+      if (left === 0 && stage === 'waiting') ended('timed_out'); // 0:00 ends the polling on its own; no more asks
     }, 1000);
     schedule();
   }
@@ -106,6 +107,7 @@
   function signed(raw: unknown) {
     const m = asMe(raw);
     stopTimers();
+    pairing = null; // the link and the number are not kept once the sign-in is done
     if (!m) {
       stage = 'failed';
       message = PASSKEY_TEXT.generic;
@@ -119,6 +121,7 @@
 
   async function toEmail() {
     stopTimers();
+    pairing = null; // the QR code, the link and the number leave the screen's state before the email OTP step
     stage = 'email';
     await sendEmail();
   }

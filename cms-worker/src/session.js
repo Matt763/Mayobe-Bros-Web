@@ -41,11 +41,13 @@ async function endedAs(env, tokenHash, now) {
 // pwHash is given, no longer has that password. The check and the insert are one statement. deviceId: the devices row
 // the session runs on (removing that device ends the session). now: the time of the full sign-in (full_at); the
 // session ends at now + 24 h (fullUntil, answered to the app).
-export async function startSession(env, userId, device = '', { pwHash = null, deviceId = null, now = Date.now() } = {}) {
+// `guard`: { sql, binds }, extra conditions of the SAME insert (a passkey sign-in: the passkey still active and the pairing still
+// the one used), so what the caller read earlier cannot have changed between the read and the session (review N-7).
+export async function startSession(env, userId, device = '', { pwHash = null, deviceId = null, now = Date.now(), guard = null } = {}) {
   const token = randomToken(32);
   const r = await env.DB.prepare(
-    'INSERT INTO sessions (id, user_id, token_hash, device, created_at, seen_at, expires_at, device_id, full_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND active = 1 AND pw_hash IS NOT NULL AND (? IS NULL OR pw_hash = ?))',
-  ).bind(randomToken(16), userId, await sha256Hex(token), String(device || '').slice(0, 80), now, now, now + SESSION_MS, deviceId, now, userId, pwHash, pwHash)
+    'INSERT INTO sessions (id, user_id, token_hash, device, created_at, seen_at, expires_at, device_id, full_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND active = 1 AND pw_hash IS NOT NULL AND (? IS NULL OR pw_hash = ?))' + (guard ? ` AND (${guard.sql})` : ''),
+  ).bind(randomToken(16), userId, await sha256Hex(token), String(device || '').slice(0, 80), now, now, now + SESSION_MS, deviceId, now, userId, pwHash, pwHash, ...(guard ? guard.binds : []))
     .run();
   return r.meta?.changes ? token : null;
 }
