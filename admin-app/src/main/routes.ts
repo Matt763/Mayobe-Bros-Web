@@ -191,6 +191,9 @@ export const ROUTES = Object.freeze({
   'me.photoGet': r('GET', '/v1/me/photo', P.none, { bytes: true }),
   // sends the author entry and picture to the website (cms-worker/src/site-sync.js): { state: published | unchanged | waits }
   'me.site': r('POST', '/v1/me/site', P.none),
+  // the owner's choice of the author page that is theirs on the website (cms-worker/src/author-link.js)
+  'me.authors': r('GET', '/v1/me/authors', P.none),
+  'me.authorPage': r('PUT', '/v1/me/author-page', P.none, { body: z.strictObject({ authorSlug: str(200) }) }),
   // Website settings (Phase B): the allowed parts of site.config.json, one group per save, one commit
   'site.get': r('GET', '/v1/site/settings', P.none),
   'site.put': r('PUT', '/v1/site/settings/:group', P.siteGroup, { body: z.strictObject({ rev: str(64), values: data }) }),

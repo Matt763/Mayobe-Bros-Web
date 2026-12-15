@@ -37,6 +37,7 @@
   let last = $state<Stage>('queued');
   let eta = $state<number | null>(null);
   let failedStep = $state('');
+  let noBuild = $state(false);
   let liveUrl = $state<string | null>(null);
   let gaveUp = $state(false);
   let readError = $state(false);
@@ -48,7 +49,7 @@
   const states = $derived(stepStates(stage, last));
   const finished = $derived(stage === 'live' || stage === 'failed');
   const viewUrl = $derived(kind === 'publish' ? liveUrl ?? url : (kind === 'profile' || kind === 'site' || kind === 'page') ? url : null);
-  const line = $derived(gaveUp && !finished ? PUBLISH_TEXT.tooLong : stageLine(stage));
+  const line = $derived(stage === 'failed' && noBuild ? PUBLISH_TEXT.noBuild : gaveUp && !finished ? PUBLISH_TEXT.tooLong : stageLine(stage));
 
   async function poll() {
     timer = null;
@@ -65,6 +66,7 @@
       stage = s.stage;
       eta = s.etaSeconds;
       failedStep = s.failedStep ?? '';
+      noBuild = s.noBuild === true;
       if (s.url) liveUrl = s.url;
       if (s.stage === 'live' || s.stage === 'failed') {
         settle(s);
@@ -133,7 +135,7 @@
     <p class="eta" data-testid="build-eta">Live in {etaText(eta, now - started)}.</p>
   {/if}
   {#if readError && !finished && !gaveUp}<p class="hint">{PUBLISH_TEXT.checkFailed}</p>{/if}
-  {#if stage === 'failed' && failedStep}<p class="hint">{PUBLISH_TEXT.failedStep(failedStep)}</p>{/if}
+  {#if stage === 'failed' && failedStep && !noBuild}<p class="hint">{PUBLISH_TEXT.failedStep(failedStep)}</p>{/if}
   {#if gaveUp && !finished}
     <div><Button variant="secondary" icon="refresh-cw" onclick={checkAgain}>{PUBLISH_TEXT.checkAgain}</Button></div>
   {/if}

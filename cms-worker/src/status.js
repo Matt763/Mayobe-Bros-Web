@@ -130,7 +130,11 @@ export async function statusRoute(request, m, env) {
   let runs;
   try {
     ({ runs } = await api.runsFor(oid));
-  } catch {
+  } catch (e) {
+    // GitHub has no workflow file .github/workflows/deploy.yml on this repository: nothing will ever build this commit, so
+    // "building" would never end (found 2026-12-15: the profile commit sat on main while Pages still served the old files).
+    // Say so once, plainly, instead of asking again for 15 minutes. `noBuild` lets the app word it for a person.
+    if (e && e.status === 404) return json({ stage: 'failed', steps: [], etaSeconds: null, failedStep: 'No website build is set up yet', noBuild: true });
     return error(502, 'github_unavailable');
   }
   const run = [...runs].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id)[0];

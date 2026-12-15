@@ -10,6 +10,7 @@ import { loginRoute, unlockRoute, logoutRoute, passwordRoute } from './login.js'
 import { meRoute, sessionsRoute, endSessionRoute } from './session.js';
 import { teamListRoute, inviteRoute, patchRoute, resetRoute, unlockMemberRoute, teamSessionsRoute, teamEndSessionsRoute, auditRoute } from './team.js';
 import { siteSyncRoute } from './site-sync.js';
+import { authorPagesRoute, authorLinkRoute } from './author-link.js';
 import { getSettingsRoute, putSettingsRoute } from './site-settings.js';
 import { getPicturesRoute, putPicturesRoute } from './site-pictures.js';
 import { listPagesRoute, getPageRoute, putPageRoute } from './pages.js';
@@ -110,6 +111,8 @@ const ROUTES = [
   ['PUT', /^\/v1\/me\/photo$/, photoPutRoute],
   ['GET', /^\/v1\/me\/photo$/, photoGetRoute],
   ['POST', /^\/v1\/me\/site$/, siteSyncRoute],
+  ['GET', /^\/v1\/me\/authors$/, authorPagesRoute],
+  ['PUT', /^\/v1\/me\/author-page$/, authorLinkRoute],
   ['GET', /^\/v1\/site\/settings$/, getSettingsRoute],
   ['PUT', /^\/v1\/site\/settings\/([a-z]{1,20})$/, putSettingsRoute],
   ['GET', /^\/v1\/site\/pictures$/, getPicturesRoute],

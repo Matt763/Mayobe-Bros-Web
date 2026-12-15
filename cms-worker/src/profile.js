@@ -8,7 +8,7 @@ import { meOf, normEmail, parseProfile, randomCode, isKey } from './auth.js';
 import { requireSession, setupDone } from './session.js';
 import { checkCurrent, countedTry, codesOk } from './login.js';
 import { securityNotice } from './devices.js';
-import { catalog } from './catalog.js';
+import { catalog, postAuthors } from './catalog.js';
 import { audit } from './audit.js';
 import { webpStrict } from './webp.js';
 import { isWindowsReserved } from './reserved.js';
@@ -338,6 +338,16 @@ async function linkedAuthor(env, user, authors) {
   return other ? null : found;
 }
 
+// How the site uses a name: as its default author (site.config.json "author") and by how many post files (front matter
+// "author:"). Renaming a site author while either is true would leave those articles without an author page, and the build
+// stops ("author must match an author in site.config.json"), so a linked profile cannot change that name then.
+export async function siteNameUse(env, c, name) {
+  const key = nameKey(name);
+  const isDefault = typeof c.config.author === 'string' && nameKey(c.config.author) === key;
+  const posts = (await postAuthors(env, c)).filter((a) => nameKey(a) === key).length;
+  return { isDefault, posts };
+}
+
 // What a UNIQUE index refusal means for the form (a save at the same moment as another).
 function uniqueFields(message) {
   if (/name_key/.test(message)) return { name: 'That name is taken.' };
@@ -360,10 +370,11 @@ export async function profileRoute(request, _m, env) {
 
   let authors;
   let siteAuthor;
+  let cat;
   try {
-    const c = await catalog(env);
-    authors = c.authors.filter(isPlain);
-    siteAuthor = c.config.author;
+    cat = await catalog(env);
+    authors = cat.authors.filter(isPlain);
+    siteAuthor = cat.config.author;
   } catch {
     return error(503, 'catalog_unavailable');
   }
@@ -380,6 +391,19 @@ export async function profileRoute(request, _m, env) {
   const key = nameKey(profile.name);
   if (takenNames.has(key)) fields.name = 'That name is taken.';
   if (takenSlugs.has(profile.slug)) fields.slug = 'That slug is taken.';
+  // a linked author's name is the one articles name: keep it while any article (or the site's default author) uses it
+  if (!fields.name && linked && typeof linked.name === 'string' && nameKey(profile.name) !== nameKey(linked.name)) {
+    let use;
+    try {
+      use = await siteNameUse(env, cat, linked.name);
+    } catch {
+      return error(503, 'catalog_unavailable');
+    }
+    if (use.isDefault || use.posts > 0) {
+      const n = use.posts;
+      fields.name = `The website uses the name “${linked.name}”${n ? ` on ${n} ${n === 1 ? 'article' : 'articles'}` : ' as its default author'}. Keep this name here.`;
+    }
+  }
   if (Object.keys(fields).length) return json({ error: 'invalid', fields }, 422);
 
   try {

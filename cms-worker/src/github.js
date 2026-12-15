@@ -142,7 +142,9 @@ async function rest(env, path) {
   const res = await ghFetch(env, `${API}${path}`, { method: 'GET', headers: headers(token) });
   if (!res.ok) {
     dropTokenOn401(env, res);
-    throw new Error(`GitHub answered ${res.status}.`);
+    const err = new Error(`GitHub answered ${res.status}.`);
+    err.status = res.status; // a caller can tell "not there" (404) from "GitHub is down"
+    throw err;
   }
   return res.json();
 }

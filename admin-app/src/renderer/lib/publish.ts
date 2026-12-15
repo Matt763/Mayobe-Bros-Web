@@ -35,6 +35,8 @@ export const PUBLISH_TEXT = Object.freeze({
   cache: 'Readers who opened the page in the last 10 minutes may see the old version for a short while.',
   failed: 'The build failed. The site still shows the previous version.',
   failedStep: (s: string) => `Step that failed: ${s}`,
+  // the repository has no website build at all (no .github/workflows/deploy.yml): the change is saved on GitHub but nothing publishes it
+  noBuild: 'Saved on GitHub, but the website has no build set up yet, so this change is not on the site. The Administrator has to switch the website build on.',
   tooLong: 'Still building after 15 minutes. Check again later.',
   checkAgain: 'Check again',
   checkFailed: 'The build status could not be read. Trying again.',
@@ -112,6 +114,8 @@ export interface Status {
   etaSeconds: number | null;
   failedStep?: string;
   url?: string;
+  /** The repository has no website build, so nothing will ever publish this commit. */
+  noBuild?: boolean;
 }
 
 /** GET /v1/status/:oid */
@@ -121,6 +125,7 @@ export function asStatus(v: unknown): Status | null {
   if (typeof v.failedStep === 'string' && v.failedStep) out.failedStep = v.failedStep.slice(0, 200);
   const url = siteUrl(v.url);
   if (url) out.url = url;
+  if (v.noBuild === true && out.stage === 'failed') out.noBuild = true;
   return out;
 }
 

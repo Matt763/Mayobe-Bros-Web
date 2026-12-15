@@ -40,6 +40,7 @@ export class FakeGitHub {
     this.commits = [];
     this.tokens = [];
     this.runs = [];
+    this.noWorkflow = false; // true: the repository has no .github/workflows/deploy.yml (GitHub answers 404 for its runs)
     this.failNext = null; // a message: the next GraphQL call answers with that (non-stale) error
     this.moveHeadOnCommit = 0; // the next N commits find the head moved (another push landed just before)
     this.onMoveHead = null; // optional: called before such a move, to change files in that other push
@@ -248,6 +249,7 @@ export class FakeGitHub {
     }
     const wf = /^\/repos\/[^/]+\/[^/]+\/actions\/workflows\/deploy\.yml\/runs$/.exec(u.pathname);
     if (wf && method === 'GET') {
+      if (this.noWorkflow) return json({ message: 'Not Found' }, 404);
       const status = u.searchParams.get('status');
       const sha = u.searchParams.get('head_sha');
       const per = Number(u.searchParams.get('per_page') ?? 30);
