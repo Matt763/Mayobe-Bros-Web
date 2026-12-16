@@ -10,7 +10,7 @@ import worker from '../../cms-worker/src/index.js';
 import { makeEnv } from '../../cms-worker/test/helpers.mjs';
 import { FakeGitHub } from '../../cms-worker/test/fake-github.mjs';
 import { fakeAe, point, ACCOUNT } from '../../cms-worker/test/fake-ae.mjs';
-import { decideRate, runGuard, resetGuardCache, shareOf, DEFAULT_SHARE, MAX_COMMITS_PER_DAY } from '../../cms-worker/src/stats/guard.js';
+import { decideRate, runGuard, resetGuardCache, shareOf, accountOffOf, ACCOUNT_OFF, DEFAULT_SHARE, MAX_COMMITS_PER_DAY } from '../../cms-worker/src/stats/guard.js';
 import { guardChange, guardSystemChange, STATS_RATE_PATH } from '../../cms-worker/src/guards.js';
 import { systemCommit, SYSTEM_TRAILER } from '../../cms-worker/src/publish.js';
 import { runCron, JOBS } from '../../cms-worker/src/stats/cron.js';
@@ -654,4 +654,43 @@ test('cron wiring: index.js wires withCwaJobs(withGscJobs(withRollupJobs(JOBS)))
   assert.match(idx, /runCron\(env, ctx, .*, withCwaJobs\(withGscJobs\(withRollupJobs\(JOBS\)\)\)\)/);
   assert.equal(typeof JOBS.find((j) => j.name === 'guard').run, 'function');
   assert.equal(JOBS[0].name, 'guard');
+});
+
+// ---------------- the account level on a paid plan (2026-12-16) ----------------
+// The owner's account logs 190,000 to 280,000 Worker requests a day, which the Free plan (100,000) could not serve, so the level
+// at which the counter is switched off can be raised by the CMS variable STATS_ACCOUNT_OFF. Without it nothing changes.
+
+test('guard: accountOffOf keeps 85,000 unless the variable is a whole number from 85,000 to 100,000,000', () => {
+  assert.equal(ACCOUNT_OFF, 85000);
+  assert.equal(accountOffOf({}), 85000);
+  assert.equal(accountOffOf(undefined), 85000);
+  assert.equal(accountOffOf({ STATS_ACCOUNT_OFF: '1000000' }), 1000000);
+  assert.equal(accountOffOf({ STATS_ACCOUNT_OFF: ' 1000000 ' }), 1000000);
+  assert.equal(accountOffOf({ STATS_ACCOUNT_OFF: 2000000 }), 2000000);
+  for (const bad of ['84999', '10', '0', '-5', 'abc', '1e6', '1.5', '', '100000001', '9999999999', null, true, 12.5, {}, []]) {
+    assert.equal(accountOffOf({ STATS_ACCOUNT_OFF: bad }), 85000, `${JSON.stringify(bad)} keeps the default`);
+  }
+});
+
+test('guard: decideRate with a raised account level keeps the counter on at 278,231 requests, and still stops at the raised level', () => {
+  const base = { counter: 400, share: 50000, current: 1, utcHour: 12 };
+  assert.equal(decideRate({ ...base, account: 278231 }).rate, 0); // the Free-plan default
+  assert.equal(decideRate({ ...base, account: 278231, accountOff: 1000000 }).rate, 1);
+  const r = decideRate({ ...base, account: 1000000, accountOff: 1000000 });
+  assert.equal(r.rate, 0);
+  assert.match(r.reason, /1,000,000/);
+  assert.throws(() => decideRate({ ...base, account: 1, accountOff: 84999 }));
+  assert.throws(() => decideRate({ ...base, account: 1, accountOff: 1.5 }));
+});
+
+test('guard: runGuard follows STATS_ACCOUNT_OFF; without it a busy account still switches the counter off', async () => {
+  const off = setup({ counter: 400, account: 250000 });
+  const a = await runGuard(off.env, NOON);
+  assert.equal(a.rate, 0);
+  assert.match(a.reason, /account 250,000 >= 85,000/);
+  const on = setup({ counter: 400, account: 250000, STATS_ACCOUNT_OFF: '1000000' });
+  const b = await runGuard(on.env, NOON);
+  assert.equal(b.rate, 1);
+  assert.equal(on.fake.commits.length, 0);
+  assert.doesNotMatch(String(b.reason), /account/);
 });

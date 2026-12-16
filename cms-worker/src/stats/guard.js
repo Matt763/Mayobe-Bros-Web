@@ -69,8 +69,8 @@ const isCount = (n) => Number.isFinite(n) && n >= 0;
 const stricter = (a, b) => (SEVERITY[a] >= SEVERITY[b] ? a : b);
 
 // The rate the usage asks for, with the reason naming the threshold.
-function ladder(counter, account, share) {
-  if (account >= ACCOUNT_OFF) return { rate: 0, reason: `account ${fmt(account)} >= ${fmt(ACCOUNT_OFF)} Worker requests today` };
+function ladder(counter, account, share, accountOff = ACCOUNT_OFF) {
+  if (account >= accountOff) return { rate: 0, reason: `account ${fmt(account)} >= ${fmt(accountOff)} Worker requests today` };
   for (const s of STEPS) {
     if (counter * 100 >= share * s.pct) {
       return { rate: s.rate, reason: `counter ${fmt(counter)} >= ${s.pct}% of the share (${fmt(Math.ceil((share * s.pct) / 100))} of ${fmt(share)})` };
@@ -83,12 +83,13 @@ function ladder(counter, account, share) {
 // current: the rate the day may not go above (runGuard: the stricter of the live file and the day's log).
 // sameDay: whether `current` belongs to this UTC day. runGuard always passes it; without it, a run in hour 0 is taken as
 // the first run of a new UTC day and any later hour as the same day.
-export function decideRate({ counter, account, share = DEFAULT_SHARE, current = 1, utcHour, sameDay } = {}) {
+export function decideRate({ counter, account, share = DEFAULT_SHARE, current = 1, utcHour, sameDay, accountOff = ACCOUNT_OFF } = {}) {
   if (!isCount(counter) || !isCount(account)) throw new Error('guard_bad_input');
+  if (!Number.isInteger(accountOff) || accountOff < ACCOUNT_OFF) throw new Error('guard_bad_input');
   if (!Number.isInteger(share) || share < 1) throw new Error('guard_bad_input');
   if (!STATS_RATES.includes(current)) throw new Error('guard_bad_input');
   const same = typeof sameDay === 'boolean' ? sameDay : Number.isInteger(utcHour) && utcHour > 0;
-  const want = ladder(counter, account, share);
+  const want = ladder(counter, account, share, accountOff);
   if (!same) {
     if (want.rate === 1 && current !== 1) return { rate: 1, reason: `new UTC day: ${want.reason}` };
     return want;
@@ -97,6 +98,16 @@ export function decideRate({ counter, account, share = DEFAULT_SHARE, current = 
     return { rate: current, reason: `kept ${current}: the guard never raises the rate during a UTC day (${want.reason})` };
   }
   return want;
+}
+
+// The account level at which the counter is switched off. 85,000 is 85% of the Free plan's 100,000 Worker requests a day. An
+// account on a paid Workers plan has no such daily limit (the owner's account logs 190,000 to 280,000 a day, which the Free plan
+// cannot serve), so the CMS variable STATS_ACCOUNT_OFF may raise the level (a whole number from 85,000 to 100,000,000); anything
+// else, or nothing, keeps 85,000, so a mistyped value can never lower the protection.
+export function accountOffOf(env) {
+  const raw = typeof env?.STATS_ACCOUNT_OFF === 'string' ? env.STATS_ACCOUNT_OFF.trim() : env?.STATS_ACCOUNT_OFF;
+  const n = typeof raw === 'string' ? (/^[0-9]{1,9}$/.test(raw) ? Number(raw) : NaN) : raw;
+  return Number.isInteger(n) && n >= ACCOUNT_OFF && n <= 100_000_000 ? n : ACCOUNT_OFF;
 }
 
 // The share, per isolate: { share, at, ok }.
@@ -256,7 +267,7 @@ export async function runGuard(env, now = Date.now()) {
   const sameDay = dayView.length > 0 || (!live.invalid && live.set === today);
   let floor = live.invalid ? null : live.rate;
   if (sameDay) for (const r of dayView) floor = floor === null ? r.rate : stricter(floor, r.rate);
-  let decision = decideRate({ counter, account, share, current: floor ?? 1, utcHour, sameDay: sameDay && floor !== null });
+  let decision = decideRate({ counter, account, share, current: floor ?? 1, utcHour, sameDay: sameDay && floor !== null, accountOff: accountOffOf(env) });
   if (live.invalid) decision = { rate: decision.rate, reason: clipFileReason(`repair (${live.why}): ${decision.reason}`) };
   out.reason = decision.reason;
   if (!live.invalid && decision.rate === live.rate) return out;

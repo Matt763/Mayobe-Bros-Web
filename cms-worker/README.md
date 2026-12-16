@@ -573,6 +573,7 @@ that is never added to the counter's. It does nothing until all three are set; u
 | `CF_API_TOKEN` | secret | The same token the counter already uses: Cloudflare API token with **Account > Account Analytics > Read** on this account (it reads the GraphQL Analytics API). Nothing new to create if the stats already work. |
 | `CF_ACCOUNT_ID` | var (`wrangler.jsonc`) | The same account id as the counter. |
 | `CWA_SITE_TAG` | var (`wrangler.jsonc`) | The Web Analytics site tag of mayobebros.com: 32 hex characters (Cloudflare dashboard > Web Analytics > the site; it is also the `token` in the beacon snippet). The file holds a placeholder. Not a secret. |
+| `STATS_ACCOUNT_OFF` | var (`wrangler.jsonc`) | The account's Worker requests in a UTC day at which the budget guard switches the visit counter off. Default 85,000 (85% of the Free plan's 100,000); this account is on a paid plan (it logs 190,000 to 280,000 a day), so it is 1,000,000. A whole number from 85,000 to 100,000,000; anything else keeps 85,000. | Owner |
 
 Apply migration `0017_stats_cwa.sql` before the Worker (`npx wrangler d1 migrations apply mayobe-cms --remote`). A 401 or 403
 is recorded in `st_jobs` as "Cloudflare refused the token for Web Analytics" and nothing is written. A site tag Cloudflare does not know is "The Web Analytics site tag was not found". **First deploy check:** the
@@ -627,6 +628,7 @@ Run every `wrangler` command with `NODE_OPTIONS=--dns-result-order=ipv4first`. O
 | `STATS_DATASET` | var | The AE dataset name, `mayobe_hits`. | Already set |
 | `GSC_PROPERTY` | var | The Search Console property (`sc-domain:...` or `https://.../`). Placeholder until filled in. | Owner |
 | `CWA_SITE_TAG` | var | The Web Analytics site tag (32 hex characters; not a secret). Placeholder until filled in. | Owner |
+| `STATS_ACCOUNT_OFF` | var | The account's Worker requests in a UTC day at which the budget guard switches the visit counter off (default 85,000 for the Free plan; 1,000,000 here, the account is on a paid plan). | Owner |
 | `SITE_ORIGIN`, `GH_OWNER`, `GH_REPO`, `GH_BRANCH` | vars | The site and the repository (the guard reads the rate file and `site.config.json`; Search Console reads the article list). | Already set |
 | `CF_API_TOKEN` | secret | A Cloudflare API token with only **Account > Account Analytics > Read** (the AE SQL API and the GraphQL Analytics API). | Owner: `npx wrangler secret put CF_API_TOKEN` |
 | `ENGAGE_ADMIN_TOKEN` | secret | The engage Worker's `ADMIN_TOKEN`, the same value. | Owner: `npx wrangler secret put ENGAGE_ADMIN_TOKEN` |
