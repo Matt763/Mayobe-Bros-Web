@@ -2347,3 +2347,32 @@ body.obp-lock { overflow: hidden; }
    rows and footer. While a menu or the search overlay holds the page (body.no-scroll) the notice steps aside; it is back
    the moment the menu closes, so the choice is never lost. */
 body.no-scroll .cookie { opacity: 0; visibility: hidden; transition: opacity 0.2s, visibility 0.2s; }
+
+/* ---- Phone menu, set by hand (2026-12-16) ----
+   One 4px rhythm: rows 44 tall, 2 apart, a 20px icon column, labels on one line. Icons are plain (no tiles).
+   The exam results are one ruled slip: a 3-column grid cut by hairlines, figures set in tabular type.
+   The page you are on gets a navy rule on its left edge (the margin line of an exercise book), nowhere else. */
+.drawer-nav { padding: 8px 16px 16px; }
+.drawer-search { min-height: 44px; gap: 12px; padding: 0 12px; border-radius: 10px; font-size: 1rem; }
+.drawer-results { margin: 16px 0 8px; padding: 0; border: 0; background: none; }
+.drawer-res-h { margin: 0 0 8px; padding: 0 4px; font-size: 0.8125rem; font-weight: 500; color: var(--text-3); }
+.drawer-res-chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--line); }
+.drawer-res-chips a, .drawer .drawer-res-chips a.is-current { justify-content: center; min-height: 44px; padding: 0 8px; border: 0; border-radius: 0; background: var(--surface); color: var(--text); font-size: 0.9375rem; font-weight: 500; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; box-shadow: none; }
+.drawer .drawer-res-chips a.is-current { color: var(--link); font-weight: 600; box-shadow: inset 0 -2px 0 var(--btn-bg); }
+.drawer-res-chips a:hover, .drawer-res-chips a:active { background: var(--bg-alt); color: var(--link); transform: none; }
+.drawer-res-chips .drawer-res-all { grid-column: 1 / -1; justify-content: space-between; padding: 0 12px; border: 0; background: var(--bg-alt); color: var(--link); font-weight: 500; letter-spacing: 0; }
+.drawer-title { padding: 16px 4px 4px; font-size: 0.8125rem; font-weight: 500; color: var(--text-3); }
+.drawer-row { gap: 12px; min-height: 44px; margin-top: 2px; padding: 0 8px; border-radius: 8px; font-size: 1rem; font-weight: 500; }
+.drawer-ico { width: 20px; height: 20px; border-radius: 0; background: none; color: var(--text-2); }
+.drawer-row.is-active, .drawer a.is-current, .drawer-group.has-current > summary { background: var(--bg-alt); }
+.drawer .drawer-row.is-current, .drawer-row.is-active { box-shadow: inset 3px 0 0 var(--btn-bg); }
+.drawer .drawer-row.is-current .drawer-ico, .drawer-group[open] > summary .drawer-ico { background: none; color: var(--link); }
+.drawer-group, .drawer-group[open] { border-radius: 8px; background: none; }
+.drawer-group[open] > summary { color: var(--text); }
+.drawer-sub { margin: 2px 0 8px 18px; padding-left: 12px; border-left: 1px solid var(--line); }
+.drawer-sub a, .drawer-sub2 a, .drawer-subgroup summary { gap: 12px; min-height: 44px; padding: 0 8px; border-radius: 8px; font-size: 0.9375rem; }
+.drawer-subico { width: 20px; height: 20px; border-radius: 0; background: none; color: var(--text-3); }
+.drawer-sub a.is-current .drawer-subico { background: none; color: var(--link); }
+.drawer-sub a.is-current, .drawer-sub2 a.is-current { background: var(--bg-alt); box-shadow: inset 3px 0 0 var(--btn-bg); }
+.drawer-theme { min-height: 44px; gap: 12px; padding: 0 8px; border-radius: 8px; font-weight: 500; }
+.drawer-quick { padding-inline: 8px; }

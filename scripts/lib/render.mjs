@@ -371,7 +371,7 @@ ${skeleton ? `<style>${skeletonCss}</style>\n<script>${skeletonScript(assetUrl('
       .join('');
     const resultsHub = categories.flatMap((c) => c.labels.map((l) => ({ c, l }))).find((x) => (x.l.sections || []).length);
     const drawerResults = resultsHub
-      ? `<section class="drawer-results" aria-labelledby="drawer-res-h"><p class="drawer-res-h" id="drawer-res-h">${icon('award', 16)} Exam results</p><div class="drawer-res-chips">${resultsHub.l.sections.slice(0, 6).map((x) => `<a href="${u(`/category/${resultsHub.c.slug}/${resultsHub.l.slug}/${x.slug}/`)}">${e(x.short || x.name)}</a>`).join('')}<a class="drawer-res-all" href="${u(`/category/${resultsHub.c.slug}/${resultsHub.l.slug}/`)}">All ${icon('arrowRight', 14)}</a></div></section>`
+      ? `<section class="drawer-results" aria-labelledby="drawer-res-h"><p class="drawer-res-h" id="drawer-res-h">Exam results</p><div class="drawer-res-chips">${resultsHub.l.sections.slice(0, 6).map((x) => `<a href="${u(`/category/${resultsHub.c.slug}/${resultsHub.l.slug}/${x.slug}/`)}">${e(x.short || x.name)}</a>`).join('')}<a class="drawer-res-all" href="${u(`/category/${resultsHub.c.slug}/${resultsHub.l.slug}/`)}">All ${icon('arrowRight', 14)}</a></div></section>`
       : '';
     const brand = `<img src="${resolveImage(config.logoSmall || config.logo)}" alt="${e(config.name)}" width="246" height="48">`;
     return `<a class="skip-link" href="#main">Skip to content</a>
