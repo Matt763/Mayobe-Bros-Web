@@ -2342,3 +2342,8 @@ body.obp-lock { overflow: hidden; }
 .drawer-subgroup[open] > summary { font-weight: 500; }
 .drawer-theme, .drawer-theme-state, .drawer-quick a { font-weight: 500; }
 .drawer .drawer-row.is-current .drawer-ico { background: none; color: var(--link); }
+
+/* Phone menu and the cookie notice (2026-12-16): the notice (z-index 80) sat on top of the open menu and hid its lower
+   rows and footer. While a menu or the search overlay holds the page (body.no-scroll) the notice steps aside; it is back
+   the moment the menu closes, so the choice is never lost. */
+body.no-scroll .cookie { opacity: 0; visibility: hidden; transition: opacity 0.2s, visibility 0.2s; }
