@@ -66,9 +66,12 @@ test('stats off: none of it is on the privacy or cookie page, and the old search
   const p = render('privacy-policy', OFF), c = render('cookie-policy', OFF);
   for (const h of [p, c]) assert.doesNotMatch(h, /Counting visits|data-stats-toggle|data-stats-state|stats-off/);
   assert.match(text(p), /The words you search for are not sent to us\./);
-  // the built files on disk are the stats-off default
+  // the built files on disk follow the site's own switch (site.config.json "stats.enabled"): on = the section is there, off = it is not
+  const live = SITE.stats && SITE.stats.enabled === true;
   for (const f of ['privacy-policy/index.html', 'cookie-policy/index.html']) {
-    if (fs.existsSync(path.join(ROOT, f))) assert.doesNotMatch(read(f), /Counting visits|mayobebros-stats-off/, f);
+    if (!fs.existsSync(path.join(ROOT, f))) continue;
+    if (live) assert.match(read(f), /Counting visits|mayobebros-stats-off/, f);
+    else assert.doesNotMatch(read(f), /Counting visits|mayobebros-stats-off/, f);
   }
 });
 
