@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  cardText, estimatedNote, rangeLabel, sinceLabel, sourceLabel, hourSpans, eatDay, overviewChart, engagedReads,
+  cardText, estimatedNote, rangeLabel, sinceLabel, sourceLabel, hourSpans, eatDay, overviewChart, counterHasViews, engagedReads,
   isRealtimeUnavailable, minuteLabel, minuteRows, listRows, createCallBudget, mayAutoRefresh, newestPublished,
   CALLS_KEY, DAILY_CALLS, REFRESH_MS, IDLE_STOP_MS, LOWER_ESTIMATE, type Estimated,
   loadedOf, failedCard, readsCard, gapNote, msToNextDay, createDayClock, LOAD_FAILED, STATS_REFUSED,
@@ -119,6 +119,30 @@ describe('overviewChart: one day per day of the range, a gap is null, never 0', 
     expect(c.series.map((s) => s.name)).toEqual(['Counted views']);
     expect(overviewChart({}).days).toEqual([]);
     expect(overviewChart({ range: { from: 'x', to: 'y' } }).days).toEqual([]);
+  });
+});
+
+describe('counterHasViews: the quiet sentence above the Cloudflare history shows only while the counter has no day with views', () => {
+  const line = (points: (number | null)[], style?: 'previous') => ({ name: 'x', points, fold: 'none' as const, ...(style ? { style } : {}) });
+  it('a counter with at least one day of views has views', () => {
+    expect(counterHasViews([line([null, 0, 3, null])])).toBe(true);
+    expect(counterHasViews([line([null, null]), line([0, 2])])).toBe(true);
+  });
+  it('a new counter (nothing, only gaps, only zeros) has none, and so has a broken answer', () => {
+    expect(counterHasViews([])).toBe(false);
+    expect(counterHasViews([line([])])).toBe(false);
+    expect(counterHasViews([line([null, null, null])])).toBe(false);
+    expect(counterHasViews([line([0, 0, null])])).toBe(false);
+    expect(counterHasViews(overviewChart({}).series)).toBe(false);
+    expect(counterHasViews([line([Number.NaN, Number.POSITIVE_INFINITY])])).toBe(false);
+  });
+  it('the faint previous-period line is not the range itself', () => {
+    expect(counterHasViews([line([null, 0]), line([40, 50], 'previous')])).toBe(false);
+  });
+  it('is read from the real Overview chart of an answer', () => {
+    const range = { from: '2026-12-08', to: '2026-12-10' };
+    expect(counterHasViews(overviewChart({ range, gaps: [], series: [] }).series)).toBe(false);
+    expect(counterHasViews(overviewChart({ range, gaps: ['2026-12-08'], series: [{ day: '2026-12-10', views: 4, viewsEst: 0 }] }).series)).toBe(true);
   });
 });
 

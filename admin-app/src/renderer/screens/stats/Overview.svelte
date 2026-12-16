@@ -23,7 +23,7 @@
   import { reveal } from '../../lib/reveal';
   import {
     cardText, estimatedNote, effectiveRangeLabel, clampedNote, sourceLabel, overviewChart, newestPublished, eatDay, loadedOf, failedCard,
-    readsCard, gapNote, createDayClock, LOWER_ESTIMATE, NOT_COLLECTED, type Estimated, type Loaded,
+    readsCard, gapNote, createDayClock, counterHasViews, LOWER_ESTIMATE, NOT_COLLECTED, type Estimated, type Loaded,
   } from '../../lib/stats';
   import type { StatsRange } from '../../lib/statsView';
   import { examMarkers } from '../../charts/markers';
@@ -171,6 +171,8 @@
     if (weekNote) parts.push(weekNote);
     return parts.join(' ') || undefined;
   });
+  // the counter is new when it answered but not one day of the range has views (a quiet sentence above the Cloudflare group)
+  const counterEmpty = $derived(!!overview && !counterHasViews(base.series));
   const markers = $derived(chart.days.length ? examMarkers(chart.days[0], chart.days[chart.days.length - 1]) : []);
 
   const src = (id: unknown) => sourceLabel(typeof id === 'string' ? id : '');
@@ -291,7 +293,7 @@
       {/if}
 
       <GoogleCards {range} />
-      <CloudflareCard {range} />
+      <CloudflareCard {range} {counterEmpty} />
     </div>
   {/if}
 </div>

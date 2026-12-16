@@ -565,7 +565,7 @@ none of these, so the routes answer `connected: false`. Apply migration `0016_st
 
 The stats cron can save the visits, page views and the three Core Web Vitals (LCP, INP, CLS, the 75th percentile of each
 day) that Cloudflare Web Analytics measured in real visitors' browsers, one finished **UTC** day a run (yesterday, from 03:00 UTC so late beacons are in;
-then one older day per run, 30 days back). These are Cloudflare's own sampled numbers: a separate source
+then one older day per run, 60 days back; Cloudflare keeps only about 31 days, so older days are recorded `lost` and our copy is the permanent history). These are Cloudflare's own sampled numbers: a separate source
 that is never added to the counter's. It does nothing until all three are set; until then the app shows "not connected".
 
 | Name | Kind | What it is |
@@ -585,7 +585,9 @@ microseconds (one constant, `US_PER_MS` in `src/stats/cwa.js`) and a negative va
 What the job does when things go wrong (so you can read `st_jobs`, job `cwa`): a refused token, a wrong field name, a timeout or a
 5xx is recorded `failed` and retried every hour, and it **never** uses up older days (only a 400 that Cloudflare answers for a day
 inside the last 28 days counts toward giving that day up after 6 tries; a 400 for an older day is `lost`). A site tag that matches
-nothing is not stored as 0 visits: an empty day is checked once against the 7 days before it and, if the tag has never shown an
+nothing is not stored as 0 visits: an empty day whose nearest saved neighbour (either side) has 50 or more visits is a gap in
+Cloudflare's data and is saved with visits and page views NULL ("no events recorded", never 0); any other empty day is checked once
+against the 7 days before it and, if the tag has never shown an
 event, the job records "The Web Analytics site tag was not found or has no data yet" and writes nothing. Visits count real
 visitors only (`bot: 0`); compare one day with the Cloudflare dashboard after the first run to confirm they match. The sample
 interval of each day is saved (`sample_interval`; `sampled` is 1 when it is above 1).

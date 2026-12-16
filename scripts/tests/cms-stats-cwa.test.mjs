@@ -1,8 +1,9 @@
 // CMS Worker stats, Part C Task C3: Cloudflare Web Analytics (visits, page views, Core Web Vitals p75) saved by the cron,
 // and GET /v1/stats/speed. Migration 0017, the GraphQL questions (site tag and exact UTC day bounds), sampled = 1,
-// vitalStatus thresholds, an idempotent day, one older day per run up to 30, forward-gap refill, a day Cloudflare will
-// not answer ('lost', no zeros), plain failure sentences, the routes (shape, roles, gaps null, connected-but-empty) and
-// the rule that no token or site tag reaches a response, a log line or a stored error. A fake Cloudflare only.
+// vitalStatus thresholds, an idempotent day, one older day per run up to 60, forward-gap refill, a day Cloudflare will
+// not answer ('lost', no zeros), an empty day between busy days is a gap in Cloudflare's data (NULL, never 0), plain
+// failure sentences, the routes (shape, roles, gaps null, connected-but-empty) and the rule that no token or site tag
+// reaches a response, a log line or a stored error. A fake Cloudflare only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -256,23 +257,23 @@ test('cwa job: a day written twice gives the same rows (idempotent), never doubl
   assert.equal((await all(env, "SELECT COUNT(*) AS n FROM st_jobs WHERE job = 'cwa'"))[0].n, 1);
 });
 
-test('cwa job: after the newest day, ONE older day per run, newest first, and it stops at 30 days', async () => {
+test('cwa job: after the newest day, ONE older day per run, newest first, and it stops at 60 days', async () => {
   const { env, cf } = setup();
   const t = NOW;
   const days = [];
   for (let i = 0; i < BACKFILL_DAYS + 3; i++) {
     cf.calls.length = 0;
-    const now = t + i * 20 * 60e3; // later runs the same UTC day
+    const now = t + i * 15 * 60e3; // later runs the same UTC day (the cron's own cadence: 60 runs take 15 hours)
     const r = await runAt(env, now);
     if (!r.ran.length) break;
     days.push(cf.calls[0].vars.start.slice(0, 10));
   }
-  assert.equal(days.length, 30);
-  assert.equal(CWA.BACKFILL_DAYS, 30);
-  assert.equal(floorDay(NOW), '2026-11-13');
+  assert.equal(days.length, 60);
+  assert.equal(CWA.BACKFILL_DAYS, 60);
+  assert.equal(floorDay(NOW), '2026-10-14');
   assert.deepEqual(days.slice(0, 3), [TARGET, addDays(TARGET, -1), addDays(TARGET, -2)]);
   assert.equal(days[BACKFILL_DAYS - 1], floorDay(NOW));
-  assert.equal(await count(env, 'st_cwa_day'), 30);
+  assert.equal(await count(env, 'st_cwa_day'), 60);
   // a day later the new target is added, the oldest is not asked again
   const next = await runAt(env, NOW + DAY_MS);
   assert.deepEqual(next.ran, ['cwa']);
@@ -452,6 +453,171 @@ test('cwa job: an empty day when the budget is too short for the check is saved 
   assert.equal((await jobRow(env, TARGET)).error, CWA.MSG_NO_EVENTS);
 });
 
+// ---------------- an empty day between busy days is a gap in Cloudflare's data ----------------
+
+// A fake Cloudflare with a fixed visits-per-day table: a day not in the table answers with NOTHING (an empty list).
+const withVisits = (cf, table) => {
+  cf.day = (d) => (table[d] === undefined ? null : { visits: table[d], pageviews: table[d] * 2, lcp: 2_400_000, inp: 180_000, cls: 0.05 });
+};
+const noBudget = (env) => ({ ...env, STATS_SUBREQ: undefined }); // storeDay straight, in any order, with no run budget
+const plain = async (env, d) => ({ ...(await dayRow(env, d)) });
+const NULL_DAY = (d) => ({ day: d, visits: null, pageviews: null, lcp_p75: null, inp_p75: null, cls_p75: null, sampled: 1, sample_interval: null });
+const REAL_ZERO = (d) => ({ day: d, visits: 0, pageviews: 0, lcp_p75: null, inp_p75: null, cls_p75: null, sampled: 1, sample_interval: null });
+
+test('cwa gap: 490 / empty / 554 replayed in the cron\'s order (newest first) saves the empty day as NULL, never 0', async () => {
+  const { env, cf } = setup();
+  const [a, b, c] = [addDays(TARGET, -2), addDays(TARGET, -1), TARGET]; // 490, empty, 554
+  withVisits(cf, { [a]: 490, [c]: 554 });
+  const r1 = await runAt(env, NOW); // the newest day: 554
+  const r2 = await runAt(env, NOW + 15 * 60e3); // the empty day: the day AFTER it is saved with 554
+  cf.calls.length = 0;
+  const r3 = await runAt(env, NOW + 30 * 60e3); // the oldest: 490
+  assert.deepEqual([r1.failed, r2.failed, r3.failed], [[], [], []]);
+  assert.deepEqual(await plain(env, b), NULL_DAY(b));
+  assert.equal((await dayRow(env, a)).visits, 490);
+  assert.equal((await dayRow(env, c)).visits, 554);
+  const j = await jobRow(env, b);
+  assert.equal(j.status, 'done');
+  assert.equal(j.error, CWA.MSG_NO_EVENTS);
+  // the empty day cost the plan read, ONE Cloudflare question, ONE D1 read of its neighbours and the batch: the normal 4
+  assert.equal(r2.subrequests, CWA.CWA_COST + 2);
+});
+
+test('cwa gap: the other direction: the day BEFORE it is saved with 490 and the day after is not yet saved: NULL, no probe, no vitals question', async () => {
+  const { env, cf } = setup();
+  const [a, b] = [addDays(TARGET, -2), addDays(TARGET, -1)];
+  withVisits(cf, { [a]: 490 });
+  await storeDay(noBudget(env), a, NOW);
+  cf.calls.length = 0;
+  await storeDay(noBudget(env), b, NOW);
+  assert.equal(cf.calls.length, 1, 'the day itself only: no probe of the week, no vitals');
+  assert.deepEqual(await plain(env, b), NULL_DAY(b));
+  assert.equal((await jobRow(env, b)).error, CWA.MSG_NO_EVENTS);
+});
+
+test('cwa gap: 20 / empty is a real 0 (a quiet period: the neighbour is below 50); 49 is a 0 and 50 is the line', async () => {
+  for (const [side, visits, want] of [['before', 20, 'zero'], ['after', 20, 'zero'], ['before', 49, 'zero'], ['after', 49, 'zero'], ['before', 50, 'null'], ['after', 50, 'null']]) {
+    const { env, cf } = setup();
+    const empty = addDays(TARGET, -1);
+    const busy = side === 'before' ? addDays(empty, -1) : addDays(empty, 1);
+    withVisits(cf, { [busy]: visits });
+    await storeDay(noBudget(env), busy, NOW);
+    cf.calls.length = 0;
+    await storeDay(noBudget(env), empty, NOW);
+    assert.deepEqual(await plain(env, empty), want === 'zero' ? REAL_ZERO(empty) : NULL_DAY(empty), `${side} ${visits}`);
+    assert.equal(cf.calls.length, 1, 'a saved day with visits proves the tag: no probe');
+  }
+});
+
+test('cwa gap: an empty day with NO saved neighbour is as before: proven by any saved day with visits it is a real 0, with none it asks the week', async () => {
+  // proven by a day far away (a week and more): no probe
+  const a = setup();
+  const empty = addDays(TARGET, -1);
+  const far = addDays(empty, -10);
+  withVisits(a.cf, { [far]: 500 });
+  await storeDay(noBudget(a.env), far, NOW);
+  a.cf.calls.length = 0;
+  await storeDay(noBudget(a.env), empty, NOW);
+  assert.deepEqual(await plain(a.env, empty), REAL_ZERO(empty));
+  assert.equal(a.cf.calls.length, 1);
+  // nothing saved, the week before the day holds events: the probe proves the tag, a real 0 (the existing rule)
+  const b = setup();
+  withVisits(b.cf, { [addDays(empty, -3)]: 500 });
+  await storeDay(noBudget(b.env), empty, NOW);
+  assert.deepEqual(await plain(b.env, empty), REAL_ZERO(empty));
+  assert.equal(b.cf.calls.length, 2);
+  // a neighbour 3 days away (not adjacent) with 500 visits says nothing about this day: it is a real 0
+  const c = setup();
+  const near = addDays(empty, -2);
+  withVisits(c.cf, { [near]: 500 });
+  await storeDay(noBudget(c.env), near, NOW);
+  await storeDay(noBudget(c.env), empty, NOW);
+  assert.deepEqual(await plain(c.env, empty), REAL_ZERO(empty));
+});
+
+test('cwa gap: a saved neighbour that is itself a gap is looked through (up to 3 days), a real 0 in between ends the look', async () => {
+  const { env, cf } = setup();
+  const d = (n) => addDays(TARGET, n);
+  withVisits(cf, { [d(0)]: 554, [d(-3)]: 490 }); // d(-1) and d(-2) are empty between them
+  for (const day of [d(0), d(-1), d(-2), d(-3)]) await storeDay(noBudget(env), day, NOW); // newest first, like the cron
+  assert.deepEqual(await plain(env, d(-1)), NULL_DAY(d(-1)));
+  assert.deepEqual(await plain(env, d(-2)), NULL_DAY(d(-2))); // its next day is a gap too: looked through to 554, and 490 is next to it
+  assert.equal((await dayRow(env, d(-3))).visits, 490);
+  // a real 0 saved next to the empty day stops the look: it is a quiet stretch, not a gap
+  const q = setup();
+  const e = addDays(TARGET, -4);
+  withVisits(q.cf, { [addDays(e, 2)]: 554 });
+  await ins(q.env, 'INSERT INTO st_cwa_day (day, visits, pageviews, sampled) VALUES (?, 0, 0, 1)', addDays(e, 1)); // a real quiet day
+  await ins(q.env, 'INSERT INTO st_cwa_day (day, visits, pageviews, sampled) VALUES (?, 554, 1108, 1)', addDays(e, 2));
+  await storeDay(noBudget(q.env), e, NOW);
+  assert.equal((await dayRow(q.env, e)).visits, 0);
+});
+
+test('gapNextTo: both sides, the 50 line, unsaved days, NULL neighbours looked through up to the reach', () => {
+  const row = (day, visits) => ({ day, visits });
+  const D = '2026-12-10';
+  assert.equal(CWA.gapNextTo([], D), false);
+  assert.equal(CWA.gapNextTo([row('2026-12-09', 490)], D), true); // before
+  assert.equal(CWA.gapNextTo([row('2026-12-11', 554)], D), true); // after
+  assert.equal(CWA.gapNextTo([row('2026-12-09', 49), row('2026-12-11', 20)], D), false);
+  assert.equal(CWA.gapNextTo([row('2026-12-09', 50)], D), true);
+  assert.equal(CWA.gapNextTo([row('2026-12-08', 490)], D), false, 'two days away with the day between not saved: nothing known');
+  assert.equal(CWA.gapNextTo([row('2026-12-09', null), row('2026-12-08', 490)], D), true, 'a NULL neighbour is looked through');
+  assert.equal(CWA.gapNextTo([row('2026-12-09', null), row('2026-12-08', 0), row('2026-12-07', 490)], D), false, 'a real 0 ends the look');
+  assert.equal(CWA.gapNextTo([row('2026-12-11', null), row('2026-12-12', null), row('2026-12-13', 554)], D), true, 'reach 3 days');
+  assert.equal(CWA.gapNextTo([row('2026-12-11', null), row('2026-12-12', null), row('2026-12-13', null), row('2026-12-14', 554)], D), false, 'beyond the reach');
+  assert.equal(CWA.GAP_NEIGHBOUR_VISITS, 50);
+  assert.equal(CWA.GAP_REACH, 3);
+});
+
+test('cwa gap: a gap day is stored like the other NULL days: not in the totals, not a gap of the route, named by the no-events note', async () => {
+  const { env, cf, team } = await routeSetup();
+  const d = (n) => addDays(latestDay(Date.now()), n);
+  withVisits(cf, { [d(0)]: 554, [d(-2)]: 490 });
+  for (const n of [0, -1, -2]) await storeDay(noBudget(env), d(n), Date.now() + 1000 * -n);
+  const r = await get(env, team.owner, '/v1/stats/speed?range=week');
+  const row = r.json.days.find((x) => x.day === d(-1));
+  assert.deepEqual([row.visits, row.pageviews, row.sampled], [null, null, true]);
+  assert.deepEqual(r.json.gaps, []);
+  assert.deepEqual(r.json.totals, { visits: 554 + 490, pageviews: 2 * (554 + 490) });
+  const n = r.json.notes.find((x) => x.id === 'no-events');
+  assert.match(n.text, /not counted as 0/);
+});
+
+test('cwa gap: the one-off repair of the four old false zeros only touches a 0 that has a neighbour with 50 or more visits', () => {
+  const db = new DatabaseSync(':memory:');
+  for (const n of fs.readdirSync(MIGRATIONS).filter((x) => x.endsWith('.sql')).sort()) db.exec(fs.readFileSync(new URL(n, MIGRATIONS), 'utf8'));
+  const day = db.prepare('INSERT INTO st_cwa_day (day, visits, pageviews, sampled) VALUES (?, ?, ?, 1)');
+  const job = db.prepare("INSERT INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('cwa', ?, 'done', 1, 1, 1, NULL)");
+  const rows = [
+    ['2026-11-14', 0, 0], ['2026-11-15', 0, 0], ['2026-11-16', 20, 40], // 0 next to a 20: a quiet period, stays 0
+    ['2026-11-19', 90, 180], ['2026-11-20', 0, 0], ['2026-11-21', 80, 160], // between two busy days: repaired
+    ['2026-12-05', 490, 980], ['2026-12-06', 0, 0], ['2026-12-07', 0, 0], ['2026-12-08', 0, 0], ['2026-12-09', 554, 1108], // 06 and 08 are next to a busy day; 07 is not (the one-day rule): stays
+    ['2026-12-10', null, null], ['2026-12-11', 0, 0], // a NULL neighbour is no evidence: stays
+  ];
+  for (const [d, v, p] of rows) { day.run(d, v, p); job.run(d); }
+  const REPAIR = `UPDATE st_jobs SET error = 'No page loads were recorded for this day'
+ WHERE job = 'cwa' AND status = 'done' AND error IS NULL AND day IN (
+   SELECT d.day FROM st_cwa_day d
+   WHERE d.visits = 0 AND d.pageviews = 0
+     AND (COALESCE((SELECT n.visits FROM st_cwa_day n WHERE n.day = date(d.day, '-1 day')), 0) >= 50
+       OR COALESCE((SELECT n.visits FROM st_cwa_day n WHERE n.day = date(d.day, '+1 day')), 0) >= 50));
+UPDATE st_cwa_day SET visits = NULL, pageviews = NULL
+ WHERE visits = 0 AND pageviews = 0
+   AND (COALESCE((SELECT n.visits FROM st_cwa_day n WHERE n.day = date(st_cwa_day.day, '-1 day')), 0) >= 50
+     OR COALESCE((SELECT n.visits FROM st_cwa_day n WHERE n.day = date(st_cwa_day.day, '+1 day')), 0) >= 50);`;
+  db.exec(REPAIR);
+  const nulls = db.prepare('SELECT day FROM st_cwa_day WHERE visits IS NULL AND day <> ? ORDER BY day').all('2026-12-10').map((r) => r.day);
+  assert.deepEqual(nulls, ['2026-11-20', '2026-12-06', '2026-12-08']);
+  assert.deepEqual(db.prepare('SELECT day FROM st_cwa_day WHERE visits = 0 ORDER BY day').all().map((r) => r.day), ['2026-11-14', '2026-11-15', '2026-12-07', '2026-12-11']);
+  assert.deepEqual(db.prepare("SELECT day FROM st_jobs WHERE error IS NOT NULL ORDER BY day").all().map((r) => r.day), ['2026-11-20', '2026-12-06', '2026-12-08']);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM st_cwa_day WHERE visits >= 50').get().n, 4, 'real days are never touched');
+  // run it a second time: nothing changes (it only looks at days that are still 0)
+  const before = JSON.stringify(db.prepare('SELECT * FROM st_cwa_day ORDER BY day').all());
+  db.exec(REPAIR);
+  assert.equal(JSON.stringify(db.prepare('SELECT * FROM st_cwa_day ORDER BY day').all()), before);
+});
+
 test('cwa job: an older day Cloudflare refuses (400, inside the window) is given up after 6 tries and stops pausing the job', async () => {
   const { env, cf } = setup();
   await runAt(env, NOW);
@@ -516,15 +682,16 @@ test('cwa job: a 400 on a day inside the safe window is a plain failure that is 
   // run on through the window: the old day is lost once, then never asked again, and the rest is filled in
   cf.failDay[near] = undefined;
   let t = NOW + 90 * 60e3;
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < BACKFILL_DAYS + 10; i++) { // the cron's cadence (15 minutes): the whole window is done before 03:00 UTC
     await runAt(env, t);
-    t += 20 * 60e3;
+    t += 15 * 60e3;
   }
+  assert.ok(t < Date.parse('2026-12-14T03:00:00Z'), 'the same UTC target all through the test');
   const old = await jobRow(env, floorDay(NOW));
   assert.equal(old.status, 'lost');
   assert.equal(old.error, CWA.MSG_LOST);
   assert.equal(cf.calls.filter((c) => c.vars.start.startsWith(floorDay(NOW))).length, 1);
-  assert.equal(await count(env, 'st_cwa_day'), 29);
+  assert.equal(await count(env, 'st_cwa_day'), BACKFILL_DAYS - 1);
 });
 
 test('cwa job: the newest day failing again and again does not stop older days once it is given up (only counted failures)', async () => {

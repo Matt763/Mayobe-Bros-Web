@@ -20,9 +20,13 @@
 //
 // Job `cwa` (filled in by withCwaJobs(), like withGscJobs): one UTC day a run, the NEWEST day between the floor and the
 // newest day that is not settled: yesterday in UTC (asked from 03:00 UTC, so late beacons have had time), then a forward
-// gap from an outage, then older days back 30 days. Settled = 'done', 'lost' (Cloudflare will not answer for a day that is
-// old enough to be outside its window) or 'gave_up'. A day is written in ONE atomic batch (delete + insert + st_jobs row).
-// Cost of a run: the plan read (1), two Cloudflare questions (2), the batch (1) = 4. An EMPTY day costs up to 2 more (see below).
+// gap from an outage, then older days back 60 days (BACKFILL_DAYS). Cloudflare keeps only about 31 days, so a day older than
+// that is answered with HTTP 400 and recorded 'lost' (one run each, never retried); our copy in D1 is the permanent history,
+// which is why the job copies every day it can while Cloudflare still has it. Settled = 'done', 'lost' (Cloudflare will not
+// answer for a day that is old enough to be outside its window) or 'gave_up'. A day is written in ONE atomic batch (delete +
+// insert + st_jobs row). Cost of a run: the plan read (1), two Cloudflare questions (2), the batch (1) = 4, whatever
+// BACKFILL_DAYS is (one day a run; the plan read is one statement of at most BACKFILL_DAYS small rows). An EMPTY day costs up
+// to 2 more (see below).
 //
 // What counts as a failure of the DAY (and so towards giving it up after 6 tries): only HTTP 400 that Cloudflare answers
 // for a day inside the safe window (the last 28 days). Everything else is about the connection, not the day, and is
@@ -32,10 +36,19 @@
 // The failure of a day is recorded by the job itself (the cron then reports it but does not write the row).
 //
 // Empty answers. An answer with no page loads is not stored as "0 visits" on its own: Cloudflare returns an empty list
-// both for a quiet day and for a site tag that matches nothing. So for an empty day the job first looks for proof that the
-// tag has events: a saved day with visits, else ONE wider question (the 7 days ending that day). Proven: 0 is a real 0
-// (no vitals question is asked). Not proven: failed with MSG_NO_TAG, nothing written. When the run's budget is too short
-// for that check, the day is saved with visits NULL ("no events recorded"), never 0.
+// for a quiet day, for a site tag that matches nothing, and (seen live on 2026-11-15, 11-20, 12-06 and 12-08, between days
+// of 20, 90, 490 and 554 visits) for a day it simply has no events for. So for an empty day the job first reads, in ONE
+// statement, the saved days around it and whether any saved day has visits:
+//   1. A GAP IN CLOUDFLARE'S DATA: the nearest saved day on EITHER side has GAP_NEIGHBOUR_VISITS (50) or more visits. Both
+//      sides are looked at because days are worked newest first: in the daily run the older day is saved and the newer is
+//      not yet, in a backfill the newer one is saved first. A real quiet day cannot go from 490 to 0 to 490, so the day is
+//      saved with visits and pageviews NULL ("no events recorded", MSG_NO_EVENTS), never 0. A neighbour that is itself
+//      "no events recorded" is looked through (up to GAP_REACH days away), so a gap of two or three days is not turned into
+//      zeros in the middle; a neighbour that is not saved, or a real count below 50 (a 20, a real 0), says nothing.
+//   2. A QUIET PERIOD (neighbours below 50, or not saved): the job looks for proof that the tag has events: a saved day
+//      with visits, else ONE wider question (the 7 days ending that day). Proven: 0 is a real 0 (no vitals question is
+//      asked). Not proven: failed with MSG_NO_TAG, nothing written.
+// When the run's budget is too short for these checks, the day is saved with visits NULL, never 0.
 //
 // Vitals. The vitals question may fail on its own only in ways that mean "this dataset will not answer" (a schema or
 // authorisation error of the dataset, or a 400): the vitals are then NULL and the day's row says so. A refusal of the
@@ -48,12 +61,14 @@ import { failureText, utcDay } from './cron.js';
 
 export const CWA_TZ = 'UTC';
 export const CWA_COST = 4;
-export const BACKFILL_DAYS = 30; // the newest day and the 29 before it
+export const BACKFILL_DAYS = 60; // the newest day and the 59 before it (Cloudflare answers only about the last 31: older ones are 'lost')
 export const SAFE_DAYS = 28; // a 400 for a day inside the last 28 days is not "outside the window"
 export const DELAY_MS = 3 * 3600e3; // yesterday is asked for from 03:00 UTC
 export const RETRY_MS = 3600e3;
 export const GIVE_UP_TRIES = 6;
 export const PROBE_DAYS = 7;
+export const GAP_NEIGHBOUR_VISITS = 50; // an empty day next to a day with this many visits is a gap in Cloudflare's data, not a quiet day
+export const GAP_REACH = 3; // how many days away the job looks for such a neighbour (looking through days that are gaps themselves)
 export const US_PER_MS = 1000; // Cloudflare's LCP and INP quantiles are in microseconds
 export const MSG_REFUSED = 'Cloudflare refused the token for Web Analytics';
 export const MSG_NO_TAG = 'The Web Analytics site tag was not found or has no data yet';
@@ -234,6 +249,37 @@ const upsertJob = (env, day, status, rows, at, error, bump = 1) => env.DB.prepar
      rows = CASE WHEN excluded.status = 'done' THEN excluded.rows ELSE st_jobs.rows END, at = excluded.at, error = excluded.error`,
 ).bind(day, status, bump, rows, at, error);
 
+// The saved days within GAP_REACH of `day` and whether ANY saved day has visits, in ONE D1 statement (the second part of the
+// union is the marker row 'seen', present only when some saved day has visits). Returns { rows: [{ day, visits }], proven }.
+const AROUND_SQL = `SELECT day, visits FROM st_cwa_day WHERE day >= ? AND day <= ? AND day <> ?
+  UNION ALL SELECT 'seen', 1 WHERE EXISTS (SELECT 1 FROM st_cwa_day WHERE visits > 0)`;
+
+async function savedAround(env, day) {
+  const { results } = await env.DB.prepare(AROUND_SQL).bind(addDays(day, -GAP_REACH), addDays(day, GAP_REACH), day).all();
+  const all = results ?? [];
+  const rows = all.filter((r) => r.day !== 'seen');
+  return { rows, proven: rows.length !== all.length };
+}
+
+/**
+ * Is an empty `day` a gap in Cloudflare's data? True when the nearest SAVED day on either side has GAP_NEIGHBOUR_VISITS or
+ * more visits. A saved neighbour whose visits are NULL ("no events recorded") is looked through, up to GAP_REACH days away;
+ * a neighbour that is not saved, or has a real count below the threshold (a quiet period, a real 0), says nothing for that side.
+ */
+export function gapNextTo(rows, day) {
+  const by = new Map(rows.map((r) => [r.day, r.visits]));
+  for (const dir of [-1, 1]) {
+    for (let i = 1; i <= GAP_REACH; i++) {
+      const v = by.get(addDays(day, dir * i));
+      if (v === undefined) break; // not saved: nothing to learn from this side
+      if (typeof v !== 'number') continue; // itself "no events recorded" (NULL): look one day further
+      if (v >= GAP_NEIGHBOUR_VISITS) return true;
+      break; // a real count below the threshold: a quiet period
+    }
+  }
+  return false;
+}
+
 const SWALLOW = new Set(['dataset', 'refused_gql', 'bad400', 'no_tag']); // the vitals dataset will not answer: NULL, with a note
 
 /**
@@ -250,12 +296,20 @@ export async function storeDay(env, day, now) {
     // evidence + probe + batch: enough budget left? else the day is "no events recorded" (NULL), never a guessed 0
     const room = env.STATS_SUBREQ ? env.STATS_SUBREQ.left() : Infinity;
     if (room >= 3) {
-      let proven = !!(await env.DB.prepare('SELECT 1 AS ok FROM st_cwa_day WHERE visits > 0 LIMIT 1').first());
-      if (!proven) {
-        const wide = await ask(env, PAGELOAD_QUERY, `${addDays(day, 1 - PROBE_DAYS)}T00:00:00Z`, end);
-        proven = !pageloadsOf(wide).empty;
+      const around = await savedAround(env, day);
+      if (gapNextTo(around.rows, day)) {
+        // a gap in Cloudflare's data between two busy days (see the header): no events recorded, never 0
+        visits = null;
+        pageviews = null;
+        note = MSG_NO_EVENTS;
+      } else {
+        let proven = around.proven;
+        if (!proven) {
+          const wide = await ask(env, PAGELOAD_QUERY, `${addDays(day, 1 - PROBE_DAYS)}T00:00:00Z`, end);
+          proven = !pageloadsOf(wide).empty;
+        }
+        if (!proven) throw cwaError(MSG_NO_TAG, 'no_tag');
       }
-      if (!proven) throw cwaError(MSG_NO_TAG, 'no_tag');
     } else {
       visits = null;
       pageviews = null;
@@ -286,7 +340,7 @@ const plans = new WeakMap(); // the run's env -> the plan due() made, so run() d
 /**
  * What to do now: { day, kind: 'target' | 'backfill', tries } or null (nothing left, or waiting an hour after a
  * failure). The day is the NEWEST one between the floor and the newest day that is not settled, so a day missed in an
- * outage is refilled before older days. One D1 read (at most 30 small rows).
+ * outage is refilled before older days. One D1 read (at most BACKFILL_DAYS small rows).
  */
 export async function planDay(env, now) {
   const target = latestDay(now);

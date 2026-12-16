@@ -676,6 +676,18 @@ test('owner: Page speed: three vitals with a word and an icon, three charts, Clo
   await expect(group.getByTestId('cf-visits')).toContainText(/Last 30 days: \d+ of 30 days, one day has no data\./);
   await expect(group.getByTestId('cloudflare-intro')).toContainText('never added to them');
   await expect(group.getByTestId('cloudflare-note-sampled')).toContainText('Visits and page views are estimates');
+  // the group's history chart: the saved days as a chart of its own (a gap day is a break and "No data", never 0)
+  await expect(group.locator('#cf-title')).toHaveText('Earlier visits (Cloudflare, sampled)');
+  const history = group.getByTestId('cloudflare-chart');
+  await expect(history.locator('.title')).toHaveText('Visits per day, counted by Cloudflare');
+  await expect(history.locator('.source')).toHaveText(SOURCE);
+  await expect(history.getByTestId('chart-footer')).toHaveText('Days: UTC, as Cloudflare counts them');
+  await expect(history.locator('.note')).toContainText('A break in the line is a day Cloudflare recorded no events for. It is not zero.');
+  await expect(history.locator('svg').first()).toBeVisible();
+  await history.getByRole('button', { name: 'Show table' }).click();
+  await expect(history.locator('tr', { hasText: longDay(plusDays(cwaNewest(), -6)) }).locator('td')).toHaveText(['No data']);
+  await history.getByRole('button', { name: 'Show chart' }).click();
+  await expect(win.getByTestId('cloudflare-counter-new'), 'the seeded counter has views, so no "counter is new" sentence').toHaveCount(0);
   await expect(win.getByTestId('stats-cards')).not.toContainText('Cloudflare');
   await expect(win.getByTestId('chart-views')).not.toContainText('Cloudflare');
   await expect(win.getByTestId('card-views')).toContainText('Source: our counter');

@@ -142,6 +142,41 @@ export function visitsChart(answer: unknown): VisitsChart {
   return { days: names, series, table: lineTable(series, names) };
 }
 
+// ---------- the history chart of the Overview's Cloudflare group ----------
+
+/** The group's heading: Cloudflare's count is the history from before the site's own counter, and it is sampled. */
+export const CF_GROUP_TITLE = 'Earlier visits (Cloudflare, sampled)';
+export const CF_HISTORY_TITLE = 'Visits per day, counted by Cloudflare';
+/** One quiet sentence above the group while the site's own counter has no day with views in the range. */
+export const CF_COUNTER_NEW = 'The site\'s own counter started recently. Its numbers fill in above as visitors arrive; this is Cloudflare\'s count of the days before.';
+export const CF_NOTE_SAMPLED = 'Sampled: Cloudflare counts a share of the page loads and scales it up.';
+export const CF_NOTE_BREAKS = 'A break in the line is a day Cloudflare recorded no events for. It is not zero.';
+/** A line needs two days; one day (Today shows yesterday) is left to the two cards. */
+export const CF_HISTORY_MIN_DAYS = 2;
+
+export interface CfHistory {
+  title: string; source: string; footer: string; note: string | null;
+  days: string[]; series: Series[]; table: Table;
+  /** Days of the range with a figure, and days without one (drawn as breaks, "No data" in the table). */
+  withVisits: number; withoutVisits: number;
+}
+
+/**
+ * The daily visits of Cloudflare as a chart of its own, from the saved days of the answer: a day with no figure (a gap, a day
+ * Cloudflare recorded no events for, or a day not saved) is a break (null), never 0; the series, the title, the note and the
+ * source all say "sampled"/"Cloudflare". null when there is no line to draw (fewer than two days, or no day with visits).
+ */
+export function cloudflareHistory(answer: unknown): CfHistory | null {
+  const v = visitsChart(answer);
+  const points = v.series[0].points;
+  const withVisits = points.filter((p) => p !== null).length;
+  if (v.days.length < CF_HISTORY_MIN_DAYS || withVisits === 0) return null;
+  const withoutVisits = points.length - withVisits;
+  const sampled = daysOf(answer).some((d) => d.sampled === true);
+  const note = [sampled ? CF_NOTE_SAMPLED : '', withoutVisits ? CF_NOTE_BREAKS : ''].filter(Boolean).join(' ');
+  return { title: CF_HISTORY_TITLE, source: SPEED_SOURCE, footer: SPEED_DAYS_FOOTER, note: note || null, days: v.days, series: v.series, table: v.table, withVisits, withoutVisits };
+}
+
 /** The daily rows (sortable, with a CSV): the vitals in ms (LCP, INP) and as a score (CLS), the visits and page views; a gap is null ("No data"). */
 export function speedTable(answer: unknown): Table {
   const val = (m: VitalMetric, v: unknown) => (fin(v) && v >= 0 ? tableValue(m, v) : null);
@@ -220,7 +255,7 @@ export type CloudflareCard =
   | { kind: 'quiet'; text: string }
   | {
       kind: 'figures'; visits: string; pageviews: string; coverage: string; source: string; rangeLabel: string; clamp: string | null;
-      notes: SpeedNote[]; failure: string | null; lastSaved: string | null;
+      notes: SpeedNote[]; failure: string | null; lastSaved: string | null; chart: CfHistory | null;
     };
 
 /** What the Overview's "Cloudflare visits (sampled)" group shows. Not connected, empty or no day with visits: one quiet line, no figure. */
@@ -247,6 +282,7 @@ export function cloudflareCard(l: Loaded | null, range: StatsRange): CloudflareC
     notes: n.notes.filter((x) => x.id === 'sampled' || x.id === 'today' || x.id === 'no-events'),
     failure,
     lastSaved: failure ? n.lastSaved : null,
+    chart: cloudflareHistory(a),
   };
 }
 

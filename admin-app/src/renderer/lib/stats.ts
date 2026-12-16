@@ -199,6 +199,15 @@ export function overviewChart(answer: unknown): {
   return { days, series, estimatedDays, partialDays, todayUntil, viewsSpark, visitorsSpark, table: lineTable(series, days, estimatedDays) };
 }
 
+/**
+ * Has the counter a day with views in these lines (the Overview chart's series)? False for a counter that is new, or a range
+ * from before it started: every point is empty or 0. The faint "previous period" line is not the counter's own range and does
+ * not count. The Overview uses it for one quiet sentence above the Cloudflare history.
+ */
+export function counterHasViews(series: Series[]): boolean {
+  return series.some((s) => s.style !== 'previous' && s.points.some((v) => typeof v === 'number' && Number.isFinite(v) && v > 0));
+}
+
 /** Engaged reads of the range from the events answer (source engage, UTC days): the number when at least one day of
  * the range before today was counted, else null ("Not collected yet."); `missing` = days not counted yet. */
 export function engagedReads(answer: unknown, today: string): { n: number | null; missing: number } {

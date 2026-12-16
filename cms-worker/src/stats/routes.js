@@ -1256,7 +1256,7 @@ export const SPEED_NOTES = Object.freeze({
   p75: 'Each speed value is the 75th percentile of one day, as Cloudflare reports it. A value for several days cannot be worked out from daily values, so "latest" is the newest day with data and "median" is the middle of the daily values in the range, not a 75th percentile of the range.',
   today: 'Today is not available yet: Cloudflare\'s day (UTC) is saved after it has ended. This shows yesterday (UTC), the newest day saved.',
   sampled: 'Visits and page views are estimates: Cloudflare counts a sample of page loads and scales it up, so a day can be off by a few events.',
-  'no-events': 'A day marked "no events recorded" has no visits or page views to show: Cloudflare sent none and the site could not be checked further. It is not counted as 0.',
+  'no-events': 'A day marked "no events recorded" has no visits or page views to show: Cloudflare sent none for it, while the days next to it have visits (or the site could not be checked further). It is treated as missing data, not counted as 0.',
 });
 
 function medianOf(values) {

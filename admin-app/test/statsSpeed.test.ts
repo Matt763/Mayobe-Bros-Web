@@ -5,8 +5,8 @@
 // with their last-saved date; a late answer never lands.
 import { describe, it, expect } from 'vitest';
 import {
-  speedState, vitalCards, vitalChart, cfVisits, speedTable, speedNotes, speedFailure, createSpeedController, cloudflareCard,
-  SPEED_SOURCE, SPEED_EMPTY, SPEED_NOT_CONNECTED, SPEED_DAYS_FOOTER, vitalValueText, NO_DATA,
+  speedState, vitalCards, vitalChart, cfVisits, speedTable, speedNotes, speedFailure, createSpeedController, cloudflareCard, cloudflareHistory,
+  SPEED_SOURCE, SPEED_EMPTY, SPEED_NOT_CONNECTED, SPEED_DAYS_FOOTER, vitalValueText, NO_DATA, CF_GROUP_TITLE, CF_HISTORY_TITLE, CF_COUNTER_NEW,
 } from '../src/renderer/lib/statsSpeed';
 
 const DAYS = ['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10'];
@@ -387,5 +387,106 @@ describe('C3 fix round 1: text and word agree, one wording for a missing number,
     expect(f.pageviews).toBe('No data');
     expect(f.visits).toBe('560');
     expect(speedTable(a).rows[0].pageviews).toBeNull();
+  });
+});
+
+// ---------- the Cloudflare history chart of the Overview (Earlier visits) ----------
+
+describe('Cloudflare history chart: the saved days of the range as a line with breaks, never zeros', () => {
+  type Figures = Extract<ReturnType<typeof cloudflareCard>, { kind: 'figures' }>;
+  const GAP_NOTE = 'A break in the line is a day Cloudflare recorded no events for. It is not zero.';
+  const SAMPLED_NOTE = 'Sampled: Cloudflare counts a share of the page loads and scales it up.';
+  it('the wording of the group and the chart', () => {
+    expect(CF_GROUP_TITLE).toBe('Earlier visits (Cloudflare, sampled)');
+    expect(CF_HISTORY_TITLE).toBe('Visits per day, counted by Cloudflare');
+    expect(CF_COUNTER_NEW).toBe('The site\'s own counter started recently. Its numbers fill in above as visitors arrive; this is Cloudflare\'s count of the days before.');
+  });
+  it('one point per saved day, in order, named as sampled Cloudflare visits, with the source and the UTC footer', () => {
+    const h = cloudflareHistory(answer())!;
+    expect(h.days).toEqual(DAYS);
+    expect(h.series).toHaveLength(1);
+    expect(h.series[0].name).toBe('Visits (sampled)');
+    expect(h.series[0].points).toEqual([80, 80, 80, 80, 80, 80, 80]);
+    expect(h.title).toBe('Visits per day, counted by Cloudflare');
+    expect(h.source).toBe('Cloudflare Web Analytics (sampled)');
+    expect(h.footer).toBe(SPEED_DAYS_FOOTER);
+    expect(h.withVisits).toBe(7);
+    expect(h.withoutVisits).toBe(0);
+  });
+  it('a day not saved (a gap) is a break (null), never 0, and the table says "No data" there', () => {
+    const h = cloudflareHistory(withGap())!;
+    expect(h.series[0].points).toEqual([80, 80, null, 80, 80, 80, 80]);
+    expect(h.series[0].points).not.toContain(0);
+    expect(h.withVisits).toBe(6);
+    expect(h.withoutVisits).toBe(1);
+    expect(h.table.columns.map((c) => c.label)).toEqual(['Day', 'Visits (sampled)']);
+    expect(h.table.rows).toHaveLength(7);
+    expect(h.table.rows[2]).toEqual({ day: '6 December 2026', s0: null });
+    expect(h.table.rows[0]).toEqual({ day: '4 December 2026', s0: 80 });
+  });
+  it('a day with no events recorded (saved, visits null) is a break too, and the note says it is not zero', () => {
+    const a = answer({ days: DAYS.map((d, i) => day(d, i === 1 || i === 4 ? { visits: null, pageviews: null } : {})) });
+    const h = cloudflareHistory(a)!;
+    expect(h.series[0].points).toEqual([80, null, 80, 80, null, 80, 80]);
+    expect(h.note).toContain(GAP_NOTE);
+  });
+  it('a real quiet day (visits 0) stays a real 0 on the line: only a missing figure is a break', () => {
+    const a = answer({ days: DAYS.map((d, i) => day(d, i === 3 ? { visits: 0, pageviews: 0 } : {})) });
+    expect(cloudflareHistory(a)!.series[0].points[3]).toBe(0);
+    expect(cloudflareHistory(a)!.withoutVisits).toBe(0);
+  });
+  it('the note names the sampling when a day is sampled, and the breaks when there are any, and is absent when neither applies', () => {
+    expect(cloudflareHistory(answer())!.note).toBe(SAMPLED_NOTE);
+    expect(cloudflareHistory(withGap())!.note).toBe(`${SAMPLED_NOTE} ${GAP_NOTE}`);
+    const full = answer({ days: DAYS.map((d) => day(d, { sampled: false })) });
+    expect(cloudflareHistory(full)!.note).toBeNull();
+    const gapOnly = answer({ days: DAYS.map((d, i) => (i === 0 ? gapDay(d) : day(d, { sampled: false }))) });
+    expect(cloudflareHistory(gapOnly)!.note).toBe(GAP_NOTE);
+  });
+  it('no line to draw: fewer than two days (Today shows yesterday) or no day with visits is null, never an empty or zero chart', () => {
+    expect(cloudflareHistory(answer({ days: [day('2026-12-10')] }))).toBeNull();
+    expect(cloudflareHistory(answer({ days: [] }))).toBeNull();
+    expect(cloudflareHistory(answer({ days: DAYS.map((d) => gapDay(d)) }))).toBeNull();
+    expect(cloudflareHistory(answer({ days: DAYS.map((d) => day(d, { visits: null, pageviews: null })) }))).toBeNull();
+    expect(cloudflareHistory(null)).toBeNull();
+    expect(cloudflareHistory({})).toBeNull();
+  });
+  it('bad rows are not drawn: a bad day is left out, a negative or a non-number is a break', () => {
+    const a = answer({ days: [day('2026-12-04'), { ...day('2026-12-05'), visits: -3 }, { ...day('2026-12-06'), visits: '9' }, { ...day('not-a-day'), visits: 9 }, day('2026-12-07')] });
+    const h = cloudflareHistory(a)!;
+    expect(h.days).toEqual(['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07']);
+    expect(h.series[0].points).toEqual([80, null, null, 80]);
+  });
+  it('the card carries the chart: it follows the days of the answer the range asked for (week, month, a shortened year)', () => {
+    const month = Array.from({ length: 30 }, (_, i) => new Date(Date.UTC(2026, 10, 11 + i)).toISOString().slice(0, 10)); // 11 Nov to 10 Dec
+    const m = cloudflareCard(loaded(answer({ asked: 'month', range: { from: month[0], to: month[29] }, days: month.map((d) => day(d, { visits: 20 })) })), 'month') as Figures;
+    expect(m.chart!.days).toEqual(month);
+    expect(m.chart!.series[0].points.every((p) => p === 20)).toBe(true);
+    const w = cloudflareCard(loaded(withGap()), 'week') as Figures;
+    expect(w.chart!.days).toEqual(DAYS);
+    expect(w.chart!.series[0].points[2]).toBeNull();
+    // a year asked, the server shortened it: the chart shows the days it really answered, and the card says so
+    const y = cloudflareCard(loaded(answer({ asked: 'year', range: { from: '2026-12-04', to: '2026-12-10' }, clamped: { from: '2026-12-04', to: '2026-12-10', reason: 'rows_budget', asked: 'year' } })), 'year') as Figures;
+    expect(y.clamp).toContain('shortened');
+    expect(y.chart!.days).toEqual(DAYS);
+  });
+  it('the card for Today (one day) has no chart; not connected, empty and failing-with-nothing have no chart at all', () => {
+    const t = cloudflareCard(loaded(answer({ asked: 'today', range: { from: '2026-12-10', to: '2026-12-10' }, days: [day('2026-12-10')] })), 'today') as Figures;
+    expect(t.kind).toBe('figures');
+    expect(t.chart).toBeNull();
+    for (const m of [
+      cloudflareCard(loaded({ connected: false, source: 'cloudflare-web-analytics', tz: 'UTC' }), 'week'),
+      cloudflareCard(loaded(answer({ state: 'empty', since: null, days: [], totals: null })), 'week'),
+      cloudflareCard(loaded(answer({ state: 'failing', lastError: 'Cloudflare could not be reached for Web Analytics', since: null, days: [], totals: null })), 'week'),
+    ]) expect('chart' in m).toBe(false);
+  });
+  it('a failing sync with older days still draws them (the card labels them with the last saved day)', () => {
+    const f = cloudflareCard(loaded(answer({ state: 'failing', lastError: 'Cloudflare could not be reached for Web Analytics' })), 'week') as Figures;
+    expect(f.failure).not.toBeNull();
+    expect(f.chart!.days).toEqual(DAYS);
+  });
+  it('the sentences are plain: no apology, plea, exclamation mark or the word code', () => {
+    const text = [CF_GROUP_TITLE, CF_HISTORY_TITLE, CF_COUNTER_NEW, cloudflareHistory(withGap())!.note ?? ''].join(' ');
+    expect(text).not.toMatch(/\bsorry\b|\bplease\b|\w!|\bcodes?\b/i);
   });
 });
