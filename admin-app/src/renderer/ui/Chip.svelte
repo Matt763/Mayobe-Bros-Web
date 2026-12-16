@@ -19,12 +19,12 @@
   const look = $derived(LOOK[kind]);
 </script>
 
-<span class="chip {look.tone}"><Icon name={look.icon} size={13} />{text ?? look.word}</span>
+<span class="chip {look.tone}"><Icon name={look.icon} size={16} />{text ?? look.word}</span>
 
 <style>
   .chip {
-    display: inline-flex; align-items: center; gap: 0.3rem; max-width: 100%; padding: 0.12rem 0.55rem; border-radius: 999px;
-    font-size: 0.8125rem; font-weight: 600; line-height: 1.4; white-space: nowrap; border: 1px solid transparent;
+    display: inline-flex; align-items: center; gap: 0.25rem; max-width: 100%; padding: 0.125rem 0.5rem; border-radius: 6px;
+    font-size: 0.8125rem; font-weight: 500; line-height: 1.4; white-space: nowrap; border: 1px solid transparent;
   }
   .muted { color: var(--t-text-muted); background: var(--t-surface-strong); border-color: color-mix(in srgb, var(--t-border) 45%, transparent); }
   .ok { color: var(--t-ok); background: var(--t-ok-bg); }

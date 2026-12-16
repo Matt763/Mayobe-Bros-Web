@@ -363,36 +363,35 @@
   .body.drawer { grid-template-columns: minmax(0, 1fr); }
   /* inside the page column, so the sidebar (and Sign out) keeps its height */
   .offline {
-    margin: -1rem 0 1.25rem; padding: 0.5rem 1rem; font-size: 0.875rem; font-weight: 600; text-align: center; color: var(--t-text);
-    background: var(--t-danger-bg); border: 1px solid var(--t-hairline); border-radius: 10px;
+    margin: -1rem 0 1.25rem; padding: 0.5rem 1rem; font-size: 0.875rem; font-weight: 500; text-align: center; color: var(--t-text);
+    background: var(--t-danger-bg); border: 1px solid var(--t-hairline); border-radius: 8px;
   }
   .page > :global(.mbl-loader.opening) { display: flex; justify-content: flex-start; margin: -1rem 0 1.25rem; }
   .page { min-width: 0; padding: 2rem 2.5rem 3rem; }
   @media (prefers-reduced-motion: no-preference) {
-    .page > :global(*) { animation: shell-rise 0.4s ease-out backwards; }
+    .page > :global(*) { animation: shell-rise var(--dur-enter) var(--ease) backwards; }
   }
-  @keyframes shell-rise { from { opacity: 0; transform: translateY(14px); } }
-  .page :global(h1) { margin: 0 0 0.35rem; font-size: 1.6rem; line-height: 1.2; }
+  @keyframes shell-rise { from { opacity: 0; transform: translateY(8px); } }
+  .page :global(h1) { margin: 0 0 0.25rem; font-size: 1.625rem; font-weight: 500; line-height: 1.2; }
   .page :global(h1:focus) { outline: none; }
-  .page :global(h2) { margin: 0 0 0.75rem; font-size: 1.15rem; line-height: 1.3; }
-  /* cards are glass over the mesh (opaque when transparency is reduced) */
+  .page :global(h2) { margin: 0 0 0.75rem; font-size: 1.0625rem; font-weight: 500; line-height: 1.3; }
+  /* cards: the card colour and a hairline, flat */
   .page :global(.card) {
     padding: 1.5rem; min-width: 0; border-radius: var(--radius);
-    background: var(--t-surface); backdrop-filter: var(--t-glass-blur); border: 1px solid var(--t-glass-edge); box-shadow: var(--t-glass-shadow);
+    background: var(--t-surface); border: 1px solid var(--t-hairline);
   }
-  @media (prefers-reduced-transparency: reduce) { .page :global(.card) { background: var(--t-surface-strong); backdrop-filter: none; } }
   .page :global(.table) { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
   .page :global(.table th) {
-    text-align: left; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--t-text-muted);
-    padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--t-hairline);
+    text-align: left; font-size: 0.8125rem; font-weight: 500; color: var(--t-text-muted);
+    padding: 0.75rem 0.75rem; border-bottom: 1px solid var(--t-hairline);
   }
-  .page :global(.table td) { padding: 0.7rem 0.75rem; border-bottom: 1px solid var(--t-hairline); vertical-align: top; color: var(--t-text); overflow-wrap: break-word; }
+  .page :global(.table td) { padding: 0.75rem 0.75rem; border-bottom: 1px solid var(--t-hairline); vertical-align: top; color: var(--t-text); overflow-wrap: break-word; }
   .page :global(.table tbody tr:last-child td) { border-bottom: 0; }
   .page :global(.muted) { color: var(--text-3); font-size: 0.875rem; }
-  .page :global(.tag) { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.8125rem; font-weight: 600; background: var(--bg-alt); color: var(--text-2); border: 1px solid var(--line-soft); }
+  .page :global(.tag) { display: inline-block; padding: 0.125rem 0.5rem; border-radius: 6px; font-size: 0.8125rem; font-weight: 500; background: var(--bg-alt); color: var(--text-2); border: 1px solid var(--line-soft); }
   .page :global(.tag.on) { color: var(--ok); }
   .page :global(.tag.off) { color: var(--err); }
-  .page :global(.btn-sm) { min-height: 2rem; padding: 0.3rem 0.75rem; font-size: 0.875rem; white-space: nowrap; }
+  .page :global(.btn-sm) { min-height: 2rem; padding: 0.25rem 0.75rem; font-size: 0.875rem; white-space: nowrap; }
   .page :global(.nowrap) { white-space: nowrap; }
   .page :global(.btn-danger) { background: var(--surface); color: var(--err); border-color: var(--err); }
   .page :global(.btn-danger:hover:not(:disabled)) { background: var(--bg-alt); }

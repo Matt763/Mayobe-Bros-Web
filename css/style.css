@@ -2288,3 +2288,57 @@ body.obp-lock { overflow: hidden; }
 /* Picture credit in an article (2026-11-23): an italic-only line right after a picture is a small caption, not body text (the combination guides credit every photograph this way) */
 .article-content p:has(> img:only-child) + p:has(> em:only-child) { margin-top: -0.6rem; font-size: 0.875rem; line-height: 1.5; color: var(--text-3); }
 .article-content p:has(> img:only-child) + p:has(> em:only-child) > em { font-style: normal; }
+
+/* Unslop pass (2026-12-16, owner's request): the contents list, the author page and the phone menu.
+   Sentence-case labels with no tracking, one active mark, flat rings and tiles (no hue gradients, no coloured glow),
+   weights 400 to 600 inside these parts, quiet hovers that change colour only (nothing slides or lifts), a flat dimmed
+   backdrop behind the menu (no blur). The site's own brand (navy accent, green/blue logo) is unchanged. Everything is
+   the existing tokens; the rules sit here, after the older ones, so they win at the same specificity. */
+
+/* ---- article contents list ---- */
+.toc .aside-title { font-size: 0.9375rem; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text); }
+.toc summary { letter-spacing: 0; }
+.post-toc .toc { box-shadow: none; }
+.toc a { font-weight: 400; }
+.toc a.is-current { background: transparent; color: var(--link); font-weight: 600; }
+.toc ol ol { border-left-width: 1px; }
+
+/* ---- author page ---- */
+.ap-ring { padding: 3px; background: var(--btn-bg); box-shadow: none; }
+.ap-avatar { border-width: 3px; background: var(--bg-alt); font-weight: 600; }
+.ap-card { border-radius: 20px; box-shadow: var(--shadow-md); }
+@media (min-width: 760px) { .ap-card > .ap-ring { align-self: start; } .ap-card { align-items: start; } }
+.ap-name { font-weight: 700; letter-spacing: 0; }
+.ap-stat { padding-left: 0; border-left: 0; }
+.ap-stat dt { font-size: 0.9375rem; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text-3); }
+.ap-stat dd { font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.ap-box h2, .ap-list-head h2 { font-weight: 700; letter-spacing: 0; }
+.ap-box-ico { width: auto; height: auto; border-radius: 0; background: none; color: var(--link); }
+.ap-topics a:hover { transform: none; }
+.ap-topics b { font-weight: 500; }
+.ap-count { padding: 0; background: none; color: var(--text-3); font-weight: 500; }
+.ap-mail a, .ap-links a { font-weight: 600; }
+.au-card:hover { transform: none; box-shadow: none; }
+.au-name { font-weight: 700; }
+.au-count { font-weight: 500; }
+
+/* ---- phone menu ---- */
+.drawer-backdrop { background: rgba(5, 9, 20, 0.5); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.drawer { border-radius: 0 16px 16px 0; box-shadow: var(--shadow-md); }
+.drawer-results { padding: 0.75rem 0.75rem 0.5rem; border-radius: 12px; background: var(--bg-alt); border: 1px solid var(--line-soft); }
+.drawer-res-h, .drawer-title { font-size: 0.875rem; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--text-3); }
+.drawer-res-h { color: var(--text-2); }
+.drawer-res-chips a { font-weight: 500; letter-spacing: 0; box-shadow: none; border: 1px solid var(--line); background: var(--surface); }
+.drawer-res-chips .drawer-res-all { border-color: transparent; background: transparent; font-weight: 500; }
+.drawer-row { gap: 0.75rem; border-radius: 10px; font-weight: 500; }
+.drawer-row.is-active, .drawer a.is-current { background: var(--bg-alt); color: var(--link); font-weight: 500; }
+.drawer-ico { width: 1.5rem; height: 1.5rem; border-radius: 0; background: none; color: var(--text-2); }
+.drawer-group { border-radius: 10px; }
+.drawer-group[open] { background: transparent; }
+.drawer-group[open] > summary .drawer-ico { background: none; color: var(--link); }
+.drawer-group.has-current > summary { color: var(--link); }
+.drawer-sub, .drawer-sub2 { border-left-width: 1px; }
+.drawer-sub a.is-current, .drawer-sub2 a.is-current { box-shadow: none; background: transparent; color: var(--link); font-weight: 600; }
+.drawer-subgroup[open] > summary { font-weight: 500; }
+.drawer-theme, .drawer-theme-state, .drawer-quick a { font-weight: 500; }
+.drawer .drawer-row.is-current .drawer-ico { background: none; color: var(--link); }

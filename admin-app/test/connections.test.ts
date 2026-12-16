@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import { VAULT_SECRETS, VAULT_PLAIN, VAULT_KEPT } from '../src/shared/vault';
 import {
-  asConnections, GROUPS, LABEL, KEPT_LABEL, statusOf, hintText, changedText, stepUpLeft, outcomeOf, describeTest, fileProblem, CONN_TEXT,
+  asConnections, GROUPS, LABEL, KEPT_LABEL, statusOf, sourceText, hintText, changedText, stepUpLeft, outcomeOf, describeTest, fileProblem, CONN_TEXT,
 } from '../src/renderer/lib/connections';
 import { OTP_TEXT } from '../src/renderer/lib/otp';
 
@@ -73,11 +73,17 @@ describe('what is on screen', () => {
     for (const n of [...VAULT_SECRETS, ...VAULT_PLAIN]) expect(LABEL[n], n).toBeTruthy();
     for (const n of VAULT_KEPT) expect(KEPT_LABEL[n], n).toBeTruthy();
   });
-  it('the status words say where a key comes from', () => {
-    expect(statusOf({ source: 'vault', set: true }).text).toBe('Set in the app');
-    expect(statusOf({ source: 'cloudflare', set: true }).text).toBe('Set on the server');
+  it('the status word is Connected, Not set or Needs attention, and the source is its own line', () => {
+    expect(statusOf({ source: 'vault', set: true }).text).toBe('Connected');
+    expect(statusOf({ source: 'cloudflare', set: true }).text).toBe('Connected');
     expect(statusOf({ source: 'none', set: false }).text).toBe('Not set');
-    expect(new Set(['vault', 'cloudflare', 'none'].map((s) => statusOf({ source: s as 'vault', set: s !== 'none' }).tone)).size).toBe(3);
+    expect(statusOf({ source: 'vault', set: true, forced: true }).text).toBe('Needs attention');
+    expect(statusOf({ source: 'vault', set: true, unreadable: true }).text).toBe('Needs attention');
+    expect(new Set([statusOf({ source: 'vault', set: true }).tone, statusOf({ source: 'none', set: false }).tone, statusOf({ source: 'vault', set: true, forced: true }).tone]).size).toBe(3);
+    // where the value comes from is its own line, never the status word
+    expect(sourceText({ source: 'vault', set: true })).toBe('Set in the app');
+    expect(sourceText({ source: 'cloudflare', set: true })).toBe('Set on the server');
+    expect(sourceText({ source: 'none', set: false })).toBe('');
   });
   it('the hint says only the last characters, and nothing when there are none', () => {
     expect(hintText('zX9Q')).toBe('Ends in zX9Q');

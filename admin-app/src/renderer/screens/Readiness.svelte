@@ -60,7 +60,7 @@
 </script>
 
 <div class="ready">
-  <PageHeader eyebrow="Insight" title="AdSense readiness" subtitle="Each line is read from the site's files and this session's quality report. Nothing is assumed.">
+  <PageHeader title="AdSense readiness" subtitle="Read from the site's files and this session's quality report">
     {#snippet actions()}
       <Button variant="secondary" icon="refresh-cw" aria-disabled={loading ? 'true' : undefined} onclick={() => !loading && void load()}>Check again</Button>
     {/snippet}
@@ -69,7 +69,7 @@
   <section class="card top" aria-labelledby="ready-sum">
     <h2 id="ready-sum" class="visually-hidden">Summary</h2>
     <p class="sum" class:ok={ready} role="status" data-testid="ready-summary">
-      {#if checking}<Loader label="Checking the site files" size="sm" inline status={false} shown={$waitShown} />{:else}<Icon name={ready ? 'circle-check' : 'circle-alert'} size={20} />{summary}{/if}
+      {#if checking}<Loader label="Checking the site files" size="sm" inline status={false} shown={$waitShown} />{:else}<Icon name={ready ? 'circle-check' : 'circle-alert'} size={18} />{summary}{/if}
     </p>
     {#if failed && !checking}
       <p class="form-error" role="alert">The site files could not be read. Check the connection and try again.</p>
@@ -88,17 +88,17 @@
     <ol class="lines" data-testid="ready-lines">
       {#each lines as l (l.id)}
         <li class="line {l.state}" data-id={l.id}>
-          <span class="state"><Icon name={LOOK[l.state].icon} size={15} />{LOOK[l.state].word}</span>
+          <span class="state"><Icon name={LOOK[l.state].icon} size={16} />{LOOK[l.state].word}</span>
           <div class="words">
             <h3>{l.text}</h3>
             <p>{l.detail}</p>
           </div>
           {#if l.fix && l.state !== 'pass'}
             {#if l.fix === 'site' && l.href}
-              <a class="fix" href={l.href} target="_blank" rel="noopener noreferrer">{fixText(l)}<Icon name="external-link" size={14} /><span class="visually-hidden"> (opens in the browser)</span></a>
+              <a class="fix" href={l.href} target="_blank" rel="noopener noreferrer">{fixText(l)}<Icon name="external-link" size={16} /><span class="visually-hidden"> (opens in the browser)</span></a>
             {:else if l.fix !== 'site'}
               {@const page = l.fix}
-              <button type="button" class="fix" onclick={() => { if (page === 'quality') qualityView.set(l.filter ?? 'all'); onGo(page); }}>{fixText(l)}<Icon name="chevron-right" size={14} /></button>
+              <button type="button" class="fix" onclick={() => { if (page === 'quality') qualityView.set(l.filter ?? 'all'); onGo(page); }}>{fixText(l)}<Icon name="chevron-right" size={16} /></button>
             {/if}
           {/if}
         </li>
@@ -111,36 +111,36 @@
   .ready { max-width: 62rem; display: grid; gap: 1.25rem; }
   .ready > :global(.ph) { margin-bottom: 0.25rem; }
   .top { display: grid; gap: 0.75rem; }
-  .sum { display: flex; align-items: center; gap: 0.55rem; margin: 0; font-size: 1.125rem; font-weight: 700; color: var(--t-text); }
+  .sum { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-size: 1.125rem; font-weight: 500; color: var(--t-text); }
   .sum :global(svg) { color: var(--t-warn); flex: none; }
   .sum.ok :global(svg) { color: var(--t-ok); }
   /* the loader in the summary and the facts speaks in their own type, not the small loader label */
   .sum :global(.mbl-label), .facts :global(.mbl-label) { font-size: inherit; font-weight: inherit; color: var(--t-text); }
   .sum :global(.mbl-loader) { min-height: 1.75rem; }
   .facts { display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; margin: 0; }
-  .facts div { display: grid; gap: 0.1rem; }
-  .facts dt { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--t-text-muted); }
-  .facts dd { margin: 0; color: var(--t-text); font-weight: 600; }
+  .facts div { display: grid; gap: 0.125rem; }
+  .facts dt { font-size: 0.8125rem; font-weight: 400; color: var(--t-text-muted); }
+  .facts dd { margin: 0; color: var(--t-text); font-weight: 500; }
   .hint { margin: 0; color: var(--t-text-muted); }
-  .link { padding: 0; font: inherit; font-weight: 700; color: var(--t-nav-active); background: none; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+  .link { padding: 0; font: inherit; font-weight: 500; color: var(--t-nav-active); background: none; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
   .lines { list-style: none; margin: 0.25rem 0 0; padding: 0; display: grid; }
   .line {
-    display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) auto; align-items: start; gap: 0.5rem 1rem; padding: 0.9rem 0;
+    display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) auto; align-items: start; gap: 0.5rem 1rem; padding: 1rem 0;
     border-top: 1px solid var(--t-hairline);
   }
   .line:first-child { border-top: 0; }
   .state {
-    display: inline-flex; align-items: center; gap: 0.35rem; justify-self: start; padding: 0.15rem 0.6rem; border-radius: 999px;
-    font-size: 0.8125rem; font-weight: 700; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 0.25rem; justify-self: start; padding: 0.125rem 0.5rem; border-radius: 6px;
+    font-size: 0.8125rem; font-weight: 500; white-space: nowrap;
   }
   .pass .state { color: var(--t-ok); background: var(--t-ok-bg); }
   .fail .state { color: var(--t-danger); background: var(--t-danger-bg); }
   .unknown .state { color: var(--t-text-muted); background: var(--t-surface-strong); border: 1px solid color-mix(in srgb, var(--t-border) 45%, transparent); }
   .words { min-width: 0; }
   h3 { margin: 0; font-size: 0.975rem; color: var(--t-text); overflow-wrap: anywhere; }
-  .words p { margin: 0.2rem 0 0; font-size: 0.9rem; color: var(--t-text-muted); overflow-wrap: anywhere; }
+  .words p { margin: 0.25rem 0 0; font-size: 0.9rem; color: var(--t-text-muted); overflow-wrap: anywhere; }
   .fix {
-    display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.25rem 0.4rem; font: inherit; font-size: 0.875rem; font-weight: 700;
+    display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.25rem 0.5rem; font: inherit; font-size: 0.875rem; font-weight: 500;
     color: var(--t-nav-active); background: none; border: 0; border-radius: 6px; cursor: pointer; white-space: nowrap; text-decoration: none;
   }
   .fix:hover { text-decoration: underline; text-underline-offset: 3px; }

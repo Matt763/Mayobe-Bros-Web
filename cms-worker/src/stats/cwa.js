@@ -391,3 +391,6 @@ async function cwaRun(env, now) {
 export function withCwaJobs(base) {
   return base.map((j) => (j.name === 'cwa' ? { ...j, cost: CWA_COST, record: false, dayOf: (now) => latestDay(now), due: cwaDue, run: cwaRun } : j));
 }
+
+// For the breakdown job (cwa-dims.js), which asks the same account and site tag with the same filter.
+export { ask as cwaAsk, cwaError, count as cwaCount, FILTER as CWA_FILTER };

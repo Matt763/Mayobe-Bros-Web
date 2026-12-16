@@ -11,6 +11,9 @@
   import DataTable from '../../charts/DataTable.svelte';
   import Trunc from '../../ui/Trunc.svelte';
   import Button from '../../ui/Button.svelte';
+  import Figure from './Figure.svelte';
+  import StatStrip from './StatStrip.svelte';
+  import Info from './Info.svelte';
   import { rewriteCandidates, rewriteUnchecked, REWRITE_HINT, REWRITE_RULE, LOAD_FAILED, STATS_REFUSED, NOT_COLLECTED } from '../../lib/stats';
   import {
     googleState, GOOGLE_EMPTY, googleNotes, googleCards, googleChart, googleRows, googleTable, ctrText, GOOGLE_NOT_CONNECTED, GOOGLE_DAYS_FOOTER, GOOGLE_SOURCE,
@@ -48,10 +51,19 @@
 </script>
 
 <div class="gv" data-testid="google-view">
-  <div class="tabs" role="tablist" aria-label="Google Search lists" tabindex="-1" bind:this={strip} onkeydown={onKey} data-testid="google-tabs">
-    {#each TABS as t (t.id)}
-      <button type="button" role="tab" id="gtab-{t.id}" aria-selected={by === t.id} aria-controls="gpanel" tabindex={by === t.id ? 0 : -1} onclick={() => onby(t.id)}>{t.label}</button>
-    {/each}
+  <div class="top">
+    <div class="tabs" role="tablist" aria-label="Google Search lists" tabindex="-1" bind:this={strip} onkeydown={onKey} data-testid="google-tabs">
+      {#each TABS as t (t.id)}
+        <button type="button" role="tab" id="gtab-{t.id}" aria-selected={by === t.id} aria-controls="gpanel" tabindex={by === t.id ? 0 : -1} onclick={() => onby(t.id)}>{t.label}</button>
+      {/each}
+    </div>
+    {#if st === 'ok' && data && notes}
+      <p class="range" data-testid="google-range-line">
+        {#if notes.range}<span data-testid="google-range">Days shown: {notes.range} (Pacific Time)</span>{/if}
+        <Info align="end" label="About Google's figures" cls="source" tipTestid="google-notes"
+          text={[`Source: ${GOOGLE_SOURCE}`, notes.days, notes.top, "A click here is a click on a Google result. It is not a visit and is never added to the counter's views."]} />
+      </p>
+    {/if}
   </div>
 
   <div id="gpanel" role="tabpanel" aria-labelledby="gtab-{by}" class="panel">
@@ -61,52 +73,40 @@
         {#if st === 'failed'}<Button size="sm" icon="refresh-cw" onclick={onretry}>Retry</Button>{/if}
       </div>
     {:else if st === 'not-connected'}
-      <section class="card glass" aria-labelledby="g-nc" data-testid="google-not-connected">
-        <h3 id="g-nc">{GOOGLE_NOT_CONNECTED.title}</h3>
+      <section class="note-card" aria-labelledby="g-nc" data-testid="google-not-connected">
+        <h3 id="g-nc">{GOOGLE_NOT_CONNECTED.title}<Info text={`Source: ${GOOGLE_SOURCE}`} label="Where this comes from" cls="source" /></h3>
         <p class="body">{GOOGLE_NOT_CONNECTED.body}</p>
-        <p class="source" data-source="search-console">Source: {GOOGLE_SOURCE}</p>
       </section>
     {:else if st === 'empty'}
-      <section class="card glass" aria-labelledby="g-empty" data-testid="google-empty">
-        <h3 id="g-empty">Google Search</h3>
+      <section class="note-card" aria-labelledby="g-empty" data-testid="google-empty">
+        <h3 id="g-empty">Google Search<Info text={`Source: ${GOOGLE_SOURCE}`} label="Where this comes from" cls="source" /></h3>
         <p class="body">{GOOGLE_EMPTY}</p>
-        <p class="source" data-source="search-console">Source: {GOOGLE_SOURCE}</p>
       </section>
     {:else if data && notes && chart && table}
-      <div class="lines" data-testid="google-notes">
-        {#if notes.range}<p data-testid="google-range">Days shown: {notes.range}. {notes.days}</p>{/if}
-        <p>{notes.top}</p>
-        <p>A click here is a click on a Google result. It is not a visit and is never added to the counter's views.</p>
-        {#if notes.clamp}<p class="strong" data-testid="google-clamp">{notes.clamp}</p>{/if}
-        {#if notes.gap}<p data-testid="google-gap">{notes.gap}</p>{/if}
-      </div>
+      {#if notes.clamp}<p class="strong" data-testid="google-clamp">{notes.clamp}</p>{/if}
+      {#if notes.gap}<p class="quiet" data-testid="google-gap">{notes.gap}</p>{/if}
 
-      <div class="cards" data-testid="google-cards">
+      <StatStrip cols={4} testid="google-cards">
         {#each cards as c (c.id)}
-          <section class="card glass" aria-labelledby="g-{c.id}" data-testid="google-card-{c.id}">
-            <h3 id="g-{c.id}">{c.label}</h3>
-            <p class="value" class:none={c.value === NOT_COLLECTED}>{c.value}</p>
-            {#if c.note}<p class="note">{c.note}</p>{/if}
-            <p class="source" data-source="search-console">Source: {c.source}</p>
-          </section>
+          <Figure label={c.label} value={c.value} none={c.value === NOT_COLLECTED} tip={[`Source: ${c.source}`, ...(c.note ? [c.note] : [])]} testid="google-card-{c.id}" />
         {/each}
+      </StatStrip>
+
+      <div class="charts">
+        <section class="panel-box" data-testid="google-chart-clicks">
+          <ChartFrame title="Clicks from Google per day" source={GOOGLE_SOURCE} footer={GOOGLE_DAYS_FOOTER} table={chart.clicks.table}>
+            {#if hasDays}<LineChart series={chart.clicks.series} days={chart.days} integer height={200} />{:else}<p class="none">No data for this range.</p>{/if}
+          </ChartFrame>
+        </section>
+        <section class="panel-box" data-testid="google-chart-impressions">
+          <ChartFrame title="Times shown in Google per day (impressions)" source={GOOGLE_SOURCE} footer={GOOGLE_DAYS_FOOTER} table={chart.impressions.table}>
+            {#if hasDays}<LineChart series={chart.impressions.series} days={chart.days} integer height={200} />{:else}<p class="none">No data for this range.</p>{/if}
+          </ChartFrame>
+        </section>
       </div>
 
-      <section class="card glass chart" data-testid="google-chart-clicks">
-        <ChartFrame title="Clicks from Google per day" source={GOOGLE_SOURCE} footer={GOOGLE_DAYS_FOOTER} table={chart.clicks.table}>
-          {#if hasDays}<LineChart series={chart.clicks.series} days={chart.days} integer />{:else}<p class="none">No data for this range.</p>{/if}
-        </ChartFrame>
-      </section>
-      <section class="card glass chart" data-testid="google-chart-impressions">
-        <ChartFrame title="Times shown in Google per day (impressions)" source={GOOGLE_SOURCE} footer={GOOGLE_DAYS_FOOTER} table={chart.impressions.table}>
-          {#if hasDays}<LineChart series={chart.impressions.series} days={chart.days} integer />{:else}<p class="none">No data for this range.</p>{/if}
-        </ChartFrame>
-      </section>
-
-      <section class="card glass" aria-labelledby="g-rewrite" data-testid="google-rewrite">
-        <h3 id="g-rewrite">Good position, few clicks</h3>
-        <p class="source" data-source="search-console">Source: {GOOGLE_SOURCE}</p>
-        <p class="note">{REWRITE_RULE}</p>
+      <section class="panel-box" aria-labelledby="g-rewrite" data-testid="google-rewrite">
+        <h3 id="g-rewrite"><span>Good position, few clicks</span><Info text={[`Source: ${GOOGLE_SOURCE}`, REWRITE_RULE]} label="How this list is chosen" cls="source" /></h3>
         {#if picks.length}
           <ul class="picks">
             {#each picks as p (p.key)}
@@ -128,45 +128,45 @@
         {#if notes.capped}<p class="note">Only the listed rows were checked. {notes.capped}</p>{/if}
       </section>
 
-      <section class="card glass" aria-labelledby="g-table" data-testid="google-table">
-        <h3 id="g-table">All {what}s</h3>
-        <p class="source" data-source="search-console">Source: {GOOGLE_SOURCE}</p>
-        {#if notes.capped}<p class="note">{notes.capped}</p>{/if}
+      <section class="panel-box" aria-labelledby="g-table" data-testid="google-table">
+        <h3 id="g-table"><span>All {what}s</span><Info text={[`Source: ${GOOGLE_SOURCE}`, GOOGLE_DAYS_FOOTER, ...(notes.capped ? [notes.capped] : [])]} label="About this table" cls="source" /></h3>
         <DataTable columns={table.columns} rows={table.rows} caption="Google Search {what}s. Source: {GOOGLE_SOURCE}" />
-        <p class="note">{GOOGLE_DAYS_FOOTER}</p>
       </section>
     {/if}
   </div>
 </div>
 
 <style>
-  .gv { display: grid; gap: 0.9rem; min-width: 0; }
-  .tabs { display: inline-flex; gap: 0.25rem; padding: 0.2rem; border: 1px solid var(--t-border); border-radius: 999px; width: fit-content; }
+  .gv { display: grid; gap: 0.9rem; min-width: 0; container-type: inline-size; }
+  .top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem 1rem; }
+  .tabs { display: inline-flex; gap: 0.25rem; width: fit-content; }
   .tabs:focus { outline: none; }
+  /* the same quiet underline as the screen's own tabs, 44 px tall to press */
   [role='tab'] {
-    min-height: 2.75rem; min-width: 2.75rem; padding: 0.3rem 1rem; font: inherit; font-size: 0.9375rem; font-weight: 600; color: var(--t-text-muted);
-    background: none; border: 0; border-radius: 999px; cursor: pointer;
+    min-height: 2.75rem; min-width: 2.75rem; padding: 0 0.85rem; font: inherit; font-size: 0.9375rem; font-weight: 400; color: var(--t-text-muted);
+    background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; cursor: pointer;
+    transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
   }
-  [role='tab'][aria-selected='true'] { color: var(--t-text); background: var(--t-surface-strong); }
-  [role='tab']:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+  [role='tab']:hover { color: var(--t-text); }
+  [role='tab'][aria-selected='true'] { color: var(--t-text); border-bottom-color: var(--t-accent); }
+  [role='tab']:focus-visible { outline: 2px solid var(--t-focus); outline-offset: -2px; }
+  .range { margin: 0; display: flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; color: var(--t-text-muted); }
   .panel { display: grid; gap: 1rem; min-width: 0; grid-template-columns: minmax(0, 1fr); }
-  .lines { display: grid; gap: 0.15rem; }
-  .lines p { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
-  .lines .strong { font-weight: 600; color: var(--t-text); }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem; }
-  .card { padding: 1.1rem 1.15rem 1rem; border-radius: var(--radius); min-width: 0; display: grid; align-content: start; gap: 0.35rem; color: var(--t-text); }
-  .card.chart { padding: 1.25rem; }
-  .card h3 { margin: 0; font-size: 0.875rem; font-weight: 600; color: var(--t-text-muted); }
-  .value { margin: 0; font-size: 1.75rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
-  .value.none { font-size: 1rem; font-weight: 600; color: var(--t-text-muted); }
-  .note, .source, .body { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
-  .body { font-size: 0.9375rem; color: var(--t-text); line-height: 1.45; }
-  .none { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--t-text-muted); }
+  .charts { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+  @container (min-width: 60rem) { .charts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .strong { margin: 0; font-size: 0.8125rem; font-weight: 500; color: var(--t-text); }
+  .quiet { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
+  .panel-box, .note-card { padding: 1.1rem 1.25rem 1.25rem; border: 1px solid var(--t-hairline); border-radius: var(--radius); background: var(--t-surface); min-width: 0; color: var(--t-text); display: grid; gap: 0.6rem; align-content: start; }
+  h3 { margin: 0; display: flex; align-items: center; gap: 0.4rem; font-size: 0.9375rem; font-weight: 500; }
+  .note { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
+  .body { margin: 0; font-size: 0.9375rem; color: var(--t-text); line-height: 1.45; }
+  .none { margin: 0; font-size: 0.9375rem; color: var(--t-text-muted); }
   .fail { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
   .picks { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.6rem; }
   .picks li { display: grid; gap: 0.1rem; padding: 0.55rem 0; border-bottom: 1px solid var(--t-hairline); min-width: 0; }
   .picks li:last-child { border-bottom: 0; }
-  .key { font-weight: 600; min-width: 0; }
+  .key { font-weight: 500; min-width: 0; }
   .facts { font-size: 0.8125rem; color: var(--t-text-muted); font-variant-numeric: tabular-nums; }
   .hint { font-size: 0.875rem; }
+  @media (prefers-reduced-motion: reduce) { [role='tab'] { transition: none; } }
 </style>

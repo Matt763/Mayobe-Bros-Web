@@ -1,20 +1,20 @@
 /* The site's byline and author box, copied from css/style.css (".post-meta", ".author-box", ".author-name",
    ".author-role", ".author-more", ".ap-ring", ".ap-avatar", ".ap-photo", ".ap-sm" and the ".post .author-box" variant)
    so the profile preview draws them as the site does. Change them together with the site. */
-.post-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.4rem; margin-top: 1.1rem; font-size: 1rem; color: #eef3fb; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.55); }
-.post-meta .meta-item { display: inline-flex; align-items: center; gap: 0.4rem; }
+.post-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; margin-top: 1rem; font-size: 1rem; color: #eef3fb; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.55); }
+.post-meta .meta-item { display: inline-flex; align-items: center; gap: 0.5rem; }
 
-.author-box { display: flex; gap: 1.1rem; align-items: flex-start; margin: 2rem 0; padding: 1.4rem; background: var(--bg-alt); border: 1px solid var(--line-soft); border-radius: var(--radius); }
-.author-name { font-weight: 800; margin: 0 0 0.25rem; }
+.author-box { display: flex; gap: 1rem; align-items: flex-start; margin: 2rem 0; padding: 1.5rem; background: var(--bg-alt); border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.author-name { font-weight: 500; margin: 0 0 0.25rem; }
 .author-box p { margin: 0 0 0.5rem; font-size: 1.0625rem; color: var(--text-2); }
-.author-role { display: block; margin-top: 0.1rem; font-size: 0.9375rem; font-weight: 600; color: var(--text-3); }
-.author-more { display: inline-flex; align-items: center; gap: 0.4rem; margin-top: 0.7rem; font-weight: 800; color: var(--link); text-decoration: none; }
+.author-role { display: block; margin-top: 0.125rem; font-size: 0.9375rem; font-weight: 500; color: var(--text-3); }
+.author-more { display: inline-flex; align-items: center; gap: 0.5rem; margin-top: 0.75rem; font-weight: 500; color: var(--link); text-decoration: none; }
 
-.post .author-box { flex-direction: column; align-items: flex-start; gap: 1.4rem; margin: 0; padding: 1.75rem; border-radius: 0 0 var(--radius-lg) var(--radius-lg); background: var(--surface); border: 1px solid var(--line); }
-.post .author-name { font-size: 1.1875rem; margin-bottom: 0.4rem; }
+.post .author-box { flex-direction: column; align-items: flex-start; gap: 1.5rem; margin: 0; padding: 1.75rem; border-radius: 0 0 var(--radius-lg) var(--radius-lg); background: var(--surface); border: 1px solid var(--line); }
+.post .author-name { font-size: 1.1875rem; margin-bottom: 0.5rem; }
 
 .ap-ring { --s: 8.5rem; display: inline-flex; flex: none; justify-self: start; align-self: start; padding: 5px; border-radius: 50%; background: conic-gradient(from 200deg, #2f6bff, #20b87a 45%, #2f6bff); }
-.ap-avatar { display: grid; place-items: center; width: var(--s); height: var(--s); border-radius: 50%; border: 4px solid var(--surface); background: radial-gradient(120% 120% at 25% 15%, #3d6bff 0%, #1e3a9e 48%, #0a1a55 100%); color: #fff; font-size: calc(var(--s) * 0.34); font-weight: 800; letter-spacing: 0.03em; line-height: 1; user-select: none; }
+.ap-avatar { display: grid; place-items: center; width: var(--s); height: var(--s); border-radius: 50%; border: 4px solid var(--surface); background: #1e3a9e; color: #fff; font-size: calc(var(--s) * 0.34); font-weight: 500; letter-spacing: 0.03em; line-height: 1; user-select: none; }
 .ap-photo { display: block; object-fit: cover; }
 .ap-ring.ap-sm { --s: 4.25rem; padding: 3px; }
 .ap-sm .ap-avatar { border-width: 3px; }

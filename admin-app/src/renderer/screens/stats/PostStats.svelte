@@ -61,6 +61,6 @@
   .wrap { display: grid; gap: 0.75rem; min-width: 0; }
   .bar { display: flex; }
   .card { padding: 1rem 1.25rem; border-radius: var(--radius); color: var(--t-text); }
-  .none { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--t-text-muted); }
+  .none { margin: 0; font-size: 0.9375rem; font-weight: 500; color: var(--t-text-muted); }
   .fail { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
 </style>

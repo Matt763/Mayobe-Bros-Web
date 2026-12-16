@@ -29,6 +29,8 @@ export const STATS_DIMS = Object.freeze([
 ] as const);
 /** stats/routes.js SEARCH_BY: the two lists of the Google Search answer. */
 export const STATS_SEARCH_BY = Object.freeze(['page', 'query'] as const);
+/** stats/routes.js CF_DIMS: the lists of Cloudflare's saved visits (GET /v1/stats/cloudflare/dims). */
+export const STATS_CF_DIMS = Object.freeze(['page', 'referrer', 'country', 'device', 'browser'] as const);
 const range = z.enum(STATS_RANGES).optional();
 const S = {
   range: z.strictObject({ range }),
@@ -36,6 +38,7 @@ const S = {
   post: z.strictObject({ slug: SLUG, range: z.enum([...STATS_RANGES, 'since-publish']).optional() }),
   dim: z.strictObject({ dim: z.enum(STATS_DIMS), range }),
   search: z.strictObject({ range, by: z.enum(STATS_SEARCH_BY).optional() }),
+  cfDims: z.strictObject({ dim: z.enum(STATS_CF_DIMS), range }),
 };
 
 // Settings > Connections: the renderer can ask only about the managed names (shared/vault.ts, the server's closed lists). The root of
@@ -317,6 +320,8 @@ export const ROUTES = Object.freeze({
   'stats.indexing': r('GET', '/v1/stats/indexing', P.none),
   // Cloudflare Web Analytics (page speed and sampled visits), saved by the server (owner and admin; a publisher is refused)
   'stats.speed': r('GET', '/v1/stats/speed', S.range),
+  // the same source's saved breakdowns (pages, referrers, countries, devices, browsers), a list at a time
+  'stats.cloudflareDims': r('GET', '/v1/stats/cloudflare/dims', S.cfDims),
 } satisfies Record<string, RouteDef>);
 
 export type RouteName = keyof typeof ROUTES;

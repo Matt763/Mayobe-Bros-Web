@@ -50,7 +50,7 @@
     <div class="pk-link">
       <code data-testid="passkey-link" title={pairing.url}>{pairing.url}</code>
       <div class="pk-link-actions">
-        <button type="button" class="btn btn-secondary btn-sm" onclick={copy}><Icon name="copy" size={15} />{PASSKEY_TEXT.copyLink}</button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick={copy}><Icon name="copy" size={16} />{PASSKEY_TEXT.copyLink}</button>
         <a class="btn btn-secondary btn-sm" href={pairing.url} target="_blank" rel="noopener noreferrer" data-testid="passkey-open">{PASSKEY_TEXT.openLink}</a>
       </div>
       <p class="status" role="status">{copied}</p>
@@ -70,24 +70,24 @@
   .pk-qr img, .pk-qr-wait { display: block; width: 220px; height: 220px; border-radius: 8px; background: #ffffff; }
   .pk-qr-wait { background: var(--bg-alt); }
   .pk-lead { margin: 0 0 0.75rem; color: var(--text-2); }
-  .pk-number-label { margin: 0; font-weight: 600; color: var(--text); }
+  .pk-number-label { margin: 0; font-weight: 500; color: var(--text); }
   .pk-number {
-    margin: 0.15rem 0 0.5rem; font-size: 2.75rem; line-height: 1.1; font-weight: 700; letter-spacing: 0.1em; white-space: nowrap;
+    margin: 0.125rem 0 0.5rem; font-size: 2.75rem; line-height: 1.1; font-weight: 500; letter-spacing: 0.1em; white-space: nowrap;
     font-variant-numeric: tabular-nums; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; color: var(--text);
   }
   .pk-fact { margin: 0 0 0.25rem; color: var(--text-2); font-size: 0.9375rem; overflow-wrap: anywhere; }
   .pk-link { margin: 0.75rem 0; display: grid; gap: 0.5rem; }
   .pk-link code {
-    display: block; padding: 0.4rem 0.6rem; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 0.8125rem;
+    display: block; padding: 0.5rem 0.5rem; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 0.8125rem;
     background: var(--bg-alt); border-radius: 6px; user-select: all; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text);
   }
   .pk-link-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .pk-link .status { min-height: 1.25rem; margin: 0; }
   .pk-time { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; margin: 0.5rem 0; }
-  .pk-track { height: 6px; border-radius: 3px; background: var(--line-soft); overflow: hidden; }
+  .pk-track { height: 6px; border-radius: 4px; background: var(--line-soft); overflow: hidden; }
   .pk-bar { height: 100%; transform-origin: left center; background: var(--link); transition: transform 1s linear; }
   .pk-time.low .pk-bar { background: var(--err); }
-  .pk-left { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); min-width: 3rem; text-align: right; }
+  .pk-left { margin: 0; font-variant-numeric: tabular-nums; font-weight: 500; color: var(--text); min-width: 3rem; text-align: right; }
   .pk-time.low .pk-left { color: var(--err); }
   .pk-status { margin: 0 0 0.75rem; color: var(--text-2); }
   /* narrow room (the Account card, a small window): the picture above, the words under it */

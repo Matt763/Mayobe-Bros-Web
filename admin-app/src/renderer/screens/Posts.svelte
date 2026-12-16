@@ -47,6 +47,8 @@ import UnpublishDialog from './UnpublishDialog.svelte';
   let actionError = $state('');
   let busy = $state(false);
   let openId = $state<string | null>(null);
+  // a published post opened for editing: it has no draft until the editor makes one at the first change
+  let openLiveSlug = $state<string | null>(null);
   // "New post": the editor with no draft yet (made at the first change)
   let fresh = $state<Record<string, unknown> | null>(null);
 
@@ -216,8 +218,9 @@ import UnpublishDialog from './UnpublishDialog.svelte';
   });
 
   async function take(req: NonNullable<typeof $postRequest>) {
-    if (openId || fresh || removed) {
+    if (openId || openLiveSlug || fresh || removed) {
       openId = null;
+      openLiveSlug = null;
       fresh = null;
       removed = null;
       await tick();
@@ -238,20 +241,10 @@ import UnpublishDialog from './UnpublishDialog.svelte';
       openId = row.draftId;
       return focusHeading();
     }
-    busy = true;
-    const r = await safe(() => cms.call('drafts.create', {}, { fromLive: row.slug }));
-    busy = false;
-    if (r.ok) {
-      const d = asDraft(r.data);
-      if (d) openId = d.id;
-    } else if (r.status === 409 && typeof r.draftId === 'string') {
-      openId = r.draftId;
-    } else if (r.status === 409) {
-      actionError = 'Someone else is editing this post.';
-    } else {
-      actionError = 'The post could not be opened. Try again.';
-    }
-    if (openId) await focusHeading();
+    // a published post opens WITHOUT making a draft: the editor makes one at the first change, so opening a post and
+    // leaving it leaves it exactly as it was (it used to show as "changed" and block other people)
+    openLiveSlug = row.slug;
+    await focusHeading();
   }
 
   async function newPost() {
@@ -263,6 +256,7 @@ import UnpublishDialog from './UnpublishDialog.svelte';
 
   async function closeEditor() {
     openId = null;
+    openLiveSlug = null;
     fresh = null;
     await load();
     await focusHeading();
@@ -332,16 +326,16 @@ import UnpublishDialog from './UnpublishDialog.svelte';
 
 {#if removed}
   <div class="content">
-    <PageHeader eyebrow="Content" title="Posts">
+    <PageHeader title="Posts">
       {#snippet actions()}<Button variant="secondary" onclick={backFromBuild}>All posts</Button>{/snippet}
     </PageHeader>
     <BuildStatus commit={removed.commit} title={removed.title} kind={removed.kind} />
   </div>
-{:else if (openId || fresh) && site}
-  <Editor draftId={openId} fresh={fresh ?? {}} {site} posts={rows} onClose={closeEditor} />
+{:else if (openId || openLiveSlug || fresh) && site}
+  <Editor draftId={openId} liveSlug={openLiveSlug} fresh={fresh ?? {}} {site} posts={rows} onClose={closeEditor} />
 {:else}
   <div class="content" id="posts">
-    <PageHeader eyebrow="Content" title="Posts" subtitle="Every published post and every draft you may open.">
+    <PageHeader title="Posts">
       {#snippet actions()}
         <Button variant="primary" icon="plus" onclick={newPost} disabled={busy || !site}>New post</Button>
       {/snippet}
@@ -353,7 +347,7 @@ import UnpublishDialog from './UnpublishDialog.svelte';
       <div class="pills" role="group" aria-label="Show">
         {#each SHOWS as s (s.id)}
           <button type="button" class="pill" aria-pressed={show === s.id} onclick={() => setShow(s.id)}>
-            <Icon name={s.icon} size={15} />{s.label}
+            <Icon name={s.icon} size={16} />{s.label}
           </button>
         {/each}
       </div>
@@ -408,7 +402,7 @@ import UnpublishDialog from './UnpublishDialog.svelte';
                   <td class="t-cell">
                     {#if r.readOnly}
                       <span class="title">{nameOf(r)}</span>
-                      <span class="ro"><Icon name="lock-keyhole" size={13} />Read only</span>
+                      <span class="ro"><Icon name="lock-keyhole" size={16} />Read only</span>
                       <span class="reason">{readOnlyReason(r)}</span>
                     {:else}
                       <button type="button" class="title t-btn" onclick={() => open(r)} disabled={busy}>{r.title || r.slug || 'Untitled post'}</button>
@@ -471,12 +465,12 @@ import UnpublishDialog from './UnpublishDialog.svelte';
   .content { max-width: 75rem; container: posts / inline-size; }
   .tools {
     display: grid; grid-template-columns: auto minmax(12rem, 1fr) auto; align-items: center; gap: 0.75rem 1rem;
-    padding: 0.9rem 1rem; margin-bottom: 1rem;
+    padding: 1rem 1rem; margin-bottom: 1rem;
   }
-  .pills { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .pills { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .pill {
-    display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.25rem; padding: 0.35rem 0.85rem; font: inherit; font-size: 0.9rem;
-    font-weight: 600; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 10px;
+    display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.25rem; padding: 0.25rem 0.75rem; font: inherit; font-size: 0.9rem;
+    font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 8px;
     cursor: pointer;
   }
   .pill:hover { background: var(--t-accent-soft); }
@@ -491,28 +485,28 @@ import UnpublishDialog from './UnpublishDialog.svelte';
     .tools { grid-template-columns: minmax(0, 1fr) auto; }
     .pills { grid-column: 1 / -1; }
   }
-  .listbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.6rem; }
+  .listbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.5rem; }
   .count { margin: 0; }
-  .density { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--t-border); border-radius: 10px; background: var(--t-surface-strong); }
+  .density { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--t-border); border-radius: 8px; background: var(--t-surface-strong); }
   .dens {
-    display: grid; place-items: center; width: 2rem; height: 1.85rem; border: 0; border-radius: 7px; background: transparent;
+    display: grid; place-items: center; width: 2rem; height: 1.85rem; border: 0; border-radius: 8px; background: transparent;
     color: var(--t-text-muted); cursor: pointer;
   }
   .dens[aria-pressed='true'] { background: var(--t-accent-soft); color: var(--t-nav-active); }
   .none { color: var(--t-text); }
   .list { padding: 0.25rem 0.5rem; }
   .table tbody tr:hover td { background: color-mix(in srgb, var(--t-accent-soft) 60%, transparent); }
-  .table.compact td { padding-top: 0.35rem; padding-bottom: 0.35rem; }
+  .table.compact td { padding-top: 0.25rem; padding-bottom: 0.25rem; }
   .table.compact .slug, .table.compact .reason { display: none; }
   .t-cell { min-width: 14rem; }
-  .title { font-weight: 600; text-align: left; color: var(--t-text); overflow-wrap: anywhere; }
-  .t-btn { min-height: 1.5rem; padding: 0; font: inherit; font-weight: 600; background: none; border: 0; cursor: pointer; }
+  .title { font-weight: 500; text-align: left; color: var(--t-text); overflow-wrap: anywhere; }
+  .t-btn { min-height: 1.5rem; padding: 0; font: inherit; font-weight: 500; background: none; border: 0; cursor: pointer; }
   .t-btn:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
   .t-btn:disabled { cursor: default; }
   .slug, .sub, .reason { display: block; font-size: 0.8125rem; color: var(--t-text-muted); overflow-wrap: anywhere; }
   .ro {
-    display: inline-flex; align-items: center; gap: 0.25rem; margin-left: 0.4rem; padding: 0.05rem 0.45rem; border-radius: 999px;
-    font-size: 0.75rem; font-weight: 700; color: var(--t-text-muted); background: var(--t-surface-strong); border: 1px solid var(--t-hairline);
+    display: inline-flex; align-items: center; gap: 0.25rem; margin-left: 0.5rem; padding: 0.125rem 0.5rem; border-radius: 6px;
+    font-size: 0.75rem; font-weight: 500; color: var(--t-text-muted); background: var(--t-surface-strong); border: 1px solid var(--t-hairline);
     vertical-align: 0.1em; white-space: nowrap;
   }
   .who { overflow-wrap: anywhere; max-width: 12rem; }
@@ -521,7 +515,7 @@ import UnpublishDialog from './UnpublishDialog.svelte';
   .acts-h { width: 1%; }
   /* not .actions: the global rule of that name is a flex row with a top margin, which broke the table cell */
   .act-cell { white-space: nowrap; text-align: right; }
-  .acts { display: inline-flex; align-items: center; gap: 0.15rem; margin: -0.3rem 0; } /* the 2rem buttons line up with the title line */
+  .acts { display: inline-flex; align-items: center; gap: 0.125rem; margin: -0.25rem 0; } /* the 2rem buttons line up with the title line */
   .icon-btn {
     display: inline-grid; place-items: center; width: 2rem; height: 2rem; border: 0; border-radius: 8px; background: transparent;
     color: var(--t-text); cursor: pointer;
@@ -531,14 +525,14 @@ import UnpublishDialog from './UnpublishDialog.svelte';
   .icon-btn:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 1px; }
   .more, .again { margin-top: 1rem; }
   :global(.ui-dialog.share-dialog) { width: min(34rem, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); overflow-y: auto; }
-  .share-of { margin: 0 0 0.75rem; font-weight: 600; color: var(--t-text); overflow-wrap: anywhere; }
+  .share-of { margin: 0 0 0.75rem; font-weight: 500; color: var(--t-text); overflow-wrap: anywhere; }
   .menu {
-    position: fixed; z-index: 60; display: grid; min-width: 11rem; padding: 0.35rem; border-radius: 12px;
+    position: fixed; z-index: 60; display: grid; min-width: 11rem; padding: 0.25rem; border-radius: 12px;
     background: var(--t-surface-strong); border: 1px solid var(--t-border); box-shadow: var(--t-shadow-lg);
   }
   .menu:focus { outline: none; }
   .mi {
-    display: flex; align-items: center; gap: 0.55rem; width: 100%; padding: 0.5rem 0.7rem; font: inherit; font-weight: 600; text-align: left;
+    display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.5rem 0.75rem; font: inherit; font-weight: 500; text-align: left;
     color: var(--t-text); background: none; border: 0; border-radius: 8px; cursor: pointer;
   }
   .mi:hover, .mi:focus-visible { background: var(--t-accent-soft); }

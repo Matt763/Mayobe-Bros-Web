@@ -91,6 +91,16 @@ export async function cfFetchText(env, url, init, id) {
   return timedFetchText(env, env.CLOUDFLARE?.fetch?.bind(env.CLOUDFLARE) ?? fetch, url, init, id);
 }
 
+// One call of the engage Worker (the comments server). Production goes through the SERVICE BINDING env.ENGAGE (wrangler.jsonc
+// "services"): the address of another Worker's workers.dev name is a public fetch of a Worker on the same account, which
+// Cloudflare may refuse at its edge (error 1042; the status it shows was not seen) without the engage Worker ever seeing it. With no
+// binding (tests, a set-up without one) the address is used like every other outside call. Counted on the budget first.
+export async function engageFetchText(env, url, init, id) {
+  spend(env);
+  const f = env.ENGAGE?.fetch ? env.ENGAGE.fetch.bind(env.ENGAGE) : env.CLOUDFLARE?.fetch?.bind(env.CLOUDFLARE) ?? fetch;
+  return timedFetchText(env, f, url, init, id);
+}
+
 // The timed request itself, for any outside service (Cloudflare above, Google in google.js): `f` is the fetch to use
 // (a test double or the real one). Not counted on the budget: the caller counts it first.
 export async function timedFetchText(env, f, url, init, id) {

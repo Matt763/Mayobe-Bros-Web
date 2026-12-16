@@ -68,7 +68,7 @@
 <div class="bell" onkeydown={onKey} onfocusout={onFocusOut}>
   <button bind:this={button} type="button" class="icon-btn" aria-label="Notifications" aria-expanded={open} aria-controls="{uid}-panel"
     aria-describedby={n > 0 ? `${uid}-n` : undefined} title="Notifications" onclick={toggle} data-testid="bell">
-    <Icon name="bell" size={19} />
+    <Icon name="bell" size={18} />
     {#if n > 0}<span class="count" aria-hidden="true" data-testid="bell-count">{n > 9 ? '9+' : n}</span>{/if}
   </button>
   {#if n > 0}<span id="{uid}-n" hidden>{n === 1 ? '1 item needs you' : `${n} items need you`}</span>{/if}
@@ -102,32 +102,32 @@
 <style>
   .bell { position: relative; flex: none; }
   .icon-btn {
-    position: relative; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border: 0; border-radius: 10px; background: none;
+    position: relative; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border: 0; border-radius: 8px; background: none;
     color: var(--t-text); cursor: pointer;
   }
   .icon-btn:hover, .icon-btn[aria-expanded='true'] { background: var(--t-accent-soft); }
   .icon-btn:focus-visible, .go:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .count {
     position: absolute; top: 0.15rem; right: 0.2rem; min-width: 1.1rem; height: 1.1rem; padding: 0 0.25rem; display: grid; place-items: center;
-    border-radius: 999px; font-size: 0.6875rem; font-weight: 800; line-height: 1; color: var(--t-danger-fill-text); background: var(--t-danger-fill);
+    border-radius: 999px; font-size: 0.6875rem; font-weight: 500; line-height: 1; color: var(--t-danger-fill-text); background: var(--t-danger-fill);
   }
   .panel {
     position: absolute; right: 0; top: calc(100% + 0.4rem); z-index: 70; width: min(22rem, calc(100vw - 2rem)); padding: 0.5rem;
     border-radius: 12px; background: var(--t-surface-strong); border: 1px solid var(--t-border); box-shadow: var(--t-shadow-lg); color: var(--t-text);
   }
-  .head { margin: 0; padding: 0.35rem 0.5rem 0.5rem; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--t-text-muted); }
+  .head { margin: 0; padding: 0.25rem 0.5rem 0.5rem; font-size: 0.8125rem; font-weight: 500; color: var(--t-text-muted); }
   .none { margin: 0; padding: 0.5rem; color: var(--t-text-muted); font-size: 0.875rem; }
-  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; }
   li {
-    display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.35rem 0.55rem; padding: 0.6rem; border-radius: 10px;
+    display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.25rem 0.5rem; padding: 0.5rem; border-radius: 8px;
     background: var(--t-danger-bg);
   }
-  .ico { color: var(--t-danger); padding-top: 0.1rem; }
+  .ico { color: var(--t-danger); padding-top: 0.125rem; }
   li.cm { background: var(--t-accent-soft); }
   li.cm .ico { color: var(--t-text); }
   .txt { font-size: 0.875rem; overflow-wrap: anywhere; }
   .go {
-    grid-column: 2; justify-self: start; padding: 0.3rem 0.7rem; font: inherit; font-size: 0.875rem; font-weight: 600; color: var(--t-text);
+    grid-column: 2; justify-self: start; padding: 0.25rem 0.75rem; font: inherit; font-size: 0.875rem; font-weight: 500; color: var(--t-text);
     background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: 8px; cursor: pointer;
   }
   .go:hover { background: var(--t-accent-soft); }

@@ -236,7 +236,7 @@
 </script>
 
 <div class="pages-page">
-  <PageHeader eyebrow="Content" title={T.title} subtitle={T.subtitle} />
+  <PageHeader title={T.title} subtitle={T.subtitle} />
 
   {#if !view}
     {#if loading}
@@ -353,7 +353,7 @@
     {#if view.canEdit}
       <section class="card" aria-labelledby="pg-pic">
         <h3 id="pg-pic">{T.pictureAdd}</h3>
-        <p class="hint">The picture is made into a WebP, at most 250 KB, and put in the text where the cursor is. It goes live in the same save.</p>
+        <p class="hint">The picture becomes a WebP of at most 250 KB and goes in at the cursor.</p>
         <div class="field">
           <label for="pg-alt">{T.pictureAlt}</label>
           <input id="pg-alt" type="text" bind:value={altText} maxlength="200" data-testid="page-alt" />
@@ -391,48 +391,48 @@
 <style>
   .pages-page { display: grid; gap: 1.25rem; max-width: 80rem; }
   .pages-page > :global(.ph) { margin-bottom: 0; }
-  .card h2, .card h3 { margin: 0 0 0.4rem; font-size: 1.0625rem; }
+  .card h2, .card h3 { margin: 0 0 0.5rem; font-size: 1.0625rem; }
   .list { list-style: none; margin: 0.75rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
-  .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.65rem 0.85rem; border: 1px solid var(--t-border); border-radius: 10px; background: var(--t-surface-strong); }
-  .what { display: grid; gap: 0.15rem; min-width: 0; flex: 1 1 18rem; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 0.75rem; border: 1px solid var(--t-border); border-radius: 8px; background: var(--t-surface-strong); }
+  .what { display: grid; gap: 0.125rem; min-width: 0; flex: 1 1 18rem; }
   .why { font-size: 0.875rem; color: var(--t-text-muted); }
   .muted { color: var(--t-text-muted); font-size: 0.875rem; }
-  .line { margin: 0; display: flex; align-items: center; gap: 0.6rem; font-weight: 700; }
+  .line { margin: 0; display: flex; align-items: center; gap: 0.5rem; font-weight: 500; }
   .line.err { color: var(--err); }
-  .fail { display: grid; gap: 0.6rem; }
+  .fail { display: grid; gap: 0.5rem; }
   .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
   .name { margin: 0; font-size: 1.25rem; }
-  .chip { padding: 0.15rem 0.6rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; border: 1px solid var(--t-border); color: var(--t-text); }
-  .notice { display: grid; gap: 0.5rem; padding: 0.85rem 1rem; border-radius: 10px; border: 1px solid var(--t-border); background: var(--t-surface-strong); color: var(--t-text); }
+  .chip { padding: 0.125rem 0.5rem; border-radius: 6px; font-size: 0.75rem; font-weight: 500; border: 1px solid var(--t-border); color: var(--t-text); }
+  .notice { display: grid; gap: 0.5rem; padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid var(--t-border); background: var(--t-surface-strong); color: var(--t-text); }
   .notice p { margin: 0; }
   .notice.danger { border-left: 4px solid var(--t-danger); }
   .editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
   .editor.single { grid-template-columns: minmax(0, 1fr); }
   @media (max-width: 70rem) { .editor { grid-template-columns: minmax(0, 1fr); } }
   .pane { display: grid; gap: 0.5rem; min-width: 0; }
-  .pane-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+  .pane-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
   .pane-head h3 { margin: 0; font-size: 1rem; margin-right: auto; }
-  .box { position: relative; height: 34rem; border-radius: 10px; background: var(--t-surface-strong); overflow: hidden; }
+  .box { position: relative; height: 34rem; border-radius: 8px; background: var(--t-surface-strong); overflow: hidden; }
   .mirror, .text {
-    position: absolute; inset: 0; margin: 0; padding: 0.75rem 0.9rem; border: 1px solid transparent; border-radius: 10px; box-sizing: border-box; width: 100%; height: 100%;
+    position: absolute; inset: 0; margin: 0; padding: 0.75rem 1rem; border: 1px solid transparent; border-radius: 8px; box-sizing: border-box; width: 100%; height: 100%;
     font: 0.8125rem/1.55 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; letter-spacing: 0; tab-size: 2;
     white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; overflow: auto;
   }
   .mirror { color: var(--t-text); pointer-events: none; }
-  .mirror :global(mark.tok) { color: var(--t-text); background: color-mix(in srgb, var(--t-accent-fill, #2f5bd8) 28%, transparent); border-radius: 3px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--t-accent-fill, #2f5bd8) 55%, transparent); }
+  .mirror :global(mark.tok) { color: var(--t-text); background: color-mix(in srgb, var(--t-accent-fill, #2f5bd8) 28%, transparent); border-radius: 4px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--t-accent-fill, #2f5bd8) 55%, transparent); }
   .text { background: transparent; border-color: var(--line); color: transparent; caret-color: var(--t-text); resize: none; outline: none; }
   .text::selection { background: color-mix(in srgb, var(--t-accent-fill, #2f5bd8) 35%, transparent); }
   .text:focus-visible { outline: 2px solid var(--text); outline-offset: 0; border-color: var(--text); }
   .box.ro .text { cursor: default; }
-  .lock { margin: 0; min-height: 1.25rem; font-weight: 600; color: var(--t-danger); }
+  .lock { margin: 0; min-height: 1.25rem; font-weight: 500; color: var(--t-danger); }
   .seg { display: inline-flex; border: 1px solid var(--t-border); border-radius: 8px; overflow: hidden; }
-  .seg button { font: inherit; font-size: 0.8125rem; padding: 0.3rem 0.65rem; border: 0; background: transparent; color: var(--t-text); cursor: pointer; }
+  .seg button { font: inherit; font-size: 0.8125rem; padding: 0.25rem 0.75rem; border: 0; background: transparent; color: var(--t-text); cursor: pointer; }
   .seg button[aria-pressed='true'] { background: var(--t-accent-fill); color: var(--t-accent-text); }
-  .stage { height: 34rem; border: 1px solid var(--t-border); border-radius: 10px; overflow: hidden; background: var(--t-surface-strong); display: grid; justify-items: center; }
+  .stage { height: 34rem; border: 1px solid var(--t-border); border-radius: 8px; overflow: hidden; background: var(--t-surface-strong); display: grid; justify-items: center; }
   .stage iframe { width: 100%; height: 100%; border: 0; background: #fff; }
   .stage.phone iframe { width: 24rem; max-width: 100%; }
-  .issues { margin: 0.4rem 0 0; padding-left: 1.2rem; display: grid; gap: 0.25rem; color: var(--t-danger); }
-  .issue { font-weight: 600; }
-  .row-actions, .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+  .issues { margin: 0.5rem 0 0; padding-left: 1.25rem; display: grid; gap: 0.25rem; color: var(--t-danger); }
+  .issue { font-weight: 500; }
+  .row-actions, .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
   .status { margin: 0; }
 </style>

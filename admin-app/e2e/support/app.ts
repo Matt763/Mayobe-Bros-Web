@@ -25,6 +25,8 @@ export type LaunchOptions = {
   colorScheme?: null | 'light' | 'dark';
   /** Extra environment variables for the app (for example MB_UPDATE_FEED_URL for the update tests). */
   env?: Record<string, string>;
+  /** The post editor's view when it opens (default 'source', see launch()). */
+  editorView?: 'live' | 'source';
 };
 
 /** `cmsUrl`: another dev server than the run's (default: the one from global-setup). */
@@ -32,10 +34,33 @@ export async function launch(dir = userDir(), cmsUrl = process.env.CMS_URL ?? ''
   const env: Record<string, string> = { ...(process.env as Record<string, string>), CMS_URL: cmsUrl, ...(opts.env ?? {}) };
   if (opts.splash) delete env.MB_SPLASH;
   else env.MB_SPLASH = 'off';
-  return electron.launch({
+  const app = await electron.launch({
     ...(EXEC ? { executablePath: EXEC } : {}),
     args: [...extra, ...(opts.args ?? []), `--user-data-dir=${dir}`, ...(EXEC ? [] : [MAIN])],
     env,
     ...('colorScheme' in opts ? { colorScheme: opts.colorScheme } : {}),
   });
+  // The post editor opens in Live view by default. Most specs type and read plain Markdown, so they start in Source;
+  // e2e/editor-live.spec.ts asks for 'live' and the choice is also what a person's own saved choice does.
+  const view = opts.editorView ?? 'source';
+  void app
+    .firstWindow()
+    .then(async (w) => {
+      await w.waitForLoadState('domcontentloaded');
+      await w.evaluate((v) => localStorage.setItem('mb-admin-editor-view', v), view);
+    })
+    .catch(() => {});
+  return app;
+}
+
+/** Presses a toolbar tool by its name; a narrow window keeps some tools in the "More tools" menu, so it opens that when the button is not shown. */
+export async function pressTool(win: import('@playwright/test').Page, name: string) {
+  const bar = win.getByRole('toolbar', { name: 'Formatting' });
+  const btn = bar.getByRole('button', { name, exact: true });
+  if ((await btn.count()) && (await btn.first().isVisible())) {
+    await btn.first().click();
+    return;
+  }
+  await bar.getByRole('button', { name: 'More tools' }).click();
+  await win.getByRole('menuitem', { name, exact: true }).click();
 }

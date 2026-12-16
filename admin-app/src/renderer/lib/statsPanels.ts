@@ -16,7 +16,7 @@
 import { longDay, type BarRow } from '../charts/scale';
 import { formatNumber, countText, countCell, plural, wholePercent, plainText } from './format';
 import {
-  countryName, sourceLabel, loadedOf, estimatedNote, gapNote, clampedNote, effectiveRangeLabel, engagedReads, NOT_COLLECTED,
+  countryName, otherLast, sourceLabel, loadedOf, estimatedNote, gapNote, clampedNote, effectiveRangeLabel, engagedReads, NOT_COLLECTED,
   LOAD_FAILED, STATS_REFUSED, type Loaded,
 } from './stats';
 import { chipLabel } from './statsCompare';
@@ -60,7 +60,7 @@ export function sectionLabel(key: string): string {
   return `${head}: ${m[2]}`;
 }
 
-const SCREENS: Record<string, string> = { phone: 'Phone', tablet: 'Tablet', desktop: 'Desktop' };
+const SCREENS: Record<string, string> = { phone: 'Phone', tablet: 'Tablet', laptop: 'Laptop', wide: 'Wide screen', desktop: 'Desktop', unknown: '(not known)' };
 export type DimName = 'channel' | 'ref' | 'utm_source' | 'utm_medium' | 'utm_campaign' | 'country' | 'region' | 'city' | 'screen' | 'browser' | 'os' | 'landing' | 'section';
 export function dimLabel(dim: DimName, key: string): string {
   if (key === '(other)') return dim === 'country' ? '(other countries)' : dim === 'channel' ? '(other channels)' : '(other)';
@@ -153,7 +153,7 @@ export interface DimViewData {
 
 export function dimView(answer: unknown, dim: DimName, range: StatsRange): DimViewData {
   const a = obj(answer);
-  const rows = list(a.rows).map(obj).filter((r) => typeof r.key === 'string');
+  const rows = otherLast(list(a.rows).map(obj).filter((r) => typeof r.key === 'string'), (r) => r.key);
   const total = rows.reduce((s, r) => s + num(r.views), 0);
   const sums = { shown: 0, anySmall: false };
   const bars: BarRow[] = [];
@@ -189,7 +189,7 @@ export function dimView(answer: unknown, dim: DimName, range: StatsRange): DimVi
       rows: out,
     },
     shareNote,
-    estNote: est > 0 ? `Plus about ${formatNumber(est)} views estimated from sampled hours, not in the bars or the shares.` : null,
+    estNote: est > 0 ? `Plus about ${formatNumber(est)} estimated views, not in the bars or the shares.` : null,
     vsNote: vsNote(a, range),
     moreNote: rows.length > BAR_CAP ? `The bars show the first ${BAR_CAP} of ${rows.length}; the table lists all of them.` : a.truncated === true ? 'Only the first rows are listed.' : null,
     otherNote: rows.some((r) => r.key === '(other)') ? '"(other)" groups the keys beyond the 100 most counted of each day.' : null,
@@ -400,7 +400,7 @@ export function postBars(answer: unknown, cap = 10): { bars: BarRow[]; table: { 
       columns: [{ key: 'name', label: 'Post' }, { key: 'views', label: 'Counted views', numeric: true }, { key: 'est', label: 'Estimated views', numeric: true }],
       rows: rows.slice(0, cap).map((r) => ({ name: typeof r.title === 'string' && r.title ? r.title : String(r.slug), views: countCell(num(r.views)), est: num(r.viewsEst) })),
     },
-    estNote: est > 0 ? `Plus about ${formatNumber(est)} views estimated from sampled hours, not in the bars.` : null,
+    estNote: est > 0 ? `Plus about ${formatNumber(est)} estimated views, not in the bars.` : null,
   };
 }
 

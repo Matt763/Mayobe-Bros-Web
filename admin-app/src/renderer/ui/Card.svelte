@@ -1,12 +1,12 @@
 <script lang="ts">
-  // A glass card over the mesh (opaque when transparency is reduced: theme.css .glass).
+  // A flat card: the card colour and a hairline (theme.css .flat).
   import type { Snippet } from 'svelte';
   import type { HTMLAttributes } from 'svelte/elements';
 
   let { children, class: cls = '', ...rest }: HTMLAttributes<HTMLElement> & { children?: Snippet } = $props();
 </script>
 
-<section class="ui-card glass {cls}" {...rest}>
+<section class="ui-card flat {cls}" {...rest}>
   {@render children?.()}
 </section>
 

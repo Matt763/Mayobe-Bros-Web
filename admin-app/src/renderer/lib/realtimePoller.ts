@@ -1,9 +1,10 @@
 // The timing of Stats > Real time, apart from the component so it can be tested with fake timers (test/realtimePoller.test.ts).
-// One request at a time. It asks again REFRESH_MS after the last call, only while the page is visible, the window has
-// focus and the app is not locked; it stops after IDLE_STOP_MS without input (refresh() starts it again). A call that is
+// One request at a time. It asks again `intervalMs` (15 s) after the last call while the window has the focus and
+// `unfocusedMs` (120 s) while the page is visible without the focus; a hidden page and a locked app ask nothing. With the
+// focus it stops after IDLE_STOP_MS without input (refresh() starts it again). A call that is
 // blocked (locked, closed, already one on its way) is never counted against the daily budget: `take` runs only right
 // before a real request. After destroy() nothing more happens: no timer, no request, no answer applied, no budget used.
-import { REFRESH_MS, mayAutoRefresh } from './stats';
+import { REFRESH_MS, UNFOCUSED_REFRESH_MS, mayAutoRefresh } from './stats';
 
 export interface PollerDeps<R> {
   /** The one request. */
@@ -21,7 +22,14 @@ export interface PollerDeps<R> {
   visible?: boolean;
   focused?: boolean;
   locked?: boolean;
+  /** The wait between asks while the window has the focus (default REFRESH_MS). */
+  intervalMs?: number;
+  /** The wait while the page is visible without the focus (default UNFOCUSED_REFRESH_MS). */
+  unfocusedMs?: number;
 }
+
+/** The least time between two asks to the server, whoever asks (the timer, the Refresh button): the server caches an answer for this long. */
+export const MIN_CALL_GAP_MS = 15_000;
 
 export function createPoller<R>(d: PollerDeps<R>) {
   const now = d.now ?? (() => Date.now());
@@ -48,7 +56,8 @@ export function createPoller<R>(d: PollerDeps<R>) {
     if (timer !== null) clearTimer(timer);
     timer = null;
   }
-  const may = () => !destroyed && !locked && visible && focused;
+  const may = () => !destroyed && !locked && visible;
+  const every = () => (focused ? d.intervalMs ?? REFRESH_MS : d.unfocusedMs ?? UNFOCUSED_REFRESH_MS);
 
   async function call(): Promise<void> {
     if (destroyed || locked || busy) return; // blocked: nothing is sent and nothing is counted
@@ -73,11 +82,11 @@ export function createPoller<R>(d: PollerDeps<R>) {
   function schedule() {
     stopTimer();
     if (!may() || limited || stopped) return;
-    timer = setTimer(tick, Math.max(1000, lastCall + REFRESH_MS - now()));
+    timer = setTimer(tick, Math.max(1000, lastCall + every() - now()));
   }
   async function tick() {
     timer = null;
-    if (!may()) return; // asked again when the page shows, the window gets focus or the app unlocks
+    if (!may()) return; // asked again when the page shows or the app unlocks
     if (!mayAutoRefresh({ visible, focused, lastInput, now: now() })) {
       setStopped(true);
       return;
@@ -87,7 +96,7 @@ export function createPoller<R>(d: PollerDeps<R>) {
   }
   function resume() {
     if (!may() || stopped || limited) return;
-    if (now() - lastCall >= REFRESH_MS) void tick();
+    if (now() - lastCall >= every()) void tick();
     else schedule();
   }
 
@@ -97,11 +106,17 @@ export function createPoller<R>(d: PollerDeps<R>) {
       await call();
       schedule();
     },
+    /** The panel made its own first request (not counted): the next ask is one interval later. */
+    markCalled() {
+      lastCall = now();
+      schedule();
+    },
     /** The Refresh button: counts as input and starts the updates again. Nothing is sent while locked. */
     async refresh() {
       lastInput = now();
       setStopped(false);
-      await call();
+      // the server caches the answer for 15 s: a second press inside that time asks nothing (the figures on screen are that fresh)
+      if (lastCall === 0 || now() - lastCall >= MIN_CALL_GAP_MS) await call();
       schedule();
     },
     setVisible(v: boolean) {
@@ -114,7 +129,10 @@ export function createPoller<R>(d: PollerDeps<R>) {
       if (f) {
         lastInput = now(); // coming back to the window is use of the app
         resume();
-      } else stopTimer();
+      } else {
+        stopTimer();
+        if (may() && !stopped && !limited) schedule(); // without the focus: the slow rhythm
+      }
     },
     setLocked(l: boolean) {
       if (l === locked) return;

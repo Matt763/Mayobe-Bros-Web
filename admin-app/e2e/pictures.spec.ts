@@ -5,7 +5,7 @@
 import { test, expect, type Page, type ElectronApplication } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { launch, userDir } from './support/app';
+import { launch, userDir, pressTool } from './support/app';
 import { signInApp } from './support/signin';
 import { outboxOf } from './support/mail';
 import { startDevServer, type DevServer } from './support/global-setup';
@@ -172,7 +172,7 @@ test('inline: the picture goes in at the cursor with its credit line; Remove tak
   await win.keyboard.press('Enter');
   await win.keyboard.press('Enter');
   await answerDialog(await makeJpeg('inline.jpg', 1600, 1000, 20));
-  await win.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name: 'Picture' }).click();
+  await pressTool(win, 'Picture');
   const panel = win.getByRole('group', { name: 'Picture in the text' });
   await panel.getByRole('button', { name: 'Choose a picture' }).click();
   await expect(win.getByTestId('picture-result-inline')).toContainText('1400 x 875 px', { timeout: 20_000 });

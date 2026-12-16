@@ -201,7 +201,8 @@ describe('the Overview group (GoogleCards.svelte), by its source', () => {
     expect(top.indexOf('Loading top words')).toBeLessThan(top.indexOf('NOT_COLLECTED'));
   });
   it('Minor 7: an unreadable indexing answer gets a Retry, like a failed request', () => {
-    expect(src).toMatch(/idx\.failed[\s\S]*?Retry/);
+    expect(src).toMatch(/\{#snippet failure[\s\S]*?Retry[\s\S]*?\{\/snippet\}/);
+    expect(src).toMatch(/idx\?\.failed[\s\S]*?\{@render failure\([\s\S]*?loadIndexing\(\)/);
   });
   it('I1: connected with nothing saved is its own sentence and hides the cards and the top words', () => {
     expect(src).toContain('GOOGLE_EMPTY');

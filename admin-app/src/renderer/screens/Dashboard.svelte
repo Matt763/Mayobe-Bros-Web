@@ -8,10 +8,10 @@
   import { get } from 'svelte/store';
   import { cms, safe } from '../lib/cms';
   import type { PostWant } from '../lib/postsLoader';
-  import { me, posts, postRows, postsState, connection, type Page } from '../lib/stores';
+  import { me, posts, postRows, postsState, type Page } from '../lib/stores';
   import { asStatus, type Stage } from '../lib/publish';
   import { readLastPublish, readLastLive, clearLastPublish, failedAlert, publishAlert, type LastPublish } from '../lib/lastPublish';
-  import { EYEBROW, firstName, stats, recentPosts, ownActivity } from '../lib/dashboard';
+  import { stats, recentPosts, ownActivity } from '../lib/dashboard';
   import { monthGrid, eventsFor, monthTitle, dayName, WEEKDAYS, type CalEvent } from '../lib/calendar';
   import { today, statusChip, STATUS_TEXT, type PostRow } from '../lib/posts';
   import { asAudit, actionLabel, when, type AuditItem } from '../lib/team';
@@ -35,7 +35,6 @@
 
   const role = $derived($me?.role ?? '');
   const isOwner = $derived(role === 'owner');
-  const first = $derived(firstName($me));
   const counts = $derived(stats($postRows, $me));
   const recent = $derived(recentPosts($postRows, $me));
   const mine = $derived(ownActivity($postRows, $me));
@@ -150,79 +149,79 @@
 </script>
 
 <div class="dash">
-  <PageHeader eyebrow={EYEBROW[role] ?? 'DASHBOARD'} title={first ? `Welcome back, ${first}` : 'Welcome back'} subtitle="What needs you, and what changed on the site.">
+  <PageHeader title="Dashboard">
     {#snippet actions()}
-      {#if $connection === 'live'}<span class="live" title="Last request reached the CMS server"><span class="dot" aria-hidden="true"></span>Live</span>{/if}
+      <section class="qa" aria-label="Quick actions">
+        <Button variant="primary" icon="plus" onclick={onNewPost}>New post</Button>
+        <Button onclick={() => onGo('posts')}>Posts</Button>
+        <Button onclick={() => onGo('calendar')}>Calendar</Button>
+        <Button onclick={() => onGo('quality')}>Quality report</Button>
+      </section>
     {/snippet}
   </PageHeader>
 
   {#if $commentCounts.state === 'ok' && commentsWaiting($commentCounts) > 0 && (role === 'owner' || role === 'admin')}
-    <section class="card needs" aria-labelledby="needs-comments-title" data-testid="needs-comments">
-      <h2 id="needs-comments-title"><Icon name="message-square" size={18} />Comments waiting</h2>
+    <section class="needs" aria-labelledby="needs-comments-title" data-testid="needs-comments">
+      <h2 id="needs-comments-title"><Icon name="message-square" size={16} />Comments waiting</h2>
       <div class="need">
-        <p>{waitingLine($commentCounts)}.</p>
-        <Button variant="secondary" size="sm" icon="message-square" onclick={() => onGo('comments')}>Open comments</Button>
+        <p>{waitingLine($commentCounts)}</p>
+        <Button size="sm" onclick={() => onGo('comments')}>Open comments</Button>
       </div>
     </section>
   {/if}
 
   {#if $publishAlert}
-    <section class="card needs" aria-labelledby="needs-title" data-testid="needs-you">
-      <h2 id="needs-title"><Icon name="circle-alert" size={18} />Needs you</h2>
+    <section class="needs" aria-labelledby="needs-title" data-testid="needs-you">
+      <h2 id="needs-title"><Icon name="circle-alert" size={16} />Needs you</h2>
       <div class="need">
         <p>{$publishAlert.text}</p>
-        <Button variant="secondary" size="sm" icon="pen-line" onclick={() => $publishAlert && onOpenPost($publishAlert.slug)}>Open post</Button>
+        <Button size="sm" onclick={() => $publishAlert && onOpenPost($publishAlert.slug)}>Open post</Button>
       </div>
     </section>
   {/if}
 
   <section class="stats" aria-label="Figures">
-    <StatCard label="Published posts" value={shown ? counts.published : '…'} icon="circle-check" tone="green" source="Posts on the site" />
-    <StatCard label={role === 'publisher' ? 'Your drafts' : 'Drafts'} value={shown ? counts.drafts : '…'} icon="file-pen" tone="amber" source="CMS drafts" />
-    <StatCard label={lastLabel} value={lastValue} icon="send" tone={stage === 'failed' ? 'pink' : 'blue'} source={lastSource} />
+    <StatCard label="Published posts" value={shown ? counts.published : '–'} source="Posts on the site" />
+    <StatCard label={role === 'publisher' ? 'Your drafts' : 'Drafts'} value={shown ? counts.drafts : '–'} source="CMS drafts" />
+    <StatCard label={lastLabel} value={lastValue} source={lastSource} />
     {#if qDone}
-      <StatCard label="Quality warnings" value={qTotals.warnings} icon="chart-column" tone="amber" source={qSource} onclick={() => onGo('quality')} />
+      <StatCard label="Quality warnings" value={qTotals.warnings} source={qSource} onclick={() => onGo('quality')} />
     {/if}
-    {#each site.cards as c (c.id)}
-      <StatCard label={c.label} value={c.loading ? '…' : c.value} icon={c.id === 'visitors-7' ? 'users' : 'eye'} tone={c.id === 'visitors-7' ? 'green' : 'blue'}
-        source="Counted by {c.source}" sourceLine={c.loading ? undefined : c.source} notes={c.notes} spark={c.spark} sparkText={c.sparkText} title={c.title} />
-    {/each}
   </section>
+
+  {#if site.cards.length}
+    <section class="stats wide" aria-label="Site figures">
+      {#each site.cards as c (c.id)}
+        <StatCard size="lg" label={c.label} value={c.loading ? '–' : c.value} source="Counted by {c.source}" notes={c.notes} sparkText={c.sparkText}
+          title={[`Counted by ${c.source}`, c.title, c.explain].filter(Boolean).join('. ')} />
+      {/each}
+    </section>
+  {/if}
   {#if siteRetry}
     <div class="err" data-testid="site-figures-error">
       <p class="muted">{site.qualityFailed ? 'The site figures could not be loaded.' : 'Some site figures could not be loaded.'}</p>
-      <Button variant="secondary" size="sm" icon="refresh-cw" onclick={() => loadSite()}>Try again</Button>
+      <Button size="sm" icon="refresh-cw" onclick={() => loadSite()}>Try again</Button>
     </div>
   {/if}
   {#if $postsState === 'error'}
     <div class="err">
       <p class="form-error" role="alert">{$postRows.length ? 'Posts could not be loaded again. Showing posts loaded so far.' : 'Posts could not be loaded. Check the connection and try again.'}</p>
-      <Button variant="secondary" size="sm" icon="refresh-cw" onclick={() => posts.load({ force: true })}>Try again</Button>
+      <Button size="sm" icon="refresh-cw" onclick={() => posts.load({ force: true })}>Try again</Button>
     </div>
   {/if}
-
-  <section class="card quick" aria-labelledby="quick-title">
-    <h2 id="quick-title"><Icon name="zap" size={17} />Quick actions</h2>
-    <div class="qa">
-      <button type="button" class="qa-btn" onclick={onNewPost}><span class="qa-ico t-blue"><Icon name="plus" size={16} /></span>New post</button>
-      <button type="button" class="qa-btn" onclick={() => onGo('posts')}><span class="qa-ico t-green"><Icon name="file-text" size={16} /></span>Posts</button>
-      <button type="button" class="qa-btn" onclick={() => onGo('calendar')}><span class="qa-ico t-amber"><Icon name="calendar-days" size={16} /></span>Calendar</button>
-      <button type="button" class="qa-btn" onclick={() => onGo('quality')}><span class="qa-ico t-blue"><Icon name="chart-column" size={16} /></span>Quality report</button>
-    </div>
-  </section>
 
   <div class="two">
     <section class="card list" aria-labelledby="recent-title">
       <div class="list-head">
-        <h2 id="recent-title"><Icon name="file-text" size={17} />Recent posts</h2>
-        <button type="button" class="link" onclick={() => onGo('posts')}>View all<Icon name="chevron-right" size={15} /></button>
+        <h2 id="recent-title">Recent posts</h2>
+        <button type="button" class="link" onclick={() => onGo('posts')}>View all</button>
       </div>
       {#if waiting || ($waitShown && $postsState !== 'error')}
         <Loader label="Loading posts" shown={$waitShown} />
       {:else if !loaded}
-        <p class="muted pad">{$postsState === 'error' ? 'Not loaded.' : 'Loading posts'}</p>
+        <p class="muted pad">{$postsState === 'error' ? 'Not loaded' : 'Loading posts'}</p>
       {:else if recent.length === 0}
-        <p class="muted pad">No posts yet.</p>
+        <p class="muted pad">No posts yet</p>
       {:else}
         <ul class="rows" data-testid="recent-posts" use:reveal={{ off: !waited }}>
           {#each recent as r (r.slug + (r.draftId ?? ''))}
@@ -240,29 +239,29 @@
     </section>
 
     <section class="card list" aria-labelledby="activity-title">
-      <div class="list-head"><h2 id="activity-title"><Icon name="activity" size={17} />Recent activity</h2>
-        {#if isOwner}<button type="button" class="link" onclick={() => onGo('activity')}>View all<Icon name="chevron-right" size={15} /></button>{/if}
+      <div class="list-head"><h2 id="activity-title">Recent activity</h2>
+        {#if isOwner}<button type="button" class="link" onclick={() => onGo('activity')}>View all</button>{/if}
       </div>
       {#if isOwner}
         {#if auditError}
-          <p class="muted pad">The activity log could not be read.</p>
+          <p class="muted pad">The activity log could not be read</p>
         {:else if audit.length === 0}
-          <p class="muted pad">Nothing yet.</p>
+          <p class="muted pad">Nothing yet</p>
         {:else}
           <ol class="tl" data-testid="recent-activity" title="From the activity log">
             {#each audit as a (a.id)}
-              <li><span class="tl-dot" aria-hidden="true"></span><span class="tl-text">{a.actorName ?? 'No one signed in'}: {actionLabel(a.action)}</span><span class="tl-when">{when(a.at)}</span></li>
+              <li><span class="tl-text">{a.actorName ?? 'No one signed in'}: {actionLabel(a.action)}</span><span class="tl-when">{when(a.at)}</span></li>
             {/each}
           </ol>
         {/if}
       {:else if !shown}
-        <p class="muted pad">{$postsState === 'error' ? 'Not loaded.' : 'Loading posts'}</p>
+        <p class="muted pad">{$postsState === 'error' ? 'Not loaded' : 'Loading posts'}</p>
       {:else if mine.length === 0}
-        <p class="muted pad">Nothing of yours yet.</p>
+        <p class="muted pad">Nothing of yours yet</p>
       {:else}
         <ol class="tl" data-testid="recent-activity" title="Your drafts and published posts" use:reveal={{ off: !waited }}>
           {#each mine as a (a.kind + a.slug)}
-            <li><span class="tl-dot" aria-hidden="true"></span><span class="tl-text">{a.kind === 'draft' ? 'Draft saved' : 'Published'}: {a.title}</span><span class="tl-when">{a.day}</span></li>
+            <li><span class="tl-text">{a.kind === 'draft' ? 'Draft saved' : 'Published'}: {a.title}</span><span class="tl-when">{a.day}</span></li>
           {/each}
         </ol>
       {/if}
@@ -271,8 +270,8 @@
 
   <section class="card month" aria-labelledby="month-title">
     <div class="list-head">
-      <h2 id="month-title"><Icon name="calendar-days" size={17} />This month: {monthTitle(year, month0)}</h2>
-      <button type="button" class="link" onclick={() => onGo('calendar')}>Open calendar<Icon name="chevron-right" size={15} /></button>
+      <h2 id="month-title">This month: {monthTitle(year, month0)}</h2>
+      <button type="button" class="link" onclick={() => onGo('calendar')}>Open calendar</button>
     </div>
     <table class="mini" aria-labelledby="month-title">
       <thead><tr>{#each WEEKDAYS as d (d)}<th scope="col" abbr={d}>{d.slice(0, 3)}</th>{/each}</tr></thead>
@@ -301,80 +300,65 @@
 </div>
 
 <style>
-  .dash { max-width: 75rem; display: grid; gap: 1.25rem; }
-  .dash > :global(.ph) { margin-bottom: 0.25rem; }
-  .live { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.8125rem; font-weight: 600; color: var(--t-ok); }
-  .live .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: currentColor; }
-  h2 { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-size: 1rem; }
-  h2 :global(svg) { color: var(--t-nav-active); flex: none; }
-  .needs { border-color: color-mix(in srgb, var(--t-danger) 45%, transparent); }
-  .needs h2 :global(svg) { color: var(--t-danger); }
-  .need { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; margin-top: 0.75rem; padding: 0.75rem 0.9rem; border-radius: 10px; background: var(--t-danger-bg); }
+  .dash { max-width: 75rem; display: grid; gap: 1.5rem; }
+  .dash > :global(.ph) { margin-bottom: 0; }
+  .qa { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  h2 { margin: 0; font-size: 0.9375rem; font-weight: 500; }
+  .needs { padding: 1rem 1.25rem; border-radius: var(--radius); background: var(--t-surface); border: 1px solid var(--t-danger); }
+  .needs h2 { display: flex; align-items: center; gap: 0.5rem; }
+  .needs h2 :global(svg) { color: var(--t-danger); flex: none; }
+  .need { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; margin-top: 0.75rem; }
   .need p { margin: 0; flex: 1 1 18rem; min-width: 0; overflow-wrap: anywhere; color: var(--t-text); }
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem; }
+  /* the compact figures in one row, the site figures wider and larger under them: the sizes differ on purpose */
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1rem; }
+  .stats.wide { grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
   .err { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
   .err p { margin: 0; }
-  .quick { padding: 1.1rem 1.25rem; }
-  .qa { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.75rem; margin-top: 0.9rem; }
-  .qa-btn {
-    display: flex; align-items: center; gap: 0.7rem; padding: 0.7rem 0.85rem; font: inherit; font-weight: 600; text-align: left; color: var(--t-text);
-    background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 12px; cursor: pointer;
-  }
-  .qa-btn:hover { background: var(--t-accent-soft); }
-  .qa-btn:focus-visible, .link:focus-visible, .r-btn:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
-  .qa-ico { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 9px; flex: none; }
-  .t-blue { color: var(--t-tone-blue); background: color-mix(in srgb, var(--t-tone-blue) 12%, transparent); }
-  .t-green { color: var(--t-tone-green); background: color-mix(in srgb, var(--t-tone-green) 12%, transparent); }
-  .t-amber { color: var(--t-tone-amber); background: color-mix(in srgb, var(--t-tone-amber) 12%, transparent); }
-  .two { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+  .link:focus-visible, .r-btn:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+  .two { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
   @media (max-width: 1100px) { .two { grid-template-columns: minmax(0, 1fr); } }
   .card.list { padding: 0; overflow: hidden; } /* the rows run edge to edge (the shell's card padding would double the inset) */
   .list-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem; border-bottom: 1px solid var(--t-hairline); }
-  .month .list-head { padding: 0 0 0.85rem; border: 0; }
+  .month .list-head { padding: 0 0 1rem; border: 0; }
   .link {
-    display: inline-flex; align-items: center; gap: 0.2rem; padding: 0.2rem 0.3rem; font: inherit; font-size: 0.875rem; font-weight: 700;
+    display: inline-flex; align-items: center; min-height: 2rem; padding: 0 0.5rem; font: inherit; font-size: 0.875rem; font-weight: 500;
     color: var(--t-nav-active); background: none; border: 0; border-radius: 6px; cursor: pointer; white-space: nowrap;
   }
   .link:hover { text-decoration: underline; text-underline-offset: 3px; }
   .pad { margin: 0; padding: 1rem 1.25rem; }
-  .rows { list-style: none; margin: 0; padding: 0; }
-  .rows li { display: grid; gap: 0.3rem; padding: 0.75rem 1.25rem; border-bottom: 1px solid var(--t-hairline); min-width: 0; }
-  .rows li:last-child { border-bottom: 0; }
-  .r-title { font-weight: 600; color: var(--t-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; text-align: left; }
-  .r-btn { padding: 0; font: inherit; font-weight: 600; background: none; border: 0; cursor: pointer; }
+  .rows, .tl { list-style: none; margin: 0; padding: 0; }
+  .rows li { display: grid; gap: 0.25rem; padding: 0.75rem 1.25rem; border-bottom: 1px solid var(--t-hairline); min-width: 0; }
+  .rows li:last-child, .tl li:last-child { border-bottom: 0; }
+  .r-title { font-weight: 500; color: var(--t-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; text-align: left; }
+  .r-btn { padding: 0; font: inherit; font-weight: 500; background: none; border: 0; cursor: pointer; }
   .r-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
-  .r-meta { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+  .r-meta { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
   .day { font-size: 0.8125rem; color: var(--t-text-muted); font-variant-numeric: tabular-nums; }
-  .tl { list-style: none; margin: 0; padding: 0.75rem 1.25rem 1rem; display: grid; gap: 0.15rem; }
-  .tl li { position: relative; display: grid; gap: 0.1rem; padding: 0.45rem 0 0.45rem 1.4rem; min-width: 0; }
-  .tl li::before { content: ''; position: absolute; left: 0.3rem; top: 1.1rem; bottom: -0.6rem; width: 1px; background: var(--t-hairline); }
-  .tl li:last-child::before { display: none; }
-  .tl-dot { position: absolute; left: 0; top: 0.75rem; width: 0.65rem; height: 0.65rem; border-radius: 50%; background: var(--t-accent); }
-  .tl-text { font-size: 0.9rem; color: var(--t-text); overflow-wrap: anywhere; }
-  .tl-when { font-size: 0.8125rem; color: var(--t-text-muted); }
-  .month { padding: 1.1rem 1.25rem 1rem; }
+  .tl li { display: grid; gap: 0.125rem; padding: 0.75rem 1.25rem; border-bottom: 1px solid var(--t-hairline); min-width: 0; }
+  .tl-text { font-size: 0.875rem; color: var(--t-text); overflow-wrap: anywhere; }
+  .tl-when { font-size: 0.8125rem; color: var(--t-text-muted); font-variant-numeric: tabular-nums; }
+  .month { padding: 1.25rem; }
   .mini { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  .mini th { padding: 0.3rem 0; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; color: var(--t-text-muted); text-align: center; }
-  .mini td { padding: 0.35rem 0; text-align: center; vertical-align: top; height: 2.6rem; }
-  .num { display: inline-grid; place-items: center; width: 1.85rem; height: 1.85rem; border-radius: 50%; font-size: 0.875rem; font-variant-numeric: tabular-nums; color: var(--t-text); }
+  .mini th { padding: 0.25rem 0; font-size: 0.75rem; font-weight: 400; color: var(--t-text-muted); text-align: center; }
+  .mini td { padding: 0.25rem 0; text-align: center; vertical-align: top; height: 2.5rem; }
+  .num { display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; font-size: 0.875rem; font-variant-numeric: tabular-nums; color: var(--t-text); }
   .out .num { color: var(--t-text-muted); }
-  .today .num { font-weight: 800; color: var(--t-accent-text); background: var(--t-accent-fill); }
-  .dots { display: flex; justify-content: center; gap: 3px; margin-top: 2px; }
+  .today .num { font-weight: 500; color: var(--t-accent-text); background: var(--t-accent-fill); }
+  .dots { display: flex; justify-content: center; gap: 4px; margin-top: 2px; }
   .d { display: inline-block; width: 6px; height: 6px; border-radius: 50%; }
   .pub { background: var(--t-info); }
   .dra { background: var(--t-warn); }
   .exa { background: var(--t-text-muted); }
-  .legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; margin: 0.6rem 0 0; font-size: 0.8125rem; color: var(--t-text-muted); }
-  .legend > span { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; margin: 0.75rem 0 0; font-size: 0.8125rem; color: var(--t-text-muted); }
+  .legend > span { display: inline-flex; align-items: center; gap: 0.5rem; }
   @media (prefers-reduced-motion: no-preference) {
-    .stats > :global(*), .quick, .two > section, .month { animation: dash-rise 0.4s ease-out backwards; }
-    .stats > :global(*:nth-child(2)) { animation-delay: 50ms; }
-    .stats > :global(*:nth-child(3)) { animation-delay: 100ms; }
-    .stats > :global(*:nth-child(4)) { animation-delay: 150ms; }
-    .quick { animation-delay: 150ms; }
-    .two > section { animation-delay: 200ms; }
-    .two > section + section { animation-delay: 250ms; }
-    .month { animation-delay: 300ms; }
+    .stats > :global(*), .two > section, .month { animation: dash-rise var(--dur-enter) var(--ease) backwards; }
+    .stats > :global(*:nth-child(2)) { animation-delay: 40ms; }
+    .stats > :global(*:nth-child(3)) { animation-delay: 80ms; }
+    .stats > :global(*:nth-child(4)) { animation-delay: 120ms; }
+    .two > section { animation-delay: 120ms; }
+    .two > section + section { animation-delay: 160ms; }
+    .month { animation-delay: 200ms; }
   }
-  @keyframes dash-rise { from { opacity: 0; transform: translateY(14px); } }
+  @keyframes dash-rise { from { opacity: 0; transform: translateY(8px); } }
 </style>

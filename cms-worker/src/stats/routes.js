@@ -38,10 +38,11 @@ import { catalog } from '../catalog.js';
 import { aeSelect, aeQuery } from './ae.js';
 import { credentials } from './cf.js';
 import { eatDay, failureText } from './cron.js';
-import { FLAG_SETS, NO_POINTS, DIMS, OTHER_KEY, PAGE_LIMIT, DIM_KEEP, EVENT_LIMIT, TERM_LIMIT, NOTFOUND_KEEP } from './rollup.js';
+import { FLAG_SETS, NO_POINTS, DIMS, OTHER_KEY, PAGE_LIMIT, DIM_KEEP, EVENT_LIMIT, TERM_LIMIT, NOTFOUND_KEEP, sectionOf } from './rollup.js';
 import { DEFAULT_SHARE, shareOf } from './guard.js';
 import { statsScope, assertStats } from './scope.js';
 import { cwaConnected, latestDay as cwaLatestDay, vitalStatus, CWA_TZ } from './cwa.js';
+import { DIM_TOP } from './cwa-dims.js';
 import { gscConnected, latestDay, articleUrls, GSC_TZ, GSC_DELAY_DAYS, ROWS_PER_DAY, addDays as gscAddDays } from './gsc.js';
 
 export const TZ = 'Africa/Dar_es_Salaam';
@@ -59,7 +60,6 @@ const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const POST_PATH_RE = /^\/post\/[A-Za-z0-9._~/-]{1,199}$/;
 const MAX_DAYS = 4000; // the most days one answer walks (range 'all' over many years)
 const LIVE_LIMIT = 3000;
-const MINUTE_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:00$/;
 
 // ---------------- small helpers ----------------
 
@@ -363,9 +363,40 @@ function envelope(source, range, f, estimated, partial, extra) {
 
 const liveWindow = (today, now) => ({ since: dayStartMs(today) - 3600e3, until: Math.floor(now) + 60e3 });
 
+// The live answers are shared: AE is limited to 10,000 read questions a day for everything, and several screens (and several
+// people) ask the same thing. One question is asked at most once in LIVE_CACHE_MS (10 s) per server instance, or once in
+// LIVE_SLOW_MS (30 s) for the questions that change slowly (today so far, the 30-minute visitors), whoever asks and whichever
+// route needs it (overview, posts, the dim routes and the real-time screen share today's questions). The promise is kept, so
+// two requests at the same moment share one question; a failed question is never kept, and neither is an answer the caller
+// says is not worth keeping. env.LIVE_CACHE_MS may only shorten both (tests set 0).
+export const LIVE_CACHE_MS = 10_000;
+export const LIVE_SLOW_MS = 30_000;
+const liveCache = new Map();
+export function resetLiveCache() {
+  liveCache.clear();
+}
+const liveTtl = (env, slow) => {
+  const base = slow ? LIVE_SLOW_MS : LIVE_CACHE_MS;
+  const t = env?.LIVE_CACHE_MS;
+  return typeof t === 'number' && t >= 0 && t < base ? t : base;
+};
+function shared(env, key, fn, { keep = () => true, slow = false } = {}) {
+  const ttl = liveTtl(env, slow);
+  if (ttl <= 0) return fn();
+  const t = Date.now();
+  const hit = liveCache.get(key);
+  if (hit && t - hit.at < ttl) return hit.p;
+  const p = fn();
+  liveCache.set(key, { at: t, p });
+  p.then((v) => { if (!keep(v) && liveCache.get(key)?.p === p) liveCache.delete(key); }, () => { if (liveCache.get(key)?.p === p) liveCache.delete(key); });
+  if (liveCache.size > 64) for (const [k, v] of liveCache) if (t - v.at >= LIVE_SLOW_MS) liveCache.delete(k);
+  return p;
+}
+
 // Today's views of the whole site (or of one post path) by hour, rate and flags: views, views_est, the sampled hours
 // and whether any came from consent-accept readers. Throws on any AE problem (the caller turns it into a gap).
-async function liveHours(env, today, now, path) {
+const liveHours = (env, today, now, path) => shared(env, `hours|${today}|${path || ''}`, () => liveHoursNow(env, today, now, path), { slow: true });
+async function liveHoursNow(env, today, now, path) {
   const where = [{ col: 'kind', value: 'v' }, { col: 'day', value: today }, { col: 'flags', op: 'IN', value: FLAG_SETS.page }];
   if (path) where.push({ col: 'path', value: path });
   const rows = await aeQuery(env, aeSelect(env, {
@@ -387,7 +418,8 @@ async function liveHours(env, today, now, path) {
 }
 
 // Today's distinct visitors (exact views with a visitor hash) of the site or of one path. Only the count leaves AE.
-async function liveVisitors(env, today, now, path) {
+const liveVisitors = (env, today, now, path) => shared(env, `visitors|${today}|${path || ''}`, () => liveVisitorsNow(env, today, now, path), { slow: true });
+async function liveVisitorsNow(env, today, now, path) {
   const where = [{ col: 'kind', value: 'v' }, { col: 'day', value: today }, { col: 'flags', op: 'IN', value: FLAG_SETS.named }, { col: 'rate', value: 1 }];
   if (path) where.push({ col: 'path', value: path });
   const rows = await aeQuery(env, aeSelect(env, { select: [{ agg: 'distinct', col: 'visitor', as: 'dv' }], where, ...liveWindow(today, now) }));
@@ -395,7 +427,8 @@ async function liveVisitors(env, today, now, path) {
 }
 
 // Today's views per path (exact and estimated). Throws on any AE problem.
-async function livePaths(env, today, now) {
+const livePaths = (env, today, now) => shared(env, `paths|${today}`, () => livePathsNow(env, today, now), { slow: true });
+async function livePathsNow(env, today, now) {
   const rows = await aeQuery(env, aeSelect(env, {
     select: [{ col: 'path' }, { col: 'rate' }, { agg: 'n', as: 'n' }, { agg: 'weighted', as: 'w' }],
     where: [{ col: 'kind', value: 'v' }, { col: 'day', value: today }, { col: 'flags', op: 'IN', value: FLAG_SETS.page }],
@@ -408,6 +441,36 @@ async function livePaths(env, today, now) {
     if ((num(r.rate) || 1) === 1) o.v += num(r.n); else o.e += num(r.w);
     out.set(r.path, o);
   }
+  return out;
+}
+
+// Today's views of one dimension (the dim routes' keys): Map key -> { v: exact views, e: estimated }. Every counted page view,
+// with or without a visitor hash (the rollup adds its anonymous views to every dimension too). 'section' is worked out from
+// the paths, 'landing' is the landing page of readers with a hash. Throws on any AE problem.
+const liveDim = (env, dim, today, now) => shared(env, `dim|${dim}|${today}`, () => liveDimNow(env, dim, today, now), { slow: true });
+async function liveDimNow(env, dim, today, now) {
+  const out = new Map();
+  const put = (key, rate, n, w) => {
+    const o = out.get(key) || { v: 0, e: 0 };
+    if (rate === 1) o.v += num(n); else o.e += num(w);
+    out.set(key, o);
+  };
+  if (dim === 'section') {
+    for (const [path, o] of await livePaths(env, today, now)) {
+      const k = sectionOf(path);
+      const a = out.get(k) || { v: 0, e: 0 };
+      a.v += o.v; a.e += o.e;
+      out.set(k, a);
+    }
+    return out;
+  }
+  const col = dim === 'landing' ? 'path' : dim;
+  const rows = await aeQuery(env, aeSelect(env, {
+    select: [{ col, as: 'k' }, { col: 'rate' }, { agg: 'n', as: 'n' }, { agg: 'weighted', as: 'w' }],
+    where: [{ col: 'kind', value: 'v' }, { col: 'day', value: today }, { col: 'flags', op: 'IN', value: dim === 'landing' ? FLAG_SETS.landNamed : FLAG_SETS.page }],
+    ...liveWindow(today, now), groupBy: true, orderBy: [{ by: 'w', dir: 'DESC' }], limit: LIVE_LIMIT,
+  }));
+  for (const r of rows) if (typeof r.k === 'string') put(r.k, num(r.rate) || 1, r.n, r.w);
   return out;
 }
 
@@ -536,74 +599,145 @@ async function overviewAnswer(env, key, clamp, now, today) {
 
 // ---------------- GET /v1/stats/realtime ----------------
 
+export const ARRIVALS_MAX = 15;
+const DEVICE_WORDS = new Set(['phone', 'tablet', 'laptop', 'wide', 'unknown']);
+const TS_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
+const secondTime = (t) => (typeof t === 'string' && TS_RE.test(t) ? Date.parse(`${t.replace(' ', 'T')}Z`) : NaN);
+
 export async function realtimeRoute(request, _m, env) {
   await begin(request, env, 'realtime');
   params(request, {});
+  // one answer for everybody for a few seconds (see `shared`); an answer that says "unavailable" is never kept
+  return json(await shared(env, 'realtime', () => realtimeBody(env), { keep: (b) => b.available === true }));
+}
+
+// The last 30 minutes and today so far, from AE, in 4 questions at most (every other one is cached longer):
+//   1 every counted view of the window, grouped by its second, page, rate, flags, channel, referrer host, country, screen and
+//     browser: the per-minute series, the pages, sources, channels, countries, devices, browsers, the consent-accept flag
+//     and the latest arrivals are all worked out from this ONE answer (a group is one view or a few identical ones)
+//   2 the 30-minute visitors (distinct hashes of exact views)                     shared 30 s
+//   3, 4 today's views by hour and today's distinct visitors (liveHours, liveVisitors; shared with overview and posts) 30 s
+// 1 is the core: if it fails, or any row is in a shape this code does not read, the whole answer is "unavailable" (never
+// zeros). 2 to 4 fail alone: their part is null and named in sectionsUnavailable. No identifier of a reader is ever read
+// (the distinct counts are COUNTs); an arrival row holds time, page, country, channel and device class only.
+async function realtimeBody(env) {
   const now = Date.now();
   const today = eatDay(now);
   const since = Math.floor(now / 60e3) * 60e3 - 29 * 60e3; // the last 30 whole minutes, this one included
   const until = since + 30 * 60e3; // the end of the current minute: every point asked for falls in one of the 30
-  const where = [{ col: 'kind', value: 'v' }, { col: 'flags', op: 'IN', value: FLAG_SETS.page }];
-  const n = { agg: 'n', as: 'n' };
-  const w = { agg: 'weighted', as: 'w' };
-  const got = await tryLive(async () => ({
-    a: await aeQuery(env, aeSelect(env, { select: [{ minute: true, as: 'm' }, { col: 'rate' }, { col: 'channel' }, { col: 'country' }, { col: 'flags' }, n, w], where, since, until, groupBy: true, orderBy: [{ by: 'w', dir: 'DESC' }], limit: LIVE_LIMIT })),
-    b: await aeQuery(env, aeSelect(env, { select: [{ col: 'path' }, { col: 'rate' }, n, w], where, since, until, groupBy: true, orderBy: [{ by: 'w', dir: 'DESC' }], limit: LIST_CAP * 2 })),
-  }));
   const range = { from: eatDay(since), to: today };
-  // Not available: AE down or not configured, or an answer whose minute column is not in the expected shape. Never
-  // silent zeros: the screen says the real-time figures are unavailable and why.
-  const unavailable = (reason) => json({
-    source: 'counter', tz: TZ, range, estimated: [], gaps: [today], states: [{ day: today, state: 'live_unavailable' }], partial: false,
+  const base = { source: 'counter', tz: TZ, range, estimated: [], asOf: new Date(now).toISOString() };
+  // Not available: AE down or not configured, or an answer whose shape is not the one this code reads (not checked
+  // against live AE yet). Never silent zeros: the screen says the real-time figures are unavailable and why.
+  const unavailable = (reason) => ({
+    ...base, gaps: [today], states: [{ day: today, state: 'live_unavailable' }], partial: false,
     available: false, realtime: { unavailable: true, reason }, minutes: [], pages: [], channels: [], countries: [], truncated: false,
   });
-  if (!got) return unavailable('ae_unavailable');
+  const where = [{ col: 'kind', value: 'v' }, { col: 'flags', op: 'IN', value: FLAG_SETS.page }];
+  const [a, d, th, tv] = await Promise.allSettled([
+    aeQuery(env, aeSelect(env, {
+      select: [
+        { timestamp: true, as: 't' }, { col: 'path' }, { col: 'rate' }, { col: 'flags' }, { col: 'channel' }, { col: 'ref' },
+        { col: 'country' }, { col: 'screen' }, { col: 'browser' }, { agg: 'n', as: 'n' }, { agg: 'weighted', as: 'w' },
+      ],
+      where, since, until, groupBy: true, orderBy: [{ by: 't', dir: 'DESC' }], limit: LIVE_LIMIT,
+    })),
+    shared(env, 'rt-visitors', () => aeQuery(env, aeSelect(env, {
+      select: [{ agg: 'distinct', col: 'visitor', as: 'dv' }],
+      where: [{ col: 'kind', value: 'v' }, { col: 'flags', op: 'IN', value: FLAG_SETS.named }, { col: 'rate', value: 1 }], since, until,
+    })), { slow: true }),
+    liveHours(env, today, now),
+    liveVisitors(env, today, now),
+  ]);
+  if (a.status !== 'fulfilled') return unavailable('ae_unavailable');
+
+  // the minutes of the window, zero-filled; every row's second must lie inside it
   const minutes = new Map();
   for (let t = since; t < until; t += 60e3) minutes.set(t, { at: new Date(t).toISOString(), views: 0, viewsEst: 0 });
-  const channels = new Map();
-  const countries = new Map();
+  const rows = [];
+  for (const r of a.value) {
+    const at = secondTime(r.t);
+    if (!Number.isFinite(at) || at < since || at >= until || typeof r.path !== 'string') return unavailable('unexpected_ae_format');
+    rows.push({ ...r, at });
+  }
   let partial = false;
-  const add = (map, key, exact, est) => {
-    const o = map.get(key) || { key, views: 0, viewsEst: 0 };
-    o.views += exact; o.viewsEst += est;
-    map.set(key, o);
-  };
-  for (const r of got.a) {
+  const last = { views: 0, viewsEst: 0 };
+  for (const r of rows) {
     const exact = (num(r.rate) || 1) === 1 ? num(r.n) : 0;
     const est = exact ? 0 : num(r.w);
-    // toStartOfInterval comes back as 'YYYY-MM-DD HH:MM:SS' (UTC) on a whole minute of the window; anything else means
-    // the answer is not what this code reads (not checked against live AE yet): refuse the whole answer
-    const t = typeof r.m === 'string' && MINUTE_RE.test(r.m) ? Date.parse(`${r.m.replace(' ', 'T')}Z`) : NaN;
-    const mo = minutes.get(t);
-    if (!mo) return unavailable('unexpected_ae_format');
+    const mo = minutes.get(Math.floor(r.at / 60e3) * 60e3);
     mo.views += exact; mo.viewsEst += est;
-    add(channels, typeof r.channel === 'string' ? r.channel : '', exact, est);
-    add(countries, typeof r.country === 'string' ? r.country : '', exact, est);
+    last.views += exact; last.viewsEst += est;
     if (hasFlag(r.flags, 'ca')) partial = true;
   }
+
   let titles = null;
   try {
     titles = statsCatalog(await catalog(env), []).byPath;
-  } catch { /* titles are a nicety: the list still answers */ }
-  const pages = new Map();
-  for (const r of got.b) {
-    if (typeof r.path !== 'string') continue;
-    const o = pages.get(r.path) || { path: r.path, title: titles?.get(r.path)?.title ?? null, views: 0, viewsEst: 0 };
-    if ((num(r.rate) || 1) === 1) o.views += num(r.n); else o.viewsEst += num(r.w);
-    pages.set(r.path, o);
+  } catch { /* titles are a nicety: the lists still answer */ }
+  const titleOf = (path) => titles?.get(path)?.title ?? null;
+
+  // Sums the rows per key (exact and estimated apart, never added), most viewed first, capped.
+  const str = (v) => (typeof v === 'string' ? v : '');
+  const device = (r) => (DEVICE_WORDS.has(r.screen) ? r.screen : 'unknown');
+  const tally = (keyOf) => {
+    const map = new Map();
+    for (const r of rows) {
+      const k = keyOf(r);
+      const o = map.get(k.id) || { ...k.row, views: 0, viewsEst: 0 };
+      if ((num(r.rate) || 1) === 1) o.views += num(r.n); else o.viewsEst += num(r.w);
+      map.set(k.id, o);
+    }
+    return capList([...map.entries()].sort((x, y) => (y[1].views + y[1].viewsEst) - (x[1].views + x[1].viewsEst) || (x[0] < y[0] ? -1 : 1)).map((x) => x[1]));
+  };
+  const pages = tally((r) => ({ id: r.path, row: { path: r.path, title: titleOf(r.path) } }));
+  const channels = tally((r) => ({ id: str(r.channel), row: { channel: str(r.channel) } }));
+  const sources = tally((r) => ({ id: `${str(r.channel)}\n${str(r.ref)}`, row: { channel: str(r.channel), host: str(r.ref) } }));
+  const countries = tally((r) => ({ id: str(r.country), row: { country: str(r.country) } }));
+  const devices = tally((r) => ({ id: device(r), row: { device: device(r) } }));
+  const browsers = tally((r) => ({ id: str(r.browser), row: { browser: str(r.browser) } }));
+
+  // the latest arrivals: newest first, a group of several identical views counts as that many (at most ARRIVALS_MAX)
+  const arrivals = [];
+  for (const r of rows.slice().sort((x, y) => y.at - x.at)) {
+    for (let i = 0, n = Math.max(1, Math.min(ARRIVALS_MAX, num(r.n))); i < n && arrivals.length < ARRIVALS_MAX; i++) {
+      arrivals.push({ t: new Date(r.at).toISOString(), path: r.path, title: titleOf(r.path), country: str(r.country), channel: str(r.channel), device: device(r) });
+    }
+    if (arrivals.length >= ARRIVALS_MAX) break;
   }
-  const sortDesc = (list) => list.sort((a, b) => (b.views + b.viewsEst) - (a.views + a.viewsEst) || (String(a.key ?? a.path) < String(b.key ?? b.path) ? -1 : 1));
-  const pl = capList(sortDesc([...pages.values()]));
-  const cl = capList(sortDesc([...channels.values()]));
-  const kl = capList(sortDesc([...countries.values()]));
-  return json({
-    source: 'counter', tz: TZ, range, estimated: [], gaps: [], states: [], partial, available: true, realtime: { unavailable: false },
+
+  const sectionsUnavailable = [];
+  // the 30-minute visitors: a count only (a lower figure: readers with an exact view and a hash)
+  const visitors30 = d.status === 'fulfilled' && Number.isFinite(d.value?.[0]?.dv) ? num(d.value[0].dv) : null;
+  if (visitors30 === null) sectionsUnavailable.push('visitors');
+  // today so far (the Dar es Salaam day): the same questions as the overview, shared with it
+  let todayOut = null;
+  if (th.status === 'fulfilled') {
+    todayOut = {
+      day: today, since: new Date(dayStartMs(today)).toISOString(), until: eatClock(now),
+      views: th.value.views, viewsEst: th.value.viewsEst, visitors: tv.status === 'fulfilled' ? tv.value : null,
+    };
+    if (th.value.partial) partial = true;
+  }
+  if (todayOut === null) sectionsUnavailable.push('today');
+  else if (todayOut.visitors === null && !sectionsUnavailable.includes('visitors')) sectionsUnavailable.push('visitors');
+
+  return {
+    ...base, gaps: [], states: [], partial, available: true, realtime: { unavailable: false },
+    window: { from: new Date(since).toISOString(), to: new Date(until).toISOString(), minutes: 30 },
+    last30: { views: last.views, viewsEst: last.viewsEst, visitors: visitors30 },
+    today: todayOut,
     minutes: [...minutes.values()],
-    pages: pl.rows,
-    channels: cl.rows.map((o) => ({ channel: o.key, views: o.views, viewsEst: o.viewsEst })),
-    countries: kl.rows.map((o) => ({ country: o.key, views: o.views, viewsEst: o.viewsEst })),
-    truncated: pl.truncated || cl.truncated || kl.truncated || got.a.length >= LIVE_LIMIT || got.b.length >= LIST_CAP * 2,
-  });
+    pages: pages.rows,
+    sources: sources.rows,
+    channels: channels.rows,
+    countries: countries.rows,
+    devices: devices.rows,
+    browsers: browsers.rows,
+    arrivals,
+    sectionsUnavailable,
+    truncated: [pages, sources, channels, countries, devices, browsers].some((x) => x.truncated) || a.value.length >= LIVE_LIMIT,
+  };
 }
 
 // ---------------- GET /v1/stats/posts ----------------
@@ -842,11 +976,12 @@ export async function dimRoute(request, m, env) {
   const dim = m[1];
   if (!STAT_DIMS.includes(dim)) throw error(400, 'bad_dim');
   const p = params(request, { range: RANGES });
-  const today = eatDay(Date.now());
-  return withRowsBudget(p.range || 'week', RANGES, (key, clamp) => dimAnswer(env, dim, key, clamp, today));
+  const now = Date.now();
+  const today = eatDay(now);
+  return withRowsBudget(p.range || 'week', RANGES, (key, clamp) => dimAnswer(env, dim, key, clamp, today, now));
 }
 
-async function dimAnswer(env, dim, key, clamp, today) {
+async function dimAnswer(env, dim, key, clamp, today, now) {
   const { r, cw, lo, plan } = dimPlan(key, dim, today);
   const rowsSql = dim === 'section'
     ? heavy(env, `SELECT section AS key, SUM(views) AS v, SUM(views_est) AS e, 0 AS vis FROM st_page_day
@@ -871,28 +1006,51 @@ async function dimAnswer(env, dim, key, clamp, today) {
   ], env.DB.prepare(ROWS_SQL).bind(planLo(plan, today), today));
   if (over) return { over, rows: jobRows, planOf: (k) => dimPlan(k, dim, today).plan };
   const sinceDay = since.results[0]?.since ?? null;
-  const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: 'none' });
+  // today so far, read live from AE (never rolled yet: the rollup takes finished days only, so nothing is counted twice)
+  const live = await tryLive(async () => {
+    const [map, h] = await Promise.all([liveDim(env, dim, today, now), liveHours(env, today, now)]);
+    return { map, hours: h.hours, partial: h.partial };
+  });
+  const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: live ? 'ok' : 'failed' });
   const consentDays = new Set(consent.results.map((x) => x.day));
   const w = windowsOf(cw, jobs.results, sinceDay, hours.results, consentDays, today);
   // a window with no data day has no figure: null, never 0
   const side = (name, c, v, e) => (!cw ? null : w.frames[name].data.length === 0 ? { views: null, viewsEst: null } : { views: num(c?.[v]), viewsEst: num(c?.[e]) });
   const byKey = new Map((cmp?.results || []).map((x) => [x.key, x]));
-  const list = capList(rows.results.map((x) => {
+  // the rolled rows plus today's live part; a key that only today has is a row of its own. The comparison windows stay complete days.
+  const merged = rows.results.map((x) => ({ key: typeof x.key === 'string' ? x.key : '', views: num(x.v), viewsEst: num(x.e), vis: num(x.vis) }));
+  if (live) {
+    const have = new Map(merged.map((m) => [m.key, m]));
+    for (const [k, o] of live.map) {
+      const m = have.get(k);
+      // a key only today has: its visitors are not known from finished days (null, never 0)
+      if (m) { m.views += o.v; m.viewsEst += o.e; } else merged.push({ key: k, views: o.v, viewsEst: o.e, vis: null });
+    }
+    merged.sort((a, b) => (b.views + b.viewsEst) - (a.views + a.viewsEst) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  }
+  const list = capList(merged.map((x) => {
     const c = byKey.get(x.key);
     return {
-      key: typeof x.key === 'string' ? x.key : '',
-      views: num(x.v),
-      viewsEst: num(x.e),
+      key: x.key,
+      views: x.views,
+      viewsEst: x.viewsEst,
       // visitors cannot be summed over grouped rows ('(other)') or over the pages of a section
-      avgDailyVisitors: dim === 'section' || x.key === OTHER_KEY ? null : mean(num(x.vis), f.rolled.length),
+      avgDailyVisitors: dim === 'section' || x.key === OTHER_KEY || x.vis === null ? null : mean(x.vis, f.rolled.length),
       complete: side('complete', c, 'cv', 'ce'),
       previous: side('previous', c, 'pv', 'pe'),
     };
   }));
-  const estimated = estimatedOf(hours.results, f.data, null, today);
+  const estimated = estimatedOf(hours.results, f.data, live?.hours, today);
   const range = { from: r.from ?? sinceDay ?? today, to: today };
-  return { res: json(envelope('counter', range, f, estimated, [...consentDays].some((d) => d >= r.sqlFrom && d <= today), {
-    since: sinceDay, clamped: clampedOf(clamp, range), dim, complete: w.complete, previous: w.previous, ...list,
+  const partial = [...consentDays].some((d) => d >= r.sqlFrom && d <= today) || Boolean(live?.partial);
+  let tv = 0, te = 0;
+  if (live) for (const o of live.map.values()) { tv += o.v; te += o.e; }
+  return { res: json(envelope('counter', range, f, estimated, partial, {
+    since: sinceDay, clamped: clampedOf(clamp, range), dim, complete: w.complete, previous: w.previous,
+    // today so far is inside every row's views; null when the live figures could not be read (today is then a gap)
+    today: live ? { views: tv, viewsEst: te, until: eatClock(now) } : null,
+    visitorsThrough: 'rolled', // avgDailyVisitors counts finished days only
+    ...list,
   })) };
 }
 
@@ -1024,7 +1182,7 @@ export const notFoundRoute = (request, _m, env) => eventList(request, env, 'notf
 
 // ---------------- GET /v1/stats/quality ----------------
 
-const SOURCE_JOBS = { counter: ['rollup', 'guard'], engage: ['engage', 'engage_catchup'], 'search-console': ['gsc', 'inspect'], cloudflare: ['cwa'] };
+const SOURCE_JOBS = { counter: ['rollup', 'guard'], engage: ['engage', 'engage_catchup'], 'search-console': ['gsc', 'inspect'], cloudflare: ['cwa', 'cwa_dims'] };
 const RATE_VIEW = new Set(['committed', 'noop', 'pending', 'drift']); // guard.js: rows that say what the file held
 const rateKind = (row) => (row.commit_oid ? 'committed' : /^([a-z]+):/.exec(row.reason || '')?.[1] || '');
 const iso = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null);
@@ -1346,4 +1504,138 @@ async function speedAnswer(env, key, clamp, latest) {
       notes,
     }),
   };
+}
+
+// ---------------- GET /v1/stats/cloudflare/dims ----------------
+// The breakdowns Cloudflare Web Analytics saw (pages, referrers, countries, device types, browsers), saved by the cron
+// (cwa-dims.js, st_cwa_dim_day, migration 0022). Source 'cloudflare': the same SEPARATE, sampled, UTC-day source as /speed;
+// its numbers are never added to the counter's. Query: dim (required) and EITHER range (today, week, month, year, all; counted
+// back from the newest day Cloudflare data can exist: yesterday in UTC) OR from and to (YYYY-MM-DD, UTC, at most 400 days).
+// Rows are summed over the days that were saved. A day with nothing saved for the dimension is a gap (never zeros) and says why.
+// Rows read: one dimension of at most 400 days is at most 400 x 5 x 52 = 104,000 index entries even though the primary key
+// is (day, dim, key) and the statement cannot skip the other four dimensions; the common ranges (a week, a month) read 1,000
+// to 8,000. The range is therefore capped at 400 days on purpose, which keeps every answer under MAX_ROWS_READ (150,000)
+// without a clamp; `clamped` is always null.
+
+const CF_RANGE_MAX = 400;
+const CF_KEYS = new Set(['dim', 'range', 'from', 'to']);
+export const CF_DIM_NOTES = Object.freeze({
+  sampled: 'Cloudflare counts a sample of page loads and scales it up, so a number can be off by a few events. It also counts only real visitors (no bots) in its own way, so it never matches the counter.',
+  utc: "Days are UTC days (the day Cloudflare reports), not Dar es Salaam days. The newest day is yesterday: Cloudflare's day is saved once it has ended.",
+  top: 'Only the busiest items of each day were kept; the rest of that day is the "(other)" row, which has page loads but no visits.',
+  overlap: 'Visits of the rows do not add up to the total visits: one visit can be counted under several pages, referrers or browsers. Page loads (views) do add up.',
+  today: "Today is not available yet: Cloudflare's day (UTC) is saved after it has ended. This shows yesterday (UTC), the newest day saved.",
+});
+const realDay = (s) => DAY_RE.test(s) && addDays(s, 0) === s;
+
+// The query string of this route: only dim, range, from and to, each at most once.
+function cloudflareQuery(request) {
+  const out = {};
+  for (const [k, v] of new URL(request.url).searchParams) {
+    if (!CF_KEYS.has(k) || Object.hasOwn(out, k)) throw error(400, 'bad_query');
+    out[k] = v;
+  }
+  if (!Object.hasOwn(DIM_TOP, out.dim ?? '')) throw error(400, 'bad_query');
+  if (out.range !== undefined && (out.from !== undefined || out.to !== undefined)) throw error(400, 'bad_query');
+  if (out.range !== undefined && !RANGES.includes(out.range)) throw error(400, 'bad_range');
+  if ((out.from === undefined) !== (out.to === undefined)) throw error(400, 'bad_query');
+  if (out.from !== undefined && (!realDay(out.from) || !realDay(out.to) || out.from > out.to || daysBetween(out.from, out.to) >= CF_RANGE_MAX)) throw error(400, 'bad_query');
+  return out;
+}
+
+export async function cloudflareDimsRoute(request, _m, env) {
+  await begin(request, env, 'cloudflare-dims');
+  const q = cloudflareQuery(request);
+  if (!cwaConnected(env)) return json({ source: 'cloudflare', connected: false, tz: CWA_TZ, dim: q.dim });
+  const latest = cwaLatestDay(Date.now());
+  let from;
+  let to = latest;
+  let asked = q.range ?? 'week';
+  if (q.from !== undefined) {
+    if (q.from > latest) throw error(400, 'bad_query'); // the whole range lies after the newest day Cloudflare data can exist
+    from = q.from;
+    to = q.to < latest ? q.to : latest;
+    asked = 'custom';
+  } else if (asked !== 'all') {
+    from = addDays(latest, 1 - RANGE_DAYS[asked]);
+  } else {
+    from = addDays(latest, 1 - CF_RANGE_MAX); // 'all' = every saved day of the newest 400
+  }
+  const dim = q.dim;
+  const [rows, perDay, jobs, totals, failure, doneAt, since] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT key, SUM(visits) AS visits, SUM(views) AS views FROM st_cwa_dim_day WHERE dim = ? AND day BETWEEN ? AND ? AND key <> '${OTHER_KEY}'
+       GROUP BY key ORDER BY views DESC, key LIMIT ${LIST_CAP + 1}`,
+    ).bind(dim, from, to),
+    env.DB.prepare(
+      `SELECT day, SUM(CASE WHEN key = '${OTHER_KEY}' THEN views ELSE 0 END) AS other FROM st_cwa_dim_day WHERE dim = ? AND day BETWEEN ? AND ? GROUP BY day ORDER BY day`,
+    ).bind(dim, from, to),
+    env.DB.prepare("SELECT job, day, status, error FROM st_jobs WHERE job IN ('cwa', 'cwa_dims') AND day BETWEEN ? AND ?").bind(from, to),
+    env.DB.prepare('SELECT day, visits, pageviews FROM st_cwa_day WHERE day BETWEEN ? AND ?').bind(from, to),
+    env.DB.prepare("SELECT error, at FROM st_jobs WHERE job = 'cwa_dims' AND status IN ('failed', 'gave_up') ORDER BY at DESC LIMIT 1"),
+    env.DB.prepare("SELECT MAX(at) AS at FROM st_jobs WHERE job = 'cwa_dims' AND status = 'done'"),
+    env.DB.prepare('SELECT MIN(day) AS since FROM st_cwa_dim_day WHERE dim = ?').bind(dim),
+  ]);
+  const sinceDay = since.results[0]?.since ?? null;
+  const saved = new Map(perDay.results.map((x) => [x.day, num(x.other)]));
+  const dayTotal = new Map(totals.results.map((x) => [x.day, x]));
+  const cwaStatus = new Map();
+  const dimStatus = new Map();
+  for (const j of jobs.results) (j.job === 'cwa' ? cwaStatus : dimStatus).set(j.day, j);
+  // days before the oldest saved day are not reached yet (the job works newest first): not listed, as /speed does
+  const start = sinceDay && sinceDay > from ? sinceDay : from;
+  const gaps = [];
+  const states = [];
+  if (sinceDay) {
+    for (let d = start; d <= to; d = addDays(d, 1)) {
+      if (saved.has(d)) continue;
+      gaps.push(d);
+      const k = dimStatus.get(d);
+      const c = cwaStatus.get(d);
+      const pv = dayTotal.get(d)?.pageviews;
+      let state = 'pending';
+      if (k?.status === 'failed' || k?.status === 'gave_up') state = k.status;
+      else if (c?.status === 'lost' || c?.status === 'gave_up') state = c.status;
+      else if (k?.status === 'done') state = typeof pv === 'number' && pv > 0 ? 'unavailable' : 'no_events';
+      states.push({ day: d, state });
+    }
+  }
+  let visits = 0;
+  let views = 0;
+  let any = false;
+  for (const d of saved.keys()) {
+    const t = dayTotal.get(d);
+    if (!t) continue;
+    if (typeof t.visits === 'number') { visits += t.visits; any = true; }
+    if (typeof t.pageviews === 'number') { views += t.pageviews; any = true; }
+  }
+  let titles = null;
+  if (dim === 'page') {
+    try {
+      titles = statsCatalog(await catalog(env), []).byPath;
+    } catch { /* titles are a nicety */ }
+  }
+  const list = rows.results.slice(0, LIST_CAP).map((x) => {
+    const key = typeof x.key === 'string' ? x.key : '';
+    const row = { key, visits: typeof x.visits === 'number' ? x.visits : null, views: num(x.views) };
+    return dim === 'page' ? { key, title: titles?.get(key)?.title ?? null, visits: row.visits, views: row.views } : row;
+  });
+  let other = 0;
+  for (const v of saved.values()) other += v;
+  if (other > 0) list.push(dim === 'page' ? { key: OTHER_KEY, title: null, visits: null, views: other } : { key: OTHER_KEY, visits: null, views: other });
+  const f = failure.results[0];
+  const lastError = f && typeof f.error === 'string' && num(f.at) > num(doneAt.results[0]?.at) ? failureText(f.error, env) : null;
+  const notes = [{ id: 'sampled', text: CF_DIM_NOTES.sampled }, { id: 'utc', text: CF_DIM_NOTES.utc }];
+  if (saved.size) notes.push({ id: 'top', text: CF_DIM_NOTES.top }, { id: 'overlap', text: CF_DIM_NOTES.overlap });
+  if (asked === 'today') notes.push({ id: 'today', text: CF_DIM_NOTES.today });
+  const days = [...saved.keys()];
+  return json({
+    source: 'cloudflare', connected: true, sampled: true, tz: CWA_TZ, dim,
+    state: lastError ? 'failing' : sinceDay ? 'ok' : 'empty', lastError,
+    asked, range: { from: sinceDay ? start : from, to },
+    days: { from: days[0] ?? null, to: days[days.length - 1] ?? null, saved: days.length },
+    gaps, states,
+    rows: list, total: any ? { visits, views } : null, truncated: rows.results.length > LIST_CAP,
+    clamped: null, notes,
+  });
 }

@@ -332,14 +332,14 @@
 <p class="visually-hidden" id="otp-wait" aria-live="polite">{live}</p>
 
 <style>
-  .otp-head { display: flex; align-items: center; gap: 0.65rem; margin-bottom: 0.5rem; }
+  .otp-head { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.5rem; }
   .otp-head h1 { margin: 0; }
   .otp-icon {
     display: grid; place-items: center; width: 2.4rem; height: 2.4rem; flex: none;
-    color: var(--link); background: var(--soft); border-radius: 10px;
+    color: var(--link); background: var(--soft); border-radius: 8px;
   }
-  .addr { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
-  .swap { margin: -0.4rem 0 1rem; }
+  .addr { color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
+  .swap { margin: -0.5rem 0 1rem; }
   .otp-input { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; letter-spacing: 0.12em; font-size: 1.125rem; }
   .status { margin: 0 0 1rem; }
   .count-down { font-variant-numeric: tabular-nums; }

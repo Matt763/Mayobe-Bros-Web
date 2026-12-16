@@ -125,6 +125,58 @@ test('Posts lists the live posts with filters; results and past-papers rows are 
   await shoot('posts');
 });
 
+// 2026-12-16, owner's bug report: "when I open posts and I have not edited anything it says that I have changed and takes
+// the post to draft". Opening a published post used to make a server draft at once. Now the draft is made at the first
+// change: opening and leaving leaves the post exactly as it was; the first typed character makes the draft.
+test('opening a published post and leaving it untouched makes no draft; the first change makes one', async () => {
+  test.setTimeout(180_000);
+  type Row = { title: string; slug: string; status: string; draftId?: string };
+  const rowOf = async (word: string): Promise<Row | undefined> => {
+    const r = (await win.evaluate(() => (window as any).cms.call('posts.list'))) as { ok: boolean; data: Row[] };
+    expect(r.ok).toBe(true);
+    return r.data.find((x) => x.title.toLowerCase().includes(word));
+  };
+  const before = await rowOf('internship');
+  expect(before, 'a live post about internships exists in the local repository').toBeTruthy();
+  expect(before!.status).toBe('live');
+  const openIt = async () => {
+    await win.getByLabel('Search posts').fill('internship');
+    await win.getByRole('button', { name: before!.title, exact: true }).first().click();
+    await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
+    await expect(body()).toBeVisible();
+  };
+
+  // open it, type nothing, go back: nothing was made on the server
+  await openIt();
+  await expect(win.getByRole('button', { name: 'Save draft', exact: true })).toBeDisabled();
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
+  const afterOpen = await rowOf('internship');
+  expect(afterOpen!.status, 'opening a post must not make it a draft').toBe('live');
+  expect(afterOpen!.draftId).toBeUndefined();
+  const view = (await win.evaluate((s) => (window as any).cms.call('posts.get', { slug: s }), before!.slug)) as { ok: boolean; data: { draft: unknown } };
+  expect(view.data.draft).toBeNull();
+
+  // open it again and type: now there is a draft
+  await openIt();
+  await body().click();
+  await win.keyboard.press('Control+End');
+  await win.keyboard.insertText(' Edited.');
+  await expect(saveState()).toHaveText('Saved', { timeout: 15_000 });
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
+  const afterEdit = await rowOf('internship');
+  expect(afterEdit!.status).toBe('live+draft');
+  expect(typeof afterEdit!.draftId).toBe('string');
+
+  // leave the shared database as the next tests expect it: no draft of this post
+  const db = new DatabaseSync(join(server.dataDir, 'cms.sqlite'));
+  db.prepare('DELETE FROM draft_versions WHERE draft_id IN (SELECT id FROM drafts WHERE live_slug = ?)').run(before!.slug);
+  db.prepare('DELETE FROM drafts WHERE live_slug = ?').run(before!.slug);
+  db.close();
+  await win.getByLabel('Search posts').fill('');
+});
+
 test('a new post: the preview follows within 400 ms and the checks list "only N words"', async () => {
   // a new post left untouched leaves no empty draft behind
   await win.getByRole('button', { name: 'New post' }).click();
@@ -161,7 +213,8 @@ test('a new post: the preview follows within 400 ms and the checks list "only N 
   await win.keyboard.press('Control+End');
   await win.keyboard.press('Enter');
   await win.keyboard.press('Enter');
-  await toolbar().getByRole('button', { name: 'Heading 3' }).click();
+  await toolbar().getByRole('button', { name: 'Paragraph style' }).click();
+  await win.getByRole('menuitemradio', { name: 'Heading 3' }).click();
   await win.keyboard.type('Smaller part');
   await expect(preview().locator('.article-content h3')).toHaveText('Smaller part', { timeout: 400 });
   await expect(saveState()).toHaveText('Saved', { timeout: 10_000 });
@@ -199,7 +252,7 @@ test('keyboard only: Ctrl+B and the toolbar bold a word; Hide panel keeps the fi
   await win.keyboard.press('Shift+Tab');
   expect(await win.evaluate(() => !!document.activeElement?.closest('[role="toolbar"]'))).toBe(true);
   await win.keyboard.press('Home');
-  await expect(toolbar().getByRole('button', { name: 'Undo' })).toBeFocused();
+  await expect(toolbar().getByRole('button', { name: 'Paragraph style' })).toBeFocused();
   await expect(toolbar().locator('button[tabindex="0"]')).toHaveCount(1);
   while (!(await toolbar().getByRole('button', { name: 'Bold' }).evaluate((b) => b === document.activeElement))) await win.keyboard.press('ArrowRight');
   await expect(toolbar().getByRole('button', { name: 'Bold' })).toHaveAttribute('title', 'Bold (Ctrl+B)');

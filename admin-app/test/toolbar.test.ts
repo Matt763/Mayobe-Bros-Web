@@ -1,7 +1,7 @@
 // The toolbar inserts the site's own syntax at the cursor, and the site's Markdown code reads it back.
 import { describe, it, expect } from 'vitest';
 import { markdown } from '@site/markdown.mjs';
-import { toolEdit, TOOLS, COMMANDS, toolKeymap, shortcutLine, type ToolKind } from '../src/renderer/lib/toolbar';
+import { toolEdit, TOOLS, COMMANDS, toolKeymap, shortcutLine, fitCount, type ToolKind } from '../src/renderer/lib/toolbar';
 import { SHORTCUTS } from '../src/renderer/lib/shortcuts';
 
 const apply = (doc: string, e: ReturnType<typeof toolEdit>) => doc.slice(0, e.from) + e.insert + doc.slice(e.to);
@@ -117,6 +117,17 @@ describe('toolbar', () => {
   it('inserts exactly the documented lines', () => {
     expect(toolEdit('youtube', '', 0, 0).insert).toBe('::youtube[Caption](https://youtu.be/VIDEOID){poster=assets/posts/clip.webp}\n');
     expect(toolEdit('carousel', '', 0, 0).insert).toBe(':::carousel[Name of the set]\n#### Group title\n\n| Column | Column |\n| --- | --- |\n| Text | Text |\n:::\n');
+  });
+});
+
+describe('fitCount', () => {
+  it('shows everything when it fits, otherwise leaves room for the More button', () => {
+    expect(fitCount([40, 40, 40], 200, 44)).toBe(3);
+    expect(fitCount([40, 40, 40], 120, 44)).toBe(3);
+    expect(fitCount([40, 40, 40], 119, 44)).toBe(1);
+    expect(fitCount([40, 40, 40], 90, 44)).toBe(1);
+    expect(fitCount([40, 40, 40], 30, 44)).toBe(0);
+    expect(fitCount([], 0, 44)).toBe(0);
   });
 });
 

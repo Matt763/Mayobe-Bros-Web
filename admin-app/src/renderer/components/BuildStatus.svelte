@@ -148,14 +148,14 @@
 </section>
 
 <style>
-  .build { display: grid; gap: 0.6rem; max-width: 40rem; }
+  .build { display: grid; gap: 0.5rem; max-width: 40rem; }
   h2 { margin: 0; font-size: 1.25rem; overflow-wrap: anywhere; }
-  .steps { list-style: none; margin: 0.25rem 0; padding: 0; display: grid; gap: 0.45rem; }
-  .steps li { display: grid; grid-template-columns: 1rem 1fr auto; align-items: center; gap: 0.6rem; padding: 0.5rem 0.7rem; border-radius: 10px; color: var(--t-text-muted); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); }
+  .steps { list-style: none; margin: 0.25rem 0; padding: 0; display: grid; gap: 0.5rem; }
+  .steps li { display: grid; grid-template-columns: 1rem 1fr auto; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; border-radius: 8px; color: var(--t-text-muted); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); }
   .steps li.now { border-color: color-mix(in srgb, var(--t-accent) 55%, transparent); color: var(--t-text); }
   .dot { width: 0.85rem; height: 0.85rem; border-radius: 50%; border: 2px solid var(--t-border); }
-  .name { font-weight: 600; }
-  .word { font-size: 0.8125rem; font-weight: 700; }
+  .name { font-weight: 500; }
+  .word { font-size: 0.8125rem; font-weight: 500; }
   .done { color: var(--text-2); }
   .done .dot { background: var(--ok); border-color: var(--ok); }
   .done .word { color: var(--ok); }
@@ -163,8 +163,8 @@
   .now .dot { border-color: var(--t-accent); background: var(--t-accent-soft); }
   .failed { color: var(--err); }
   .failed .dot { background: var(--err); border-color: var(--err); }
-  .line-row { display: flex; align-items: center; gap: 0.6rem; min-height: 28px; }
-  .line { margin: 0; font-weight: 700; color: var(--text); }
+  .line-row { display: flex; align-items: center; gap: 0.5rem; min-height: 28px; }
+  .line { margin: 0; font-weight: 500; color: var(--text); }
   .eta, .note, .hint { margin: 0; color: var(--text-2); }
   .note { font-size: 0.875rem; }
   @media (prefers-reduced-motion: no-preference) {

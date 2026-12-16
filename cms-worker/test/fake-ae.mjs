@@ -6,7 +6,7 @@
 //
 // It answers exactly the SQL grammar aeSelect() writes (nothing more; anything else is a 422 like the real API):
 //   SELECT item, ... FROM <dataset> WHERE cond AND ... [GROUP BY col, ...] [ORDER BY alias ASC|DESC, ...] [LIMIT n] FORMAT JSON
-//   item: <col> AS a | toStartOfInterval(timestamp, INTERVAL '1' MINUTE) AS a | SUM(_sample_interval) AS a | SUM(_sample_interval * double1) AS a | MAX(<col>) AS a | COUNT(DISTINCT <col>) AS a
+//   item: <col> AS a | timestamp AS a | toStartOfInterval(timestamp, INTERVAL '1' MINUTE) AS a | SUM(_sample_interval) AS a | SUM(_sample_interval * double1) AS a | MAX(<col>) AS a | COUNT(DISTINCT <col>) AS a
 //   cond: <col> =|!=|>|>=|<|<= <literal> | <col> [NOT] IN (<literal>, ...) | timestamp >=|< toDateTime(<seconds>)
 // by running the same aggregation in JavaScript over the fixture rows. Like ClickHouse it quotes 64-bit integer
 // results ("12", type UInt64), and an aggregate-only query over no rows still gives one row of zeros.
@@ -92,8 +92,8 @@ export function parse(sql) {
   const col = () => {
     if (peek('toStartOfInterval')) return minute();
     const t = take();
-    if (t.t !== 'id' || !RAW.test(t.v) || t.v === 'timestamp' || t.v === '_sample_interval') throw new Error(`bad column ${t.v}`);
-    return t.v;
+    if (t.t !== 'id' || !RAW.test(t.v) || t.v === '_sample_interval') throw new Error(`bad column ${t.v}`);
+    return t.v === 'timestamp' ? TS_COL : t.v; // 'timestamp' as a column is aeSelect's { timestamp: true } item (WHERE reads it apart)
   };
   const literal = () => {
     const t = take();
@@ -180,6 +180,9 @@ export function parse(sql) {
 
 // The pseudo column of aeSelect's { minute: true } item: the start of the point's minute, 'YYYY-MM-DD HH:MM:SS' (UTC).
 const MINUTE_COL = '__minute';
+// The pseudo column of aeSelect's { timestamp: true } item: the point's own time, 'YYYY-MM-DD HH:MM:SS' (UTC).
+const TS_COL = '__timestamp';
+const tsOf = (ms) => new Date(Math.floor(ms / 1000) * 1000).toISOString().slice(0, 19).replace('T', ' ');
 const minuteOf = (ms) => new Date(Math.floor(ms / 60e3) * 60e3).toISOString().slice(0, 19).replace('T', ' ');
 
 function test(row, w) {
@@ -200,6 +203,7 @@ function test(row, w) {
 // Runs a parsed query over rows. Returns { meta, data } shaped like the SQL API's JSON.
 export function run(q, rows) {
   if (q.items.some((i) => i.col === MINUTE_COL)) rows = rows.map((r) => ({ ...r, [MINUTE_COL]: minuteOf(r.timestamp) }));
+  if (q.items.some((i) => i.col === TS_COL)) rows = rows.map((r) => ({ ...r, [TS_COL]: tsOf(r.timestamp) }));
   const hits = rows.filter((r) => q.where.every((w) => test(r, w)));
   const plain = q.items.filter((i) => !i.agg);
   const aggs = q.items.filter((i) => i.agg);

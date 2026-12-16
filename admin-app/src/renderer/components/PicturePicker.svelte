@@ -310,19 +310,19 @@
 </fieldset>
 
 <style>
-  .picker { margin: 0 0 1rem; padding: 0.75rem 0.9rem 0.25rem; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--surface); min-width: 0; }
-  .picker legend { padding: 0 0.35rem; }
+  .picker { margin: 0 0 1rem; padding: 0.75rem 1rem 0.25rem; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface); min-width: 0; }
+  .picker legend { padding: 0 0.25rem; }
   .row { display: flex; gap: 0.75rem; align-items: flex-start; margin-bottom: 0.75rem; }
-  .grow { flex: 1; min-width: 0; display: grid; gap: 0.4rem; }
+  .grow { flex: 1; min-width: 0; display: grid; gap: 0.5rem; }
   .thumb { width: 6.5rem; height: 4.5rem; object-fit: cover; border-radius: 6px; border: 1px solid var(--line-soft); background: var(--bg-alt); flex: none; }
   .buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
   .row .buttons { margin-bottom: 0; }
   .status { margin: 0 0 0.75rem; font-size: 0.875rem; color: var(--text-2); }
   .result {
-    display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; margin: 0 0 0.75rem; padding: 0.45rem 0.7rem; font-size: 0.875rem; font-weight: 600;
+    display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin: 0 0 0.75rem; padding: 0.5rem 0.75rem; font-size: 0.875rem; font-weight: 500;
     font-variant-numeric: tabular-nums; color: var(--text); background: var(--soft); border-radius: 8px;
   }
-  .check { margin-top: 0.15rem; }
+  .check { margin-top: 0.125rem; }
   /* no edge of its own (the browser's default grey, 2.8:1 on the light page, is replaced by the text colour); the track and thumb carry the accent */
   /* 24 px tall (hit target), and the role colour that passes 3:1 on the card (the bright fill does not in light) */
   input[type='range'] { width: 100%; min-height: 1.5rem; border: 0; color: var(--t-text); accent-color: var(--t-accent); }

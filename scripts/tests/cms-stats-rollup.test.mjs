@@ -444,6 +444,71 @@ test('engage: a malformed answer, a bad status or a missing setting writes nothi
   await assert.rejects(engageDay(env2, D), (e) => e.reason === 'not_configured');
 });
 
+// The engage Worker as a SERVICE BINDING (env.ENGAGE): the rollup must prefer it over the public workers.dev address, because a Worker
+// fetching another Worker of its own account over workers.dev can be refused at Cloudflare's edge as a 404 (error 1042) that the engage
+// Worker never sees: the cron then logged "engage_failed (status 404)" while the engage Worker's own log was empty.
+test('engage: the service binding env.ENGAGE is used instead of the public address, and the address is the fallback', async () => {
+  const bound = fakeEngage();
+  const wrongHost = fakeEngage(); // what the address would reach: it must stay unused while a binding exists
+  const { env } = setup([], { ENGAGE: bound, engage: wrongHost });
+  await engageDay(env, D, { at: NOW });
+  assert.equal(bound.calls.length, 1);
+  assert.equal(bound.calls[0].day, D);
+  assert.equal(bound.calls[0].auth, `Bearer ${ETOKEN}`);
+  assert.equal(wrongHost.calls.length, 0);
+  // no binding: the address, exactly as before
+  const { env: env2, engage: viaAddress } = setup([]);
+  await engageDay(env2, D, { at: NOW });
+  assert.equal(viaAddress.calls.length, 1);
+});
+
+test('engage: a call through the binding is still counted on the cron run budget', async () => {
+  const bound = fakeEngage();
+  const { env } = setup([], { ENGAGE: bound });
+  const at = Date.parse(`${D}T22:15:00Z`);
+  const jobs = withRollupJobs(JOBS).filter((j) => j.name === 'engage');
+  const withCall = await runCron(env, ctx, at, jobs);
+  assert.deepEqual(withCall.failed, []);
+  assert.equal(bound.calls.length, 3); // yesterday and the two days before it
+  const none = setup([], { ENGAGE: bound, ENGAGE_ADMIN_TOKEN: '' });
+  const before = bound.calls.length;
+  const out = await runCron(none.env, ctx, at, jobs);
+  assert.equal(out.failed[0].name, 'engage');
+  assert.equal(bound.calls.length, before); // not configured: nothing sent
+  assert.ok(withCall.subrequests >= 3 + 3, `3 route calls and the D1 work count: ${withCall.subrequests}`);
+});
+
+test('engage: a refusal says who answered, in fixed words (never the body), so a 404 is no guessing game', async () => {
+  const answer = (status, body) => ({ calls: [], fetch: async () => new Response(body, { status }) });
+  const cases = [
+    // the engage Worker's own last route: an old deploy without stats-day says exactly this to an authenticated call
+    [404, JSON.stringify({ error: 'Not found.' }), /has no stats-day route: deploy worker\//],
+    // Cloudflare's edge refusing a same-account workers.dev fetch, a wrong host, a different site: not the engage Worker's JSON
+    [404, 'error code: 1042', /the answer is not from the engage Worker/],
+    [404, '<!doctype html><title>There is nothing here yet</title>', /the answer is not from the engage Worker/],
+    [401, JSON.stringify({ error: 'Unauthorized.' }), /answered by the engage Worker/],
+    [500, JSON.stringify({ error: `boom ${ETOKEN}` }), /answered by the engage Worker/],
+  ];
+  for (const [status, body, expected] of cases) {
+    const { env } = setup([], { ENGAGE: answer(status, body) });
+    const e = await engageDay(env, D, { at: NOW }).catch((x) => x);
+    assert.equal(e.message, 'engage_failed');
+    assert.equal(e.reason, `status ${status}`);
+    assert.match(e.detail, expected);
+    assert.doesNotMatch(JSON.stringify({ m: e.message, r: e.reason, d: e.detail }), new RegExp(ETOKEN));
+    assert.deepEqual(await all(env, 'SELECT * FROM st_engage_day'), []);
+  }
+  // what lands in st_jobs for the cron's retry: the status AND who answered
+  const { env } = setup([], { ENGAGE: answer(404, JSON.stringify({ error: 'Not found.' })) });
+  const at = Date.parse(`${D}T22:15:00Z`);
+  const jobs = withRollupJobs(JOBS).filter((j) => j.name === 'engage');
+  const out = await runCron(env, ctx, at, jobs);
+  assert.equal(out.failed[0].name, 'engage');
+  const row = await jobRow(env, 'engage', D);
+  assert.equal(row.status, 'failed');
+  assert.equal(row.error, 'engage_failed (status 404): the engage Worker has no stats-day route: deploy worker/');
+});
+
 test('engage: every night the last 3 finished days are rolled again, so a late approval shows', async () => {
   let comments = 1;
   const engage = fakeEngage((d) => ({ comments: d === day(-1) ? [{ slug: 'a-post', n: comments }] : [], reactions: [], signups: { confirmed: 0, unsubscribed: 0 }, reads: { utcDay: d, rows: [] } }));

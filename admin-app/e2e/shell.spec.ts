@@ -1,7 +1,7 @@
 // The shell end to end (Plan 1b Task 2), on this spec's OWN dev server: owner, admin and publisher are set up over HTTP
 // by a helper (one code email each), then each signs in to the app once (one more each; the limit is 5 an hour).
 //
-// Owner: the FULL ACCESS strip and the CEO badge (never clipped), a 60-character name that does not widen the 256 px
+// Owner: the CEO tag (never clipped), a 60-character name that does not widen the 256 px
 // sidebar, the rail (64 px, items keep their names) surviving a reload, and at 1000 x 700 the drawer: opened from the
 // menu button, Tab stays inside, Esc closes it and focus returns to the menu button. Admin and publisher: their badge
 // and menu. Pictures (light and dark at 1440 x 900, the drawer at 1000 x 700) go to E2E_SHOTS when it is set.
@@ -81,11 +81,10 @@ test.afterAll(async () => {
 let ownerApp: ElectronApplication;
 let ownerWin: Page;
 
-test('owner: FULL ACCESS, the CEO badge whole, a 60-character name inside a 256 px sidebar', async () => {
+test('owner: the CEO tag whole, a 60-character name inside a 256 px sidebar', async () => {
   test.setTimeout(150_000);
   ({ app: ownerApp, win: ownerWin } = await start(OWNER_EMAIL, OWNER_PW, team.owner));
   const win = ownerWin;
-  await expect(side(win).getByText('Full access')).toBeVisible();
   const badge = win.getByTestId('role-badge');
   await expect(badge).toHaveText('CEO');
   const b = await badge.boundingBox();
@@ -102,7 +101,6 @@ test('owner: FULL ACCESS, the CEO badge whole, a 60-character name inside a 256 
   // signInApp opens Posts after landing (the Dashboard as the first page is checked in dashboard.spec)
   await expect(nav(win, 'Posts')).toHaveAttribute('aria-current', 'page');
   await expect(win.getByRole('link', { name: 'Visit site' })).toHaveAttribute('href', 'https://mayobebros.com/');
-  await expect(win.getByText('Live', { exact: true })).toBeVisible();
   await shoot(win, 'owner-1440');
 });
 
@@ -111,10 +109,6 @@ test('owner: the rail (64 px, names kept) survives a reload, then opens again', 
   await win.getByRole('button', { name: 'Collapse menu' }).click();
   await expect.poll(async () => Math.round((await side(win).boundingBox())!.width)).toBe(64);
   await expect(nav(win, 'Team')).toHaveAttribute('title', 'Team');
-  // FULL ACCESS keeps its words for screen readers in the rail (visually hidden, not display: none)
-  await expect(side(win).getByText('Full access')).toHaveCount(1);
-  expect(await side(win).locator('.ftext').evaluate((el) => getComputedStyle(el).display)).not.toBe('none');
-  await expect(side(win).locator('.full')).toMatchAriaSnapshot('- paragraph: Full access');
   await nav(win, 'Team').click();
   await expect(win.getByRole('heading', { name: 'Team', level: 1 })).toBeVisible();
   await win.reload();
@@ -201,11 +195,10 @@ test('owner at 1000 x 700: the drawer keeps focus inside, Esc closes it, focus r
   await expect.poll(async () => Math.round((await side(win).boundingBox())?.width ?? 0)).toBe(256);
 });
 
-test('admin: the ADMIN badge, no Team or Activity, no FULL ACCESS', async () => {
+test('admin: the Admin tag, no Team or Activity', async () => {
   test.setTimeout(150_000);
   const { win } = await start(ADMIN.email, ADMIN.password, team.members[ADMIN.email]);
-  await expect(win.getByTestId('role-badge')).toHaveText('ADMIN');
-  await expect(side(win).getByText('Full access')).toHaveCount(0);
+  await expect(win.getByTestId('role-badge')).toHaveText('Admin');
   await expect(nav(win, 'Team')).toHaveCount(0);
   await expect(nav(win, 'Activity')).toHaveCount(0);
   await expect(nav(win, 'Settings')).toHaveCount(0); // the key vault is the owner's only
@@ -213,10 +206,10 @@ test('admin: the ADMIN badge, no Team or Activity, no FULL ACCESS', async () => 
   await shoot(win, 'admin-1440');
 });
 
-test('publisher: the PUBLISHER badge and the publisher menu', async () => {
+test('publisher: the Publisher tag and the publisher menu', async () => {
   test.setTimeout(150_000);
   const { win } = await start(PUB.email, PUB.password, team.members[PUB.email]);
-  await expect(win.getByTestId('role-badge')).toHaveText('PUBLISHER');
+  await expect(win.getByTestId('role-badge')).toHaveText('Publisher');
   await expect(nav(win, 'Team')).toHaveCount(0);
   await expect(nav(win, 'Activity')).toHaveCount(0);
   await expect(nav(win, 'Settings')).toHaveCount(0);

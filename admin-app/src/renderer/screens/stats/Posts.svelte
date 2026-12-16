@@ -5,7 +5,7 @@
   // opens that post's own numbers (PostStats). A request that failed says so with Retry; the server's refusal has no Retry.
   import { me } from '../../lib/stores';
   import { cms, safe } from '../../lib/cms';
-    import { waitFlag } from '../../lib/loading';
+  import { waitFlag } from '../../lib/loading';
   import { reveal } from '../../lib/reveal';
   import { failedCard, eatDay, effectiveRangeLabel, clampedNote, sourceLabel, type Loaded } from '../../lib/stats';
   import type { StatsRange } from '../../lib/statsView';
@@ -14,6 +14,7 @@
   import PostStats from './PostStats.svelte';
   import Loader from '../../ui/Loader.svelte';
   import Button from '../../ui/Button.svelte';
+  import Info from './Info.svelte';
 
   let { range, slug = null, onopen, onback }: { range: StatsRange; slug?: string | null; onopen: (slug: string) => void; onback: () => void } = $props();
 
@@ -88,11 +89,11 @@
         <button type="button" role="tab" id="posts-tab-{t.id}" aria-selected={sort === t.id} aria-controls="posts-list"
           tabindex={sort === t.id ? 0 : -1} onclick={() => (sort = t.id)}>{t.label}</button>
       {/each}
+      <Info text={tab.rule} label="How {tab.label} is worked out" cls="" tipTestid="posts-rule" />
     </div>
-    <p class="rule" data-testid="posts-rule">{tab.rule}</p>
     <p class="visually-hidden" role="status" aria-live="polite" data-testid="posts-status">{status}</p>
 
-    <section id="posts-list" class="card glass" role="tabpanel" aria-labelledby="posts-tab-{sort}" data-testid="posts-list" use:reveal>
+    <section id="posts-list" class="panel" role="tabpanel" aria-labelledby="posts-tab-{sort}" data-testid="posts-list" use:reveal>
       {#if loading || $waitShown}
         <Loader label="Loading posts" shown={$waitShown} size="lg" />
       {:else if fail}
@@ -103,7 +104,7 @@
       {:else if !asked}
         <p class="none" data-testid="posts-empty">{emptyText(sort, null, range)}</p>
       {:else if answer}
-        <p class="range-line">{rangeLine}. Days in Dar es Salaam time.</p>
+        <p class="range-line">{rangeLine}<Info text={`Source: ${src}`} label="Where these numbers come from" cls="source" /></p>
         {#if clamp}<p class="range-line" data-testid="clamped-note">{clamp}</p>{/if}
         {#if (sort === 'rising' || sort === 'falling') && compare}<p class="range-line" data-testid="compare-line">{compare}</p>{/if}
         {#if note}<p class="range-line" data-testid="trend-note">{note}</p>{/if}
@@ -113,7 +114,6 @@
         {:else}
           <p class="none" data-testid="posts-empty">{emptyText(sort, answer, range)}</p>
         {/if}
-        <p class="source" data-source={answer.source ?? 'counter'}>Source: {src}</p>
       {/if}
     </section>
   </div>
@@ -121,18 +121,19 @@
 
 <style>
   .posts { display: grid; gap: 0.75rem; min-width: 0; }
-  .sub { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+  .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
   .sub:focus { outline: none; }
   [role='tab'] {
-    min-height: 2.75rem; padding: 0.4rem 0.85rem; font: inherit; font-size: 0.875rem; font-weight: 600; color: var(--t-text-muted);
-    background: none; border: 1px solid var(--t-border); border-radius: 999px; cursor: pointer;
+    min-height: 2rem; padding: 0.25rem 0.7rem; font: inherit; font-size: 0.875rem; font-weight: 400; color: var(--t-text-muted);
+    background: none; border: 1px solid transparent; border-radius: 8px; cursor: pointer;
+    transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
   }
-  [role='tab'][aria-selected='true'] { color: var(--t-text); background: var(--t-surface-strong); border-color: var(--t-text); }
+  [role='tab']:hover { color: var(--t-text); background: var(--t-hover); }
+  [role='tab'][aria-selected='true'] { color: var(--t-text); background: var(--t-selected); border-color: var(--t-hairline); }
   [role='tab']:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
-  .rule { margin: 0; font-size: 0.875rem; color: var(--t-text-muted); }
-  .card { padding: 1rem 1.25rem; border-radius: var(--radius); min-width: 0; color: var(--t-text); }
-  .range-line, .source { margin: 0 0 0.5rem; font-size: 0.8125rem; color: var(--t-text-muted); }
-  .source { margin: 0.5rem 0 0; }
-  .none { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--t-text-muted); }
+  .panel { padding: 1rem 1.25rem; border: 1px solid var(--t-hairline); border-radius: var(--radius); background: var(--t-surface); min-width: 0; color: var(--t-text); }
+  .range-line { margin: 0 0 0.5rem; display: flex; align-items: center; gap: 0.4rem; font-size: 0.8125rem; color: var(--t-text-muted); }
+  .none { margin: 0; font-size: 0.9375rem; color: var(--t-text-muted); }
   .fail { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+  @media (prefers-reduced-motion: reduce) { [role='tab'] { transition: none; } }
 </style>

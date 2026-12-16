@@ -47,6 +47,12 @@
       "migrations_dir": "migrations"
     }
   ],
+  // The engage Worker, called by name instead of by its public workers.dev address: a Worker may not fetch another Worker of the
+  // same account over workers.dev (Cloudflare may refuse it at its edge, error 1042, before the engage Worker sees the request, which would fit
+  // the cron's `engage` job logging "engage_failed (status 404)" while the engage Worker's own log shows no such request).
+  // src/stats/cf.js engageFetchText uses env.ENGAGE first and falls back to ENGAGE_ORIGIN; src/comments.js does the same.
+  // The Worker named here must exist in this account (worker/wrangler.jsonc "name").
+  "services": [{ "binding": "ENGAGE", "service": "mayobe-engage" }],
   "r2_buckets": [
     {
       "binding": "MEDIA",

@@ -266,7 +266,10 @@ export function minuteTable(minutes: unknown) {
 }
 
 let regions: Intl.DisplayNames | null = null;
+/** Cloudflare's two special country codes: XX is "no country known", T1 is the Tor network. */
+const SPECIAL_COUNTRIES: Record<string, string> = { XX: '(not known)', T1: 'Tor network' };
 export function countryName(code: string): string {
+  if (SPECIAL_COUNTRIES[code]) return SPECIAL_COUNTRIES[code];
   if (!/^[A-Z]{2}$/.test(code)) return code || '(not known)';
   try {
     regions ??= new Intl.DisplayNames(['en'], { type: 'region' });
@@ -274,6 +277,30 @@ export function countryName(code: string): string {
   } catch {
     return code;
   }
+}
+
+/** A list's rows with the "(other)" row (everything below the kept top rows) last, whatever its count; the rest keep their order. */
+export function otherLast<T>(rows: readonly T[], keyOf: (row: T) => unknown): T[] {
+  const isOther = (r: T) => keyOf(r) === '(other)';
+  return [...rows.filter((r) => !isOther(r)), ...rows.filter(isOther)];
+}
+
+/** A browser name the way Cloudflare sends it ("ChromeMobile", "MobileSafari", "Samsung Browser") as people say it. */
+const BROWSER_NAMES: Record<string, string> = {
+  ChromeMobile: 'Chrome (mobile)', ChromeMobileiOS: 'Chrome (iPhone)', ChromeWebView: 'Chrome (in an app)', MobileSafari: 'Safari (mobile)',
+  'Mobile Safari': 'Safari (mobile)', 'Mobile Safari UI/WKWebView': 'Safari (in an app)', FirefoxMobile: 'Firefox (mobile)', EdgeMobile: 'Edge (mobile)',
+  OperaMobile: 'Opera (mobile)', OperaMini: 'Opera Mini', 'Opera Mini': 'Opera Mini', SamsungBrowser: 'Samsung Internet', 'Samsung Browser': 'Samsung Internet',
+  UCBrowser: 'UC Browser', 'UC Browser': 'UC Browser', 'Android Browser': 'Android browser', AndroidBrowser: 'Android browser',
+  'Microsoft Edge': 'Edge', MSIE: 'Internet Explorer', IE: 'Internet Explorer',
+};
+export function browserName(key: string): string {
+  const k = key.trim();
+  if (!k) return '(not known)';
+  if (k === '(other)') return '(everything else)';
+  if (BROWSER_NAMES[k]) return BROWSER_NAMES[k];
+  const spaced = k.replace(/([a-z])([A-Z])/g, '$1 $2');
+  const m = /^(.*?)\s*Mobile$/.exec(spaced);
+  return m && m[1] ? `${m[1]} (mobile)` : spaced;
 }
 
 export type ListKind = 'page' | 'channel' | 'country';
@@ -311,16 +338,22 @@ export function listRows(list: unknown, kind: ListKind) {
 
 // ---------- refreshing ----------
 
-export const REFRESH_MS = 60_000;
+/** How often a live screen asks again while its window has the focus: Real time every 15 s, the Overview's "today so far" every 30 s. */
+export const REFRESH_MS = 15_000;
+export const OVERVIEW_REFRESH_MS = 30_000;
+/** A visible window that does not have the focus (a second screen) asks this slowly. A hidden window asks nothing. */
+export const UNFOCUSED_REFRESH_MS = 120_000;
+/** Used only while the window has the focus: no input for this long stops the updates (the Refresh button starts them again). */
 export const IDLE_STOP_MS = 30 * 60_000;
-export const DAILY_CALLS = 600;
+/** The app's own limit on live asks per person per Dar es Salaam day (15 s for ten hours is 2,400): one panel is open at a time. */
+export const DAILY_CALLS = 2_400;
 /** localStorage: { "<userId>": { day: 'YYYY-MM-DD' (Dar es Salaam), n } }, today's counts only. */
 export const CALLS_KEY = 'mb-admin-stats-calls';
 
-/** Real time refreshes by itself only while the page is visible, the window has focus and someone used the app in
- * the last 30 minutes. */
+/** A live screen refreshes by itself only while the page is visible; with the focus, only while someone used the app
+ * in the last 30 minutes (a window without the focus asks slowly and has no idle stop: nobody could give input). */
 export function mayAutoRefresh(s: { visible: boolean; focused: boolean; lastInput: number; now: number }): boolean {
-  return s.visible && s.focused && s.now - s.lastInput < IDLE_STOP_MS;
+  return s.visible && (!s.focused || s.now - s.lastInput < IDLE_STOP_MS);
 }
 
 type KeyStore = { getItem(k: string): string | null; setItem(k: string, v: string): void };

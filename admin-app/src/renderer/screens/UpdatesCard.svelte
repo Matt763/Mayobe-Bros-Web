@@ -48,18 +48,18 @@
 </section>
 
 <style>
-  .upd .now { margin: 0 0 0.75rem; padding: 0.75rem 0.9rem; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--t-surface-strong); }
+  .upd .now { margin: 0 0 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--t-surface-strong); }
   .upd .now.good { border-left: 4px solid var(--t-ok); }
   .upd .now.warn { border-left: 4px solid var(--t-warn); }
-  .head { margin: 0; font-weight: 700; color: var(--text); }
+  .head { margin: 0; font-weight: 500; color: var(--text); }
   .detail { margin: 0.25rem 0 0; color: var(--text); overflow-wrap: anywhere; }
-  .upd .bar { position: relative; height: 0.5rem; margin: 0 0 0.9rem; border-radius: 999px; overflow: hidden; background: var(--t-hairline); }
+  .upd .bar { position: relative; height: 0.5rem; margin: 0 0 1rem; border-radius: 999px; overflow: hidden; background: var(--t-hairline); }
   .fill { position: absolute; inset: 0; background: var(--t-accent-fill); transform-origin: left center; transition: transform 0.25s ease-out; }
-  .notes { margin: 0 0 0.9rem; }
-  .notes summary { cursor: pointer; font-weight: 600; min-height: 2.75rem; display: flex; align-items: center; }
+  .notes { margin: 0 0 1rem; }
+  .notes summary { cursor: pointer; font-weight: 500; min-height: 2.75rem; display: flex; align-items: center; }
   .notes p { margin: 0.25rem 0 0; white-space: pre-line; overflow-wrap: anywhere; color: var(--text); }
-  .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
-  .upd :global(.upd-btn) { min-height: 2.75rem; display: inline-flex; align-items: center; gap: 0.45rem; }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .upd :global(.upd-btn) { min-height: 2.75rem; display: inline-flex; align-items: center; gap: 0.5rem; }
   @media (prefers-reduced-motion: no-preference) {
     .upd .now { animation: upd-card-in 0.3s ease-out backwards; }
     .bar.wait .fill { animation: upd-wait 1.1s ease-in-out infinite alternate; }

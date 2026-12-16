@@ -126,7 +126,7 @@
       {/if}
     </div>
     <div>
-      <p class="how">Scan the QR code with an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Aegis). No camera? Type this key in the app instead:</p>
+      <p class="how">Scan the QR code with an authenticator app. No camera? Type this key in the app instead:</p>
       <p class="secret-row">
         <code id="totp-secret" data-testid="totp-secret" aria-label="Setup key">{groupSecret(secret)}</code>
         <button type="button" class="btn btn-secondary" onclick={copy} disabled={!secret}>Copy key</button>
@@ -153,7 +153,7 @@
   .how { margin: 0 0 0.75rem; color: var(--text-2); }
   .secret-row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin: 0 0 0.5rem; }
   code {
-    padding: 0.4rem 0.6rem;
+    padding: 0.5rem 0.5rem;
     font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
     font-size: 1rem;
     letter-spacing: 0.04em;

@@ -45,7 +45,7 @@
 {/if}
 
 <section class="conflict" aria-labelledby="cv-title" data-testid="conflict-view">
-  <div class="cv-head"><span class="cv-icon"><Icon name="circle-alert" size={20} /></span><h2 id="cv-title" tabindex="-1" bind:this={heading}>{PUBLISH_TEXT.conflictTitle}</h2></div>
+  <div class="cv-head"><span class="cv-icon"><Icon name="circle-alert" size={18} /></span><h2 id="cv-title" tabindex="-1" bind:this={heading}>{PUBLISH_TEXT.conflictTitle}</h2></div>
   {#if live}
     <p class="lead">{PUBLISH_TEXT.conflictText}</p>
     <p class="sum">
@@ -108,32 +108,32 @@
 
 <style>
   .conflict {
-    display: grid; gap: 0.6rem; margin-bottom: 1.5rem; padding: 1.25rem 1.4rem; border-radius: var(--radius);
-    background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-left: 4px solid var(--t-danger); box-shadow: var(--t-glass-shadow);
+    display: grid; gap: 0.5rem; margin-bottom: 1.5rem; padding: 1.25rem 1.5rem; border-radius: var(--radius);
+    background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-left: 3px solid var(--t-danger);
   }
-  .cv-head { display: flex; align-items: center; gap: 0.6rem; }
-  .cv-icon { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; flex: none; border-radius: 10px; color: var(--t-danger); background: var(--t-danger-bg); }
+  .cv-head { display: flex; align-items: center; gap: 0.5rem; }
+  .cv-icon { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; flex: none; border-radius: 8px; color: var(--t-danger); background: var(--t-danger-bg); }
   .table th[scope="row"] { text-transform: none; letter-spacing: 0; font-size: 0.875rem; color: var(--t-text); }
   h2 { margin: 0; font-size: 1.25rem; }
   h3 { margin: 0.75rem 0 0; font-size: 1rem; }
   .lead, .sum, .hint { margin: 0; color: var(--text-2); }
-  .sum { font-weight: 600; color: var(--text); }
-  .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+  .sum { font-weight: 500; color: var(--text); }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .scroll { overflow: auto; max-height: 28rem; border: 1px solid var(--line-soft); border-radius: 8px; }
   .table { width: 100%; }
-  .table th[scope='row'] { white-space: nowrap; font-weight: 600; }
+  .table th[scope='row'] { white-space: nowrap; font-weight: 500; }
   .table td { overflow-wrap: anywhere; }
   tr.changed { background: color-mix(in srgb, var(--soft) 55%, transparent); }
-  .flag { display: block; font-size: 0.75rem; font-weight: 700; color: var(--err); }
+  .flag { display: block; font-size: 0.75rem; font-weight: 500; color: var(--err); }
   .empty { color: var(--text-3); font-style: italic; }
   .diff { width: 100%; border-collapse: collapse; table-layout: fixed; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 0.8125rem; }
-  .diff th { position: sticky; top: 0; padding: 0.4rem 0.6rem; text-align: left; font-family: system-ui, sans-serif; background: var(--bg-alt); color: var(--text); border-bottom: 1px solid var(--line); }
-  .diff td { padding: 0.15rem 0.5rem; vertical-align: top; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .diff th { position: sticky; top: 0; padding: 0.5rem 0.5rem; text-align: left; font-family: system-ui, sans-serif; background: var(--bg-alt); color: var(--text); border-bottom: 1px solid var(--line); }
+  .diff td { padding: 0.125rem 0.5rem; vertical-align: top; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
   .diff .n { width: 3.25rem; text-align: right; color: var(--text-3); user-select: none; }
   .diff .t { width: calc(50% - 3.25rem); }
   .diff td.del { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--text); }
   .diff td.add { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--text); }
-  .mark { display: inline-block; width: 1.1em; font-weight: 700; }
+  .mark { display: inline-block; width: 1.1em; font-weight: 500; }
   .del .mark { color: var(--err); }
   .add .mark { color: var(--ok); }
   .skip td { text-align: center; font-family: system-ui, sans-serif; color: var(--text-3); background: var(--bg-alt); }

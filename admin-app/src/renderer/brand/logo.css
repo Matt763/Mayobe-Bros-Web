@@ -24,7 +24,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.65rem;
+  gap: 0.75rem;
   padding: 1.5rem 0;
   color: var(--t-text-muted);
   opacity: 0;
@@ -41,13 +41,13 @@
 /* beside a line of small text (Calendar, Readiness, the opening post) 28 px stood a head taller than the words */
 .mbl-loader.inline.sm { --mbl-size: 1.25rem; }
 /* inside a button the logo is the size of the text, beside the button's own words */
-button .mbl-loader.inline, button .mbl-loader.inline.sm { --mbl-size: 1.25em; gap: 0.45rem; margin: -0.2em 0; color: inherit; }
+button .mbl-loader.inline, button .mbl-loader.inline.sm { --mbl-size: 1.25em; gap: 0.5rem; margin: -0.2em 0; color: inherit; }
 /* a button's busy words show at once, as before; only the logo beside them waits for SHOW_AFTER_MS */
 button .mbl-loader { opacity: 1; }
 button .mbl-loader > .mbl { opacity: 0; transition: opacity 200ms ease-out; }
 button .mbl-loader.is-shown > .mbl { opacity: 1; }
 .mbl-loader > .mbl { width: var(--mbl-size); flex: none; }
-.mbl-loader .mbl-label { font-size: 0.8125rem; font-weight: 600; line-height: 1.3; }
+.mbl-loader .mbl-label { font-size: 0.8125rem; font-weight: 500; line-height: 1.3; }
 button .mbl-loader .mbl-label { font-size: inherit; font-weight: inherit; }
 .mbl-loader.is-shown > .mbl { animation: mbl-spin var(--mbl-turn) var(--mbl-swirl) infinite; will-change: transform; }
 .mbl-loader.is-shown .mbl-blue { animation: mbl-part-blue var(--mbl-turn) ease-in-out infinite; will-change: transform; }

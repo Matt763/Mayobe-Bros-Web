@@ -131,23 +131,23 @@
 
 <style>
   :global(dialog.ui-dialog.publish-dlg) { width: min(40rem, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); overflow: auto; }
-  h3 { margin: 1rem 0 0.4rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--t-text-muted); }
+  h3 { margin: 1rem 0 0.5rem; font-size: 0.875rem; font-weight: 500; color: var(--t-text-muted); }
   .err-h { color: var(--t-danger); }
   .sum { margin: 0; color: var(--t-text); }
   .lead { margin: 0 0 0.5rem; font-size: 0.875rem; color: var(--t-text); }
-  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; max-height: 16rem; overflow: auto; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; max-height: 16rem; overflow: auto; }
   .item {
-    display: grid; gap: 0.1rem; width: 100%; text-align: left; padding: 0.5rem 0.65rem; font: inherit; font-size: 0.875rem;
+    display: grid; gap: 0.125rem; width: 100%; text-align: left; padding: 0.5rem 0.75rem; font: inherit; font-size: 0.875rem;
     color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-left: 3px solid var(--t-warn);
-    border-radius: 10px; cursor: pointer; overflow-wrap: anywhere;
+    border-radius: 8px; cursor: pointer; overflow-wrap: anywhere;
   }
   .item:hover:not(:disabled) { background: var(--t-accent-soft); }
   .item:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .item.err { border-left-color: var(--t-danger); }
-  .where { font-size: 0.75rem; font-weight: 700; color: var(--t-text-muted); }
+  .where { font-size: 0.75rem; font-weight: 500; color: var(--t-text-muted); }
   .err .where { color: var(--t-danger); }
   .reason { margin-top: 1rem; }
   .reason textarea { width: 100%; }
   .form-error, .status { margin-top: 1rem; }
-  .status { display: flex; align-items: center; gap: 0.6rem; min-height: 28px; }
+  .status { display: flex; align-items: center; gap: 0.5rem; min-height: 28px; }
 </style>

@@ -61,27 +61,27 @@
       <img src={picture} alt="Link-preview picture for {post.title}" width="1200" height="630" loading="lazy"
         onerror={() => (pictureFailed = true)} />
     {:else}
-      <p class="missing"><Icon name="circle-alert" size={15} />Not on the site yet. The next build draws it.</p>
+      <p class="missing"><Icon name="circle-alert" size={16} />Not on the site yet. The next build draws it.</p>
     {/if}
-    <a class="open" href={picture} target="_blank" rel="noopener noreferrer"><Icon name="external-link" size={14} />Open picture</a>
+    <a class="open" href={picture} target="_blank" rel="noopener noreferrer"><Icon name="external-link" size={16} />Open picture</a>
   </div>
 </div>
 
 <style>
-  .share { display: grid; gap: 0.85rem; min-width: 0; padding-bottom: 0.85rem; }
+  .share { display: grid; gap: 0.75rem; min-width: 0; padding-bottom: 0.75rem; }
   .lead { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
-  .place { display: grid; gap: 0.35rem; min-width: 0; }
+  .place { display: grid; gap: 0.25rem; min-width: 0; }
   .place-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-  h3 { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--t-text); }
+  h3 { margin: 0; font-size: 0.875rem; font-weight: 500; color: var(--t-text); }
   .text {
-    margin: 0; padding: 0.55rem 0.65rem; font-size: 0.8125rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere;
+    margin: 0; padding: 0.5rem 0.75rem; font-size: 0.8125rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere;
     color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: 8px;
     user-select: text;
   }
   .text:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
-  .pic { display: grid; gap: 0.4rem; min-width: 0; }
+  .pic { display: grid; gap: 0.5rem; min-width: 0; }
   img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; border-radius: 8px; border: 1px solid var(--t-border); }
-  .missing { display: flex; align-items: center; gap: 0.4rem; margin: 0; font-size: 0.8125rem; color: var(--t-text); }
-  .open { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 1.5rem; justify-self: start; font-size: 0.8125rem; font-weight: 600; color: var(--t-text); text-decoration: underline; text-underline-offset: 3px; }
+  .missing { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-size: 0.8125rem; color: var(--t-text); }
+  .open { display: inline-flex; align-items: center; gap: 0.25rem; min-height: 1.5rem; justify-self: start; font-size: 0.8125rem; font-weight: 500; color: var(--t-text); text-decoration: underline; text-underline-offset: 3px; }
   .open:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; border-radius: 4px; }
 </style>

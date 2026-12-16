@@ -8,13 +8,14 @@
   // Layout (redesign spec 5.9, the old panel's): EditorTop, then the canvas (StatsStrip, CoverBlock, the big title,
   // the address line, Toolbar, the text) beside the 320 px SidePanel of cards (FieldsForm); the preview is a column
   // ("Side by side") or a drawer over the dimmed editor. Focus mode shows only the canvas.
+  import '../live.css';
   import { onMount, onDestroy, tick } from 'svelte';
   import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
-  import { EditorState } from '@codemirror/state';
+  import { EditorState, Compartment } from '@codemirror/state';
   import { BODY_MAX } from '../../shared/caps';
   import { MESSAGES } from '../lib/forms';
   import { basicSetup } from 'codemirror';
-  import { markdown as mdLang } from '@codemirror/lang-markdown';
+  import { markdown as mdLang, markdownLanguage } from '@codemirror/lang-markdown';
   import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
   import { tags as t } from '@lezer/highlight';
   import { cms, safe } from '../lib/cms';
@@ -32,7 +33,12 @@
   import { frontMatterProblems } from '../lib/rules';
   import { SERVER_TEXT } from '../lib/serverErrors';
   import EditorTop from '../components/editor/EditorTop.svelte';
-  import StatsStrip from '../components/editor/StatsStrip.svelte';
+  import StatusBar from '../components/editor/StatusBar.svelte';
+  import LiveOverlays from '../components/editor/LiveOverlays.svelte';
+  import EditBlockDialog from '../components/editor/EditBlockDialog.svelte';
+  import { liveExtensions, redraw, blockOf } from '../lib/live/extension';
+  import { LiveController } from '../lib/live/controller';
+  import { loadEditorView, saveEditorView } from '../lib/editorView';
   import CoverBlock from '../components/editor/CoverBlock.svelte';
   import Toolbar from '../components/editor/Toolbar.svelte';
   import SidePanel from '../components/editor/SidePanel.svelte';
@@ -57,11 +63,12 @@
 
   let {
     draftId,
+    liveSlug = null,
     fresh = {},
     site,
     posts,
     onClose,
-  }: { draftId: string | null; fresh?: Record<string, unknown>; site: Site; posts: PostRow[]; onClose: () => void } = $props();
+  }: { draftId: string | null; liveSlug?: string | null; fresh?: Record<string, unknown>; site: Site; posts: PostRow[]; onClose: () => void } = $props();
 
   let draft = $state<Draft | null>(null);
   let loadError = $state('');
@@ -76,6 +83,24 @@
   let saver = $state<Autosave | null>(null);
   let host: HTMLDivElement | undefined = $state();
   let view: EditorView | null = null;
+  // the same view, for the parts that draw over it (reactive)
+  let viewRef = $state<EditorView | null>(null);
+  // Live view (the default) shows the formatted text with the Markdown marks away from the cursor; Source shows the
+  // Markdown as written. The text is the same either way. One choice per person, kept on this computer.
+  let liveOn = $state(loadEditorView(prefs0()));
+  const modeBox = new Compartment();
+  let cursorKind = $state<'p' | 'h2' | 'h3' | 'other'>('p');
+  let cursorLabel = $state('Paragraph');
+  let editing = $state<{ from: number; to: number; text: string } | null>(null);
+  function prefs0() {
+    return typeof localStorage === 'undefined' ? undefined : localStorage;
+  }
+  const controller = new LiveController({
+    runTool: (k) => applyTool(k),
+    editLine: (l) => (editing = l),
+    live: () => liveOn,
+    storage: prefs0(),
+  });
 
   // what the preview and the checks show: the text 200 ms after the last change (the only pause before the preview)
   const SETTLE_MS = 200;
@@ -95,7 +120,7 @@
 
   // ---------- layout ----------
   // svelte-ignore state_referenced_locally
-  const openedNew = draftId === null; // "New post" for the whole visit; an existing draft or live post is "Edit post"
+  const openedNew = draftId === null && !liveSlug; // "New post" for the whole visit; an existing draft or live post is "Edit post"
   const prefs = typeof localStorage === 'undefined' ? undefined : localStorage;
   let panelOpen = $state(loadPanelOpen(prefs)); // remembered on this computer (mb-admin-editor-panel)
   let previewOpen = $state(false);
@@ -155,6 +180,13 @@
 
   // the slug follows the title while it is empty or still the title's own slug, until someone types a slug
   let slugTouched = $state(false);
+  let titleFocus = $state(false);
+  let slugOpen = $state(false);
+  async function openSlug() {
+    slugOpen = true;
+    await tick();
+    document.getElementById('f-slug')?.focus();
+  }
   function setTitle(v: string) {
     const before = title;
     data.title = v;
@@ -202,6 +234,76 @@
     };
     a = autosave(NEW_DRAFT, { rev: 1, userId: $me?.id ?? 0, clientKey, save });
     mirror(a);
+  }
+
+  // A live post opened for editing has NO server draft: opening it must not make the post "changed" (it used to, and showed
+  // as a draft that kept other people out). Like a new post, the draft is made at the first save: the server copies the live
+  // post (drafts.create {fromLive}), then the person's text is saved on top. Until then the copy kept on this computer is
+  // under mb-admin-draft-live-<slug>; setId() moves it to the draft's own key.
+  const LIVE_KEY = (slug0: string) => `live-${slug0}`;
+  function attachLive(slug0: string) {
+    stopSaver();
+    newId = '';
+    let a!: Autosave;
+    const save = async (s: Snapshot & { rev: number }) => {
+      let rev = s.rev;
+      if (!newId) {
+        const r = await safe(() => cms.call('drafts.create', {}, { fromLive: slug0 }));
+        const d = r.ok ? asDraft(r.data) : null;
+        if (!d) return r.ok ? ({ ok: false, status: 0, error: 'bad_arguments' } as const) : r;
+        newId = d.id;
+        a.setId(d.id);
+        rev = d.rev;
+        if (saver === a) draft = d;
+      }
+      const id = newId;
+      return safe(() => cms.call('drafts.save', { draftId: id }, { ...s, rev }));
+    };
+    a = autosave(LIVE_KEY(slug0), { rev: 1, userId: $me?.id ?? 0, save });
+    mirror(a);
+  }
+
+  /** The live post with no draft: its text and fields as the site has them, and no server draft made. */
+  async function openLive(slug0: string): Promise<boolean> {
+    const r = await safe(() => cms.call('posts.get', { slug: slug0 }));
+    const v = r.ok ? (r.data as { live?: { data?: Record<string, unknown>; body?: string; oid?: string } | null; draft?: unknown } | null) : null;
+    const own = v?.draft ? asDraft(v.draft) : null;
+    if (own) {
+      // a real draft of this post exists (saved by someone, or by this person earlier): it is what opens
+      draft = own;
+      await tick();
+      if (!view) makeView('');
+      start(own);
+      void loadMedia(own);
+      return true;
+    }
+    const live = v?.live;
+    if (!live || typeof live.body !== 'string' || !live.data) return false;
+    const uid = $me?.id ?? 0;
+    const server = { data: live.data, body: live.body, slug: slug0, rev: 1 };
+    draft = { id: '', slug: slug0, data: live.data, body: live.body, rev: 0, baseBlob: live.oid ?? null, liveSlug: slug0, authorId: uid, updatedAt: 0, media: [], clientKey: null };
+    const stored = readStored(globalThis.localStorage ?? null, LIVE_KEY(slug0));
+    const plan = restorePlan(stored, server, uid);
+    const from = plan === 'restore' || plan === 'conflict' ? stored! : server;
+    data = { ...from.data };
+    slug = slug0;
+    await tick();
+    if (!view) makeView('');
+    setText(from.body);
+    attachLive(slug0);
+    notice = '';
+    noticePinned = false;
+    // 'server': nothing is kept on this computer for this post, so the live text is what opens and nothing is changed
+    if (plan === 'same' || plan === 'server') saver!.discard();
+    else {
+      // text kept on this computer from an earlier visit that never reached the server: it comes back, as for any draft
+      notice = AUTOSAVE_TEXT.restored;
+      noticePinned = true;
+      touched = true;
+      saver!.change(snapshot());
+    }
+    settle(true);
+    return true;
   }
 
   /** Save what is waiting now (Save, leaving, signing out, unlocking). True when nothing is left unsaved. */
@@ -333,6 +435,7 @@
     { tag: [t.processingInstruction, t.meta], color: 'var(--text-3)' },
     { tag: t.strong, fontWeight: '700' },
     { tag: t.emphasis, fontStyle: 'italic' },
+    { tag: t.strikethrough, textDecoration: 'line-through' },
     { tag: [t.link, t.url], color: 'var(--link)' },
     { tag: t.monospace, color: 'var(--text-2)' },
     { tag: t.quote, color: 'var(--text-2)', fontStyle: 'italic' },
@@ -363,11 +466,15 @@
             notice = MESSAGES.bodyTooLong;
             return false;
           }),
-          mdLang(),
+          mdLang({ base: markdownLanguage }),
           syntaxHighlighting(mdStyle),
+          modeBox.of(modeExtensions(liveOn)),
+          controller.extension(),
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({ 'aria-labelledby': 'body-label', 'aria-describedby': 'body-hint', 'aria-multiline': 'true', role: 'textbox', spellcheck: 'true' }),
           EditorView.updateListener.of((u) => {
+            controller.update(u);
+            if (u.selectionSet || u.docChanged) trackCursor(u.state);
             if (!u.docChanged || quiet) return;
             body = u.state.doc.toString();
             changed();
@@ -375,6 +482,54 @@
         ],
       }),
     });
+    viewRef = view;
+    controller.attach(view);
+    trackCursor(view.state);
+  }
+
+  const KIND_LABEL: Record<string, string> = {
+    paragraph: 'Paragraph', h2: 'Heading 2', h3: 'Heading 3', heading: 'Heading', ul: 'Bulleted list', ol: 'Numbered list', quote: 'Quote', code: 'Monospace block',
+    table: 'Table', media: 'Video or picture', carousel: 'Carousel', html: 'HTML', rule: 'Divider', figure: 'Picture',
+  };
+  function trackCursor(state: EditorState) {
+    const b = blockOf(state, state.selection.main.head);
+    const k = b?.kind ?? 'paragraph';
+    cursorKind = k === 'paragraph' ? 'p' : k === 'h2' ? 'h2' : k === 'h3' ? 'h3' : 'other';
+    cursorLabel = KIND_LABEL[k] ?? 'Paragraph';
+  }
+
+  /** What differs between the two views: the live decorations and the proportional page look, or neither. */
+  function modeExtensions(live: boolean) {
+    return live
+      ? [liveExtensions({ media: () => media, edit: (l) => (editing = l) }), EditorView.editorAttributes.of({ class: 'cm-mode-live' })]
+      : [EditorView.editorAttributes.of({ class: 'cm-mode-source' })];
+  }
+
+  function toggleView() {
+    liveOn = !liveOn;
+    saveEditorView(prefs0(), liveOn);
+    view?.dispatch({ effects: modeBox.reconfigure(modeExtensions(liveOn)) });
+    controller.schedule();
+    view?.focus();
+  }
+
+  // a picture added or removed: the figures in the text draw again
+  $effect(() => {
+    void media;
+    if (view && liveOn) view.dispatch({ effects: redraw.of(null) });
+  });
+
+  function saveEditedLine(line: string) {
+    const e = editing;
+    editing = null;
+    if (!view || !e) return;
+    // only that line, and only if it is still the line that was opened
+    if (view.state.sliceDoc(e.from, e.to) !== e.text) {
+      toast('The line changed while the dialog was open. Open it again.', 'info');
+      return;
+    }
+    view.dispatch({ changes: { from: e.from, to: e.to, insert: line }, userEvent: 'input.block', scrollIntoView: true });
+    view.focus();
   }
 
   function bytesToDataUrl(bytes: Uint8Array): string {
@@ -445,6 +600,10 @@
   async function load() {
     loadError = '';
     const id = draft?.id || draftId;
+    if (!id && liveSlug) {
+      if (!(await openLive(liveSlug))) loadError = 'The post could not be opened. Try again.';
+      return;
+    }
     if (!id) {
       // a new post: no server draft yet. This person's own copy of a new post left unsaved comes back; another
       // person's copy is not shown (and is replaced at the first change, as for any draft).
@@ -503,6 +662,27 @@
   const draftShown = draftWait.shown;
   $effect.pre(() => draftWait.set(!draft && !loadError && !published));
   let bodyEl: HTMLDivElement | undefined = $state();
+  // the page is at least as tall as the window, so the status bar rests on the window's bottom edge even for an empty or a short post
+  // (position: sticky only holds it there once the text is longer than the window)
+  let canvasEl: HTMLDivElement | undefined = $state();
+  let canvasMin = $state(0);
+  function fitCanvas() {
+    if (!canvasEl) return;
+    const top = canvasEl.getBoundingClientRect().top + window.scrollY;
+    canvasMin = Math.max(0, Math.round(window.innerHeight - top));
+  }
+  $effect(() => {
+    if (!canvasEl) return;
+    fitCanvas();
+    const root = canvasEl.closest('.editor');
+    const ro = new ResizeObserver(() => fitCanvas());
+    if (root) ro.observe(root);
+    window.addEventListener('resize', fitCanvas);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', fitCanvas);
+    };
+  });
   let wasHeld = false;
   $effect(() => {
     const held = $draftShown;
@@ -802,6 +982,12 @@
     else if (id === 'panel') void togglePanel();
     else if (id === 'focus') void toggleFocus();
     else if (id === 'link') openLinks();
+    else if (id === 'source') toggleView();
+    else if (id === 'slash') controller.openSlash();
+    else if (id === 'blockmenu') controller.openBlockMenu();
+    else if (id === 'bubble') controller.focusBubble();
+    else if (id === 'moveup') controller.move(-1);
+    else if (id === 'movedown') controller.move(1);
   }
 
   // ---------- link to a post ----------
@@ -850,11 +1036,13 @@
     }
   }
 
+  const IN_TEXT = new Set<ShortcutId>(['slash', 'blockmenu', 'bubble', 'moveup', 'movedown']);
   function globalKeys(e: KeyboardEvent) {
     if (e.defaultPrevented || document.querySelector('dialog[open]')) return;
     const id = matchShortcut(e, 'editor');
     // the app-wide ones (palette, list) are the shell's; the editor's own are run here
-    if (id && id !== 'palette' && id !== 'help') {
+    // the block keys belong to the text itself (they are in its keymap, from lib/shortcuts.ts)
+    if (id && id !== 'palette' && id !== 'help' && !IN_TEXT.has(id)) {
       e.preventDefault();
       runShortcut(id);
     } else if (e.key === 'Escape' && focusMode) {
@@ -874,6 +1062,10 @@
       return;
     }
     if (field !== 'title' && field !== 'slug') await showPanel();
+    if (field === 'slug') {
+      slugOpen = true;
+      await tick();
+    }
     const el = document.getElementById(`f-${field}`);
     const details = el?.closest('details');
     if (details && !details.open) {
@@ -898,6 +1090,7 @@
     editorFlush.set(null);
     if (settleTimer) clearTimeout(settleTimer);
     stopSaver();
+    controller.destroy();
     view?.destroy();
   });
 </script>
@@ -947,35 +1140,42 @@
     {/if}
     <!-- kept in the page under the conflict view: the text editor must not be destroyed while it is hidden -->
     <div class="body" bind:this={bodyEl} class:held={$draftShown} hidden={!!conflictData} class:with-panel={panelOpen && !focusMode} class:with-preview={previewOpen && previewMode === 'side' && !focusMode}>
-      <div class="canvas glass">
-        <StatsStrip {stats} {grade} passed={passed.passed} total={passed.total}
-          saveText={isNew && !touched ? '' : (STATUS_LABEL[saveStatus] ?? '')} saveWarn={saveStatus === 'offline' || saveStatus === 'conflict' || saveStatus === 'error'}
-          onChecks={openChecks} />
-        <div class="paper">
+      <div class="canvas" bind:this={canvasEl} style:min-height="{canvasMin}px">
+        <div class="paper head">
           <CoverBlock {data} {media} onOpen={openCover} onDrop={dropCover} />
           <div class="title-field">
             <label class="visually-hidden" for="f-title">Title</label>
             <textarea id="f-title" class="title-input" rows="1" placeholder="Post title" value={title} oninput={(e) => setTitle(e.currentTarget.value.replace(/\n/g, ' '))}
+              onfocus={() => (titleFocus = true)} onblur={() => (titleFocus = false)}
               onkeydown={(e) => { if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) e.preventDefault(); }}
               aria-describedby="f-title-count"></textarea>
-            <p class="count" class:over={title.length > 70} id="f-title-count" title="Clear and specific, under 70 characters">{title.length}/70 characters</p>
+            <!-- always in the page for assistive technology; drawn only while the title is being typed or is near the limit -->
+            <p class="count" class:visually-hidden={!(titleFocus || title.length >= 56)} class:over={title.length > 70} id="f-title-count" title="Clear and specific, under 70 characters">{title.length}/70 characters</p>
             <CountNote label="Title" n={title.length} range={{ max: 70 }} />
           </div>
           <div class="address">
-            <label for="f-slug">Slug</label>
-            {#if slugLocked}
-              <input id="f-slug" type="text" value={slug} disabled aria-describedby="f-slug-hint" />
-              <p class="hint" id="f-slug-hint">The address cannot change after the post is published.</p>
-            {:else}
-              <input id="f-slug" type="text" value={slug} oninput={(e) => setSlug(e.currentTarget.value)} spellcheck="false" autocomplete="off"
-                aria-describedby="f-slug-hint{problem?.fields?.slug ? ' f-slug-err' : ''}" aria-invalid={problem?.fields?.slug ? 'true' : undefined} />
-              <p class="hint" id="f-slug-hint">Lowercase words and hyphens. It becomes the address.</p>
+            {#if !slugOpen && !problem?.fields?.slug}
+              <p class="addr-line">
+                <span class="addr-k">Address:</span> <span class="addr-v">/post/{#if typeof data.category === 'string' && data.category}{data.category}/{/if}…/{slug || 'from-the-title'}/</span>
+                {#if slugLocked}<span class="addr-k">Fixed after publishing</span>{:else}<button type="button" class="link-btn" onclick={openSlug}>Edit</button>{/if}
+              </p>
             {/if}
-            {#if problem?.fields?.slug}<p class="field-error" id="f-slug-err">{problem.fields.slug}</p>{/if}
+            <div class="slug-field" hidden={!slugOpen && !problem?.fields?.slug}>
+              <label for="f-slug">Slug</label>
+              {#if slugLocked}
+                <input id="f-slug" type="text" value={slug} disabled aria-describedby="f-slug-hint" />
+                <p class="hint" id="f-slug-hint">The address cannot change after the post is published.</p>
+              {:else}
+                <input id="f-slug" type="text" value={slug} oninput={(e) => setSlug(e.currentTarget.value)} spellcheck="false" autocomplete="off"
+                  aria-describedby="f-slug-hint{problem?.fields?.slug ? ' f-slug-err' : ''}" aria-invalid={problem?.fields?.slug ? 'true' : undefined} />
+                <p class="hint" id="f-slug-hint">Lowercase words and hyphens. It becomes the address.</p>
+              {/if}
+              {#if problem?.fields?.slug}<p class="field-error" id="f-slug-err">{problem.fields.slug}</p>{/if}
+            </div>
           </div>
         </div>
         <div class="tools">
-          <Toolbar onTool={applyTool} onCommand={applyCommand} onLinkPost={openLinks} {pictureOpen} {videoOpen} {focusMode} />
+          <Toolbar onTool={applyTool} onCommand={applyCommand} onLinkPost={openLinks} onToggleView={toggleView} {pictureOpen} {videoOpen} live={liveOn} styleKind={cursorKind} />
         </div>
         <div class="paper text">
           <div id="inline-video" hidden={!videoOpen}>
@@ -1004,10 +1204,12 @@
           <span class="visually-hidden" id="body-label">Text</span>
           <div class="cm" id="body-editor" bind:this={host}></div>
         </div>
+        <StatusBar {stats} {grade} passed={passed.passed} total={passed.total} blockLabel={liveOn ? cursorLabel : 'Source'} {focusMode} onFocus={toggleFocus} onChecks={openChecks}
+          saveText={isNew && !touched ? '' : (STATUS_LABEL[saveStatus] ?? '')} saveWarn={saveStatus === 'offline' || saveStatus === 'conflict' || saveStatus === 'error'} />
       </div>
 
       {#if previewOpen && previewMode === 'side' && !focusMode}
-        <div class="pv-col glass">
+        <div class="pv-col flat">
           <Preview data={settled.data} body={settled.body} {media} bind:mode={previewMode} bind:view={previewView} onClose={closePreview} />
         </div>
       {/if}
@@ -1021,6 +1223,13 @@
         </FieldsForm>
       </SidePanel>
     </div>
+
+    {#if viewRef}
+      <LiveOverlays {controller} view={viewRef} onTool={applyTool} />
+    {/if}
+    {#if editing}
+      <EditBlockDialog text={editing.text} onSave={saveEditedLine} onCancel={() => { editing = null; view?.focus(); }} />
+    {/if}
 
     {#if linkOpen}
       <LinksHelper draft={{ slug: draft.liveSlug ?? slug, category: typeof data.category === 'string' ? data.category : null, label: typeof data.label === 'string' && data.label ? data.label : null, title }}
@@ -1049,19 +1258,18 @@
 
 <style>
   .editor { container: editor / inline-size; max-width: 110rem; }
-  .notice { margin: 0 0 1rem; padding: 0.6rem 0.8rem; font-weight: 600; color: var(--t-text); background: var(--t-accent-soft); border-radius: 8px; }
+  .notice { margin: 0 0 1rem; padding: 0.5rem 0.75rem; font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 8px; }
   /* opaque while it floats over the text: the tint over the strong surface */
   .notice.pinned {
     position: sticky; top: calc(var(--topbar-h) + 0.5rem); z-index: 30;
-    background: linear-gradient(var(--t-accent-soft), var(--t-accent-soft)), var(--t-surface-strong);
     box-shadow: var(--t-shadow-lg);
   }
   .editor.focus .notice.pinned { top: 0; }
   .banner {
-    display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin: 0 0 1rem; padding: 0.7rem 0.9rem;
+    display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin: 0 0 1rem; padding: 0.75rem 1rem;
     background: var(--t-surface-strong); border: 1px solid var(--t-danger); border-radius: 8px;
   }
-  .banner p { margin: 0; font-weight: 600; color: var(--t-text); }
+  .banner p { margin: 0; font-weight: 500; color: var(--t-text); }
   .banner .row { display: flex; gap: 0.5rem; }
 
   /* the canvas beside the panel; the side-by-side preview between them on wide windows, under them on narrower ones */
@@ -1080,36 +1288,50 @@
     .body.with-panel.with-preview :global(.side-panel) { grid-column: auto; grid-template-columns: none; }
   }
 
-  .canvas { min-width: 0; border-radius: var(--radius-lg); }
-  .paper { padding: 1.5rem 2rem 1rem; display: grid; gap: 0.9rem; }
-  .paper.text { padding-top: 0.75rem; padding-bottom: 1.5rem; }
-  .title-field { display: grid; gap: 0.2rem; }
+  /* the page is a document: no box round the text; the toolbar sticks under the top bar, the status bar to the window's bottom edge */
+  .editor { --gutter: 4.5rem; }
+  .canvas { min-width: 0; display: flex; flex-direction: column; }
+  .canvas > .paper.text { flex: 1 1 auto; }
+  .paper { width: 100%; max-width: 56rem; margin-inline: auto; padding: 0 1rem 0 var(--gutter); }
+  .paper.head { display: grid; gap: 0.25rem; padding-top: 0.75rem; }
+  .paper.text { padding: 0.5rem 0 1.5rem; }
+  .canvas > .tools { position: sticky; top: var(--topbar-h); z-index: 20; }
+  .title-field { display: grid; gap: 0.125rem; }
   .title-input {
-    width: 100%; padding: 0.15rem 0; font: inherit; font-size: 2.1rem; font-weight: 800; line-height: 1.2; color: var(--t-text);
+    width: 100%; padding: 0.125rem 0; font: inherit; font-size: 2rem; font-weight: 500; line-height: 1.25; color: var(--t-text);
     background: transparent; border: 0; border-bottom: 1px solid transparent; border-radius: 0; resize: none; field-sizing: content; overflow: hidden;
   }
   .title-input::placeholder { color: var(--t-text-muted); }
   .title-input:focus { outline: none; border-bottom-color: var(--t-focus); }
   .title-input { min-height: 0; }
   .title-field .count { margin: 0; }
-  .address { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0.3rem 0.6rem; }
-  .address label { font-size: 0.8125rem; font-weight: 600; color: var(--t-text-muted); }
-  .address input { min-height: 2rem; padding: 0.25rem 0.55rem; font-size: 0.875rem; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
-  .address .hint, .address .field-error { grid-column: 2; margin: 0; }
-  .inline-list { display: grid; gap: 0.35rem; }
-  .inline-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
-  .inline-list li { display: flex; align-items: center; gap: 0.6rem; font-size: 0.875rem; color: var(--t-text); }
+  .address { display: grid; gap: 0.25rem; padding-bottom: 0.75rem; }
+  .addr-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.5rem; margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
+  .addr-v { min-width: 0; overflow-wrap: anywhere; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
+  .addr-line .link-btn { min-height: 1.5rem; padding: 0 0.25rem; font-size: 0.8125rem; }
+  .slug-field { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0.25rem 0.5rem; }
+  .slug-field[hidden] { display: none; }
+  .slug-field label { font-size: 0.8125rem; font-weight: 500; color: var(--t-text-muted); }
+  .slug-field input { min-height: 2rem; padding: 0.25rem 0.5rem; font-size: 0.875rem; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
+  .slug-field .hint, .slug-field .field-error { grid-column: 2; margin: 0; }
+  .inline-list { display: grid; gap: 0.25rem; }
+  .inline-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; }
+  .inline-list li { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; color: var(--t-text); }
   .inline-list img { width: 3.5rem; height: 2.25rem; object-fit: cover; border-radius: 4px; border: 1px solid var(--t-hairline); }
   .inline-list code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
   /* the text: the site's body size, a generous line */
   .cm { min-height: 28rem; }
   .cm :global(.cm-editor) { min-height: 28rem; color: var(--t-text); background: transparent; font-size: 1.0625rem; }
-  .cm :global(.cm-editor.cm-focused) { outline: 2px solid var(--t-focus); outline-offset: 4px; border-radius: 4px; }
-  .cm :global(.cm-scroller) { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; line-height: 1.75; }
-  .cm :global(.cm-content) { caret-color: var(--t-text); padding: 0.5rem 0; max-width: 46rem; }
+  /* focus is a 2 px bar at the left edge of the text column, not a box round the page */
+  .cm :global(.cm-editor.cm-mode-source.cm-focused) { outline: none; box-shadow: inset 3px 0 0 var(--t-focus); }
+  .cm :global(.cm-editor.cm-mode-live.cm-focused) { outline: none; }
+  .cm :global(.cm-mode-source .cm-scroller) { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; line-height: 1.75; }
+  .cm :global(.cm-content) { caret-color: var(--t-text); padding: 0.5rem 0; }
+  .cm :global(.cm-mode-source .cm-content) { max-width: 46rem; }
   .cm :global(.cm-gutters) { background: transparent; color: var(--t-text-muted); border-right: 1px solid var(--t-hairline); }
-  .cm :global(.cm-activeLine), .cm :global(.cm-activeLineGutter) { background: color-mix(in srgb, var(--t-accent-soft) 55%, transparent); }
+  .cm :global(.cm-mode-live .cm-gutters) { display: none; }
+  .cm :global(.cm-activeLine), .cm :global(.cm-activeLineGutter) { background: var(--t-hover); }
   .cm :global(.cm-selectionBackground), .cm :global(.cm-focused .cm-selectionBackground) { background: color-mix(in srgb, var(--t-focus) 30%, transparent) !important; }
   .cm :global(.cm-cursor) { border-left-color: var(--t-text); }
   .cm :global(.cm-panels) { color: var(--t-text); background: var(--t-surface-strong); border-color: var(--t-hairline); }
@@ -1122,10 +1344,10 @@
     position: fixed; inset: 0 0 0 auto; width: min(52rem, 100vw - 3rem); height: 100vh; max-width: none; max-height: none; margin: 0;
     padding: 0; border: 0; background: transparent; color: var(--t-text);
   }
-  .pv-drawer::backdrop { background: var(--t-scrim); backdrop-filter: blur(6px); }
+  .pv-drawer::backdrop { background: var(--t-scrim); }
   .pv-sheet { height: 100%; padding: 1rem 1.25rem; background: var(--t-surface-strong); border-left: 1px solid var(--t-border); box-shadow: var(--t-shadow-lg); }
   @media (prefers-reduced-motion: no-preference) {
-    .pv-drawer[open] .pv-sheet { animation: drawer-in 0.32s cubic-bezier(0.2, 0.8, 0.2, 1); }
+    .pv-drawer[open] .pv-sheet { animation: drawer-in 0.3s ease-out; }
   }
   @keyframes drawer-in {
     from { opacity: 0; transform: translateX(32px); }
@@ -1143,7 +1365,7 @@
     to { opacity: 1; transform: none; }
   }
   @container editor (max-width: 40rem) {
-    .paper { padding-inline: 1.1rem; }
-    .title-input { font-size: 1.6rem; }
+    .editor { --gutter: 1rem; }
+    .title-input { font-size: 1.5rem; }
   }
 </style>

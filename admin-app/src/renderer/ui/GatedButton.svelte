@@ -95,7 +95,7 @@
 <span class="visually-hidden" role="status" aria-live="polite" data-testid="gated-say">{say}</span>
 
 <style>
-  .gated { position: relative; overflow: hidden; }
+  .gated { position: relative; }
   .gated.is-off,
   .gated.is-off:hover {
     background: color-mix(in srgb, var(--t-accent-fill) 22%, var(--surface));
@@ -104,23 +104,11 @@
     box-shadow: none;
     transform: none;
   }
-  .gated::after {
-    content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0;
-    background: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, 0.4) 50%, transparent 70%);
-    transform: translateX(-120%);
-  }
   @media (prefers-reduced-motion: no-preference) {
-    .gated.is-lift { animation: pw-lift 0.45s cubic-bezier(0.25, 0.9, 0.3, 1) both; }
-    .gated.is-lift::after { animation: pw-sheen 0.45s ease-out both; }
+    .gated.is-lift { animation: pw-lift var(--dur-enter) var(--ease) both; }
   }
   @keyframes pw-lift {
-    0% { transform: scale(0.97); }
-    45% { transform: scale(1.035); }
-    75% { transform: scale(0.995); }
-    100% { transform: scale(1); }
-  }
-  @keyframes pw-sheen {
-    0% { transform: translateX(-120%); opacity: 1; }
-    100% { transform: translateX(120%); opacity: 1; }
+    from { opacity: 0.6; }
+    to { opacity: 1; }
   }
 </style>

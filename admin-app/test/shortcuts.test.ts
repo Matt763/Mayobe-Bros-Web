@@ -6,11 +6,11 @@ const key = (k: Partial<KeyLike>): KeyLike => ({ key: '', ctrlKey: false, metaKe
 const field = (tag: string, editable = false) => ({ tagName: tag, isContentEditable: editable });
 
 describe('SHORTCUTS: one table for the handlers, the help screen and the hint line', () => {
-  it('holds exactly the spec list plus Ctrl+Shift+K (the palette inside the text) and Ctrl+Shift+L (link to a post)', () => {
-    expect(SHORTCUTS.map((s) => s.keys)).toEqual(['Ctrl+K', 'Ctrl+Shift+K', 'Ctrl+S', 'Ctrl+Enter', 'Ctrl+Shift+P', 'Ctrl+\\', 'Ctrl+Shift+L', 'F11', '?']);
+  it('holds exactly the spec list plus Ctrl+Shift+K (the palette inside the text), Ctrl+Shift+L (link to a post) and the Source, insert menu and block keys of the live view', () => {
+    expect(SHORTCUTS.map((s) => s.keys)).toEqual(['Ctrl+K', 'Ctrl+Shift+K', 'Ctrl+S', 'Ctrl+Enter', 'Ctrl+Shift+P', 'Ctrl+\\', 'Ctrl+Shift+L', 'F11', 'Ctrl+Shift+E', 'Ctrl+/', 'Ctrl+Shift+M', 'Ctrl+Shift+/', 'Alt+Up', 'Alt+Down', '?']);
     expect(SHORTCUTS.find((s) => s.keys === 'Ctrl+Shift+K')).toMatchObject({ id: 'palette', where: 'everywhere' });
     expect(SHORTCUTS.find((s) => s.keys === 'Ctrl+Shift+K')?.note).toMatch(/inside the text/i);
-    for (const id of ['save', 'publish', 'preview', 'panel', 'link', 'focus']) expect(SHORTCUTS.find((s) => s.id === id)?.where, id).toBe('editor');
+    for (const id of ['save', 'publish', 'preview', 'panel', 'link', 'focus', 'source', 'slash', 'blockmenu', 'bubble', 'moveup', 'movedown']) expect(SHORTCUTS.find((s) => s.id === id)?.where, id).toBe('editor');
     for (const id of ['palette', 'help']) expect(SHORTCUTS.find((s) => s.id === id)?.where, id).toBe('everywhere');
   });
 

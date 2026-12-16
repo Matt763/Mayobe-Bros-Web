@@ -13,6 +13,7 @@
   import { createPanelController, panelFailure, panelNotes, type PanelId, type PanelState } from '../../lib/statsPanels';
   import Loader from '../../ui/Loader.svelte';
   import Button from '../../ui/Button.svelte';
+  import Info from './Info.svelte';
 
   let { panel, title, range, children }: { panel: PanelId; title: string; range: StatsRange; children: Snippet<[PanelState]> } = $props();
 
@@ -35,6 +36,21 @@
   const fail = $derived(panelFailure(state));
   const status = $derived(state.loading ? '' : fail ? '' : `${title}: ${notes?.rangeLine ?? ''} loaded.`);
   const anyOk = $derived(Object.values(state.parts).some((p) => p?.state === 'ok'));
+  // every part answered and none has a row: nothing counted for this range yet (a day appears after it has ended)
+  const allEmpty = $derived.by(() => {
+    const ok = Object.values(state.parts).filter((p) => p?.state === 'ok');
+    return ok.length > 0 && ok.length === Object.values(state.parts).length && ok.every((p) => Array.isArray((p as { data: { rows?: unknown } }).data?.rows) && ((p as { data: { rows: unknown[] } }).data.rows).length === 0);
+  });
+  // today is read live and is in the rows (the server's `today.until`); a range that ends before today has none
+  const todayLine = $derived.by(() => {
+    for (const p of Object.values(state.parts)) {
+      if (p?.state !== 'ok') continue;
+      const t = (p.data as { today?: { until?: unknown } | null }).today;
+      if (t && typeof t.until === 'string' && /^\d{2}:\d{2}$/.test(t.until)) return `Includes today so far, until ${t.until}.`;
+    }
+    return null;
+  });
+  const aside = $derived([todayLine, notes?.est, notes?.gap, notes?.partial ? 'Some days counted only readers who accepted the cookie notice.' : null].filter((x): x is string => !!x));
 </script>
 
 <div class="pl" data-testid="stats-panel-{panel}">
@@ -49,25 +65,29 @@
   {:else}
     <div class="lines" data-testid="panel-notes">
       {#if notes}
-        <p>{notes.rangeLine}. Days in Dar es Salaam time.</p>
+        <p>{notes.rangeLine}{#if aside.length}<Info text={aside} label="About these days" cls="gaps" />{/if}</p>
         {#if notes.shorter}<p data-testid="shorter-note">{notes.shorter}</p>{/if}
         {#if notes.clamp}<p data-testid="clamped-note">{notes.clamp}</p>{/if}
-        {#if notes.est}<p>{notes.est}</p>{/if}
-        {#if notes.gap}<p>{notes.gap}</p>{/if}
-        {#if notes.partial}<p>Some days counted only readers who accepted the cookie notice.</p>{/if}
       {/if}
     </div>
-    <div class="body" use:reveal>
-      {@render children(state)}
-    </div>
+    {#if allEmpty}
+      <p class="empty" data-testid="panel-empty">Nothing is counted in this range yet.</p>
+    {:else}
+      <div class="body" use:reveal>
+        {@render children(state)}
+      </div>
+    {/if}
   {/if}
 </div>
 
 <style>
-  .pl { display: grid; gap: 0.75rem; min-width: 0; } /* not ".panel": forms.css gives that name to the sign-in card (28rem wide, padded, glass) */
+  .pl { container-type: inline-size; display: grid; gap: 0.75rem; min-width: 0; } /* not ".panel": forms.css gives that name to the sign-in card (28rem wide, padded, glass) */
   .lines { display: grid; gap: 0.15rem; }
-  .lines p { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
-  .body { display: grid; gap: 1rem; min-width: 0; grid-template-columns: minmax(0, 1fr); }
-  .none { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--t-text-muted); }
+  .lines p { margin: 0; display: flex; align-items: center; gap: 0.4rem; font-size: 0.8125rem; color: var(--t-text-muted); }
+  .body { display: grid; gap: 1rem; min-width: 0; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  /* two columns that flow (not a grid of rows): a short list next to a tall one leaves no hole, and every list keeps its own height */
+  @container (min-width: 44rem) { .body { display: block; column-count: 2; column-gap: 1rem; } .body > :global(*) { break-inside: avoid; margin-bottom: 1rem; } }
+  .empty { margin: 0; padding: 1.25rem; border: 1px solid var(--t-hairline); border-radius: var(--radius); font-size: 0.9375rem; color: var(--t-text-muted); }
+  .none { margin: 0; font-size: 0.9375rem; font-weight: 400; color: var(--t-text-muted); }
   .fail { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
 </style>

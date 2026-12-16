@@ -88,7 +88,9 @@ describe('BarList text', () => {
 describe('ChartFrame', () => {
   it('names the source and offers the table', () => {
     const out = html(ChartFrame, { title: 'Views', source: 'our counter', table: { columns: [], rows: [] } });
-    expect(out).toContain('Source: our counter');
+    expect(out).toContain('Source: our counter'); // in the "i" next to the title, not printed under it
+    expect(out).toContain('role="tooltip"');
+    expect(out).not.toMatch(/<p class="source/);
     expect(out).toContain('aria-pressed="false"');
   });
 });
@@ -96,12 +98,12 @@ describe('ChartFrame', () => {
 describe('motion rules of the kit', () => {
   const dir = fileURLToPath(new URL('../src/renderer/charts/', import.meta.url));
   const css = readdirSync(dir).filter((f) => f.endsWith('.svelte')).map((f) => readFileSync(dir + f, 'utf8'));
-  it('keyframes are named mbc-* and animate opacity only', () => {
+  it('keyframes are named mbc-* and animate opacity and transform only (nothing that changes the layout)', () => {
     for (const src of css) {
       for (const m of src.matchAll(/@keyframes\s+([\w-]+)\s*\{([\s\S]*?)\}\s*\}/g)) {
         expect(m[1]).toMatch(/^mbc-/);
         const props = [...m[2].matchAll(/([a-z-]+)\s*:/g)].map((p) => p[1]);
-        expect(props.every((p) => p === 'opacity')).toBe(true);
+        expect(props.every((p) => p === 'opacity' || p === 'transform')).toBe(true);
       }
     }
   });

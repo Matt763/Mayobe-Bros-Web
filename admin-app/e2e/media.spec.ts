@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, userDir } from './support/app';
+import { launch, userDir, pressTool } from './support/app';
 import { signInApp } from './support/signin';
 import { outboxOf } from './support/mail';
 import { startDevServer, type DevServer } from './support/global-setup';
@@ -219,7 +219,7 @@ test('a video is converted by ffmpeg, uploaded with its poster and put in the po
   await expect(win.getByRole('heading', { name: 'New post', level: 1 })).toBeVisible();
   await win.getByLabel('Title', { exact: true }).fill('A study plan with a short video');
   await expect(win.getByLabel('Slug')).toHaveValue('a-study-plan-with-a-short-video');
-  await win.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name: 'Video', exact: true }).click();
+  await pressTool(win, 'Video');
   const panel = win.getByTestId('video-picker');
   await expect(panel).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Choose a video' })).toBeVisible({ timeout: 20_000 });

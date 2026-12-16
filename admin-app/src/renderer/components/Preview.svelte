@@ -74,8 +74,8 @@
     <button type="button" class="close" aria-label="Close the preview" title="Close the preview{mode === 'drawer' ? ' (Esc)' : ''}" onclick={onClose}><Icon name="x" size={18} /></button>
     <div class="toggles">
       <div class="seg" role="group" aria-label="Preview place" bind:this={place}>
-        <button type="button" aria-pressed={mode === 'side'} onclick={() => setPlace('side')}><Icon name="columns-2" size={15} />Side by side</button>
-        <button type="button" aria-pressed={mode === 'drawer'} onclick={() => setPlace('drawer')}><Icon name="panel-right" size={15} />Drawer</button>
+        <button type="button" aria-pressed={mode === 'side'} onclick={() => setPlace('side')}><Icon name="columns-2" size={16} />Side by side</button>
+        <button type="button" aria-pressed={mode === 'drawer'} onclick={() => setPlace('drawer')}><Icon name="panel-right" size={16} />Drawer</button>
       </div>
       <div class="seg" role="group" aria-label="Preview width">
         <button type="button" aria-pressed={view.width === 'desktop'} onclick={() => (view.width = 'desktop')}>Desktop</button>
@@ -94,7 +94,7 @@
 
 <style>
   .preview { display: flex; flex-direction: column; min-height: 0; height: 100%; }
-  .bar { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0.5rem 0.75rem; margin-bottom: 0.6rem; }
+  .bar { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0.5rem 0.75rem; margin-bottom: 0.5rem; }
   .bar h2 { margin: 0 !important; font-size: 1rem !important; }
   .close {
     display: grid; place-items: center; width: 2.25rem; height: 2.25rem; color: var(--t-text); background: transparent;
@@ -105,8 +105,8 @@
   .toggles { grid-column: 1 / -1; display: flex; gap: 0.5rem; flex-wrap: wrap; }
   .seg { display: inline-flex; border: 1px solid var(--t-border); border-radius: 8px; overflow: hidden; }
   .seg button {
-    display: inline-flex; align-items: center; gap: 0.35rem; min-height: 2rem; padding: 0.25rem 0.7rem; font: inherit; font-size: 0.8125rem;
-    font-weight: 600; color: var(--t-text); background: var(--t-surface-strong); border: 0; cursor: pointer; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 0.25rem; min-height: 2rem; padding: 0.25rem 0.75rem; font: inherit; font-size: 0.8125rem;
+    font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 0; cursor: pointer; white-space: nowrap;
   }
   .seg button + button { border-left: 1px solid var(--t-border); }
   .seg button[aria-pressed='true'] { background: var(--t-accent-soft); box-shadow: inset 0 -2px 0 var(--t-focus); }

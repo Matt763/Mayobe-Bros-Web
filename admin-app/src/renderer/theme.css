@@ -1,6 +1,9 @@
 /* The app's colours come from src/renderer/theme/tokens.ts: applyTheme() writes them to <html> as --t-<token>
    (with data-role and data-mode). This file only reads them. Change colours in tokens.ts (test/theme.test.ts checks
-   their contrast), never here. */
+   their contrast), never here.
+
+   The look (2026-12-16): flat neutral surfaces, hairlines instead of shadows, the role accent only on the primary
+   action, the selection, links and focus. No mesh, no glass, no blur. */
 :root {
   --topbar-h: 56px; /* the top bar's height: the sidebar and sticky bars sit under it (TopBar, Sidebar, Editor) */
   /* the names the screens used before the role themes: kept, mapped to the tokens */
@@ -11,7 +14,7 @@
   --text-2: var(--t-text);
   --text-3: var(--t-text-muted);
   --line: var(--t-border);
-  --line-soft: color-mix(in srgb, var(--t-border) 40%, transparent); /* decoration only, never an input edge */
+  --line-soft: color-mix(in srgb, var(--t-text) 12%, transparent); /* decoration only, never an input edge */
   --link: var(--t-nav-active);
   --btn-bg: var(--t-accent-fill);
   --btn-bg-hover: var(--t-accent-hover);
@@ -19,25 +22,29 @@
   --soft: var(--t-accent-soft);
   --ok: var(--t-ok);
   --err: var(--t-danger);
-  --radius: 14px;
-  --radius-lg: 20px;
-  /* glass */
-  --t-glass-blur: blur(24px) saturate(180%);
-  --t-glass-edge: rgba(255, 255, 255, 0.58);
-  --t-glass-shadow: 0 4px 24px rgba(0, 0, 0, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  /* behind dialogs and the drawer (old panel: rgba(0,0,0,.72)), and lifted surfaces (dialogs, toasts, menus) */
-  --t-scrim: rgba(0, 0, 0, 0.6);
-  --t-shadow-lg: 0 18px 50px rgba(4, 12, 32, 0.28);
-  /* the top bar and the sidebar: the page colour, slightly see-through, blurred */
-  --t-bar: color-mix(in srgb, var(--t-page) 88%, transparent);
-  --t-side: color-mix(in srgb, var(--t-surface-strong) 94%, transparent);
-  --t-hairline: color-mix(in srgb, var(--t-border) 35%, transparent);
+  /* radii: controls 8 to 10, cards 12, panels and dialogs 16 */
+  --radius: 12px;
+  --radius-lg: 16px;
+  /* one easing curve and the durations (feedback, enter) */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 150ms;
+  --dur-enter: 280ms;
+  /* behind dialogs and the drawer, and the one soft neutral shadow of floating things (menus, dialogs, toasts) */
+  --t-scrim: rgba(0, 0, 0, 0.5);
+  --t-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.12);
+  /* the top bar and the sidebar are the page colour; a hairline separates them */
+  --t-bar: var(--t-page);
+  --t-side: var(--t-page);
+  /* lines and steps are drawn from the text colour, so they are neutral in every role and both modes */
+  --t-hairline: color-mix(in srgb, var(--t-text) 10%, transparent);
+  --t-hover: color-mix(in srgb, var(--t-text) 6%, transparent);
+  --t-selected: color-mix(in srgb, var(--t-text) 9%, transparent);
 }
 :root[data-mode='light'] { color-scheme: light; }
 :root[data-mode='dark'] {
   color-scheme: dark;
-  --t-glass-edge: rgba(255, 255, 255, 0.07);
-  --t-glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+  --t-scrim: rgba(0, 0, 0, 0.62);
+  --t-shadow-lg: 0 8px 28px rgba(0, 0, 0, 0.5);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -45,12 +52,6 @@ html, body { margin: 0; }
 body {
   min-height: 100vh;
   background-color: var(--t-page);
-  /* the mesh: three soft pools of colour (old panel's admin-mesh / admin-mesh-gold) */
-  background-image:
-    radial-gradient(ellipse at 12% 18%, var(--t-mesh-1), transparent 60%),
-    radial-gradient(ellipse at 88% 16%, var(--t-mesh-2), transparent 60%),
-    radial-gradient(ellipse at 48% 92%, var(--t-mesh-3), transparent 60%);
-  background-attachment: fixed;
   color: var(--t-text);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
   font-size: 16px;
@@ -59,19 +60,8 @@ body {
 a { color: var(--t-nav-active); }
 :focus-visible { outline-color: var(--t-focus); }
 
-/* A glass card: translucent over the mesh, blurred. */
-.glass {
+/* A flat card: the card colour and a hairline. (".glass" is the older class name; screens still use it.) */
+.glass, .flat {
   background: var(--t-surface);
-  backdrop-filter: var(--t-glass-blur);
-  border: 1px solid var(--t-glass-edge);
-  box-shadow: var(--t-glass-shadow);
-}
-
-/* Reduced transparency: glass becomes the opaque card, no blur. */
-@media (prefers-reduced-transparency: reduce) {
-  :root { --surface: var(--t-surface-strong); }
-  .glass {
-    background: var(--t-surface-strong);
-    backdrop-filter: none;
-  }
+  border: 1px solid var(--t-hairline);
 }

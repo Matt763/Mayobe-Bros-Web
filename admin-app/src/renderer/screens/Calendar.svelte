@@ -117,7 +117,7 @@
 </script>
 
 <div class="cal">
-  <PageHeader eyebrow="Insight" title="Calendar" subtitle="Published posts, drafts and exam seasons, day by day.">
+  <PageHeader title="Calendar">
     {#snippet actions()}
       <div class="nav" role="group" aria-label="Month">
         <Button variant="secondary" icon="chevron-left" aria-label="Previous month" title="Previous month (PageUp)" onclick={() => moveTo(addMonths(focusDate, -1), false)} />
@@ -133,12 +133,12 @@
       {#if waiting || $waitShown}<Loader label="Loading posts" size="sm" inline shown={$waitShown} />{/if}
     </div>
     <p class="legend">
-      <span class="chip published"><Icon name="circle-check" size={13} />Published</span>
-      <span class="chip draft"><Icon name="file-pen" size={13} />Draft</span>
-      <span class="chip exam"><Icon name="graduation-cap" size={13} />Exam season (approximate)</span>
+      <span class="chip published"><Icon name="circle-check" size={16} />Published</span>
+      <span class="chip draft"><Icon name="file-pen" size={16} />Draft</span>
+      <span class="chip exam"><Icon name="graduation-cap" size={16} />Exam season (approximate)</span>
     </p>
   </div>
-  <p class="muted note-line" data-testid="cal-note">Exam seasons are approximate. Check the official date. Results and past-papers pages are not listed here: they are made from their data.</p>
+  <p class="muted note-line" data-testid="cal-note">Exam seasons are approximate. Check the official date.</p>
   {#if $postsState === 'error'}
     <div class="err">
       <p class="form-error" role="alert">{$postRows.length ? 'Showing posts loaded so far.' : 'Posts could not be loaded. Exam seasons are shown.'}</p>
@@ -167,14 +167,14 @@
                       <li>
                         {#if openable(e)}
                           <button type="button" tabindex="-1" class="chip {e.kind}" title={tip(e)} onclick={(ev) => { ev.stopPropagation(); onOpenPost(e.slug!); }}>
-                            <Icon name={LOOK[e.kind].icon} size={12} /><span class="t"><span class="visually-hidden">{LOOK[e.kind].word}: </span>{e.title}</span></button>
+                            <Icon name={LOOK[e.kind].icon} size={16} /><span class="t"><span class="visually-hidden">{LOOK[e.kind].word}: </span>{e.title}</span></button>
                         {:else if e.kind === 'exam'}
                           <!-- a press shows the day with the season's note (the tooltip alone is hover-only) -->
                           <button type="button" tabindex="-1" class="chip exam" title={tip(e)} onclick={(ev) => { ev.stopPropagation(); void showDay(c.date, list); }}>
-                            <Icon name="graduation-cap" size={12} /><span class="t"><span class="visually-hidden">{LOOK.exam.word}: </span>{e.title}<span class="visually-hidden">. {e.note}</span></span></button>
+                            <Icon name="graduation-cap" size={16} /><span class="t"><span class="visually-hidden">{LOOK.exam.word}: </span>{e.title}<span class="visually-hidden">. {e.note}</span></span></button>
                         {:else}
                           <span class="chip {e.kind}" title={tip(e)}>
-                            <Icon name={e.kind === 'exam' ? 'graduation-cap' : 'lock-keyhole'} size={12} /><span class="t"><span class="visually-hidden">{LOOK[e.kind].word}: </span>{e.title}{#if e.kind === 'exam'}<span class="visually-hidden">. {e.note}</span>{/if}</span></span>
+                            <Icon name={e.kind === 'exam' ? 'graduation-cap' : 'lock-keyhole'} size={16} /><span class="t"><span class="visually-hidden">{LOOK[e.kind].word}: </span>{e.title}{#if e.kind === 'exam'}<span class="visually-hidden">. {e.note}</span>{/if}</span></span>
                         {/if}
                       </li>
                     {/each}
@@ -198,7 +198,7 @@
     <ul class="day-list">
       {#each dayList.items as e, i (e.kind + (e.slug ?? e.title) + i)}
         <li>
-          <span class="chip {e.kind}"><Icon name={LOOK[e.kind].icon} size={13} />{LOOK[e.kind].word}</span>
+          <span class="chip {e.kind}"><Icon name={LOOK[e.kind].icon} size={16} />{LOOK[e.kind].word}</span>
           {#if openable(e)}
             <button type="button" class="pick" onclick={() => choose(e.slug!)}>{e.title}</button>
           {:else}
@@ -213,30 +213,30 @@
 
 <style>
   .cal { max-width: 75rem; }
-  .nav { display: flex; gap: 0.4rem; }
-  .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem 1rem; margin-bottom: 0.75rem; }
+  .nav { display: flex; gap: 0.5rem; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; margin-bottom: 0.75rem; }
   .bar h2 { margin: 0; font-size: 1.25rem; }
   .bar-l { display: flex; align-items: center; gap: 1rem; min-height: 1.75rem; }
-  .legend { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0; }
   .err { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
   .err p { margin: 0; }
   .wrap { padding: 0.5rem; overflow-x: auto; }
   .grid { width: 100%; min-width: 44rem; border-collapse: separate; border-spacing: 4px; table-layout: fixed; }
-  .grid th { padding: 0.35rem 0.25rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--t-text-muted); text-align: left; }
+  .grid th { padding: 0.25rem; font-size: 0.8125rem; font-weight: 400; color: var(--t-text-muted); text-align: left; }
   .grid td {
-    height: 7.25rem; padding: 0.35rem; vertical-align: top; border-radius: 10px; background: var(--t-surface-strong);
+    height: 7.25rem; padding: 0.25rem; vertical-align: top; border-radius: 8px; background: var(--t-surface-strong);
     border: 1px solid var(--t-hairline); cursor: default; overflow: hidden;
   }
   .grid td.out { background: transparent; }
   .grid td.out .num { color: var(--t-text-muted); }
   .grid td:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 1px; }
   .grid td[aria-selected='true'] { border-color: var(--t-border); }
-  .num { display: inline-grid; place-items: center; min-width: 1.6rem; height: 1.6rem; padding: 0 0.3rem; border-radius: 999px; font-size: 0.8125rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--t-text); }
+  .num { display: inline-grid; place-items: center; min-width: 1.6rem; height: 1.6rem; padding: 0 0.25rem; border-radius: 999px; font-size: 0.8125rem; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--t-text); }
   .today .num { color: var(--t-accent-text); background: var(--t-accent-fill); }
   .evs { list-style: none; margin: 0.25rem 0 0; padding: 0; display: grid; gap: 3px; }
   .chip {
-    display: inline-flex; align-items: center; gap: 0.3rem; max-width: 100%; padding: 0.1rem 0.45rem; border-radius: 999px; font: inherit;
-    font-size: 0.75rem; font-weight: 600; line-height: 1.45; white-space: nowrap; border: 1px solid transparent; text-align: left;
+    display: inline-flex; align-items: center; gap: 0.25rem; max-width: 100%; padding: 0.125rem 0.5rem; border-radius: 6px; font: inherit;
+    font-size: 0.75rem; font-weight: 500; line-height: 1.45; white-space: nowrap; border: 1px solid transparent; text-align: left;
   }
   .evs li { min-width: 0; }
   .evs .chip { width: 100%; min-width: 0; overflow: hidden; box-sizing: border-box; }
@@ -247,13 +247,13 @@
   .published { color: var(--t-info); background: var(--t-info-bg); }
   .draft { color: var(--t-warn); background: var(--t-warn-bg); }
   .exam { color: var(--t-text-muted); background: var(--t-surface-strong); border-color: color-mix(in srgb, var(--t-border) 45%, transparent); }
-  .more { min-height: 1.5rem; margin-top: 3px; padding: 0 0.3rem; font: inherit; font-size: 0.75rem; font-weight: 700; color: var(--t-nav-active); background: none; border: 0; border-radius: 6px; cursor: pointer; }
+  .more { min-height: 1.5rem; margin-top: 3px; padding: 0 0.25rem; font: inherit; font-size: 0.75rem; font-weight: 500; color: var(--t-nav-active); background: none; border: 0; border-radius: 6px; cursor: pointer; }
   .more:hover { text-decoration: underline; }
-  .keys { margin: 0.6rem 0 0; }
+  .keys { margin: 0.5rem 0 0; }
   .note-line { margin: -0.25rem 0 0.75rem; font-size: 0.875rem; }
   .day-list { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.5rem; max-height: 50vh; overflow-y: auto; }
   .day-list li { display: grid; gap: 0.25rem; justify-items: start; }
-  .pick { padding: 0; font: inherit; font-weight: 600; text-align: left; color: var(--t-text); background: none; border: 0; cursor: pointer; overflow-wrap: anywhere; }
+  .pick { padding: 0; font: inherit; font-weight: 500; text-align: left; color: var(--t-text); background: none; border: 0; cursor: pointer; overflow-wrap: anywhere; }
   .pick:hover { text-decoration: underline; text-underline-offset: 3px; }
   .pick:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .txt { overflow-wrap: anywhere; }

@@ -65,17 +65,17 @@
 <style>
   .text { margin: 0 0 1rem; color: var(--t-text); overflow-wrap: anywhere; }
   .modes { margin: 0 0 1rem; padding: 0; border: 0; display: grid; gap: 0.5rem; min-width: 0; }
-  .modes legend { padding: 0; margin-bottom: 0.5rem; font-size: 0.875rem; font-weight: 600; color: var(--t-text); }
+  .modes legend { padding: 0; margin-bottom: 0.5rem; font-size: 0.875rem; font-weight: 500; color: var(--t-text); }
   .mode {
-    display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.7rem 0.85rem; border: 1px solid var(--t-border);
-    border-radius: 10px; cursor: pointer; transition: background-color 0.18s, border-color 0.18s;
+    display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.75rem 0.75rem; border: 1px solid var(--t-border);
+    border-radius: 8px; cursor: pointer; transition: background-color 0.18s, border-color 0.18s;
   }
   .mode:hover { background: var(--t-accent-soft); }
   .mode.on { border-color: var(--t-accent-fill); background: var(--t-accent-soft); }
   .mode:has(input:focus-visible) { outline: 2px solid var(--t-focus); outline-offset: 2px; }
-  .mode input { margin: 0.2rem 0 0; width: 1.05rem; height: 1.05rem; flex: none; accent-color: var(--t-accent-fill); }
-  .mode-text { display: grid; gap: 0.15rem; min-width: 0; }
-  .mode-label { font-weight: 600; color: var(--t-text); }
+  .mode input { margin: 0.25rem 0 0; width: 1.05rem; height: 1.05rem; flex: none; accent-color: var(--t-accent-fill); }
+  .mode-text { display: grid; gap: 0.125rem; min-width: 0; }
+  .mode-label { font-weight: 500; color: var(--t-text); }
   .mode-hint { font-size: 0.8125rem; color: var(--t-text-muted); overflow-wrap: anywhere; }
   .note-field { margin-bottom: 0; }
 </style>

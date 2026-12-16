@@ -45,6 +45,12 @@ const nav = (name: string) => win.getByRole('navigation', { name: 'Main' }).getB
 const row = (name: string) => win.getByTestId(`row-${name}`);
 const dlg = () => win.getByRole('dialog');
 const status = () => win.getByTestId('settings-status');
+/** A row's "more" menu button, and one of its items (Test, Restore previous, Remove): open the menu, then press the item. */
+const more = (key: string, label: string) => row(key).getByRole('button', { name: `More actions for ${label}` });
+async function pick(key: string, label: string, item: string) {
+  await more(key, label).click();
+  await win.getByRole('menuitem', { name: `${item} ${label}`, exact: true }).click();
+}
 const mails = (subject: RegExp) =>
   readFileSync(outbox, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l) as { to: string; subject: string; text: string }).filter((m) => subject.test(m.subject));
 const NOTICE = /connection key was changed/i;
@@ -104,13 +110,18 @@ test('the owner opens Settings: the groups, where each key comes from, and what 
   for (const g of ['Email', 'Cloudflare', 'Comments and reads server', 'Google Search Console']) await expect(win.getByRole('heading', { name: g, level: 3 })).toBeVisible();
   // the dev server holds a Resend key of its own (the server's), and nothing else
   await expect(row('RESEND_API_KEY')).toHaveAttribute('data-source', 'cloudflare');
+  await expect(row('RESEND_API_KEY')).toContainText('Connected');
   await expect(row('RESEND_API_KEY')).toContainText('Set on the server');
   await expect(row('CF_API_TOKEN')).toHaveAttribute('data-source', 'none');
   await expect(row('CF_API_TOKEN')).toContainText('Not set');
   await expect(row('CF_API_TOKEN').getByRole('button', { name: 'Set Cloudflare token' })).toBeVisible();
-  await expect(row('CF_API_TOKEN').getByRole('button', { name: /^Test/ })).toHaveCount(0);
-  await expect(row('RESEND_API_KEY').getByRole('button', { name: /^Remove/ })).toHaveCount(0);
-  await expect(win.getByTestId('step-state')).toContainText('Changes ask for an authenticator OTP.');
+  // one action on the row, the rest in its menu: nothing to test or remove while nothing is set; a key of the server's own can be tested, not removed
+  await expect(row('CF_API_TOKEN').getByRole('button', { name: /^More actions/ })).toHaveCount(0);
+  await more('RESEND_API_KEY', 'Resend key').click();
+  await expect(win.getByRole('menuitem', { name: 'Test Resend key', exact: true })).toBeVisible();
+  await expect(win.getByRole('menuitem', { name: /^Remove/ })).toHaveCount(0);
+  await win.keyboard.press('Escape');
+  await expect(win.getByTestId('step-state')).toContainText('Changes ask for an authenticator one-time password (OTP).');
   // what is kept on the server, with the reason
   const kept = win.getByTestId('kept');
   await expect(kept).toContainText('Kept on the server');
@@ -202,6 +213,7 @@ test('a value with a problem is told so; a key that fails its test is not saved,
   await expect(dlg()).toHaveCount(0, { timeout: 20_000 });
   await expect(status()).toContainText('Cloudflare token was saved.');
   await expect(row('CF_API_TOKEN')).toHaveAttribute('data-source', 'vault');
+  await expect(row('CF_API_TOKEN')).toContainText('Connected');
   await expect(row('CF_API_TOKEN')).toContainText('Set in the app');
   await expect(row('CF_API_TOKEN')).toContainText('Ends in AB12');
   await expect(row('CF_API_TOKEN')).toContainText('Changed by Settings Spec Owner on');
@@ -231,6 +243,7 @@ test('the step-up stays open: the next change goes straight to its value, and "S
   await dlg().getByRole('button', { name: 'Save anyway' }).click();
   await expect(dlg()).toHaveCount(0, { timeout: 20_000 });
   await expect(status()).toContainText('Comments server token was saved without a passing test.');
+  await expect(row('ENGAGE_ADMIN_TOKEN')).toContainText('Needs attention');
   await expect(row('ENGAGE_ADMIN_TOKEN')).toContainText('Saved without a passing test.');
   await expect(row('ENGAGE_ADMIN_TOKEN')).toContainText('Ends in GH78');
   await expect.poll(() => mails(NOTICE).length, { timeout: 15_000 }).toBe(2);
@@ -239,16 +252,16 @@ test('the step-up stays open: the next change goes straight to its value, and "S
 
 test('Test says whether the key in use works, and a failing one says why', async () => {
   test.setTimeout(120_000);
-  await row('CF_API_TOKEN').getByRole('button', { name: 'Test Cloudflare token' }).click();
+  await pick('CF_API_TOKEN', 'Cloudflare token', 'Test');
   await expect(win.getByTestId('test-CF_API_TOKEN')).toBeVisible({ timeout: 20_000 });
   // the dev server has no Cloudflare account set: the token is active, the statistics read is checked later
   await expect(win.getByTestId('test-CF_API_TOKEN')).toContainText('Not fully checked yet.');
   await expect(win.getByTestId('test-CF_API_TOKEN')).toContainText('checked once the Cloudflare account is set');
-  await row('ENGAGE_ADMIN_TOKEN').getByRole('button', { name: 'Test Comments server token' }).click();
+  await pick('ENGAGE_ADMIN_TOKEN', 'Comments server token', 'Test');
   await expect(win.getByTestId('test-ENGAGE_ADMIN_TOKEN')).toContainText('It did not pass its test.', { timeout: 20_000 });
   await expect(win.getByTestId('test-ENGAGE_ADMIN_TOKEN')).toContainText('could not be reached');
   // an untested server key with a good name: Resend's own key answers its check or says why
-  await row('RESEND_API_KEY').getByRole('button', { name: 'Test Resend key' }).click();
+  await pick('RESEND_API_KEY', 'Resend key', 'Test');
   await expect(win.getByTestId('test-RESEND_API_KEY')).toBeVisible({ timeout: 20_000 });
 });
 
@@ -260,7 +273,7 @@ test('Restore previous puts the earlier value back, and Remove goes back to the 
   await dlg().getByRole('button', { name: 'Test and save' }).click();
   await expect(dlg()).toHaveCount(0, { timeout: 20_000 });
   await expect(row('CF_API_TOKEN')).toContainText('Ends in CD34');
-  await row('CF_API_TOKEN').getByRole('button', { name: 'Restore previous Cloudflare token' }).click();
+  await pick('CF_API_TOKEN', 'Cloudflare token', 'Restore previous');
   await expect(dlg().getByRole('heading', { name: 'Put back the earlier Cloudflare token' })).toBeVisible();
   await expect(dlg().getByLabel('New value')).toHaveCount(0);
   await expect(dlg().getByRole('button', { name: 'Cancel' })).toBeFocused();
@@ -270,11 +283,11 @@ test('Restore previous puts the earlier value back, and Remove goes back to the 
   await expect(status()).toContainText('The earlier Cloudflare token is back in use.');
   await expect(row('CF_API_TOKEN')).toContainText('Ends in AB12');
   // a second Restore swaps again
-  await row('CF_API_TOKEN').getByRole('button', { name: 'Restore previous Cloudflare token' }).click();
+  await pick('CF_API_TOKEN', 'Cloudflare token', 'Restore previous');
   await dlg().getByRole('button', { name: 'Put back' }).click();
   await expect(row('CF_API_TOKEN')).toContainText('Ends in CD34', { timeout: 20_000 });
   // Remove: a question with the key's name, Cancel first
-  await row('ENGAGE_ADMIN_TOKEN').getByRole('button', { name: 'Remove Comments server token' }).click();
+  await pick('ENGAGE_ADMIN_TOKEN', 'Comments server token', 'Remove');
   await expect(dlg().getByRole('heading', { name: 'Remove Comments server token from the app' })).toBeVisible();
   await expect(dlg().getByRole('button', { name: 'Cancel' })).toBeFocused();
   await shoot('settings-dialog-remove');
@@ -314,7 +327,7 @@ test('a plain setting shows its value and can be removed; the Google key file co
   await expect(row('GOOGLE_SA_KEY')).not.toContainText('Ends in'); // a key file has no last-4 hint
   await expect(win.locator('main.page')).not.toContainText('BEGIN PRIVATE KEY');
   // remove the plain setting: the server's own is used again
-  await row('MAIL_FROM').getByRole('button', { name: 'Remove Email sender' }).click();
+  await pick('MAIL_FROM', 'Email sender', 'Remove');
   await dlg().getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(dlg()).toHaveCount(0, { timeout: 20_000 });
   await expect(row('MAIL_FROM')).not.toContainText('Set in the app');
@@ -380,6 +393,18 @@ test('looks: contrast of the screen and of each dialog state, in light and dark'
   await expect(row('CF_API_TOKEN')).toBeVisible();
   await checkContrast(win, 'main.page', 'Settings');
   await shoot('settings-list');
+  // a row's menu: opens on Enter with the first item focused, the arrows move, Escape closes it and the focus goes back to its button
+  await more('CF_API_TOKEN', 'Cloudflare token').focus();
+  await win.keyboard.press('Enter');
+  await expect(win.getByRole('menuitem').first()).toBeFocused();
+  await expect(more('CF_API_TOKEN', 'Cloudflare token')).toHaveAttribute('aria-expanded', 'true');
+  await win.keyboard.press('ArrowDown');
+  await expect(win.getByRole('menuitem').nth(1)).toBeFocused();
+  await checkContrast(win, 'main.page', 'Settings: a row menu open');
+  await shoot('settings-menu');
+  await win.keyboard.press('Escape');
+  await expect(win.getByRole('menu')).toHaveCount(0);
+  await expect(more('CF_API_TOKEN', 'Cloudflare token')).toBeFocused();
   // every button of a row is at least 44 px tall
   for (const b of await row('CF_API_TOKEN').getByRole('button').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
   await row('CF_API_TOKEN').getByRole('button', { name: 'Change Cloudflare token' }).click();

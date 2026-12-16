@@ -1,20 +1,19 @@
-// Role themes after the owner's old admin panel (look-report.md "(b) Design tokens"): gold for the owner (CEO), blue
-// for admins, graphite for publishers, light and dark, plus the Mayobe brand theme used before anyone is signed in.
-// Values are the old panel's unless a comment beside one says what it was and why it changed (always: contrast).
-// test/theme.test.ts checks every pair in USAGE on every backdrop (page, each mesh pool, glass over them).
+// Role themes: gold for the owner (CEO), blue for admins, graphite for publishers, light and dark, plus the Mayobe brand
+// theme used before anyone is signed in. Surfaces are one flat neutral ramp shared by every role (2026-12-16 redesign:
+// no mesh, no glass, no tint of the page); the role shows only in the accent (primary button, selection, links, focus).
+// Accent values are the old panel's unless a comment beside one says what it was and why it changed (always: contrast).
+// test/theme.test.ts checks every pair in USAGE on the page, the card and the raised surface.
 
 export type Role = 'owner' | 'admin' | 'publisher';
 export type Mode = 'light' | 'dark';
 export type Pref = 'light' | 'dark' | 'system';
 
 export interface Theme {
-  /** Solid page colour under the mesh. */
+  /** The page behind everything: a flat neutral. */
   page: string;
-  /** The three colour pools of the mesh background (at 12%/18%, 88%/16%, 48%/92%). */
-  mesh: [string, string, string];
-  /** Glass card (translucent, blurred). */
+  /** A card on the page (opaque, flat). */
   surface: string;
-  /** Opaque card: dialogs, menus, and glass when transparency is reduced. */
+  /** Raised things: inputs, menus, dialogs, secondary buttons (opaque). */
   surfaceStrong: string;
   /** Borders of inputs and controls (3:1). Decorative lines are a lighter mix of it. */
   border: string;
@@ -34,7 +33,7 @@ export interface Theme {
   navHover: string;
   navActive: string;
   navActiveBg: string;
-  /** Role badge background: a colour or a linear-gradient() whose every stop carries `accentText`. */
+  /** Role badge background: a flat colour that carries `accentText`. */
   badge: string;
   /** Avatar background (the initial sits on it in `accentText`). */
   avatar: string;
@@ -84,14 +83,14 @@ const STATUS: Record<Mode, Pick<Theme, Status>> = {
     warnBg: 'rgba(251,191,36,0.12)',
     dangerBg: 'rgba(248,113,113,0.12)',
     infoBg: 'rgba(96,165,250,0.12)',
-    dangerFill: '#f87171', // a dark red fill under white text falls under 3:1 against the dark glass: light red, near-black text
+    dangerFill: '#f87171', // a dark red fill under white text falls under 3:1 against the dark card: light red, near-black text
     dangerFillText: '#1f0303',
   },
 };
 
 /** Chart colours: blue, orange, teal, magenta in a fixed order, the same in every role (a series keeps its colour when
  * the role changes). Each is at least 10 (OKLab x100) from every status colour. Light: deep steps for 3:1 on the white
- * glass; dark: mid steps inside the dataviz dark lightness band (OKLCH L 0.48-0.70) that still keep 3:1 on the dark glass. test/chartPalette.test.ts runs the dataviz checks in all six variants. */
+ * card; dark: mid steps inside the dataviz dark lightness band (OKLCH L 0.48-0.70) that still keep 3:1 on the dark card. test/chartPalette.test.ts runs the dataviz checks in all six variants. */
 type Chart = 'series1' | 'series2' | 'series3' | 'series4' | 'grid' | 'axis';
 const CHART: Record<Mode, Pick<Theme, Chart>> = {
   light: {
@@ -112,18 +111,18 @@ const CHART: Record<Mode, Pick<Theme, Chart>> = {
   },
 };
 
-const GLASS: Record<Mode, string> = { light: 'rgba(255,255,255,0.68)', dark: 'rgba(255,255,255,0.045)' };
+/** The one neutral ramp (graphite, no hue) every role and both modes share. Borders are the input and control edges (3:1 on
+ * the page and on both cards); the hairlines of cards are drawn from the text colour in theme.css. */
+type Neutral = 'page' | 'surface' | 'surfaceStrong' | 'border' | 'text' | 'textMuted';
+const NEUTRAL: Record<Mode, Pick<Theme, Neutral>> = {
+  light: { page: '#f6f6f7', surface: '#ffffff', surfaceStrong: '#ffffff', border: '#85858e', text: '#17171a', textMuted: '#585860' },
+  dark: { page: '#0f0f11', surface: '#161618', surfaceStrong: '#1e1e21', border: '#6c6c75', text: '#ececee', textMuted: '#9b9ba3' },
+};
 
 export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
   owner: {
     dark: {
-      page: '#000205',
-      mesh: ['rgba(212,175,55,0.14)', 'rgba(245,200,50,0.08)', 'rgba(180,130,20,0.07)'],
-      surface: GLASS.dark,
-      surfaceStrong: '#0d0b05', // old heavy glass rgba(10,10,22,.82), made opaque and warm
-      border: '#8f7d48', // old card edge rgba(255,255,255,.07) is decoration only; inputs need 3:1
-      text: '#f1f5f9',
-      textMuted: '#94a3b8',
+      ...NEUTRAL.dark,
       accent: '#d4af37',
       accentText: '#1a0e00',
       accentSoft: 'rgba(212,175,55,0.13)',
@@ -133,46 +132,34 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
       navHover: '#c9a227',
       navActive: '#d4af37',
       navActiveBg: 'rgba(212,175,55,0.13)',
-      badge: 'linear-gradient(90deg, #d4af37, #f5e070, #c9a000)', // the old gradient
+      badge: '#d4af37', // flat (the old panel had a gold gradient)
       avatar: '#d4af37', // old gradient #d4af37 > #8a6c00
       focus: '#f5e070',
       ...STATUS.dark,
       ...CHART.dark,
     },
     light: {
-      page: '#fdfbef',
-      mesh: ['rgba(212,175,55,0.12)', 'rgba(245,200,50,0.07)', 'rgba(180,130,20,0.06)'],
-      surface: GLASS.light,
-      surfaceStrong: '#fffdf4',
-      border: '#9a7c20', // old section label colour; old card edge rgba(255,255,255,.58) is decoration only
-      text: '#0f172a',
-      textMuted: '#536174', // old #64748b was 4.0:1 on the gold tint over glass
-      accent: '#a07c18', // old #d4af37 was 2:1 as an icon on cream; this gold still carries near-black text at 4.9:1
+      ...NEUTRAL.light,
+      accent: '#a07c18', // old #d4af37 was 2:1 as an icon on the light page; this gold still carries near-black text at 4.9:1
       accentText: '#1a0e00',
       accentSoft: 'rgba(212,175,55,0.10)', // old .16: the accent icon on it was under 3:1
-      accentFill: '#a8841c', // old #d4af37 is 2:1 against cream: the brightest gold that keeps 3:1 there
+      accentFill: '#a8841c', // old #d4af37 is 2:1 against the light page: the brightest gold that keeps 3:1 there
       accentHover: '#b8922a',
-      navText: '#6f5418', // old #8a6a20 was 4.8:1 on the plain drawer, below 4.5 over the gold pools
+      navText: '#6f5418', // old #8a6a20 was 4.8:1 on the plain drawer, below 4.5 over the gold tint
       navHover: '#5a3e00',
       navActive: '#6a4e00',
       navActiveBg: 'rgba(212,175,55,0.16)',
-      badge: 'linear-gradient(90deg, #c9a000, #f5e070, #c9a000)', // the old gradient
+      badge: '#c9a000', // flat (the old panel had a gold gradient)
       avatar: '#d4af37',
-      focus: '#8a6a00', // gold #d4af37 is 2:1 on cream; a ring needs 3:1
+      focus: '#8a6a00', // gold #d4af37 is 2:1 on the light page; a ring needs 3:1
       ...STATUS.light,
       ...CHART.light,
     },
   },
   admin: {
     dark: {
-      page: '#000308',
-      mesh: ['rgba(59,130,246,0.13)', 'rgba(139,92,246,0.09)', 'rgba(20,184,166,0.07)'],
-      surface: GLASS.dark,
-      surfaceStrong: '#070d1a',
-      border: '#5674a8', // no old value (card edge rgba(255,255,255,.07) is decoration)
-      text: '#f1f5f9',
-      textMuted: '#94a3b8',
-      accent: '#2d6bee', // old #3b82f6: white text on it was 3.7:1; a shade lighter than #2563eb so icons on glass keep 3:1
+      ...NEUTRAL.dark,
+      accent: '#2d6bee', // old #3b82f6: white text on it was 3.7:1; a shade lighter than #2563eb so icons on a card keep 3:1
       accentText: '#ffffff',
       accentSoft: 'rgba(59,130,246,0.06)', // old .14: the accent icon on it was under 3:1
       accentFill: '#2d6bee', // old #3b82f6: white text on it is 3.7:1; the nearest blue that carries white at 4.5:1
@@ -188,13 +175,7 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
       ...CHART.dark,
     },
     light: {
-      page: '#edf0f8',
-      mesh: ['rgba(59,130,246,0.10)', 'rgba(139,92,246,0.07)', 'rgba(20,184,166,0.06)'],
-      surface: GLASS.light,
-      surfaceStrong: '#ffffff',
-      border: '#7186a6',
-      text: '#0f172a',
-      textMuted: '#475569', // old #64748b was 4.4:1 on glass
+      ...NEUTRAL.light,
       accent: '#2563eb', // old #3b82f6: white text on it was 3.7:1
       accentText: '#ffffff',
       accentSoft: 'rgba(37,99,235,0.09)',
@@ -213,13 +194,7 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
   },
   publisher: {
     dark: {
-      page: '#030308',
-      mesh: ['rgba(59,130,246,0.13)', 'rgba(139,92,246,0.09)', 'rgba(20,184,166,0.07)'], // old admin-mesh (dark)
-      surface: GLASS.dark,
-      surfaceStrong: '#0c0c14',
-      border: '#6e6e86',
-      text: '#f1f5f9',
-      textMuted: '#94a3b8',
+      ...NEUTRAL.dark,
       accent: '#64748b', // old #94a3b8: white text on it was 2.6:1
       accentText: '#ffffff',
       accentSoft: 'rgba(148,163,184,0.07)', // old .10: the accent icon on it was under 3:1
@@ -236,13 +211,7 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
       ...CHART.dark,
     },
     light: {
-      page: '#eeeef4',
-      mesh: ['rgba(59,130,246,0.10)', 'rgba(139,92,246,0.07)', 'rgba(20,184,166,0.06)'], // old admin-mesh (light)
-      surface: GLASS.light,
-      surfaceStrong: '#ffffff',
-      border: '#7a7a8e',
-      text: '#18182a',
-      textMuted: '#585868', // old #686878 was 3.8:1 on the tint over glass
+      ...NEUTRAL.light,
       accent: '#475569', // old #94a3b8: white text on it was 2.6:1
       accentText: '#ffffff',
       accentSoft: 'rgba(90,90,110,0.09)',
@@ -265,9 +234,8 @@ export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
 export const BRAND: Record<Mode, Theme> = {
   dark: {
     page: '#070d2b',
-    mesh: ['rgba(241,217,162,0.10)', 'rgba(63,155,77,0.10)', 'rgba(30,58,158,0.18)'],
-    surface: GLASS.dark,
-    surfaceStrong: '#0d1538',
+    surface: '#0d1538',
+    surfaceStrong: '#141d4a',
     border: '#737ca2',
     text: '#f5f3ec',
     textMuted: '#b8bcd0',
@@ -287,9 +255,8 @@ export const BRAND: Record<Mode, Theme> = {
     ...CHART.dark,
   },
   light: {
-    page: '#f7f4ea',
-    mesh: ['rgba(241,217,162,0.30)', 'rgba(63,155,77,0.10)', 'rgba(30,58,158,0.08)'],
-    surface: GLASS.light,
+    page: '#f6f6f7',
+    surface: '#ffffff',
     surfaceStrong: '#ffffff',
     border: '#6b7090',
     text: '#070d2b',
@@ -314,7 +281,7 @@ export const BRAND: Record<Mode, Theme> = {
 /** The six accents of the old dashboard's stat cards (CARD_PALETTES): an icon and a 2 px top line each, never text and
  * never a status. Old values blue #3b82f6, green #22c55e, amber #f59e0b, sky #0ea5e9, pink #ec4899, emerald #10b981 are
  * kept in dark mode where they reach 3:1 on the cards; in light mode they are deeper shades (the old ones were 2-3:1 on
- * the white glass). test/theme.test.ts measures each on every card. */
+ * the white card). test/theme.test.ts measures each on every card. */
 export type Tone = 'blue' | 'green' | 'amber' | 'sky' | 'pink' | 'emerald';
 export const TONES: Record<Mode, Record<Tone, string>> = {
   light: { blue: '#1d4ed8', green: '#15803d', amber: '#b45309', sky: '#0369a1', pink: '#be185d', emerald: '#047857' },

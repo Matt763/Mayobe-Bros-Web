@@ -151,6 +151,7 @@ export function makeEnv(overrides = {}) {
     MAIL_FETCH: undefined,
     RESEND_API_KEY: 'test-resend-key-not-real',
     MAIL_FROM: 'Mayobe Bros Admin <admin@example.com>',
+    LIVE_CACHE_MS: 0, // the live stats answers are shared for 10 s per isolate in production; a test database must never see an earlier test's answer
     ...overrides,
   };
   // MAILBOX is the recorder; MAIL_FETCH (what mail.js calls) is its fetch unless a test gives another.

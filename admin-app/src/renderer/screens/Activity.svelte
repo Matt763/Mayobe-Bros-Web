@@ -108,7 +108,7 @@
 </script>
 
 <div class="activity">
-  <PageHeader eyebrow="Configuration" title="Activity" subtitle="What people did in the admin app, newest first. Only you see this page.">
+  <PageHeader title="Activity" subtitle="Newest first">
     {#snippet actions()}
       <Button variant="secondary" icon="refresh-cw" aria-disabled={loading ? 'true' : undefined} aria-busy={loading ? 'true' : undefined}
         onclick={() => { if (!loading) refresh(); }}>Refresh</Button>
@@ -120,7 +120,7 @@
     <div class="pills" role="group" aria-label="Kind">
       {#each KINDS as k (k.id)}
         <button type="button" class="pill" aria-pressed={kind === k.id} onclick={() => (kind = k.id)}>
-          <Icon name={k.icon} size={15} />{k.label}
+          <Icon name={k.icon} size={16} />{k.label}
           {#if !loading}<span class="n" title="Entries of this kind among those loaded">{k.id === 'all' ? items.length : counts[k.id] ?? 0}</span>{/if}
         </button>
       {/each}
@@ -184,10 +184,10 @@
   .activity { display: grid; gap: 1.5rem; max-width: 76rem; }
   .activity > :global(.ph) { margin-bottom: 0; }
   .log { padding: 1.25rem 1.25rem 1rem; }
-  .pills { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 1rem; }
+  .pills { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
   .pill {
-    display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.25rem; padding: 0.35rem 0.8rem; font: inherit; font-size: 0.9rem;
-    font-weight: 600; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 10px;
+    display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.25rem; padding: 0.25rem 0.75rem; font: inherit; font-size: 0.9rem;
+    font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 8px;
     cursor: pointer;
   }
   .pill:hover { background: var(--t-accent-soft); }
@@ -201,8 +201,8 @@
   .timeline { position: relative; margin: 0; padding: 0; list-style: none; }
   .entry {
     --rc: var(--rc-l, var(--t-text-muted));
-    position: relative; display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) auto; gap: 0.25rem 0.9rem; align-items: start;
-    padding: 0.8rem 0.25rem; border-bottom: 1px solid var(--t-hairline);
+    position: relative; display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) auto; gap: 0.25rem 1rem; align-items: start;
+    padding: 0.75rem 0.25rem; border-bottom: 1px solid var(--t-hairline);
   }
   :global(:root[data-mode='dark']) .entry { --rc: var(--rc-d, var(--t-text-muted)); }
   .entry:last-child { border-bottom: 0; }
@@ -213,15 +213,15 @@
     position: relative; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 12px; color: var(--rc);
     background: color-mix(in srgb, var(--rc) 12%, var(--t-surface-strong)); border: 1px solid color-mix(in srgb, var(--rc) 45%, transparent);
   }
-  .line { margin: 0.1rem 0 0.2rem; color: var(--t-text); font-weight: 600; overflow-wrap: anywhere; }
+  .line { margin: 0.125rem 0 0.25rem; color: var(--t-text); font-weight: 500; overflow-wrap: anywhere; }
   .about { font-weight: 500; }
-  .meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; font-size: 0.8125rem; color: var(--t-text-muted); }
-  .who { color: var(--t-text); font-weight: 600; overflow-wrap: anywhere; }
+  .meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; font-size: 0.8125rem; color: var(--t-text-muted); }
+  .who { color: var(--t-text); font-weight: 500; overflow-wrap: anywhere; }
   .rtag {
-    padding: 0 0.45rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; color: var(--t-text);
+    padding: 0 0.5rem; border-radius: 6px; font-size: 0.75rem; font-weight: 500; color: var(--t-text);
     border: 1px solid color-mix(in srgb, var(--rc) 60%, transparent);
   }
   .detail { overflow-wrap: anywhere; }
-  .at { font-size: 0.8125rem; color: var(--t-text-muted); white-space: nowrap; padding-top: 0.15rem; }
+  .at { font-size: 0.8125rem; color: var(--t-text-muted); white-space: nowrap; padding-top: 0.125rem; }
   @media (max-width: 52rem) { .entry { grid-template-columns: 2.5rem minmax(0, 1fr); } .at { grid-column: 2; } }
 </style>

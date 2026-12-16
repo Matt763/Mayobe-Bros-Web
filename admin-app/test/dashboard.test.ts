@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { stats, recentPosts, ownActivity, firstName, visibleDrafts, EYEBROW } from '../src/renderer/lib/dashboard';
+import { stats, recentPosts, ownActivity, firstName, visibleDrafts } from '../src/renderer/lib/dashboard';
 import type { PostRow } from '../src/renderer/lib/posts';
 import type { Me } from '../src/renderer/lib/forms';
 
@@ -22,8 +22,7 @@ const forPublisher = [
 ];
 
 describe('dashboard figures', () => {
-  it('the eyebrow per role and the first name (profile first)', () => {
-    expect(EYEBROW).toEqual({ owner: 'CEO DASHBOARD', admin: 'ADMIN DASHBOARD', publisher: 'DASHBOARD' });
+  it('the first name (profile first)', () => {
     expect(firstName(me('owner', 'Account Name', 'Mclean Mbaga'))).toBe('Mclean');
     expect(firstName(me('owner', '  Neema   P '))).toBe('Neema');
     expect(firstName(null)).toBe('');

@@ -96,17 +96,18 @@
 </div>
 
 <style>
-  .tools { display: flex; justify-content: flex-end; margin-bottom: 0.4rem; }
+  .tools { display: flex; justify-content: flex-end; margin-bottom: 0; }
   .csv {
-    min-height: 2.75rem; padding: 0.3rem 0.85rem; font: inherit; font-size: 0.875rem; font-weight: 600; border-radius: 8px;
-    color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-border); cursor: pointer;
+    min-height: 2.75rem; min-width: 2.75rem; padding: 0 0.75rem; font: inherit; font-size: 0.8125rem; font-weight: 400; border-radius: 8px;
+    color: var(--t-text-muted); background: none; border: 1px solid transparent; cursor: pointer;
   }
-  .csv:hover { background: var(--t-accent-soft); }
+  .csv:hover { color: var(--t-text); background: var(--t-hover); border-color: var(--t-hairline); }
   .csv:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .wrap { max-height: 22rem; overflow: auto; border-radius: 10px; }
   .wrap:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .dt { width: 100%; border-collapse: collapse; font-size: 0.875rem; color: var(--t-text); }
-  caption { text-align: left; font-weight: 600; padding: 0 0 0.4rem; color: var(--t-text-muted); }
+  /* the table's name is the region's label and the panel's title above it: the caption stays for screen readers only */
+  caption { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   th, td { padding: 0.4rem 0.6rem; text-align: left; border-bottom: 1px solid var(--t-grid); }
   /* the table keeps the WHOLE text of a long label (a 404 path, a campaign name): it wraps inside the cell, so the
      table never grows wider than its scroll box */
@@ -115,13 +116,13 @@
      label) may break anywhere, and it keeps room for a date so it is never squeezed to one letter per line */
   .num { white-space: nowrap; }
   tbody th { font-weight: 500; max-width: 26rem; min-width: 9rem; overflow-wrap: anywhere; }
-  thead th { position: sticky; top: 0; background: var(--t-surface-strong); font-weight: 600; }
+  thead th { position: sticky; top: 0; background: var(--t-surface-strong); font-weight: 500; }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   .gap { color: var(--t-text-muted); font-style: italic; }
   .empty { color: var(--t-text-muted); padding: 1rem 0.6rem; }
   .sort {
     display: inline-flex; gap: 0.25rem; align-items: center; padding: 0.1rem 0.2rem; margin: -0.1rem -0.2rem;
-    font: inherit; font-weight: 600; color: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer;
+    font: inherit; font-weight: 500; color: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer;
   }
   .num .sort { flex-direction: row-reverse; }
   .sort:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 1px; }

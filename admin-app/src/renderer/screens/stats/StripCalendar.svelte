@@ -33,7 +33,7 @@
 <style>
   .strip { display: grid; gap: 0.6rem; min-width: 0; }
   p { margin: 0; }
-  .sum { font-size: 0.9375rem; font-weight: 600; }
+  .sum { font-size: 0.9375rem; font-weight: 400; }
   .muted { font-size: 0.8125rem; color: var(--t-text-muted); }
   .cells { display: flex; flex-wrap: wrap; gap: 3px; }
   .cell { position: relative; display: inline-block; flex: none; box-sizing: border-box; width: 0.9rem; height: 0.9rem; border-radius: 3px; border: 1.5px solid var(--t-series1); background: var(--t-series1); }

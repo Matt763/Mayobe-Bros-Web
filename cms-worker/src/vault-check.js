@@ -16,7 +16,7 @@
 // env.CLOUDFLARE (Cloudflare and the engage server), env.GOOGLE (Google).
 import { sendMail, keyTestEmail } from './mail.js';
 import { getSecret, getSetting, normalizePlain } from './vault.js';
-import { cfFetchText, timedFetchText, CF_API, GRAPHQL_URL, ACCOUNT_REQUESTS_QUERY } from './stats/cf.js';
+import { cfFetchText, engageFetchText, timedFetchText, CF_API, GRAPHQL_URL, ACCOUNT_REQUESTS_QUERY } from './stats/cf.js';
 import { googleToken, resetGoogleTokenCache, GSC_SCOPE } from './stats/google.js';
 import { engageRows } from './stats/rollup.js';
 
@@ -140,7 +140,7 @@ async function testEngage(env, value, ctx) {
   const day = new Date(ctx.now + 3 * 3600e3 - DAY).toISOString().slice(0, 10); // yesterday in Dar es Salaam, as the rollup asks
   let r;
   try {
-    r = await cfFetchText(env, `${url.origin}/v1/admin/stats-day?day=${day}`, { method: 'GET', headers: { ...bearer(value), Accept: 'application/json' } }, 'engage_failed');
+    r = await engageFetchText(env, `${url.origin}/v1/admin/stats-day?day=${day}`, { method: 'GET', headers: { ...bearer(value), Accept: 'application/json' } }, 'engage_failed');
   } catch {
     return fixed('connection', MESSAGE.engageDown);
   }

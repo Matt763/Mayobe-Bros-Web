@@ -14,8 +14,8 @@
   import { describedBy } from '../lib/focus';
   import { totpProblem, normalise } from '../lib/otp';
   import { CAPS } from '../../shared/caps';
-    import {
-    LABEL, HELP, CONN_TEXT, asConnections, outcomeOf, describeTest, fileProblem, changedText, hintText,
+  import {
+    LABEL, HELP, CONN_TEXT, asConnections, outcomeOf, describeTest, fileProblem, changedText, hintText, sourceText,
     type Connections, type SecretRow, type PlainRow, type Action, type Target,
   } from '../lib/connections';
 
@@ -97,7 +97,7 @@
     }
     otpError = '';
     busy = true;
-    busyText = 'Checking…';
+    busyText = 'Checking';
     const r = await safe(() => cms.call('settings.stepUp', {}, { otp: normalise(otp) }));
     busy = false;
     if (!r.ok) {
@@ -146,7 +146,7 @@
       }
     }
     busy = true;
-    busyText = action === 'change' && isSecret && !skipTest ? 'Testing the key…' : action === 'remove' ? 'Removing…' : action === 'restore' ? 'Putting it back…' : 'Saving…';
+    busyText = action === 'change' && isSecret && !skipTest ? 'Testing the key' : action === 'remove' ? 'Removing' : action === 'restore' ? 'Putting it back' : 'Saving';
     const r = await call(skipTest);
     busy = false;
     if (r.ok) {
@@ -211,23 +211,24 @@
   const lead = $derived(
     action === 'remove'
       ? current.source === 'vault'
-        ? 'The app stops using the saved value. The server’s own value, if it has one, is used again. You get an email about the change.'
+        ? 'The app stops using the saved value. The server’s own value, if it has one, is used again.'
         : 'Nothing is saved in the app for this one.'
       : action === 'restore'
-        ? 'The earlier value becomes the one in use. The value in use now is kept as the earlier one, so you can swap back. You get an email about the change.'
+        ? 'The earlier value is used again. The one in use now is kept as the earlier one, so you can swap back.'
         : isKeyFile
-          ? 'Paste the whole key file, or choose it from your computer. It is tested before it is saved, and you get an email about the change.'
+          ? 'Paste the key file or choose it from your computer. It is tested before it is saved.'
           : isSecret
-            ? 'Paste the new value. It is tested before it is saved, and you get an email about the change.'
-            : 'Type the new value. You get an email about the change.',
+            ? 'Paste the new value. It is tested before it is saved.'
+            : 'Type the new value.',
   );
   const goLabel = $derived(action === 'remove' ? 'Remove' : action === 'restore' ? 'Put back' : isSecret ? 'Test and save' : 'Save');
 </script>
 
 <Dialog bind:this={dlg} {title} titleId="{uid}-title" describedBy="{uid}-lead" onCancel={cancel} class="cd" initial={() => first}>
+  {#if startOtp && phase !== 'failed'}<p class="step" data-testid="dialog-step">Step {phase === 'otp' ? 1 : 2} of 2: {phase === 'otp' ? 'confirm it is you' : action === 'change' ? 'the value' : 'the change'}</p>{/if}
   {#if phase === 'otp'}
     <form id="{uid}-form" novalidate onsubmit={confirmOtp} aria-describedby={otpError ? `${uid}-otp-error` : undefined}>
-      <p class="lead" id="{uid}-lead">Enter the one-time password (OTP) your authenticator app shows for Mayobe Bros. It lets you change connections for 5 minutes.</p>
+      <p class="lead" id="{uid}-lead">Enter the one-time password (OTP) from your authenticator app. It opens changes for 5 minutes.</p>
       {#if note}<p class="note" role="status">{note}</p>{/if}
       <div class="field">
         <label for="{uid}-otp">Authenticator OTP</label>
@@ -246,7 +247,7 @@
       </div>
     </div>
     {#if failed.canSaveAnyway}
-      <p class="muted">You can still save it. Anything that uses it may stop working until it is fixed, and the email about the change says it was saved although its test had failed.</p>
+      <p class="muted">You can still save it. Anything that uses it may stop working until it is fixed. The email about the change says its test failed.</p>
     {:else}
       <p class="muted" data-testid="refused-final">{CONN_TEXT.refusedFinal}</p>
     {/if}
@@ -285,7 +286,7 @@
         {/if}
       {:else}
         <dl class="facts">
-          <div><dt>Now</dt><dd>{current.set ? (current.source === 'vault' ? 'Set in the app' : 'Set on the server') : 'Not set'}{#if isSecret && 'hint' in current && current.hint}. {hintText(current.hint)}{/if}</dd></div>
+          <div><dt>Now</dt><dd>{sourceText(current) || 'Not set'}{#if isSecret && 'hint' in current && current.hint}. {hintText(current.hint)}{/if}</dd></div>
           {#if changedText(current)}<div><dt>Last change</dt><dd>{changedText(current)}</dd></div>{/if}
         </dl>
       {/if}
@@ -312,10 +313,11 @@
 
 <style>
   :global(dialog.ui-dialog.cd) { width: min(34rem, calc(100vw - 2rem)); }
+  .step { margin: 0 0 0.5rem; font-size: 0.8125rem; color: var(--t-text-muted); }
   .lead { margin: 0 0 1rem; color: var(--t-text); }
-  .note { margin: 0 0 1rem; padding: 0.55rem 0.75rem; border-radius: 8px; color: var(--t-text); background: var(--t-warn-bg); border: 1px solid var(--t-warn); font-size: 0.9rem; }
+  .note { margin: 0 0 1rem; padding: 0.5rem 0.75rem; border-radius: 8px; color: var(--t-text); background: var(--t-warn-bg); border: 1px solid var(--t-warn); font-size: 0.9rem; }
   .muted { margin: 1rem 0 0; color: var(--t-text-muted); font-size: 0.9rem; }
-  .otp-input { max-width: 12rem; font-variant-numeric: tabular-nums; letter-spacing: 0.15em; }
+  .otp-input { max-width: 12rem; font-variant-numeric: tabular-nums; letter-spacing: 0.1em; }
   .pw { position: relative; }
   .pw input { padding-right: 2.75rem; }
   .eye {
@@ -331,12 +333,12 @@
   .show { font-weight: 500; font-size: 0.875rem; }
   .facts { display: grid; gap: 0.5rem; margin: 0; }
   .facts div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 0.5rem; }
-  .facts dt { font-weight: 600; color: var(--t-text-muted); font-size: 0.875rem; }
+  .facts dt { font-weight: 500; color: var(--t-text-muted); font-size: 0.875rem; }
   .facts dd { margin: 0; overflow-wrap: anywhere; }
-  .bad { display: flex; gap: 0.65rem; align-items: flex-start; padding: 0.75rem 0.9rem; border-radius: 10px; color: var(--t-text); background: var(--t-danger-bg); border: 1px solid var(--t-danger); }
+  .bad { display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.75rem 1rem; border-radius: 8px; color: var(--t-text); background: var(--t-danger-bg); border: 1px solid var(--t-danger); }
   .bad:focus { outline: 2px solid var(--t-focus); outline-offset: 2px; }
-  .bad :global(.icon) { color: var(--t-danger); margin-top: 0.1rem; flex: none; }
+  .bad :global(.icon) { color: var(--t-danger); margin-top: 0.125rem; flex: none; }
   .bad p { margin: 0; overflow-wrap: anywhere; }
-  .bad-title { font-weight: 700; }
+  .bad-title { font-weight: 500; }
   :global(.ui-dialog.cd) :global(.ui-btn) { min-height: 2.75rem; }
 </style>

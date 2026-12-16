@@ -110,7 +110,7 @@
 </script>
 
 <div class="quality">
-  <PageHeader eyebrow="Insight" title="Quality report" subtitle="Every published post and every draft you may open, through the site's build checks and the writing guide.">
+  <PageHeader title="Quality report" subtitle="Every post and draft, checked with the site's build checks and the writing guide">
     {#snippet actions()}
       {#if running}
         <Button variant="secondary" icon="x" onclick={stopQuality}>Stop</Button>
@@ -130,7 +130,7 @@
       <div class="bar" aria-hidden="true"><span style:transform="scaleX({ratio})"></span></div>
     {/if}
     {#if running && $quality.slow}
-      <p class="slow" data-testid="quality-slow"><Icon name="clock" size={15} />Slow: GitHub is answering slowly. Stop keeps what is done.</p>
+      <p class="slow" data-testid="quality-slow"><Icon name="clock" size={16} />Slow: GitHub is answering slowly. Stop keeps what is done.</p>
     {/if}
     {#if $quality.error}
       <p class="form-error" role="alert">{$quality.error}</p>
@@ -141,11 +141,11 @@
       </p>
     {:else if !running && $quality.at}
       <ul class="sum" title="Quality report, {when($quality.at)}">
-        <li><Icon name="circle-check" size={15} />{n(totals.posts, 'published post', 'published posts')} checked</li>
-        {#if drafts.length}<li><Icon name="file-pen" size={15} />{n(drafts.length, 'draft', 'drafts')}</li>{/if}
-        <li class:bad={totals.withErrors > 0}><Icon name={totals.withErrors ? 'circle-x' : 'check'} size={15} />{n(totals.withErrors, 'published post', 'published posts')} with errors</li>
-        <li class:warn={totals.warnings > 0}><Icon name={totals.warnings ? 'circle-alert' : 'check'} size={15} />{n(totals.warnings, 'warning', 'warnings')} on published posts</li>
-        {#if failed}<li class="bad"><Icon name="circle-x" size={15} />{n(failed, 'post', 'posts')} could not be loaded</li>{/if}
+        <li><Icon name="circle-check" size={16} />{n(totals.posts, 'published post', 'published posts')} checked</li>
+        {#if drafts.length}<li><Icon name="file-pen" size={16} />{n(drafts.length, 'draft', 'drafts')}</li>{/if}
+        <li class:bad={totals.withErrors > 0}><Icon name={totals.withErrors ? 'circle-x' : 'check'} size={16} />{n(totals.withErrors, 'published post', 'published posts')} with errors</li>
+        <li class:warn={totals.warnings > 0}><Icon name={totals.warnings ? 'circle-alert' : 'check'} size={16} />{n(totals.warnings, 'warning', 'warnings')} on published posts</li>
+        {#if failed}<li class="bad"><Icon name="circle-x" size={16} />{n(failed, 'post', 'posts')} could not be loaded</li>{/if}
         <li class="when">Quality report, {when($quality.at)}</li>
       </ul>
     {/if}
@@ -173,7 +173,7 @@
                   {@const col = c.id}
                   <th scope="col" class:num={c.num} aria-sort={sortBy === col ? dir : 'none'}>
                     <button type="button" class="sort" onclick={() => setSort(col)}>
-                      {c.label}<Icon name={sortBy === col ? (dir === 'ascending' ? 'arrow-up' : 'arrow-down') : 'arrow-up-down'} size={13} />
+                      {c.label}<Icon name={sortBy === col ? (dir === 'ascending' ? 'arrow-up' : 'arrow-down') : 'arrow-up-down'} size={16} />
                     </button>
                   </th>
                 {/if}
@@ -194,17 +194,17 @@
                 </td>
                 {#if r.failed}
                   <td colspan="5">
-                    <span class="cant"><Icon name="circle-x" size={15} />Could not load.</span>
+                    <span class="cant"><Icon name="circle-x" size={16} />Could not load.</span>
                     <Button variant="secondary" size="sm" icon="refresh-cw" aria-label="Retry {r.title}" disabled={running} onclick={() => void retryQuality(r.key ?? `${r.kind}:${r.slug}`)}>Retry</Button>
                   </td>
                 {:else}
-                  <td class="num"><span class="cnt" class:bad={r.errors > 0}><Icon name={r.errors ? 'circle-x' : 'check'} size={14} />{r.errors}</span></td>
-                  <td class="num"><span class="cnt" class:warn={r.warnings > 0}><Icon name={r.warnings ? 'circle-alert' : 'check'} size={14} />{r.warnings}</span></td>
+                  <td class="num"><span class="cnt" class:bad={r.errors > 0}><Icon name={r.errors ? 'circle-x' : 'check'} size={16} />{r.errors}</span></td>
+                  <td class="num"><span class="cnt" class:warn={r.warnings > 0}><Icon name={r.warnings ? 'circle-alert' : 'check'} size={16} />{r.warnings}</span></td>
                   {#if $qualityView !== 'covers'}<td class="kinds">{topKinds(r).join(', ') || 'None'}</td>{/if}
                   {#if $qualityView === 'covers'}<td class="cov">
                     {#if r.kind === 'draft'}<span class="muted-word">Draft</span>
-                    {:else if issues.get(keyOf(r))}<span class="cnt bad"><Icon name="circle-alert" size={14} />{issues.get(keyOf(r))?.join(', ')}</span>
-                    {:else}<span class="cnt"><Icon name="check" size={14} />OK</span>{/if}
+                    {:else if issues.get(keyOf(r))}<span class="cnt bad"><Icon name="circle-alert" size={16} />{issues.get(keyOf(r))?.join(', ')}</span>
+                    {:else}<span class="cnt"><Icon name="check" size={16} />OK</span>{/if}
                   </td>{/if}
                   <td class="num">{r.words.toLocaleString('en')}</td>
                   <td class="day">{r.updated ?? 'Not dated'}</td>
@@ -221,15 +221,15 @@
 <style>
   .quality { max-width: 75rem; display: grid; gap: 1.25rem; }
   .quality > :global(.ph) { margin-bottom: 0.25rem; }
-  .head { display: grid; gap: 0.75rem; padding: 1.1rem 1.25rem; }
-  .prog-row { display: flex; align-items: center; gap: 0.6rem; min-height: 28px; }
-  .prog { margin: 0; min-height: 1.4em; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--t-text); }
+  .head { display: grid; gap: 0.75rem; padding: 1rem 1.25rem; }
+  .prog-row { display: flex; align-items: center; gap: 0.5rem; min-height: 28px; }
+  .prog { margin: 0; min-height: 1.4em; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--t-text); }
   .bar { height: 6px; border-radius: 999px; background: var(--t-surface-strong); border: 1px solid var(--t-hairline); overflow: hidden; }
   .bar span { display: block; height: 100%; background: var(--t-accent); transform-origin: left center; transition: transform 0.3s ease-out; }
   .head p.muted, .note { margin: 0; }
   .note { font-size: 0.8125rem; color: var(--t-text-muted); }
-  .sum { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; font-size: 0.9rem; color: var(--t-text); }
-  .sum li { display: inline-flex; align-items: center; gap: 0.35rem; }
+  .sum { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; font-size: 0.9rem; color: var(--t-text); }
+  .sum li { display: inline-flex; align-items: center; gap: 0.25rem; }
   .sum li.when { color: var(--t-text-muted); font-size: 0.8125rem; }
   .sum li :global(svg) { color: var(--t-ok); flex: none; }
   .sum li.bad, .sum li.bad :global(svg) { color: var(--t-danger); }
@@ -243,7 +243,7 @@
   th.num, td.num { text-align: right; white-space: nowrap; }
   th.num .sort { margin-left: auto; }
   .sort {
-    display: inline-flex; align-items: center; gap: 0.3rem; min-height: 1.5rem; padding: 0.15rem 0.2rem; margin: -0.15rem -0.2rem; font: inherit; font-weight: inherit;
+    display: inline-flex; align-items: center; gap: 0.25rem; min-height: 1.5rem; padding: 0.125rem 0.25rem; margin: -0.125rem -0.25rem; font: inherit; font-weight: inherit;
     letter-spacing: inherit; text-transform: inherit; color: inherit; background: none; border: 0; border-radius: 6px; cursor: pointer;
   }
   .sort:hover { color: var(--t-text); }
@@ -254,29 +254,29 @@
   .card.tbl { container: qtbl / inline-size; }
   @container qtbl (max-width: 66rem) { td.post { max-width: 15rem; min-width: 11rem; } .kinds { min-width: 7rem; } }
   .open {
-    display: block; max-width: 100%; min-height: 1.5rem; padding: 0; font: inherit; font-weight: 600; text-align: left; color: var(--t-text); background: none; border: 0;
+    display: block; max-width: 100%; min-height: 1.5rem; padding: 0; font: inherit; font-weight: 500; text-align: left; color: var(--t-text); background: none; border: 0;
     cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .open:hover { text-decoration: underline; text-underline-offset: 3px; }
-  .meta { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.3rem; min-width: 0; }
+  .meta { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.25rem; min-width: 0; }
   .slug { font-size: 0.8125rem; color: var(--t-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .cnt { display: inline-flex; align-items: center; gap: 0.3rem; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--t-text-muted); }
+  .cnt { display: inline-flex; align-items: center; gap: 0.25rem; font-variant-numeric: tabular-nums; font-weight: 500; color: var(--t-text-muted); }
   .cnt :global(svg) { color: var(--t-ok); }
   .cnt.bad, .cnt.bad :global(svg) { color: var(--t-danger); }
   .cnt.warn, .cnt.warn :global(svg) { color: var(--t-warn); }
   .kinds { font-size: 0.875rem; color: var(--t-text-muted); min-width: 10rem; }
   .day { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--t-text-muted); font-size: 0.875rem; }
   .cov { font-size: 0.875rem; min-width: 7rem; }
-  .cov .cnt { font-weight: 600; }
+  .cov .cnt { font-weight: 500; }
   .muted-word { color: var(--t-text-muted); }
-  .slow { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0; font-weight: 600; color: var(--t-warn); }
-  .view { display: inline-flex; gap: 0.25rem; margin: 1rem 1.25rem 0.25rem; padding: 0.2rem; border: 1px solid var(--t-border); border-radius: 999px; }
-  .seg { padding: 0.3rem 0.8rem; font: inherit; font-size: 0.875rem; font-weight: 600; color: var(--t-text-muted); background: none; border: 0; border-radius: 999px; cursor: pointer; }
+  .slow { display: inline-flex; align-items: center; gap: 0.5rem; margin: 0; font-weight: 500; color: var(--t-warn); }
+  .view { display: inline-flex; gap: 0.25rem; margin: 1rem 1.25rem 0.25rem; padding: 0.25rem; border: 1px solid var(--t-border); border-radius: 8px; }
+  .seg { padding: 0.25rem 0.75rem; font: inherit; font-size: 0.875rem; font-weight: 500; color: var(--t-text-muted); background: none; border: 0; border-radius: 8px; cursor: pointer; }
   .seg[aria-pressed='true'] { color: var(--t-text); background: var(--t-surface-strong); }
   .seg:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .empty { margin: 0.5rem 1.25rem 1rem; color: var(--t-text-muted); }
   th:last-child, td:last-child { padding-right: 1.25rem; }
-  .cant { display: inline-flex; align-items: center; gap: 0.35rem; margin-right: 0.75rem; font-weight: 600; color: var(--t-danger); }
+  .cant { display: inline-flex; align-items: center; gap: 0.25rem; margin-right: 0.75rem; font-weight: 500; color: var(--t-danger); }
   tr.failed td { background: color-mix(in srgb, var(--t-danger-bg) 60%, transparent); }
   @media (prefers-reduced-motion: no-preference) {
     tbody tr { animation: q-in 0.25s ease-out backwards; }

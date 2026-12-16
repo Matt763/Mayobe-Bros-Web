@@ -5,6 +5,7 @@
   import { cms, safe } from '../lib/cms';
   import { generalMessage, setupStep, type Me } from '../lib/forms';
   import { me, reloadMe, signedOut, syncState } from '../lib/stores';
+  import Icon from '../ui/Icon.svelte';
   import PhoneStep from './setup/PhoneStep.svelte';
   import RecoveryStep from './setup/RecoveryStep.svelte';
   import ProfileStep from './setup/ProfileStep.svelte';
@@ -89,7 +90,7 @@
       <ol class="progress" aria-label="Setup steps">
         {#each steps as s, i (s.id)}
           <li class:done={i < at} class:now={i === at} aria-current={i === at ? 'step' : undefined}>
-            <span class="mark" aria-hidden="true">{i < at ? '✓' : ''}</span>
+            <span class="mark" aria-hidden="true">{#if i < at}<Icon name="check" size={16} />{/if}</span>
             {s.label}{#if i < at}<span class="visually-hidden"> (done)</span>{/if}
           </li>
         {/each}
@@ -127,21 +128,20 @@
   .intro .lead { font-size: 0.9375rem; }
   .progress { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.25rem; }
   .progress li {
-    position: relative; display: flex; align-items: center; gap: 0.6rem; padding: 0.55rem 0.75rem; border-radius: 10px;
+    position: relative; display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; border-radius: 8px;
     color: var(--t-text-muted); font-weight: 500;
   }
-  .progress li.now { background: var(--t-nav-active-bg); color: var(--t-nav-active); font-weight: 700; }
+  .progress li.now { background: var(--t-nav-active-bg); color: var(--t-nav-active); font-weight: 500; }
   .progress li.now::before { content: ''; position: absolute; left: 0; top: 0.45rem; bottom: 0.45rem; width: 3px; border-radius: 2px; background: var(--t-accent); }
   .progress li.done { color: var(--t-text); }
-  .mark { display: inline-grid; place-items: center; width: 1.35rem; height: 1.35rem; border-radius: 50%; border: 2px solid currentColor; font-size: 0.75rem; font-weight: 800; }
+  .mark { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; border: 1.5px solid currentColor; font-size: 0.75rem; font-weight: 500; }
   .done .mark { background: var(--t-ok); border-color: var(--t-ok); color: var(--t-surface-strong); }
   .step {
     padding: 2rem; min-width: 0; border-radius: var(--radius-lg);
-    background: var(--t-surface); backdrop-filter: var(--t-glass-blur); border: 1px solid var(--t-glass-edge); box-shadow: var(--t-glass-shadow);
+    background: var(--t-surface); border: 1px solid var(--t-hairline);
   }
-  @media (prefers-reduced-transparency: reduce) { .step { background: var(--t-surface-strong); backdrop-filter: none; } }
-  @media (prefers-reduced-motion: no-preference) { .step { animation: setup-rise 0.4s ease-out backwards; } }
-  @keyframes setup-rise { from { opacity: 0; transform: translateY(14px); } }
+  @media (prefers-reduced-motion: no-preference) { .step { animation: setup-rise var(--dur-enter) var(--ease) backwards; } }
+  @keyframes setup-rise { from { opacity: 0; transform: translateY(8px); } }
   .step :global(h2) { margin: 0 0 0.5rem; font-size: 1.35rem; line-height: 1.25; }
   .step :global(h2:focus) { outline: none; }
   @media (max-width: 56rem) { .frame { grid-template-columns: 1fr; gap: 1.5rem; } }

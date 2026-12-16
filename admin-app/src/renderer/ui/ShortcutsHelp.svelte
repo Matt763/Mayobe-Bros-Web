@@ -36,14 +36,14 @@
   :global(.ui-dialog.keys-help) { width: min(40rem, calc(100vw - 2rem)); }
   .keys { width: 100%; border-collapse: collapse; font-size: 0.9375rem; margin-top: 0.5rem; }
   th {
-    text-align: left; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--t-text-muted);
-    padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--t-hairline);
+    text-align: left; font-size: 0.8125rem; font-weight: 500; color: var(--t-text-muted);
+    padding: 0.5rem 0.5rem; border-bottom: 1px solid var(--t-hairline);
   }
-  td { padding: 0.55rem 0.6rem; border-bottom: 1px solid var(--t-hairline); vertical-align: top; color: var(--t-text); }
+  td { padding: 0.5rem 0.5rem; border-bottom: 1px solid var(--t-hairline); vertical-align: top; color: var(--t-text); }
   tbody tr:last-child td { border-bottom: 0; }
   td:first-child { white-space: nowrap; }
   kbd {
-    font: inherit; font-size: 0.8125rem; font-weight: 600; padding: 0.05rem 0.4rem; color: var(--t-text); background: var(--t-surface);
+    font: inherit; font-size: 0.8125rem; font-weight: 500; padding: 0.125rem 0.5rem; color: var(--t-text); background: var(--t-surface);
     border: 1px solid var(--t-border); border-radius: 6px;
   }
   .note { display: block; font-size: 0.8125rem; color: var(--t-text-muted); }

@@ -52,7 +52,7 @@ export interface Connections {
 
 export const CONN_TEXT = {
   loadFailed: 'The connections could not be read. Try again.',
-  vaultUnreadable: 'The keys saved in the app could not be read just now. What you see here is what the server has of its own, and the server is using that. Try again in a minute.',
+  vaultUnreadable: 'The keys saved in the app could not be read just now. The rows show what the server has of its own, and it is using those. Try again in a minute.',
   refusedFinal: 'A key that the service refused is not saved. Change the value and try again.',
   clipboard: 'The key may still be in your clipboard. Copy something else to clear it.',
   generic: 'Something went wrong on the server. Try again.',
@@ -91,28 +91,28 @@ export const GROUPS: readonly Group[] = Object.freeze([
   {
     id: 'email',
     title: 'Email',
-    text: 'Sends the sign-in one-time passwords (OTPs), alerts and notices from the server.',
+    text: 'Sign-in one-time passwords (OTPs), alerts and notices',
     secrets: ['RESEND_API_KEY'],
     settings: ['MAIL_FROM'],
   },
   {
     id: 'cloudflare',
     title: 'Cloudflare',
-    text: 'Lets the Stats screens read the site’s visit and page speed numbers from Cloudflare.',
+    text: 'Visit and page speed numbers for the Stats screens',
     secrets: ['CF_API_TOKEN'],
     settings: ['CF_ACCOUNT_ID', 'CWA_SITE_TAG'],
   },
   {
     id: 'comments',
     title: 'Comments and reads server',
-    text: 'Lets the Stats screens read the comment and read counts.',
+    text: 'Comment and read counts for the Stats screens',
     secrets: ['ENGAGE_ADMIN_TOKEN'],
     settings: [],
   },
   {
     id: 'google',
     title: 'Google Search Console',
-    text: 'Reads search results data. Use either the key file, or all three sign-in values.',
+    text: 'Search results data. Use the key file, or all three sign-in values',
     secrets: ['GOOGLE_SA_KEY', 'GOOGLE_GSC_CLIENT', 'GOOGLE_GSC_SECRET', 'GOOGLE_GSC_REFRESH'],
     settings: ['GSC_PROPERTY'],
   },
@@ -219,11 +219,20 @@ export function asConnections(v: unknown): Connections | null {
 
 // --- what is shown ---
 
-export type Tone = 'app' | 'server' | 'none';
-export function statusOf(r: { source: Source; set: boolean }): { text: string; tone: Tone } {
-  if (r.set && r.source === 'vault') return { text: 'Set in the app', tone: 'app' };
-  if (r.set && r.source === 'cloudflare') return { text: 'Set on the server', tone: 'server' };
+export type Tone = 'ok' | 'attention' | 'none';
+/** The one status word of a key: Connected, Not set, or Needs attention (a saved value that cannot be opened, or one that was
+ * saved without a passing test). Where the value comes from is `sourceText`, never part of the word. */
+export function statusOf(r: { source: Source; set: boolean; unreadable?: boolean; forced?: boolean }): { text: string; tone: Tone } {
+  if (r.unreadable || (r.set && r.forced)) return { text: 'Needs attention', tone: 'attention' };
+  if (r.set) return { text: 'Connected', tone: 'ok' };
   return { text: 'Not set', tone: 'none' };
+}
+
+/** Where the value in use comes from, in words; empty when nothing is set. */
+export function sourceText(r: { source: Source; set: boolean }): string {
+  if (r.set && r.source === 'vault') return 'Set in the app';
+  if (r.set && r.source === 'cloudflare') return 'Set on the server';
+  return '';
 }
 
 export const hintText = (hint: string): string => (hint ? `Ends in ${hint}` : '');

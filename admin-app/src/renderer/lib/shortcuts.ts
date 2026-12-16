@@ -6,7 +6,7 @@
 // handled); there the palette is Ctrl+Shift+K. CodeMirror's own Ctrl+Shift+K (delete line) and Ctrl+Enter (blank line)
 // give way to the palette and to Publish; its Ctrl+Shift+L (select all matches) gives way to "Link to a post".
 
-export type ShortcutId = 'palette' | 'save' | 'publish' | 'preview' | 'panel' | 'link' | 'focus' | 'help';
+export type ShortcutId = 'palette' | 'save' | 'publish' | 'preview' | 'panel' | 'link' | 'focus' | 'help' | 'source' | 'slash' | 'blockmenu' | 'moveup' | 'movedown' | 'bubble';
 
 export interface Shortcut {
   id: ShortcutId;
@@ -33,6 +33,13 @@ export const SHORTCUTS: readonly Shortcut[] = Object.freeze([
   // Plan 1b Task 8: CodeMirror's own Ctrl+Shift+L (select every match of the selection) gives way to it
   { id: 'link', keys: 'Ctrl+Shift+L', action: 'Link to a published post', label: 'link to a post', where: 'editor', cm: 'Shift-Mod-l' },
   { id: 'focus', keys: 'F11', action: 'Focus mode in the editor: only the text (Esc leaves)', label: 'focus mode', where: 'editor', cm: 'F11' },
+  // Post editor, live view: the Source switch, the insert menu and the block commands (Alt+arrows act inside the text only)
+  { id: 'source', keys: 'Ctrl+Shift+E', action: 'Switch the text between Live view and Source (the Markdown as written)', label: 'source view', where: 'editor', cm: 'Shift-Mod-e' },
+  { id: 'slash', keys: 'Ctrl+/', action: 'Open the insert menu (also a slash on an empty line)', label: 'insert menu', where: 'editor', cm: 'Mod-/' },
+  { id: 'blockmenu', keys: 'Ctrl+Shift+M', action: 'Open the menu of the block the cursor is in', label: 'block menu', where: 'editor', cm: 'Shift-Mod-m' },
+  { id: 'bubble', keys: 'Ctrl+Shift+/', action: 'Move to the formatting bubble over the selected words (Esc comes back)', label: 'formatting bubble', where: 'editor', cm: 'Mod-Shift-/' },
+  { id: 'moveup', keys: 'Alt+Up', action: 'Move the block up', label: 'move block up', where: 'editor', note: 'Inside the text', cm: 'Alt-ArrowUp' },
+  { id: 'movedown', keys: 'Alt+Down', action: 'Move the block down', label: 'move block down', where: 'editor', note: 'Inside the text', cm: 'Alt-ArrowDown' },
   { id: 'help', keys: '?', action: 'List these shortcuts', label: 'all shortcuts', where: 'everywhere', note: 'Outside text fields' },
 ]);
 
@@ -56,7 +63,7 @@ export interface KeyLike {
 }
 
 /** The shortcuts that switch something on and off: a held key must not flicker them (only the first press runs). */
-const TOGGLES: ReadonlySet<ShortcutId> = new Set(['preview', 'panel', 'focus']);
+const TOGGLES: ReadonlySet<ShortcutId> = new Set(['preview', 'panel', 'focus', 'source']);
 
 /** Whether this press is a held toggle repeating: the handler swallows it (preventDefault, no action). */
 export function repeatedToggle(e: KeyLike, where: 'everywhere' | 'editor'): boolean {

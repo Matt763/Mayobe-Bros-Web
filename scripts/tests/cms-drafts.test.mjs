@@ -185,6 +185,9 @@ test('cms posts: a publisher sees live posts and only their own drafts; owner an
   const { owner, admin, pub, pub2 } = await team(env);
   const own = await newDraft(env, pub);
   const live = (await call(env, 'POST', '/v1/drafts', { token: pub2.token, body: { fromLive: 'first-post' } })).json;
+  // the copy counts as a draft once it is saved (an unsaved copy is ignored, see the empty-copy tests at the end)
+  live.rev = (await call(env, 'PUT', `/v1/drafts/${live.id}`, { token: owner.token, body: { data: live.data, body: `${live.body}\nEdited.\n`, rev: 1 } })).json.rev;
+  live.updatedAt = (await call(env, 'GET', `/v1/drafts/${live.id}`, { token: owner.token })).json.updatedAt;
   const list = async (who) => (await call(env, 'GET', '/v1/posts', { token: who.token })).json;
 
   const forPub = await list(pub);
@@ -195,7 +198,7 @@ test('cms posts: a publisher sees live posts and only their own drafts; owner an
   const forPub2 = await list(pub2);
   assert.deepEqual(forPub2.find((p) => p.slug === 'first-post').draftId, live.id);
   // a draft's rev travels with its row (the quality report keys a draft by id + rev)
-  assert.equal(forPub2.find((p) => p.slug === 'first-post').rev, 1);
+  assert.equal(forPub2.find((p) => p.slug === 'first-post').rev, 2);
   assert.equal(forPub.find((p) => p.slug === 'habari-za-leo').rev, 1);
   assert.equal(forPub2.find((p) => p.slug === 'first-post').status, 'live+draft');
   assert.equal(forPub2.some((p) => p.slug === 'habari-za-leo'), false);
@@ -246,6 +249,8 @@ test('cms drafts: fromLive copies the live post; one open draft per live post (i
   assert.deepEqual(d.data, live.data);
   assert.deepEqual(d.media, []);
   assert.equal(typeof d.updatedAt, 'number');
+  // an unsaved copy is not a draft yet; after its first save it holds the post
+  assert.equal((await call(env, 'PUT', `/v1/drafts/${d.id}`, { token: owner.token, body: { data: d.data, body: `${d.body}\nEdited.\n`, rev: 1 } })).status, 200);
 
   const again = await call(env, 'POST', '/v1/drafts', { token: owner.token, body: { fromLive: 'first-post' } });
   assert.deepEqual([again.status, again.json], [409, { error: 'draft_exists', draftId: d.id }]);
@@ -582,4 +587,42 @@ test('cms posts: when the site cannot be read the answer is 503 catalog_unavaila
   fake.failNext = 'Something went wrong.';
   const f = await call(env, 'POST', '/v1/drafts', { token: pub.token, body: { fromLive: 'first-post' } });
   assert.deepEqual([f.status, f.json], [503, { error: 'catalog_unavailable' }]);
+});
+
+// ---- opening a live post must not make it "changed" (2026-12-16, owner's bug report) ----
+// The app used to create a draft of a live post the moment it was opened, so a post nobody edited showed as "live + draft"
+// and kept other people out ("Someone else is editing this post"). The app now makes the draft at the first change; a draft
+// that was made and never saved again (rev 1, no pictures) is an empty copy: the list and the post view ignore it and the
+// next draft of that post replaces it. Once saved (rev 2 or more) it is a real draft as before.
+test('cms drafts: an empty copy of a live post (rev 1) is not "live+draft" in the list and not the post\'s draft', async () => {
+  const { env } = setup();
+  const { owner, pub } = await team(env);
+  const ghost = (await call(env, 'POST', '/v1/drafts', { token: pub.token, body: { fromLive: 'first-post' } })).json;
+  assert.equal(ghost.rev, 1);
+  for (const who of [owner, pub]) {
+    const row = (await call(env, 'GET', '/v1/posts', { token: who.token })).json.find((p) => p.slug === 'first-post');
+    assert.deepEqual([row.status, row.draftId, row.rev, row.updatedAt], ['live', undefined, undefined, undefined]);
+    assert.equal((await call(env, 'GET', '/v1/posts/first-post', { token: who.token })).json.draft, null);
+  }
+  // after the first real save it is a draft again
+  const saved = await call(env, 'PUT', `/v1/drafts/${ghost.id}`, { token: owner.token, body: { data: ghost.data, body: `${ghost.body}\nMore.\n`, rev: 1 } });
+  assert.deepEqual([saved.status, saved.json], [200, { rev: 2 }]);
+  const row = (await call(env, 'GET', '/v1/posts', { token: owner.token })).json.find((p) => p.slug === 'first-post');
+  assert.deepEqual([row.status, row.draftId, row.rev], ['live+draft', ghost.id, 2]);
+  assert.equal((await call(env, 'GET', '/v1/posts/first-post', { token: owner.token })).json.draft.id, ghost.id);
+});
+
+test('cms drafts: starting a draft of a live post replaces an empty copy (anyone\'s) but never a saved draft', async () => {
+  const { env } = setup();
+  const { owner, pub, pub2 } = await team(env);
+  const ghost = (await call(env, 'POST', '/v1/drafts', { token: pub.token, body: { fromLive: 'first-post' } })).json;
+  const mine = await call(env, 'POST', '/v1/drafts', { token: pub2.token, body: { fromLive: 'first-post' } });
+  assert.equal(mine.status, 201);
+  assert.notEqual(mine.json.id, ghost.id);
+  assert.equal((await call(env, 'GET', `/v1/drafts/${ghost.id}`, { token: owner.token })).status, 404);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM draft_versions WHERE draft_id = ?').bind(ghost.id).first()).n, 0);
+  // saved once: now it is real and holds the post
+  await call(env, 'PUT', `/v1/drafts/${mine.json.id}`, { token: owner.token, body: { data: mine.json.data, body: 'Changed.\n', rev: 1 } });
+  const again = await call(env, 'POST', '/v1/drafts', { token: owner.token, body: { fromLive: 'first-post' } });
+  assert.deepEqual([again.status, again.json], [409, { error: 'draft_exists', draftId: mine.json.id }]);
 });

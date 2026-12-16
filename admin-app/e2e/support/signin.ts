@@ -31,7 +31,7 @@ export async function passwordAndTotp(win: Page, email: string, password: string
 }
 
 /** The first page after sign-in is the Dashboard (Plan 1b Task 6); its heading greets the person. */
-export const dashboardHeading = (win: Page) => win.getByRole('heading', { name: /^Welcome back/, level: 1 });
+export const dashboardHeading = (win: Page) => win.getByRole('heading', { name: 'Dashboard', exact: true, level: 1 });
 
 /** Waits for the Dashboard (or Posts, when it was already open) and opens Posts from the menu (the drawer below 1100 px). */
 export async function toPostsPage(win: Page): Promise<void> {

@@ -87,5 +87,5 @@
   .eye:hover { color: var(--text); background: var(--bg-alt); }
   .eye[aria-pressed='true'] { color: var(--link); }
   .slot { visibility: hidden; margin: 0; }
-  .caps { margin: 0; font-size: 0.8125rem; font-weight: 600; color: var(--t-warn); }
+  .caps { margin: 0; font-size: 0.8125rem; font-weight: 500; color: var(--t-warn); }
 </style>

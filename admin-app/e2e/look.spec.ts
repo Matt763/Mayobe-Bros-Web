@@ -387,8 +387,7 @@ test('owner: every screen passes contrast in light and dark; pictures of each', 
   const { app, win } = await start(OWNER_EMAIL, OWNER_PW, team.owner);
   const posts = win.getByRole('table', { name: 'Posts' });
   await expect(posts.getByRole('row').nth(1)).toBeVisible({ timeout: 20_000 });
-  // the eyebrow, the status chips, the density toggle remembered
-  await expect(win.locator('main.page .eyebrow')).toHaveText('Content');
+  // the status chips, the density toggle remembered
   await expect(win.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await checkContrast(win, 'main.page', 'Posts');
   // every loader label where loaders sit (on the page, in a card, inline, in a button): owner, admin and publisher,

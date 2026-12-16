@@ -177,18 +177,18 @@
   .muted { color: var(--t-text-muted); font-size: 0.875rem; margin: 0; }
   .path { word-break: break-all; }
   .slots { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
-  .slot { display: flex; gap: 1rem; align-items: flex-start; border: 1px solid var(--t-border); border-radius: 0.75rem; padding: 0.75rem; }
-  .thumb { width: 10rem; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 0.5rem; background: var(--t-surface-strong); flex: none; }
-  .body { display: grid; gap: 0.35rem; min-width: 0; flex: 1; }
-  .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-top: 0.25rem; }
-  .line { margin: 0; display: flex; align-items: center; gap: 0.6rem; font-weight: 700; }
+  .slot { display: flex; gap: 1rem; align-items: flex-start; border: 1px solid var(--t-border); border-radius: 12px; padding: 0.75rem; }
+  .thumb { width: 10rem; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: var(--t-surface-strong); flex: none; }
+  .body { display: grid; gap: 0.25rem; min-width: 0; flex: 1; }
+  .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.25rem; }
+  .line { margin: 0; display: flex; align-items: center; gap: 0.5rem; font-weight: 500; }
   .line.err { color: var(--err); }
   .status { margin: 0.25rem 0 0; }
-  .result { display: grid; gap: 0.6rem; margin-top: 0.5rem; }
-  .after { max-width: 100%; height: auto; border-radius: 0.5rem; border: 1px solid var(--t-border); }
-  dl { margin: 0; display: grid; gap: 0.2rem; }
-  dl div { display: flex; gap: 0.6rem; flex-wrap: wrap; }
-  dt { font-weight: 700; min-width: 4rem; }
+  .result { display: grid; gap: 0.5rem; margin-top: 0.5rem; }
+  .after { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--t-border); }
+  dl { margin: 0; display: grid; gap: 0.25rem; }
+  dl div { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+  dt { font-weight: 500; min-width: 4rem; }
   dd { margin: 0; }
   @media (max-width: 40rem) { .slot { flex-direction: column; } .thumb { width: 100%; } }
 </style>

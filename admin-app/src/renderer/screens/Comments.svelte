@@ -164,7 +164,7 @@
 </script>
 
 <div class="cm-page">
-  <PageHeader eyebrow="Content" title={T.title} subtitle={T.subtitle} />
+  <PageHeader title={T.title} subtitle={T.subtitle} />
 
   <nav class="tabs" aria-label="Comment lists">
     {#each VIEWS as v (v)}
@@ -206,7 +206,7 @@
           </div>
           <p class="post">
             {#if row.postPath}
-              <button type="button" class="link" onclick={() => openPost(row)} aria-label="{T.openPost}: {row.postTitle || row.slug}">{row.postTitle || row.slug}<Icon name="external-link" size={13} /></button>
+              <button type="button" class="link" onclick={() => openPost(row)} aria-label="{T.openPost}: {row.postTitle || row.slug}">{row.postTitle || row.slug}<Icon name="external-link" size={16} /></button>
             {:else}{row.postTitle || row.slug}{/if}
           </p>
           <p class="text">{row.excerpt}</p>
@@ -255,46 +255,46 @@
 <style>
   .cm-page { display: grid; gap: 1.25rem; max-width: 56rem; }
   .cm-page > :global(.ph) { margin-bottom: 0; }
-  .tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .tab {
-    display: inline-flex; align-items: center; gap: 0.45rem; min-height: 2.75rem; padding: 0.4rem 0.95rem; border-radius: 999px;
-    border: 1px solid var(--t-border); background: var(--t-surface-strong); color: var(--t-text); font: inherit; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; padding: 0.5rem 1rem; border-radius: 8px;
+    border: 1px solid var(--t-border); background: var(--t-surface-strong); color: var(--t-text); font: inherit; font-weight: 500; cursor: pointer;
   }
   .tab:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .tab[aria-current='page'] { background: var(--t-accent-fill); color: var(--t-accent-text); border-color: transparent; }
-  .n { min-width: 1.25rem; padding: 0 0.35rem; border-radius: 999px; font-size: 0.75rem; font-weight: 800; text-align: center; background: var(--t-danger-fill); color: var(--t-danger-fill-text); }
+  .n { min-width: 1.25rem; padding: 0 0.25rem; border-radius: 999px; font-size: 0.75rem; font-weight: 500; text-align: center; background: var(--t-danger-fill); color: var(--t-danger-fill-text); }
   .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
-  .row { display: grid; gap: 0.5rem; padding: 1rem 1.15rem; transition: opacity 0.2s ease, transform 0.2s ease; }
+  .row { display: grid; gap: 0.5rem; padding: 1rem 1.25rem; transition: opacity 0.2s ease, transform 0.2s ease; }
   .row.leaving { opacity: 0; transform: translateX(14px); pointer-events: none; }
   @media (prefers-reduced-motion: no-preference) {
     .row { animation: cm-in 0.28s ease-out backwards; }
   }
   @keyframes cm-in { from { opacity: 0; transform: translateY(8px); } }
-  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
-  .chip { display: inline-flex; padding: 0.1rem 0.55rem; border-radius: 999px; font-size: 0.8125rem; font-weight: 700; border: 1px solid var(--t-border); color: var(--t-text); background: var(--t-surface-strong); }
+  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .chip { display: inline-flex; padding: 0.125rem 0.5rem; border-radius: 6px; font-size: 0.8125rem; font-weight: 500; border: 1px solid var(--t-border); color: var(--t-text); background: var(--t-surface-strong); }
   .chip.warn { color: var(--t-text); background: var(--t-danger-bg); }
   .chip.ok { color: var(--t-ok); background: var(--t-ok-bg); }
   .chip.bad { color: var(--t-danger); background: var(--t-danger-bg); }
   .chip.ask { color: var(--t-text); background: var(--t-accent-soft); }
   .chip.muted, .chip.why { color: var(--t-text-muted); }
   .when { margin-left: auto; color: var(--t-text-muted); font-size: 0.8125rem; }
-  .post { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
-  .link { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 2.75rem; padding: 0; border: 0; background: none; font: inherit; font-weight: 700; color: var(--t-text); text-decoration: underline; cursor: pointer; text-align: left; }
+  .post { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+  .link { display: inline-flex; align-items: center; gap: 0.25rem; min-height: 2.75rem; padding: 0; border: 0; background: none; font: inherit; font-weight: 500; color: var(--t-text); text-decoration: underline; cursor: pointer; text-align: left; }
   .link:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .text { margin: 0; color: var(--t-text); overflow-wrap: anywhere; white-space: pre-wrap; }
   .acts { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .acts :global(.ui-btn) { min-height: 2.75rem; }
-  .reply { display: grid; gap: 0.4rem; padding-top: 0.25rem; }
-  .reply label { font-weight: 600; }
+  .reply { display: grid; gap: 0.5rem; padding-top: 0.25rem; }
+  .reply label { font-weight: 500; }
   .reply textarea { width: 100%; min-height: 5.5rem; resize: vertical; }
   .reply-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .reply-btns { display: inline-flex; gap: 0.5rem; }
-  .over { color: var(--t-danger); font-weight: 700; }
+  .over { color: var(--t-danger); font-weight: 500; }
   .muted { color: var(--t-text-muted); font-size: 0.875rem; }
-  .line { margin: 0; display: flex; align-items: center; gap: 0.6rem; font-weight: 700; }
+  .line { margin: 0; display: flex; align-items: center; gap: 0.5rem; font-weight: 500; }
   .line.err { color: var(--err); }
-  .fail { display: grid; gap: 0.6rem; }
-  .empty h2 { margin: 0 0 0.4rem; display: flex; align-items: center; gap: 0.5rem; font-size: 1.125rem; }
-  .none { margin: 0; display: flex; align-items: center; gap: 0.5rem; font-weight: 600; }
+  .fail { display: grid; gap: 0.5rem; }
+  .empty h2 { margin: 0 0 0.5rem; display: flex; align-items: center; gap: 0.5rem; font-size: 1.125rem; }
+  .none { margin: 0; display: flex; align-items: center; gap: 0.5rem; font-weight: 500; }
   .more { display: flex; justify-content: center; }
 </style>

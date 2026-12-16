@@ -17,6 +17,7 @@ import { signInApp } from './support/signin';
 import { outboxOf } from './support/mail';
 import { startDevServer, type DevServer } from './support/global-setup';
 import { setupTeam, OWNER_EMAIL } from './support/owner';
+import { clickTab, allTabNames } from './support/statsTabs';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -106,7 +107,10 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await nav(win, 'Stats').click();
   await expect(win.getByRole('heading', { name: 'Stats', level: 1 })).toBeVisible();
   const tabs = win.getByTestId('stats-tabs');
-  await expect(tabs.getByRole('tab')).toHaveText(['Overview', 'Real time', 'Posts', 'Pages', 'Traffic sources', 'Audience', 'Engagement', 'Google Search', 'Page speed', 'On-site search', '404 pages', 'Data quality']);
+  // one row: the tabs that do not fit sit under More, and every one is still a tab
+  expect(await allTabNames(win)).toEqual(['Overview', 'Real time', 'Posts', 'Pages', 'Traffic sources', 'Audience', 'Engagement', 'Google Search', 'Page speed', 'On-site search', '404 pages', 'Data quality']);
+  const tabTops = await tabs.locator('[data-tabbtn]').evaluateAll((els) => new Set(els.map((e) => Math.round(e.getBoundingClientRect().top))).size);
+  expect(tabTops, 'the tab strip is one row').toBe(1);
   const range = win.getByTestId('stats-range');
   await expect(range.getByRole('button', { name: 'Now' })).toBeVisible();
   await range.getByRole('button', { name: /^Month/ }).click();
@@ -114,14 +118,14 @@ test('owner: Overview > Month labels every number with its source; the table lea
 
   const overview = win.getByTestId('stats-overview');
   await expect(win.getByTestId('stats-range-label')).toContainText('Last 30 days', { timeout: 20_000 });
-  // every card and the chart carry a source line, in the server's words
-  const cards = win.getByTestId('stats-cards').locator('section.card');
+  // every figure and the chart name their source in the "i" next to them, in the server's words
+  const cards = win.getByTestId('stats-cards').locator('section.fig');
   await expect(cards).toHaveCount(4);
   for (const testId of ['card-views', 'card-visitors', 'card-reads', 'card-newest']) {
-    await expect(win.getByTestId(testId).locator('.source')).toHaveText(/^Source: (our counter|reads count)$/);
+    await expect(win.getByTestId(testId).locator('.tip-text.source')).toContainText(/Source: (our counter|reads count)/);
   }
-  await expect(win.getByTestId('card-views').locator('.source')).toHaveText('Source: our counter');
-  await expect(win.getByTestId('card-reads').locator('.source')).toHaveText('Source: reads count');
+  await expect(win.getByTestId('card-views').locator('.tip-text.source')).toContainText('Source: our counter');
+  await expect(win.getByTestId('card-reads').locator('.tip-text.source')).toContainText('Source: reads count');
   await expect(win.getByTestId('card-visitors').locator('.value')).toHaveText(/^at least [\d,.]+$/);
   await expect(win.getByTestId('card-reads')).toContainText('Counted per UTC day');
   await expect(win.getByTestId('card-views').locator('.value')).toHaveText(/^[\d,]+$/);
@@ -129,23 +133,23 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await expect(win.getByTestId('card-newest').locator('.value')).toHaveText(/^[\d,]+$/, { timeout: 20_000 });
   await expect(overview).toContainText('Some days counted only readers who accepted the cookie notice.');
   const chart = win.getByTestId('chart-views');
-  await expect(chart.locator('.source')).toHaveText('Source: our counter');
+  await expect(chart.locator('.tip-text.source')).toContainText('Source: our counter');
   await expect(chart).toContainText('1 day has no figures yet and is left out.');
   await expect(win.getByTestId('card-views')).toContainText('1 day has no figures yet and is left out.');
   await shoot(win, 'stats-overview-month');
 
-  // B4b: chips (a chip or "No comparison" with its reason), sparklines, the sentence, the footer, Day / Week
+  // B4b: chips (a chip or "No comparison" with its reason), the sentence, the day convention (one footer for the screen), Day / Week
   await expect(win.getByTestId('chip-views')).toBeVisible();
   await expect(win.getByTestId('chip-visitors')).toBeVisible();
   await expect(win.getByTestId('chip-reads')).toBeVisible();
-  await expect(win.getByTestId('spark-views').locator('svg')).toBeVisible();
   await expect(win.getByTestId('chart-sentence')).toContainText('counted view');
-  await expect(chart.getByTestId('chart-footer')).toHaveText('Days: Dar es Salaam time (UTC+3)');
+  await expect(win.getByTestId('stats-days')).toHaveText('Days: Dar es Salaam time (UTC+3)');
+  await expect(chart.locator('.tip-text.source')).toContainText('Days: Dar es Salaam time (UTC+3)');
   const gran = win.getByTestId('chart-gran');
   await expect(gran.getByRole('button', { name: 'Day' })).toHaveAttribute('aria-pressed', 'true');
   await gran.getByRole('button', { name: 'Week' }).click();
   await expect(chart).toContainText('Views per week');
-  await expect(chart.getByTestId('chart-footer')).toContainText('Weeks start on Monday');
+  await expect(chart.locator('.tip-text.source')).toContainText('Weeks start on Monday');
   await gran.getByRole('button', { name: 'Day' }).click();
   await expect(chart).toContainText('Views per day');
 
@@ -195,6 +199,7 @@ test('owner: Overview > Month labels every number with its source; the table lea
   // the tab strip: roving tabindex, Left/Right/Home/End
   const ov = tabs.getByRole('tab', { name: 'Overview' });
   const rt = tabs.getByRole('tab', { name: 'Real time' });
+  await expect(ov, 'the first tabs are in the strip at this width').toBeVisible();
   await expect(ov).toHaveAttribute('tabindex', '0');
   await expect(rt).toHaveAttribute('tabindex', '-1');
   await ov.focus();
@@ -203,7 +208,6 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await expect(rt).toBeFocused();
   await expect(rt).toHaveAttribute('tabindex', '0');
   const pt = tabs.getByRole('tab', { name: 'Posts', exact: true });
-  const last = tabs.getByRole('tab', { name: 'Data quality' });
   await win.keyboard.press('ArrowRight');
   await expect(pt).toBeFocused();
   await win.keyboard.press('ArrowLeft');
@@ -211,17 +215,22 @@ test('owner: Overview > Month labels every number with its source; the table lea
   await win.keyboard.press('Home');
   await expect(ov).toBeFocused();
   await expect(ov).toHaveAttribute('aria-selected', 'true');
-  await win.keyboard.press('ArrowLeft'); // wraps back to the last tab
-  await expect(last).toBeFocused();
+  await win.keyboard.press('ArrowLeft'); // wraps back to the last tab, which may sit under More: it is chosen and focused either way
+  // (the chosen tab, or the More button that holds it)
+  const onLast = win.getByTestId('stats-tabs').locator('[role="tab"][aria-selected="true"], [data-testid="stats-more"][data-selected="true"]').first();
+  await expect(onLast).toBeFocused();
+  await expect(win.getByTestId('stats-panel-quality')).toBeVisible({ timeout: 20_000 });
   await win.keyboard.press('ArrowRight'); // wraps forward
   await expect(ov).toBeFocused();
   await win.keyboard.press('End');
-  await expect(last).toBeFocused();
+  await expect(onLast).toBeFocused();
+  await expect(win.getByTestId('stats-panel-quality')).toBeVisible({ timeout: 20_000 });
   await win.keyboard.press('Home');
   await expect(ov).toHaveAttribute('aria-selected', 'true');
   await expect(win.getByTestId('stats-overview')).toBeVisible();
   // wait for this Overview's own requests to finish: the next test arms a one-shot failure and must not meet them
-  await expect(win.getByTestId('card-reads')).toContainText('Counted per UTC day', { timeout: 30_000 });
+  // (the tooltip text "Counted per UTC day" is in the card from its first paint, so the figure itself is what proves the answer came)
+  await expect(win.getByTestId('card-reads').locator('.value')).toHaveText(/^[\d,]+$/, { timeout: 30_000 });
   await expect(win.getByTestId('card-views').locator('.value')).toHaveText(/^[\d,]+$/, { timeout: 30_000 });
 });
 
@@ -246,7 +255,7 @@ test('owner: a failed request shows "Could not load this." with Retry on its own
   await reads.getByRole('button', { name: 'Retry' }).click();
   await expect(reads.getByTestId('fail-reads')).toHaveCount(0, { timeout: 20_000 });
   await expect(reads).toContainText('Counted per UTC day');
-  await expect(reads.locator('.source')).toHaveText('Source: reads count');
+  await expect(reads.locator('.tip-text.source')).toContainText('Source: reads count');
 
   // the overview fails once: Views, visitors and the chart say so (no 0, no empty chart); Engaged reads keeps its figure
   await failNext('/v1/stats/overview', 1);
@@ -256,8 +265,9 @@ test('owner: a failed request shows "Could not load this." with Retry on its own
   await expect(win.getByTestId('fail-chart')).toContainText('Could not load this.');
   for (const id of ['card-views', 'card-visitors', 'chart-views']) {
     await expect(win.getByTestId(id)).not.toContainText('Not collected yet.');
-    await expect(win.getByTestId(id).locator('.value')).not.toHaveText(/^(0|at least 0)$/);
   }
+  // a failed card shows no figure at all, so a zero is not drawn either (the chart frame has no headline figure)
+  for (const id of ['card-views', 'card-visitors']) await expect(win.getByTestId(id).locator('.value')).toHaveText('');
   await expect(win.getByTestId('chart-views').locator('svg.svg')).toHaveCount(0);
   await expect(reads.getByTestId('fail-reads')).toHaveCount(0, { timeout: 20_000 });
   await win.getByTestId('card-views').getByRole('button', { name: 'Retry' }).click();
@@ -266,7 +276,7 @@ test('owner: a failed request shows "Could not load this." with Retry on its own
   await expect(win.getByTestId('stats-overview').getByRole('button', { name: 'Retry' })).toHaveCount(0);
 });
 
-test('owner: Now opens Real time; it refreshes while the window has focus and stops asking when it loses focus', async () => {
+test('owner: Now opens Real time; it refreshes every 15 s while the window has focus and only every 120 s when it loses focus', async () => {
   test.setTimeout(450_000);
   const app = apps[0];
   const win = await app.firstWindow();
@@ -279,24 +289,28 @@ test('owner: Now opens Real time; it refreshes while the window has focus and st
   await expect(rt.getByTestId('chart-minutes')).toBeVisible({ timeout: 20_000 });
   await expect(rt.getByTestId('realtime-headline')).toHaveText(/^Views in the last 30 minutes: [\d,]+$/);
   await expect(rt.getByTestId('chart-minutes').getByTestId('column-chart')).toBeVisible();
-  await expect(rt.getByTestId('chart-minutes').locator('.footer')).toHaveText('Times: Dar es Salaam time (UTC+3)');
+  await expect(rt.getByTestId('chart-minutes').locator('.tip-text.source')).toContainText('Times: Dar es Salaam time (UTC+3)');
   for (const id of ['chart-minutes', 'chart-pages', 'chart-channels', 'chart-countries']) {
-    await expect(rt.getByTestId(id).locator('.source')).toHaveText('Source: our counter');
+    await expect(rt.getByTestId(id).locator('.tip-text.source')).toContainText('Source: our counter');
   }
   await expect(rt.getByTestId('chart-countries')).toContainText('Tanzania');
-  await expect(rt.getByTestId('realtime-status')).toContainText('Last 30 minutes');
+  await expect(rt.getByTestId('realtime-status')).toContainText(/^Live, \d\d:\d\d$/);
   expect(await win.evaluate(() => localStorage.getItem('mb-admin-stats-calls'))).toMatch(/^\{"\d+":\{"day":"\d{4}-\d{2}-\d{2}","n":\d+\}\}$/);
   await shoot(win, 'stats-realtime');
 
-  // focused: another question within about 60 s
+  // focused: another question within about 15 s
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
   await win.evaluate(() => window.dispatchEvent(new Event('focus')));
   const before = (await calls()).realtime;
-  await expect.poll(async () => (await calls()).realtime, { timeout: 80_000, intervals: [2000] }).toBeGreaterThan(before);
+  await expect.poll(async () => (await calls()).realtime, { timeout: 40_000, intervals: [1000] }).toBeGreaterThan(before);
 
-  // not focused: nothing for well over a minute
+  // not focused: the slow rhythm (every 120 s), so nothing for well over a minute
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].blur());
   await win.evaluate(() => window.dispatchEvent(new Event('blur'))); // also when the system gave the window no focus to lose
+  // the focus() of the step before may still deliver its own event: say "blur" once more after it has had time to arrive
+  await win.waitForTimeout(2_000);
+  await win.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await win.waitForTimeout(500);
   const still = (await calls()).realtime;
   await win.waitForTimeout(75_000);
   await expect(win.getByTestId('stats-tabs').getByRole('tab', { name: 'Real time' })).toHaveAttribute('aria-selected', 'true');
@@ -309,7 +323,7 @@ test('owner: Now opens Real time; it refreshes while the window has focus and st
   // leaving Real time (another tab) ends its timer: focused and visible, still nothing for well over a minute
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
   await win.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Overview' }).click();
+  await clickTab(win, 'Overview');
   await expect(win.getByTestId('stats-overview')).toBeVisible();
   await expect(win.getByTestId('stats-realtime')).toHaveCount(0);
   const closed = (await calls()).realtime;
@@ -329,14 +343,14 @@ test('owner: Pages, Traffic sources, Audience, Engagement, Site search and 404 p
   ];
   // every panel: a source under every chart, a table toggle for every chart, a CSV once the table is shown
   for (const p of panels) {
-    await tabs.getByRole('tab', { name: p.tab, exact: true }).click();
+    await clickTab(win, p.tab);
     const panel = win.getByTestId(p.id === '404' ? 'stats-panel-notfound' : `stats-panel-${p.id}`);
     await expect(panel.locator('figure.chart-frame').first()).toBeVisible({ timeout: 30_000 });
     const frames = panel.locator('figure.chart-frame');
     const n = await frames.count();
     expect(n, p.tab).toBeGreaterThan(0);
     for (let i = 0; i < n; i++) {
-      await expect(frames.nth(i).locator('.source'), `${p.tab} ${i}`).toHaveText(/^Source: (our counter|reads count)$/);
+      await expect(frames.nth(i).locator('.tip-text.source'), `${p.tab} ${i}`).toContainText(/Source: (our counter|reads count)/);
       await expect(frames.nth(i).getByRole('button', { name: /^Show (table|chart)$/ }), `${p.tab} ${i}`).toBeVisible();
     }
     await expect(win.getByTestId('panel-status')).toContainText('Last 30 days');
@@ -347,18 +361,18 @@ test('owner: Pages, Traffic sources, Audience, Engagement, Site search and 404 p
   }
 
   // Traffic sources: named rows, whole-percent shares, the vs previous column in the table
-  await tabs.getByRole('tab', { name: 'Traffic sources', exact: true }).click();
+  await clickTab(win, 'Traffic sources');
   const channels = win.getByTestId('dim-channel');
   await expect(channels).toContainText('WhatsApp', { timeout: 20_000 });
   await expect(channels).toContainText('Search engines');
   await expect(channels.locator('.value').first()).toHaveText(/^[\d,]+ \(\d+%\)$/);
-  await expect(win.getByTestId('share-note').first()).toContainText('whole percents');
+  await expect(channels.locator('.tip-text').first()).toContainText('whole percents');
   await channels.getByRole('button', { name: 'Show table' }).click();
   await expect(channels.getByRole('columnheader', { name: /vs previous/ })).toBeVisible();
   await expect(win.getByTestId('dim-utm_campaign')).toContainText('blog_move');
 
   // Audience: the sentence, a bar list (no map), places with their note
-  await tabs.getByRole('tab', { name: 'Audience', exact: true }).click();
+  await clickTab(win, 'Audience');
   await expect(win.getByTestId('dim-lead')).toHaveText(/^\d+% of views came from Tanzania\.$/, { timeout: 20_000 });
   await expect(win.getByTestId('dim-country')).toContainText('Tanzania');
   await expect(win.getByTestId('dim-region')).toContainText("From the network's location, often the operator's city.");
@@ -366,21 +380,21 @@ test('owner: Pages, Traffic sources, Audience, Engagement, Site search and 404 p
   await expect(win.getByTestId('dim-screen')).toContainText('Phone');
 
   // Engagement: two groups, two sources, no total
-  await tabs.getByRole('tab', { name: 'Engagement', exact: true }).click();
+  await clickTab(win, 'Engagement');
   await expect(win.getByTestId('engagement-counter')).toContainText('Source: our counter', { timeout: 20_000 });
   await expect(win.getByTestId('engagement-engage')).toContainText('Source: reads count');
   await expect(win.getByTestId('stats-panel-engagement')).not.toContainText(/\btotal\b/i);
 
   // Site search: the placeholders literally, with their explanation, and "no results" as words
-  await tabs.getByRole('tab', { name: 'On-site search', exact: true }).click();
+  await clickTab(win, 'On-site search');
   const terms = win.getByTestId('search-terms');
   await expect(terms).toContainText('(number or address removed)', { timeout: 20_000 });
   await expect(terms).toContainText('(rare terms)');
-  await expect(win.getByTestId('note-rare')).toBeVisible();
+  await expect(terms.locator('.tip-text')).toContainText('groups the terms that fewer than 2 different readers searched on a day'); // the explanation lives in the panel's "i"
   await expect(terms).toContainText('kidato cha sita (no results)');
 
   // 404 pages: first and last seen, a link that opens the page on the site
-  await tabs.getByRole('tab', { name: '404 pages', exact: true }).click();
+  await clickTab(win, '404 pages');
   const row = win.getByTestId('notfound-row').filter({ hasText: '/old-page/' });
   await expect(row).toContainText('First seen', { timeout: 20_000 });
   await expect(row.getByRole('link')).toHaveAttribute('href', 'https://mayobebros.com/old-page/');
@@ -398,7 +412,7 @@ test('owner: Google Search: Words and Pages, two separate charts, the Pacific-Ti
   const tabs = win.getByTestId('stats-tabs');
   const range = win.getByTestId('stats-range');
   await range.getByRole('button', { name: /^Month/ }).click();
-  await tabs.getByRole('tab', { name: 'Google Search', exact: true }).click();
+  await clickTab(win, 'Google Search');
   const view = win.getByTestId('google-view');
   await expect(view.getByTestId('google-card-clicks')).toContainText('Source: Google Search Console', { timeout: 30_000 });
   for (const id of ['clicks', 'impressions', 'ctr', 'position']) await expect(view.getByTestId(`google-card-${id}`)).toContainText('Source: Google Search Console');
@@ -414,10 +428,10 @@ test('owner: Google Search: Words and Pages, two separate charts, the Pacific-Ti
   await expect(view.locator('figure.chart-frame')).toHaveCount(2);
   await expect(clicks.locator('figure.chart-frame')).toHaveCount(1);
   await expect(imps.locator('figure.chart-frame')).toHaveCount(1);
-  await expect(clicks.locator('.source')).toHaveText('Source: Google Search Console');
-  await expect(imps.locator('.source')).toHaveText('Source: Google Search Console');
-  await expect(clicks.getByTestId('chart-footer')).toHaveText("Days: Pacific Time (Google's days)");
-  await expect(imps.getByTestId('chart-footer')).toHaveText("Days: Pacific Time (Google's days)");
+  await expect(clicks.locator('.tip-text.source')).toContainText('Source: Google Search Console');
+  await expect(imps.locator('.tip-text.source')).toContainText('Source: Google Search Console');
+  await expect(clicks.locator('.tip-text.source')).toContainText("Days: Pacific Time (Google's days)");
+  await expect(imps.locator('.tip-text.source')).toContainText("Days: Pacific Time (Google's days)");
   await expect(clicks.locator('svg[role="img"], svg').first()).toBeVisible();
   await expect(view.getByTestId('google-notes')).toContainText('Pacific Time');
   await expect(view.getByTestId('google-notes')).toContainText('about 3 days behind');
@@ -471,7 +485,7 @@ test('owner: Google Search: Words and Pages, two separate charts, the Pacific-Ti
   await expect(view.getByRole('tab', { name: 'Words' })).toHaveAttribute('aria-selected', 'true');
 
   // the Overview: the Google group is apart from the counter's cards, with its own source
-  await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+  await clickTab(win, 'Overview');
   const kpis = win.getByTestId('google-kpis');
   await expect(kpis.getByTestId('kpi-clicks')).toContainText('Source: Google Search Console', { timeout: 30_000 });
   await expect(kpis.getByTestId('kpi-impressions').locator('.value')).toHaveText(/^[\d,]+$/);
@@ -484,11 +498,11 @@ test('owner: Google Search: Words and Pages, two separate charts, the Pacific-Ti
   await expect(kpis.getByTestId('google-kpis-intro')).toContainText("(Pacific Time). Only the top 1,000 pages");
   const kClicks = await kpis.getByTestId('kpi-clicks').locator('.value').innerText();
   const kImps = await kpis.getByTestId('kpi-impressions').locator('.value').innerText();
-  await tabs.getByRole('tab', { name: 'Google Search', exact: true }).click();
+  await clickTab(win, 'Google Search');
   await win.getByTestId('google-view').getByRole('tab', { name: 'Pages' }).click();
   await expect(win.getByTestId('google-card-clicks').locator('.value')).toHaveText(kClicks, { timeout: 30_000 });
   await expect(win.getByTestId('google-card-impressions').locator('.value')).toHaveText(kImps);
-  await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+  await clickTab(win, 'Overview');
   await expect(kpis.getByTestId('kpi-indexed')).toContainText('indexable articles', { timeout: 30_000 });
   await expect(kpis).toContainText('never added to them');
   await expect(win.getByTestId('stats-cards')).not.toContainText('Google');
@@ -501,7 +515,7 @@ test('owner: Search Console connected but nothing saved yet: one plain sentence,
   const tabs = win.getByTestId('stats-tabs');
   try {
     await gsc({ connected: true, data: 'empty' });
-    await tabs.getByRole('tab', { name: 'Google Search', exact: true }).click();
+    await clickTab(win, 'Google Search');
     const empty = win.getByTestId('google-empty');
     await expect(empty).toBeVisible({ timeout: 30_000 });
     await expect(empty).toContainText('Connected. No day has been saved yet; the first one arrives within a day or two.');
@@ -515,7 +529,7 @@ test('owner: Search Console connected but nothing saved yet: one plain sentence,
     await view.getByRole('tab', { name: 'Pages' }).click();
     await expect(view.getByTestId('google-empty')).toBeVisible();
 
-    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await clickTab(win, 'Overview');
     const off = win.getByTestId('google-kpis-empty');
     await expect(off).toContainText('Connected. No day has been saved yet', { timeout: 30_000 });
     await expect(win.getByTestId('kpi-clicks')).toHaveCount(0);
@@ -525,7 +539,7 @@ test('owner: Search Console connected but nothing saved yet: one plain sentence,
     await expect(win.getByTestId('google-kpis')).not.toContainText('Days shown');
   } finally {
     await gsc({ connected: true, data: 'full', indexing: 'good' });
-    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await clickTab(win, 'Overview');
   }
 });
 
@@ -535,7 +549,7 @@ test('owner: Search Console not connected: no figure anywhere, in words; the Ind
   const tabs = win.getByTestId('stats-tabs');
   try {
     await gsc({ connected: false });
-    await tabs.getByRole('tab', { name: 'Google Search', exact: true }).click();
+    await clickTab(win, 'Google Search');
     const nc = win.getByTestId('google-not-connected');
     await expect(nc).toBeVisible({ timeout: 30_000 });
     await expect(nc).toContainText('Google Search is not connected yet.');
@@ -543,7 +557,7 @@ test('owner: Search Console not connected: no figure anywhere, in words; the Ind
     await expect(win.getByTestId('google-view').locator('figure.chart-frame')).toHaveCount(0);
     await expect(win.getByTestId('google-cards')).toHaveCount(0);
     expect(await win.getByTestId('google-view').innerText()).not.toMatch(/\d/);
-    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await clickTab(win, 'Overview');
     await expect(win.getByTestId('google-kpis-off')).toContainText('The owner sets it up on the server', { timeout: 30_000 });
     await expect(win.getByTestId('kpi-clicks')).toHaveCount(0);
 
@@ -588,11 +602,11 @@ test('owner: Page speed: three vitals with a word and an icon, three charts, Clo
   const win = await apps[0].firstWindow();
   const tabs = win.getByTestId('stats-tabs');
   const range = win.getByTestId('stats-range');
-  await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+  await clickTab(win, 'Overview');
   await range.getByRole('button', { name: /^Month/ }).click();
 
   // the tab strip: Page speed follows Google Search and takes the arrow keys
-  await tabs.getByRole('tab', { name: 'Google Search', exact: true }).click();
+  await clickTab(win, 'Google Search');
   await tabs.getByRole('tab', { name: 'Google Search', exact: true }).focus();
   await win.keyboard.press('ArrowRight');
   const tab = tabs.getByRole('tab', { name: 'Page speed', exact: true });
@@ -615,12 +629,13 @@ test('owner: Page speed: three vitals with a word and an icon, three charts, Clo
       await expect(status).toHaveText(/^(Good|Needs work|Poor)$/);
       await expect(status.locator('svg')).toHaveCount(1);
     }
-    await expect(card).toContainText('Latest daily 75th percentile:');
-    await expect(card).toContainText('Typical day: the middle of the daily 75th percentiles in this range');
+    await expect(card).toContainText('Latest day, ');
+    await expect(card).toContainText('Typical day, ');
+    await expect(card.locator('.tip-text')).toContainText('Typical day: the middle of the daily 75th percentiles in this range. It is not the 75th percentile of the whole range.');
     // a chart of its own
     const chart = view.getByTestId(`speed-chart-${id}`);
-    await expect(chart.locator('.source')).toHaveText(SOURCE);
-    await expect(chart.getByTestId('chart-footer')).toHaveText('Days: UTC, as Cloudflare counts them');
+    await expect(chart.locator('.tip-text.source')).toContainText(SOURCE);
+    await expect(chart.locator('.tip-text.source')).toContainText('Days: UTC, as Cloudflare counts them');
   }
   expect(await view.locator('figure.chart-frame').count(), 'three vitals and the visits: four separate charts').toBe(4);
 
@@ -658,17 +673,17 @@ test('owner: Page speed: three vitals with a word and an icon, three charts, Clo
   await range.getByRole('button', { name: /^Week/ }).click();
   await expect(view.getByTestId('speed-visits-coverage')).toHaveText('Last 7 days: 6 of 7 days, one day has no data.', { timeout: 30_000 });
   await expect(view.getByTestId('speed-gap')).toContainText('1 day has no figures yet and is left out.');
-  await expect(view.getByTestId('speed-range-label')).toContainText('Showing: Last 7 days.');
+  await expect(view.getByTestId('speed-range-label')).toContainText('Last 7 days: ');
 
   // Today: Cloudflare's day is saved after it ends, so it shows yesterday and says so
   await range.getByRole('button', { name: /^Today/ }).click();
-  await expect(view.getByTestId('speed-range-label')).toContainText('Showing: Yesterday (the newest day saved).', { timeout: 30_000 });
+  await expect(view.getByTestId('speed-range-label')).toContainText('Yesterday (the newest day saved)', { timeout: 30_000 });
   await expect(view.getByTestId('speed-note-today')).toContainText('This shows yesterday (UTC)');
   await expect(view.getByTestId('speed-visits-coverage')).toHaveText('Yesterday (the newest day saved): 1 of 1 day.');
 
   // the Overview: the Cloudflare group is apart from the counter's cards, with its own source and its own sum
   await range.getByRole('button', { name: /^Month/ }).click();
-  await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+  await clickTab(win, 'Overview');
   const group = win.getByTestId('cloudflare-visits');
   await expect(group.getByTestId('cf-visits')).toContainText(SOURCE, { timeout: 30_000 });
   await expect(group.getByTestId('cf-visits').locator('.value')).toHaveText(cfVisitsText);
@@ -677,11 +692,11 @@ test('owner: Page speed: three vitals with a word and an icon, three charts, Clo
   await expect(group.getByTestId('cloudflare-intro')).toContainText('never added to them');
   await expect(group.getByTestId('cloudflare-note-sampled')).toContainText('Visits and page views are estimates');
   // the group's history chart: the saved days as a chart of its own (a gap day is a break and "No data", never 0)
-  await expect(group.locator('#cf-title')).toHaveText('Earlier visits (Cloudflare, sampled)');
+  await expect(group.locator('#cf-title > span:first-child')).toHaveText('Earlier visits (Cloudflare, sampled)');
   const history = group.getByTestId('cloudflare-chart');
-  await expect(history.locator('.title')).toHaveText('Visits per day, counted by Cloudflare');
-  await expect(history.locator('.source')).toHaveText(SOURCE);
-  await expect(history.getByTestId('chart-footer')).toHaveText('Days: UTC, as Cloudflare counts them');
+  await expect(history.locator('.title > span:first-child')).toHaveText('Visits per day, counted by Cloudflare');
+  await expect(history.locator('.tip-text.source')).toContainText(SOURCE);
+  await expect(history.locator('.tip-text.source')).toContainText('Days: UTC, as Cloudflare counts them');
   await expect(history.locator('.note')).toContainText('A break in the line is a day Cloudflare recorded no events for. It is not zero.');
   await expect(history.locator('svg').first()).toBeVisible();
   await history.getByRole('button', { name: 'Show table' }).click();
@@ -691,7 +706,7 @@ test('owner: Page speed: three vitals with a word and an icon, three charts, Clo
   await expect(win.getByTestId('stats-cards')).not.toContainText('Cloudflare');
   await expect(win.getByTestId('chart-views')).not.toContainText('Cloudflare');
   await expect(win.getByTestId('card-views')).toContainText('Source: our counter');
-  expect(await win.getByTestId('stats-cards').locator('section.card').count(), 'the counter keeps its four cards').toBe(4);
+  expect(await win.getByTestId('stats-cards').locator('section.fig').count(), 'the counter keeps its four figures').toBe(4);
   await shoot(win, 'stats-overview-cloudflare');
 });
 
@@ -704,7 +719,7 @@ test('owner: Page speed not connected, connected with nothing saved, failing: pl
     await range.getByRole('button', { name: /^Month/ }).click();
     // not connected
     await cwa({ connected: false });
-    await tabs.getByRole('tab', { name: 'Page speed', exact: true }).click();
+    await clickTab(win, 'Page speed');
     const nc = win.getByTestId('speed-not-connected');
     await expect(nc).toBeVisible({ timeout: 30_000 });
     await expect(nc).toContainText('Page speed is not connected yet.');
@@ -712,52 +727,52 @@ test('owner: Page speed not connected, connected with nothing saved, failing: pl
     await expect(nc).toContainText('site tag');
     expect(await win.getByTestId('speed-view').innerText(), 'no digit in the not-connected panel').not.toMatch(/\d/);
     await expect(win.getByTestId('speed-view').locator('figure.chart-frame')).toHaveCount(0);
-    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await clickTab(win, 'Overview');
     await expect(win.getByTestId('cloudflare-quiet')).toContainText('The owner sets it up on the server', { timeout: 30_000 });
     await expect(win.getByTestId('cf-visits')).toHaveCount(0);
     expect(await win.getByTestId('cloudflare-visits').innerText(), 'no digit in the Overview line').not.toMatch(/\d/);
 
     // connected, nothing saved yet
     await cwa({ connected: true, data: 'empty' });
-    await tabs.getByRole('tab', { name: 'Page speed', exact: true }).click();
+    await clickTab(win, 'Page speed');
     const empty = win.getByTestId('speed-empty');
     await expect(empty).toContainText('Connected. No day has been saved yet; the first one arrives within a day or two.', { timeout: 30_000 });
     expect(await win.getByTestId('speed-view').innerText(), 'no digit, so no 0, in the empty panel').not.toMatch(/\d/);
     await expect(win.getByTestId('speed-view').locator('figure.chart-frame')).toHaveCount(0);
     await expect(win.getByTestId('speed-cards')).toHaveCount(0);
-    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await clickTab(win, 'Overview');
     await expect(win.getByTestId('cloudflare-quiet')).toContainText('Connected. No day has been saved yet', { timeout: 30_000 });
     expect(await win.getByTestId('cloudflare-visits').innerText()).not.toMatch(/\d/);
 
     // failing, with nothing saved
     await cwa({ connected: true, data: 'empty', failing: true });
-    await tabs.getByRole('tab', { name: 'Page speed', exact: true }).click();
+    await clickTab(win, 'Page speed');
     const none = win.getByTestId('speed-failing');
     await expect(none).toBeVisible({ timeout: 30_000 });
     await expect(none.getByTestId('speed-failing-text')).toHaveText('Cloudflare refused the token for Web Analytics');
     await expect(none).toContainText('No day has been saved, so there are no figures to show.');
     await expect(win.getByTestId('speed-cards')).toHaveCount(0);
     await expect(win.getByTestId('speed-empty')).toHaveCount(0);
-    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await clickTab(win, 'Overview');
     await expect(win.getByTestId('cloudflare-quiet')).toContainText('Cloudflare refused the token for Web Analytics', { timeout: 30_000 });
     await expect(win.getByTestId('cf-visits')).toHaveCount(0);
 
     // failing, with older numbers: the sentence, and the numbers labelled with their last-saved day
     await cwa({ connected: true, data: 'full' });
     await cwa({ failing: true });
-    await tabs.getByRole('tab', { name: 'Page speed', exact: true }).click();
+    await clickTab(win, 'Page speed');
     const failing = win.getByTestId('speed-failing');
     await expect(failing).toBeVisible({ timeout: 30_000 });
     await expect(win.getByTestId('speed-last-saved')).toHaveText(`The figures below were saved up to ${longDay(cwaNewest())}. They are not the newest.`);
     await expect(win.getByTestId('speed-card-lcp')).toBeVisible();
     await failing.getByRole('button', { name: 'Retry' }).click();
     await expect(failing).toBeVisible(); // still failing: the server's answer has not changed
-    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await clickTab(win, 'Overview');
     await expect(win.getByTestId('cloudflare-failure')).toContainText(`The figures below were saved up to ${longDay(cwaNewest())}.`, { timeout: 30_000 });
     await expect(win.getByTestId('cf-visits')).toBeVisible();
 
     // the sync works again: Retry brings the normal view back
-    await tabs.getByRole('tab', { name: 'Page speed', exact: true }).click();
+    await clickTab(win, 'Page speed');
     await expect(failing).toBeVisible({ timeout: 30_000 });
     await cwa({ failing: false });
     await failing.getByRole('button', { name: 'Retry' }).click();
@@ -765,7 +780,7 @@ test('owner: Page speed not connected, connected with nothing saved, failing: pl
     await expect(win.getByTestId('speed-card-lcp')).toBeVisible();
   } finally {
     await cwa({ connected: true, data: 'full', failing: false });
-    await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await clickTab(win, 'Overview');
   }
 });
 
@@ -775,7 +790,7 @@ test('owner: a refusal on the speed route says so without Retry, a 503 says so w
   const tabs = win.getByTestId('stats-tabs');
   const range = win.getByTestId('stats-range');
   await range.getByRole('button', { name: /^Month/ }).click();
-  await tabs.getByRole('tab', { name: 'Page speed', exact: true }).click();
+  await clickTab(win, 'Page speed');
   await expect(win.getByTestId('speed-card-lcp')).toBeVisible({ timeout: 30_000 });
   await failNext('/v1/stats/speed', 1, 403);
   await range.getByRole('button', { name: /^Week/ }).click();
@@ -789,7 +804,7 @@ test('owner: a refusal on the speed route says so without Retry, a 503 says so w
   await win.getByTestId('speed-fail').getByRole('button', { name: 'Retry' }).click();
   await expect(win.getByTestId('speed-card-lcp')).toBeVisible({ timeout: 20_000 });
   await expect(win.getByTestId('speed-fail')).toHaveCount(0);
-  await tabs.getByRole('tab', { name: 'Overview', exact: true }).click();
+  await clickTab(win, 'Overview');
 });
 
 test('owner: a 404 link opens through the allow-list; a refusal shows no figure; a 503 says so and Retry works', async () => {
@@ -799,7 +814,7 @@ test('owner: a 404 link opens through the allow-list; a refusal shows no figure;
   const tabs = win.getByTestId('stats-tabs');
   const range = win.getByTestId('stats-range');
   await range.getByRole('button', { name: /^Month/ }).click();
-  await tabs.getByRole('tab', { name: '404 pages', exact: true }).click();
+  await clickTab(win, '404 pages');
 
   // the click goes through the main process's window-open handler (https://mayobebros.com only); the real browser is replaced by a recorder
   await app.evaluate(({ shell }) => {
@@ -839,7 +854,7 @@ test('owner: Data quality shows the sources, the strip calendar, a failed day an
   const tabs = win.getByTestId('stats-tabs');
   await nav(win, 'Stats').click();
   await win.getByTestId('stats-range').getByRole('button', { name: /^Month/ }).click();
-  await tabs.getByRole('tab', { name: 'Data quality', exact: true }).click();
+  await clickTab(win, 'Data quality');
   const panel = win.getByTestId('stats-panel-quality');
   const sources = panel.getByTestId('dq-sources');
   await expect(sources).toBeVisible({ timeout: 30_000 });
@@ -885,14 +900,15 @@ test('owner: the Dashboard shows the counter figures with their source, no perce
   const vis = win.locator('.stat', { hasText: 'Average daily visitors (7 days)' });
   await expect(views).toBeVisible({ timeout: 30_000 });
   await expect(views.locator('.value')).toHaveText(/^\d[\d,]*$/, { timeout: 30_000 });
-  await expect(views).toContainText('Source: our counter');
+  // the card names its source on its face; the rules (a day today is not finished, so it is not compared) are in its hover text
+  await expect(views).toContainText('Counted by our counter');
   await expect(views).toContainText('so far, until');
-  await expect(views).toContainText('Not compared with a full day');
-  await expect(views.getByTestId('card-spark')).toBeVisible();
+  await expect(views).toHaveAttribute('title', /Today is not compared with a full day/);
+  await expect(views.getByTestId('card-spark')).toHaveCount(0); // the card is numbers only now; its seven-day sentence stays for screen readers:
   await expect(views.getByTestId('card-spark-text')).toContainText('Views per day, last 7 days');
   await expect(vis.locator('.value')).toHaveText(/^at least \d+/, { timeout: 30_000 });
-  await expect(vis).toContainText('Source: our counter');
-  await expect(vis).toContainText('includes today so far');
+  await expect(vis).toContainText('Counted by our counter');
+  await expect(vis).toHaveAttribute('title', /today so far is included/);
   for (const c of [views, vis]) await expect(c).not.toContainText(/%|vs previous/);
   await shoot(win, 'dashboard-site-figures');
 
@@ -940,7 +956,7 @@ test('publisher: only the Posts tab (no Overview, no Real time, no Now)', async 
   const { win } = await start(PUB.email, PUB.password, team.members[PUB.email]);
   // the Dashboard (where the sign-in lands): their own posts' card and nothing site-wide
   await expect(win.locator('.stat', { hasText: 'Views of my posts (7 days)' })).toBeVisible({ timeout: 30_000 });
-  await expect(win.locator('.stat', { hasText: 'Views of my posts (7 days)' })).toContainText('Source: our counter');
+  await expect(win.locator('.stat', { hasText: 'Views of my posts (7 days)' })).toContainText('Counted by our counter');
   await expect(win.locator('.stat', { hasText: 'Views today' })).toHaveCount(0);
   await expect(win.locator('.stat', { hasText: 'Average daily visitors' })).toHaveCount(0);
   await nav(win, 'Stats').click();
@@ -966,7 +982,7 @@ test('posts: owner sees the five rankings, each with its rule; Rising on All tim
   for (const a of apps.splice(0)) await a.close().catch(() => {});
   const { win } = await start(OWNER_EMAIL, OWNER_PW, team.owner);
   await nav(win, 'Stats').click();
-  await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Posts', exact: true }).click();
+  await clickTab(win, 'Posts');
   const sub = win.getByRole('tablist', { name: 'Post rankings' });
   await expect(sub.getByRole('tab')).toHaveCount(5);
   await expect(win.getByTestId('posts-rule')).toContainText('most views');
@@ -977,7 +993,7 @@ test('posts: owner sees the five rankings, each with its rule; Rising on All tim
   await sub.getByRole('tab', { name: 'Rising' }).click();
   await expect(win.getByTestId('posts-rule')).toContainText('at least 20 views');
   await win.getByTestId('stats-range').getByRole('button', { name: 'All time' }).click();
-  await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Posts', exact: true }).click();
+  await clickTab(win, 'Posts');
   await sub.getByRole('tab', { name: 'Rising' }).click();
   await expect(win.getByTestId('posts-empty')).toContainText('Week, Month or Year');
   await shoot(win, 'stats-posts');

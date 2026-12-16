@@ -79,6 +79,10 @@ function reading(metric: VitalMetric, raw: unknown, extra: Partial<VitalReading>
   return { text: vitalValueText(metric, o.value), status, word: VITAL_WORDS[status], icon: ICON[status], ...extra };
 }
 
+/** What the two readings on a card are, said once in the card's "i" (the card itself only says "Latest day" and "Typical day"). */
+export const LATEST_DEFINITION = 'Latest day: the newest day with a value, as its daily 75th percentile.';
+export const TYPICAL_DEFINITION = 'Typical day: the middle of the daily 75th percentiles in this range. It is not the 75th percentile of the whole range.';
+
 /** The three cards: the newest day with a value, and the middle of the daily values in the range; the word and icon come from the value. */
 export function vitalCards(answer: unknown): VitalCard[] {
   const a = obj(answer);
@@ -87,8 +91,8 @@ export function vitalCards(answer: unknown): VitalCard[] {
     const m = obj(obj(a.median)[id]);
     return {
       id, ...VITAL_DEF[id],
-      latestLabel: 'Latest daily 75th percentile',
-      medianLabel: 'Typical day: the middle of the daily 75th percentiles in this range',
+      latestLabel: 'Latest day',
+      medianLabel: 'Typical day',
       latest: reading(id, l, isDay(l.day) ? { day: longDay(l.day) } : {}),
       median: reading(id, m, fin(m.days) ? { days: m.days } : {}),
     };

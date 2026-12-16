@@ -277,6 +277,10 @@ Added 2026-12-14. Not deployed yet; the owner's steps are in `docs/superpowers/p
   created by Cloudflare at the first write. Free plan allowance (checked 2026-12-13): 100,000 points written and 10,000 read queries a day.
 - **The day route** `GET /v1/admin/stats-day?day=YYYY-MM-DD` (Authorization: Bearer `ADMIN_TOKEN`, so 401 without it): one Dar es Salaam day's comments, reactions,
   sign-ups and engaged reads as counts and slugs only (reads are a UTC day). The CMS cron calls it with its secret `ENGAGE_ADMIN_TOKEN`, which holds the same value.
+  The CMS Worker reaches this Worker through a **service binding** (`ENGAGE` in `cms-worker/wrangler.jsonc`, service `mayobe-engage`), not through this
+  Worker's public address: one Worker fetching another Worker of the same account over workers.dev can be refused by Cloudflare before this Worker
+  sees the request (the CMS job `engage` then logs `engage_failed (status 404)` and this Worker's own log shows nothing). An engage Worker deployed before
+  this route existed answers an authenticated call with `{"error":"Not found."}`: deploy this folder. The CMS job's note says which of the two it met.
 - **Migration:** `migrations/0011_stats_salt.sql` (table `stats_salt`, one row per day). Apply it first: `npx wrangler d1 migrations apply mayobe-engage --remote`, then
   `npx wrangler deploy` (with `NODE_OPTIONS=--dns-result-order=ipv4first`).
 - **Tests:** `scripts/tests/stats-hit.test.mjs`, `stats-rules.test.mjs`, `stats-engage-day.test.mjs`.

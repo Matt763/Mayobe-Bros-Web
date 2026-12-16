@@ -18,7 +18,7 @@ Needs first: the admin app and its server must be live, meaning steps up to 21 o
 The Stats part is a second deploy of the same server.
 
 Which checkout you deploy from: the Stats code lives on the branch `worktree-admin-cms` (the admin app and server branch; later `main`, once it
-is merged). That checkout already holds migrations `0001` to `0017` and the `*/15 * * * *` cron in `cms-worker/wrangler.jsonc`. If you set up
+is merged). That checkout already holds migrations `0001` to `0022` and the `*/15 * * * *` cron in `cms-worker/wrangler.jsonc`. If you set up
 the server from it with the earlier checklist, then `0014` to `0017` were already applied in its step 10 and the cron started in its step 21, with
 no stats secret yet: step 11 below then says "nothing to apply", which is correct. Until the secrets of step 12 are set, the `guard` and `rollup`
 rows in Data quality are recorded `failed` every 15 minutes. That is expected and harmless.
@@ -82,20 +82,30 @@ Order matters: tables first, then secrets, then the code that uses them.
     You should see: `401` (the day route needs the admin token).
 11. **The CMS tables, in this order.**
     `cd cms-worker && npx wrangler d1 migrations apply mayobe-cms --remote` (wrangler asks to apply; type `y`)
-    You should see these four applied, in this order (or "no migrations to apply" if they were applied already, see the top of this file): `0014_stats.sql` (the daily totals and the cron's own tables),
+    You should see these applied, in this order (or "no migrations to apply" if they were applied already, see the top of this file): `0014_stats.sql` (the daily totals and the cron's own tables),
     `0015_published_author.sql` (who published a post, so a publisher sees only their own posts), `0016_stats_external.sql`
-    (Search Console), `0017_stats_cwa.sql` (Cloudflare Web Analytics). Wrangler applies each file once. Do not run one by hand a second time: `0015`
-    adds two columns and a second run fails with "duplicate column" (no damage done); the other three can be repeated.
+    (Search Console), `0017_stats_cwa.sql` (Cloudflare Web Analytics) and, since 2026-12-16, `0022_stats_cwa_dims.sql` (Cloudflare's pages, referrers,
+    countries, devices and browsers per day; apply it BEFORE step 13, the new cron job `cwa_dims` writes to it). Migrations `0018` to `0021` are
+    the accounts, key vault and passkeys of the CMS and sit between them. Wrangler applies each file once. Do not run one by hand a second time: `0015`
+    adds two columns and a second run fails with "duplicate column" (no damage done); the stats ones (`0014`, `0016`, `0017`, `0022`) can be repeated.
 12. **Set the two secrets the counter needs** (inside `cms-worker/`; the command asks for the value):
     `npx wrangler secret put CF_API_TOKEN` (paste the token from step 6)
     `npx wrangler secret put ENGAGE_ADMIN_TOKEN` (the same value as the engage Worker's `ADMIN_TOKEN`; paste it at the prompt from your password manager or your git-ignored `.admin-token` file, with no space or new line at the end; never use `< .admin-token`)
     You should see: each command ends with `Success`. `npx wrangler secret list` now shows `CF_API_TOKEN` and `ENGAGE_ADMIN_TOKEN` besides the five base names.
 13. **Deploy the CMS server** (starts the cron that runs every 15 minutes).
     `cd cms-worker && npx wrangler deploy`
-    You should see: the deploy output lists the schedule `*/15 * * * *`. The Worker has used 2 of the account's 5 cron triggers (engage 1, cms 1).
-    If the deploy stops with an error about Analytics Engine, stop and ask Claude.
+    You should see: the deploy output lists the schedule `*/15 * * * *` and the service binding `ENGAGE` (the engage Worker, called by name: the cron's
+    `engage` job used to fail with `engage_failed (status 404)` because a Worker cannot reliably fetch another Worker of the same account over its
+    public workers.dev address). The Worker has used 2 of the account's 5 cron triggers (engage 1, cms 1).
+    If the deploy stops with an error about Analytics Engine, or says the service `mayobe-engage` was not found, stop and ask Claude (deploy the engage Worker first, step 10).
 14. **Wait for the first runs.** The dataset already exists (step 10). In the first few minutes the guard and the rollup may be recorded as
     `failed` in Data quality. That is expected. If they are still failing one hour after step 19, tell Claude.
+    **The `engage` job:** after the deploy of step 13, read it once with
+    `cd cms-worker && npx wrangler d1 execute mayobe-cms --remote --command "SELECT day, status, tries, error FROM st_jobs WHERE job = 'engage' ORDER BY at DESC LIMIT 3"`.
+    You should see `done`. If the error still says `engage_failed (status 404)` the line after it says who answered: "the engage Worker has no
+    stats-day route: deploy worker/" means step 10 was not done with this checkout (deploy it); "the answer is not from the engage Worker" means the
+    address or the binding is wrong. To check the engage Worker by hand with your admin token (never paste the token in a chat):
+    `curl -H "Authorization: Bearer <ADMIN_TOKEN>" "https://mayobe-engage.mattmclean763.workers.dev/v1/admin/stats-day?day=2026-12-15"` should give `200`.
 
 ## D. The site (owner only; push only when you decide)
 
@@ -135,6 +145,11 @@ Order matters: tables first, then secrets, then the code that uses them.
     same UTC day in the Cloudflare dashboard.
     You should see: close numbers. They are never added to the counter's views (a different source, sampled, UTC days). A large gap is not an error
     by itself: readers who block the counter are missing from ours. Tell Claude if they differ by more than a few percent on a day with real traffic.
+22b. **Cloudflare's breakdowns (`cwa_dims`, since 2026-12-16).** After a few runs after step 13:
+    `cd cms-worker && npx wrangler d1 execute mayobe-cms --remote --command "SELECT dim, COUNT(*) AS rows, COUNT(DISTINCT day) AS days FROM st_cwa_dim_day GROUP BY dim"`
+    and the `st_jobs` rows of job `cwa_dims` (one row a day, newest first, one older day a run, up to 60 days back; Cloudflare keeps about 31, older days stay `lost`).
+    You should see: five dims, the same number of days, `done` rows. A note "Some breakdowns were not available: <dim>" means Cloudflare refused that field
+    name (they were written from its documentation, not a live answer): tell Claude which one. In the app: Stats > Overview > "Earlier visits (Cloudflare)".
 23. **Check the page speed numbers once.** Stats > Page speed: LCP in seconds, INP in milliseconds, CLS a plain score, one day each.
     Compare one day with Cloudflare dashboard > Web Analytics > Core Web Vitals (the 75th percentile).
     You should see: the same order of size (LCP of 1 to 4 seconds is normal). If LCP shows thousands of seconds, or no number

@@ -13,7 +13,7 @@ import { resetTokenCache, setClock } from '../../cms-worker/src/github.js';
 import { statsScope, assertStats } from '../../cms-worker/src/stats/scope.js';
 import { eatDay, eatHour } from '../../cms-worker/src/stats/cron.js';
 import { NO_POINTS } from '../../cms-worker/src/stats/rollup.js';
-import { LIST_CAP } from '../../cms-worker/src/stats/routes.js';
+import { LIST_CAP, resetLiveCache } from '../../cms-worker/src/stats/routes.js';
 import { spyDb, heavyByBatch, isHeavy } from '../../cms-worker/test/db-spy.mjs';
 
 const KEY = Buffer.alloc(32, 7).toString('base64url');
@@ -176,10 +176,16 @@ const EVERY = ['/v1/stats/overview?range=week', '/v1/stats/realtime', '/v1/stats
   '/v1/stats/dim/country?range=week', '/v1/stats/dim/section?range=week', '/v1/stats/events?range=week', '/v1/stats/search-terms?range=week',
   '/v1/stats/notfound?range=week', '/v1/stats/quality'];
 
-// Every key of an answer, at any depth.
+// Every key of an answer, at any depth. A field named `visitors` that holds a COUNT (a number or null: the real-time screen's
+// "readers in the last 30 minutes / today") is not a visitor id, so it is left out; any other value under that name is listed.
 function keysOf(v, out = new Set()) {
   if (Array.isArray(v)) v.forEach((x) => keysOf(x, out));
-  else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { out.add(k); keysOf(x, out); }
+  else if (v && typeof v === 'object') {
+    for (const [k, x] of Object.entries(v)) {
+      if (!(k === 'visitors' && (x === null || typeof x === 'number'))) out.add(k);
+      keysOf(x, out);
+    }
+  }
   return out;
 }
 
@@ -416,7 +422,7 @@ test('stats lists: capped at 200 rows with truncated: true', async () => {
   assert.deepEqual(s.json.rows, [{ term: 'necta results', n: 5, nEst: 0, none: false }, { term: 'heslb fomu', n: 2, nEst: 0, none: true }]);
 });
 
-test('stats routes: each request uses at most two D1 batches after the session and at most 2 AE questions', async () => {
+test('stats routes: each request uses at most two D1 batches after the session and a bounded number of AE questions', async () => {
   const { env, t, ae } = await world();
   let calls = 0;
   const db = env.DB;
@@ -434,21 +440,64 @@ test('stats routes: each request uses at most two D1 batches after the session a
     const r = await get(env, t.owner, path);
     assert.equal(r.status, 200, path);
     assert.ok(calls <= 5, `${path}: ${calls} D1 calls`); // session (2, or 3 when it refreshes seen_at) + 2 batches (light, then heavy)
-    assert.ok(ae.queries.length - q0 <= 2, `${path}: ${ae.queries.length - q0} AE questions`);
+    // the real-time answer asks 4 (its window, its visitors, today's hours and today's visitors); the dim routes 2 (today's keys and
+    // hours); the others 2 or fewer. Production shares these for 10 to 30 s (LIVE_CACHE_MS is 0 in these tests).
+    assert.ok(ae.queries.length - q0 <= (path.includes('/realtime') ? 4 : 2), `${path}: ${ae.queries.length - q0} AE questions`);
   }
 });
 
 test('stats dim: rows with views and the mean of daily visitors; (other) and section carry no visitor figure', async () => {
   const { env, t } = await world();
   const r = await get(env, t.owner, '/v1/stats/dim/country?range=week');
-  assert.deepEqual(r.json.rows, [
-    // the previous week was before the counter existed (every day not_counted): no figure, never 0
-    { key: 'TZ', views: 60, viewsEst: 0, avgDailyVisitors: (8 + 4) / 2, complete: { views: 60, viewsEst: 0 }, previous: { views: null, viewsEst: null } },
-    { key: '(other)', views: 3, viewsEst: 0, avgDailyVisitors: null, complete: { views: 3, viewsEst: 0 }, previous: { views: null, viewsEst: null } },
-  ]);
+  const byKey = new Map(r.json.rows.map((x) => [x.key, x]));
+  // the previous week was before the counter existed (every day not_counted): no figure, never 0. Today's live points (TZ 2,
+  // KE 1 and two sampled views with no country) are inside the rows' views; the comparison windows are finished days only.
+  assert.deepEqual(byKey.get('TZ'), { key: 'TZ', views: 62, viewsEst: 0, avgDailyVisitors: (8 + 4) / 2, complete: { views: 60, viewsEst: 0 }, previous: { views: null, viewsEst: null } });
+  assert.deepEqual(byKey.get('(other)'), { key: '(other)', views: 3, viewsEst: 0, avgDailyVisitors: null, complete: { views: 3, viewsEst: 0 }, previous: { views: null, viewsEst: null } });
+  // a key that only today has: its visitors over finished days are unknown (null, never 0)
+  assert.equal(byKey.get('KE').views, 1);
+  assert.equal(byKey.get('KE').avgDailyVisitors, null);
+  assert.deepEqual([byKey.get('').views, byKey.get('').viewsEst], [0, 4]);
+  assert.equal(r.json.rows.length, 4);
+  assert.deepEqual(r.json.today, { views: 3, viewsEst: 4, until: r.json.today.until });
+  assert.match(r.json.today.until, /^\d\d:\d\d$/);
+  assert.equal(r.json.visitorsThrough, 'rolled');
+  assert.ok(!r.json.gaps.includes(TODAY), 'today is read live, not a gap');
   const s = await get(env, t.owner, '/v1/stats/dim/section?range=week');
   assert.equal(s.json.rows[0].key, 'post/educational');
   assert.equal(s.json.rows[0].avgDailyVisitors, null);
+});
+
+test('stats dim: today is merged live (never added to a rolled day); AE down leaves today a gap and the rolled rows alone; the question is shared', async () => {
+  const { env, t, ae } = await world();
+  // the rolled rows alone: AE down, today is a gap with its reason, never zero
+  ae.fail = 'network';
+  const offC = await get(env, t.owner, '/v1/stats/dim/country?range=week');
+  const offS = await get(env, t.owner, '/v1/stats/dim/section?range=week');
+  ae.fail = null;
+  assert.equal(offC.status, 200);
+  assert.equal(offC.json.today, null);
+  assert.ok(offC.json.states.some((s) => s.day === TODAY && s.state === 'live_unavailable'));
+  // AE up: today's live views are added once to the rolled ones (today is never rolled: the rollup takes finished days only)
+  const onC = await get(env, t.owner, '/v1/stats/dim/country?range=week');
+  const onS = await get(env, t.owner, '/v1/stats/dim/section?range=week');
+  assert.ok(onC.json.today.views + onC.json.today.viewsEst > 0);
+  assert.equal(onC.json.rows.find((x) => x.key === 'TZ').views, offC.json.rows.find((x) => x.key === 'TZ').views + 2, 'two live TZ views');
+  assert.equal(onC.json.rows.find((x) => x.key === 'KE').views, 1, 'a key only today has is a row of its own');
+  assert.ok(!offC.json.rows.some((x) => x.key === 'KE'));
+  // the section list merges the same way (the live paths are mapped to their section)
+  assert.equal(onS.json.rows[0].key, offS.json.rows[0].key);
+  assert.equal(onS.json.rows[0].views, offS.json.rows[0].views + 3);
+  // the shared cache: a second request inside the window asks AE nothing (production TTL; the tests default to none)
+  env.LIVE_CACHE_MS = 10_000;
+  resetLiveCache();
+  const q0 = ae.queries.length;
+  await get(env, t.owner, '/v1/stats/dim/country?range=week');
+  const q1 = ae.queries.length;
+  assert.ok(q1 - q0 >= 1 && q1 - q0 <= 2, `${q1 - q0} questions`);
+  await get(env, t.owner, '/v1/stats/dim/country?range=week');
+  assert.equal(ae.queries.length, q1, 'the second request asked AE nothing');
+  resetLiveCache();
 });
 
 test('stats events: counter and engage come back as two objects, estimates apart', async () => {
@@ -460,23 +509,115 @@ test('stats events: counter and engage come back as two objects, estimates apart
   assert.deepEqual(r.json.sourceOf, { counter: 'counter', counterEst: 'counter', engage: 'engage' });
 });
 
-test('stats realtime: the last 30 minutes per minute, pages with titles, channels and countries (two AE questions)', async () => {
+test('stats realtime: the last 30 minutes per minute, pages with titles, sources, devices, browsers and arrivals (4 AE questions)', async () => {
   const { env, t, ae } = await world();
   const q0 = ae.queries.length;
   const r = await get(env, t.owner, '/v1/stats/realtime');
   assert.equal(r.status, 200);
-  assert.equal(ae.queries.length - q0, 2);
+  assert.equal(ae.queries.length - q0, 4);
   assert.equal(r.json.available, true);
+  assert.deepEqual(r.json.sectionsUnavailable, []);
   assert.equal(r.json.minutes.length, 30);
   assert.equal(r.json.minutes.reduce((s, m) => s + m.views, 0), 3);
   assert.equal(r.json.minutes.reduce((s, m) => s + m.viewsEst, 0), 4);
+  // oldest first, one whole minute apart, the last one is the current minute
+  for (let i = 1; i < 30; i++) assert.equal(Date.parse(r.json.minutes[i].at) - Date.parse(r.json.minutes[i - 1].at), 60e3);
+  assert.ok(Date.parse(r.json.minutes[29].at) <= Date.now() && Date.now() - Date.parse(r.json.minutes[29].at) < 60e3 + 1000);
+  assert.equal(r.json.window.minutes, 30);
+  assert.equal(r.json.window.from, r.json.minutes[0].at);
+  assert.deepEqual(r.json.last30, { views: 3, viewsEst: 4, visitors: 2 });
+  assert.deepEqual(r.json.today, { day: TODAY, since: new Date(Date.parse(`${TODAY}T00:00:00Z`) - 3 * 3600e3).toISOString(), until: r.json.today.until, views: 3, viewsEst: 4, visitors: 2 });
+  assert.match(r.json.today.until, /^\d\d:\d\d$/);
+  assert.match(r.json.asOf, /^\d{4}-\d\d-\d\dT/);
   assert.deepEqual(r.json.pages.find((x) => x.path === pathOf('peters-guide')), { path: pathOf('peters-guide'), title: 'Peter writes about revision', views: 3, viewsEst: 0 });
   assert.deepEqual(r.json.channels.find((x) => x.channel === 'search'), { channel: 'search', views: 2, viewsEst: 0 });
   assert.deepEqual(r.json.countries.find((x) => x.country === 'KE'), { country: 'KE', views: 1, viewsEst: 0 });
+  // sources: channel + referrer host (the fixture has no host), devices and browsers: the fixture's defaults
+  assert.deepEqual(r.json.sources.find((x) => x.channel === 'search'), { channel: 'search', host: '', views: 2, viewsEst: 0 });
+  assert.ok(r.json.devices.length >= 1 && r.json.devices.every((x) => ['phone', 'tablet', 'laptop', 'wide', 'unknown'].includes(x.device) && 'views' in x && 'viewsEst' in x));
+  assert.ok(r.json.browsers.length >= 1 && r.json.browsers.every((x) => typeof x.browser === 'string'));
+  // the latest arrivals: newest first, 5 views in the fixture, only time, page, title, country, channel and device
+  assert.equal(r.json.arrivals.length, 5);
+  for (const a of r.json.arrivals) {
+    assert.deepEqual(Object.keys(a).sort(), ['channel', 'country', 'device', 'path', 't', 'title']);
+    assert.ok(Date.parse(a.t) >= Date.parse(r.json.window.from) && Date.parse(a.t) < Date.parse(r.json.window.to));
+  }
+  for (let i = 1; i < r.json.arrivals.length; i++) assert.ok(r.json.arrivals[i - 1].t >= r.json.arrivals[i].t);
+  assert.equal(r.json.arrivals.filter((a) => a.path === pathOf('peters-guide')).length, 3);
+  assert.equal(r.json.arrivals.find((a) => a.path === pathOf('peters-guide')).title, 'Peter writes about revision');
+  const text = JSON.stringify(r.json);
+  assert.ok(!text.includes(HASH) && !text.includes(GROUP));
   ae.fail = 'network';
   const down = await get(env, t.owner, '/v1/stats/realtime');
   assert.equal(down.json.available, false);
   assert.deepEqual(down.json.gaps, [TODAY]);
+});
+
+test('stats realtime: the 15 latest arrivals only; a window with no views is 30 zero minutes and no arrivals', async () => {
+  const many = [];
+  for (let i = 0; i < 40; i++) many.push(point({ kind: 'v', day: TODAY, hour: eatHour(NOW), path: pathOf('peters-guide'), visitor: `${HASH}${i}`, group: GROUP, channel: 'search', country: 'TZ', timestamp: Date.now() - 60e3 - i * 1000 }));
+  const s = setup({ ae: many });
+  const t = await team(s.env);
+  const r = await get(s.env, t.owner, '/v1/stats/realtime');
+  assert.equal(r.json.arrivals.length, 15);
+  assert.equal(r.json.last30.views, 40);
+  // the 15 newest, newest first (each one second older than the one before)
+  const times = r.json.arrivals.map((a) => Date.parse(a.t));
+  for (let i = 1; i < 15; i++) assert.equal(times[i - 1] - times[i], 1000);
+  const empty = setup({ ae: [] });
+  const t2 = await team(empty.env);
+  const e = await get(empty.env, t2.owner, '/v1/stats/realtime');
+  assert.equal(e.json.available, true);
+  assert.deepEqual(e.json.arrivals, []);
+  assert.equal(e.json.minutes.length, 30);
+  assert.ok(e.json.minutes.every((m) => m.views === 0 && m.viewsEst === 0));
+  assert.deepEqual(e.json.last30, { views: 0, viewsEst: 0, visitors: 0 });
+});
+
+test('stats realtime: a failing optional question names its part and the rest still answers', async () => {
+  const { env, t, ae } = await world();
+  const real = ae.fetch.bind(ae);
+  // refuse only the distinct-visitors questions (the 30-minute one and today's)
+  ae.fetch = async (url, init) => (String(init?.body).includes('COUNT(DISTINCT') ? new Response('nope', { status: 500 }) : real(url, init));
+  const r = await get(env, t.owner, '/v1/stats/realtime');
+  assert.equal(r.status, 200);
+  assert.equal(r.json.available, true);
+  assert.deepEqual(r.json.sectionsUnavailable, ['visitors']);
+  assert.equal(r.json.last30.visitors, null);
+  assert.equal(r.json.today.visitors, null);
+  assert.equal(r.json.last30.views, 3);
+  assert.equal(r.json.arrivals.length, 5);
+  // and today's views by hour
+  ae.fetch = async (url, init) => (String(init?.body).includes('hour') && !String(init?.body).includes('timestamp AS t') ? new Response('nope', { status: 500 }) : real(url, init));
+  const r2 = await get(env, t.owner, '/v1/stats/realtime');
+  assert.equal(r2.json.available, true);
+  assert.equal(r2.json.today, null);
+  assert.ok(r2.json.sectionsUnavailable.includes('today'));
+  assert.ok(r2.json.pages.length > 0);
+  ae.fetch = real;
+});
+
+test('stats realtime: the answer is shared for 10 s per server (one question set), and a slow lane for the rest', async () => {
+  const { env, t, ae } = await world();
+  env.LIVE_CACHE_MS = 10_000; // production's value (the test helper sets 0)
+  resetLiveCache();
+  const q0 = ae.queries.length;
+  const a = await get(env, t.owner, '/v1/stats/realtime');
+  const q1 = ae.queries.length;
+  assert.equal(q1 - q0, 4);
+  const b = await get(env, t.owner, '/v1/stats/realtime');
+  assert.equal(ae.queries.length, q1, 'the second request in the same 10 s asked AE nothing');
+  assert.deepEqual(b.json, a.json);
+  // the overview needs today's hours and visitors: the real-time answer already asked them (shared lane)
+  await get(env, t.owner, '/v1/stats/overview?range=week');
+  assert.ok(ae.queries.length - q1 <= 1, `overview asked ${ae.queries.length - q1}`);
+  // a failed answer is never kept
+  resetLiveCache();
+  ae.fail = 'network';
+  assert.equal((await get(env, t.owner, '/v1/stats/realtime')).json.available, false);
+  ae.fail = null;
+  assert.equal((await get(env, t.owner, '/v1/stats/realtime')).json.available, true);
+  resetLiveCache();
 });
 
 test('stats quality: job states, rate log, budget and cap time, with secrets masked and no raw tokens', async () => {
@@ -555,15 +696,16 @@ test('stats post: avgDailyVisitors is the mean over the data days, and a trimmed
   assert.deepEqual(o.json.states.find((x) => x.day === day(-6)), { day: day(-6), state: 'trimmed' });
 });
 
-test('stats realtime: an AE answer whose minute is in another shape is refused, visibly, never as zeros', async () => {
+test('stats realtime: an AE answer whose time is in another shape is refused, visibly, never as zeros', async () => {
   const { env, t, ae } = await world();
   const real = ae.fetch.bind(ae);
+  // the window's own question is the one with `timestamp AS t`; its seconds must be 'YYYY-MM-DD HH:MM:SS' inside the window
   for (const shape of [(m) => m.replace(' ', 'T'), (m) => `${Date.parse(`${m.replace(' ', 'T')}Z`) / 1000}`, (m) => `${m}.000`, () => '1999-01-01 00:00:00']) {
     ae.fetch = async (url, init) => {
       const res = await real(url, init);
-      if (!String(init?.body).includes('toStartOfInterval')) return res;
+      if (!String(init?.body).includes('timestamp AS t')) return res;
       const body = await res.json();
-      body.data = body.data.map((x) => ({ ...x, m: shape(x.m) }));
+      body.data = body.data.map((x) => ({ ...x, t: shape(x.t) }));
       return new Response(JSON.stringify(body), { status: 200 });
     };
     const r = await get(env, t.owner, '/v1/stats/realtime');
@@ -727,10 +869,11 @@ test('stats dim B1b: complete and previous totals per row, with their own estima
   await ins(env, 'INSERT INTO st_hour (day, hour, views, views_est, rate_max) VALUES (?, 8, 0, 2, 2)', day(-10));
   await ins(env, "INSERT INTO st_dim_day (day, dim, key, views, views_est, visitors) VALUES (?, 'country', 'TZ', 1, 0, 1)", day(-7));
   const r = await get(env, t.owner, '/v1/stats/dim/country?range=week');
-  assert.deepEqual(r.json.rows, [
-    { key: 'TZ', views: 60, viewsEst: 0, avgDailyVisitors: (8 + 4) / 2, complete: { views: 61, viewsEst: 0 }, previous: { views: 15, viewsEst: 2 } },
-    { key: '(other)', views: 3, viewsEst: 0, avgDailyVisitors: null, complete: { views: 3, viewsEst: 0 }, previous: { views: 0, viewsEst: 0 } },
-  ]);
+  const rows = new Map(r.json.rows.map((x) => [x.key, x]));
+  assert.deepEqual(rows.get('TZ'), { key: 'TZ', views: 62, viewsEst: 0, avgDailyVisitors: (8 + 4) / 2, complete: { views: 61, viewsEst: 0 }, previous: { views: 15, viewsEst: 2 } });
+  assert.deepEqual(rows.get('(other)'), { key: '(other)', views: 3, viewsEst: 0, avgDailyVisitors: null, complete: { views: 3, viewsEst: 0 }, previous: { views: 0, viewsEst: 0 } });
+  // today's live keys have no finished-day figure in either window
+  for (const k of ['', 'KE']) assert.deepEqual([rows.get(k).complete, rows.get(k).previous], [{ views: 0, viewsEst: 0 }, { views: 0, viewsEst: 0 }], k);
   assert.deepEqual(r.json.complete.range, { from: day(-7), to: day(-1) });
   assert.deepEqual(r.json.complete.gaps, [day(-5), day(-4), day(-3), day(-2)]);
   assert.deepEqual(r.json.previous.range, { from: day(-14), to: day(-8) });
@@ -955,7 +1098,7 @@ test('stats rows budget: dim/section, events, notfound and posts clamp the same 
   const { env, t } = await bigWorld();
   const sec = await get(env, t.owner, '/v1/stats/dim/section?range=year');
   assert.deepEqual(sec.json.clamped, { from: day(-29), to: TODAY, reason: 'rows_budget', asked: 'year' });
-  assert.equal(sec.json.rows[0].views, 29 * 500);
+  assert.equal(sec.json.rows[0].views, 29 * 500 + 3); // the rolled days plus today's three live views of that section
   const all = await get(env, t.owner, '/v1/stats/dim/section?range=all');
   assert.equal(all.json.clamped.asked, 'all');
   assert.equal(all.json.clamped.reason, 'rows_budget');

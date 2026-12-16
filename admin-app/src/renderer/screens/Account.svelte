@@ -460,7 +460,7 @@
 {#if fresh || naSetup}
   <!-- the page keeps its H1 here too, so choosing Account again from the menu lands focus on it (never on <body>) -->
   <div class="account">
-    <PageHeader eyebrow="Account" title="Account & Security" subtitle={$me?.email} />
+    <PageHeader title="Account & Security" subtitle={$me?.email} />
     {#if fresh}
       <div class="codes card">
         <RecoveryStep codes={fresh} onDone={codesSaved} />
@@ -474,8 +474,8 @@
   </div>
 {:else}
   <div class="account">
-    <PageHeader eyebrow="Account" title="Account & Security" subtitle={$me?.email} />
-    <p class="muted intro">Signing in takes your password and a one-time password (OTP): the authenticator OTP from your phone, an email OTP on a new computer, and backup OTPs as spares.</p>
+    <PageHeader title="Account & Security" subtitle={$me?.email} />
+    <p class="muted intro">Sign-in takes your password and a one-time password (OTP): authenticator, email on a new computer, or a backup.</p>
 
     {#if $backupSignIn}
       <div class="callout" role="status">
@@ -503,7 +503,7 @@
 
       <section class="card" aria-labelledby="dv-title">
         <h2 id="dv-title">Computers</h2>
-        <p class="muted">Computers you signed in on. Removing one signs it out; a new sign-in from it asks for an email OTP and sends you an alert.</p>
+        <p class="muted">Computers you signed in on. Removing one signs it out and asks for an email OTP next time.</p>
         <ul class="items" aria-label="Your computers">
           {#each devices as d (d.id)}
             <li>
@@ -519,7 +519,7 @@
 
       <section class="card" aria-labelledby="oo-title" data-testid="opt-out">
         <h2 id="oo-title">Your own visits</h2>
-        <p class="muted">The site's counter counts the pages readers open. To keep your own visits out of it, open the privacy page and switch the counter off in this browser.</p>
+        <p class="muted">To keep your own visits out of the site&rsquo;s counter, switch it off in this browser on the privacy page.</p>
         <p><a class="btn btn-secondary" href={OPT_OUT_URL} target="_blank" rel="noopener noreferrer">{OPT_OUT_LABEL}<span class="visually-hidden"> (opens the privacy page in the browser)</span></a></p>
         <p class="muted">{OPT_OUT_LINE}</p>
       </section>
@@ -685,22 +685,22 @@
   .account > :global(.ph) { margin-bottom: 0; }
   .intro { margin: -0.75rem 0 0; max-width: 60rem; }
   .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; align-items: start; }
-  .items { margin: 0.5rem 0 0; padding: 0; list-style: none; display: grid; gap: 0.6rem; }
-  .items li { display: grid; gap: 0.2rem; padding: 0.65rem 0.8rem; border: 1px solid var(--line-soft); border-radius: 8px; justify-items: start; }
-  .dev { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+  .items { margin: 0.5rem 0 0; padding: 0; list-style: none; display: grid; gap: 0.5rem; }
+  .items li { display: grid; gap: 0.25rem; padding: 0.75rem 0.75rem; border: 1px solid var(--line-soft); border-radius: 8px; justify-items: start; }
+  .dev { font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
   .card .muted { margin: 0 0 0.75rem; }
   .card .status { margin-top: 0.75rem; }
   .codes { max-width: 46rem; }
   .codes :global(h2) { font-size: 1.35rem; }
   .otp { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; letter-spacing: 0.1em; }
-  .swap { margin: -0.4rem 0 1rem; }
-  .left { display: flex; align-items: center; gap: 0.4rem; margin: 0 0 0.5rem; font-weight: 600; color: var(--text); }
+  .swap { margin: -0.5rem 0 1rem; }
+  .left { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.5rem; font-weight: 500; color: var(--text); }
   .left.low { color: var(--t-warn); }
   .callout {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.9rem; padding: 0.85rem 1rem;
-    color: var(--text); background: var(--t-warn-bg); border: 1px solid var(--t-warn); border-radius: 10px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.75rem 1rem;
+    color: var(--text); background: var(--t-warn-bg); border: 1px solid var(--t-warn); border-radius: 8px;
   }
-  .callout p { margin: 0; flex: 1 1 20rem; font-weight: 600; }
+  .callout p { margin: 0; flex: 1 1 20rem; font-weight: 500; }
   .callout :global(.icon) { color: var(--t-warn); }
   @media (max-width: 70rem) { .grid { grid-template-columns: 1fr; } }
 </style>

@@ -220,15 +220,15 @@
 </section>
 
 <style>
-  .video { display: grid; gap: 0.6rem; border: 1px solid var(--t-border); border-radius: 0.75rem; padding: 1rem; margin-bottom: 0.75rem; }
+  .video { display: grid; gap: 0.5rem; border: 1px solid var(--t-border); border-radius: 12px; padding: 1rem; margin-bottom: 0.75rem; }
   h3 { margin: 0; font-size: 1rem; }
-  .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
-  .opts { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; }
+  .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+  .opts { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
   .field { display: grid; gap: 0.25rem; }
   .hint, .muted { color: var(--t-text-muted); font-size: 0.875rem; margin: 0; }
-  .err { color: var(--err); margin: 0; font-weight: 600; }
-  .ok { margin: 0; font-weight: 600; }
-  .result { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; font-weight: 600; }
+  .err { color: var(--err); margin: 0; font-weight: 500; }
+  .ok { margin: 0; font-weight: 500; }
+  .result { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; font-weight: 500; }
   .progress { display: grid; gap: 0.25rem; }
   progress { width: 100%; max-width: 24rem; }
 </style>

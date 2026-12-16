@@ -4,8 +4,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createPoller } from '../src/renderer/lib/realtimePoller';
-import { createCallBudget, CALLS_KEY, REFRESH_MS, IDLE_STOP_MS } from '../src/renderer/lib/stats';
+import { createPoller, MIN_CALL_GAP_MS } from '../src/renderer/lib/realtimePoller';
+import { createCallBudget, CALLS_KEY, REFRESH_MS, UNFOCUSED_REFRESH_MS, IDLE_STOP_MS } from '../src/renderer/lib/stats';
 
 type Pending = { resolve: (v: string) => void };
 
@@ -92,17 +92,60 @@ describe('realtime poller', () => {
     expect(r.writes.length).toBe(writesBefore);
   });
 
-  it('stops while the window has no focus and asks again when it comes back', async () => {
+  it('without the focus it asks slowly (120 s); the focus brings the 15 s rhythm back at once', async () => {
     const r = rig();
     void r.p.start();
     await r.answerAll();
+    expect(REFRESH_MS).toBe(15_000);
     r.p.setFocused(false);
-    expect(r.p.armed).toBe(false);
+    expect(r.p.armed).toBe(true); // the slow rhythm, not silence
     await vi.advanceTimersByTimeAsync(5 * REFRESH_MS);
-    expect(r.fetch).toHaveBeenCalledTimes(1);
-    r.p.setFocused(true);
+    expect(r.fetch).toHaveBeenCalledTimes(1); // 75 s: still waiting for the 120 s
+    await vi.advanceTimersByTimeAsync(UNFOCUSED_REFRESH_MS);
     await r.answerAll();
     expect(r.fetch).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(UNFOCUSED_REFRESH_MS + 1000);
+    await r.answerAll();
+    expect(r.fetch).toHaveBeenCalledTimes(3);
+    r.p.setFocused(true); // the last ask is 1 s old: the next one is 15 s after it
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + 1000);
+    await r.answerAll();
+    expect(r.fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('a hidden page asks nothing, with or without the focus; showing it asks again', async () => {
+    const r = rig();
+    void r.p.start();
+    await r.answerAll();
+    r.p.setVisible(false);
+    expect(r.p.armed).toBe(false);
+    await vi.advanceTimersByTimeAsync(10 * UNFOCUSED_REFRESH_MS);
+    expect(r.fetch).toHaveBeenCalledTimes(1);
+    r.p.setVisible(true);
+    await r.answerAll();
+    expect(r.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('the panel can set its own rhythm (the Overview asks every 30 s)', async () => {
+    const fetch = vi.fn(async () => 'ok');
+    const p = createPoller<string>({ fetch, apply: () => {}, take: () => true, intervalMs: 30_000 });
+    await p.start();
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    p.destroy();
+  });
+
+  it('markCalled: the panel made its own first request, so the first poll comes one interval later', async () => {
+    const fetch = vi.fn(async () => 'ok');
+    const p = createPoller<string>({ fetch, apply: () => {}, take: () => true, intervalMs: 30_000 });
+    p.markCalled();
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(fetch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    p.destroy();
   });
 
   it('locked: no request, no count against the 600, no timer; unlock resumes', async () => {
@@ -150,17 +193,16 @@ describe('realtime poller', () => {
     expect(r.p.armed).toBe(true);
   });
 
-  it('a panel opened under the lock asks nothing until unlocked (and only when focused)', async () => {
+  it('a panel opened under the lock asks nothing until unlocked', async () => {
     const r = rig({ locked: true, focused: false });
     await r.p.start();
     await vi.advanceTimersByTimeAsync(5 * REFRESH_MS);
     expect(r.fetch).not.toHaveBeenCalled();
     expect(r.budget.used(7)).toBe(0);
-    r.p.setLocked(false); // unlocked but the window has no focus
-    await vi.advanceTimersByTimeAsync(5 * REFRESH_MS);
-    expect(r.fetch).not.toHaveBeenCalled();
-    r.p.setFocused(true);
+    r.p.setLocked(false); // unlocked, the window has no focus: it asks at once, then slowly
     await r.answerAll();
+    expect(r.fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(UNFOCUSED_REFRESH_MS - 1000);
     expect(r.fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -177,6 +219,20 @@ describe('realtime poller', () => {
     await p.refresh();
     expect(stopped).toEqual([true, false]);
     expect(fetch.mock.calls.length).toBe(n + 1);
+    p.destroy();
+  });
+
+  it('the Refresh button never asks twice inside 15 seconds', async () => {
+    const fetch = vi.fn(async () => 'ok');
+    const p = createPoller<string>({ fetch, apply: () => {}, take: () => true });
+    await p.start();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await p.refresh();
+    await p.refresh();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(MIN_CALL_GAP_MS);
+    await p.refresh();
+    expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(2);
     p.destroy();
   });
 

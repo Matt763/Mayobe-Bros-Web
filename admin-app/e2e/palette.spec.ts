@@ -129,7 +129,7 @@ test('owner: Ctrl+K, "team", Enter opens Team; arrows, no match, Esc returns foc
   await win.keyboard.press('?');
   const help = win.getByRole('dialog', { name: 'Keyboard shortcuts' });
   await expect(help).toBeVisible();
-  await expect(help.getByRole('row')).toHaveCount(10); // the header and nine shortcuts (Task 8 added Ctrl+Shift+L)
+  await expect(help.getByRole('row')).toHaveCount(16); // the header and fifteen shortcuts (the live editor added six)
   await expect(help.getByText('Ctrl+Shift+L')).toBeVisible();
   await expect(help.getByText('Ctrl+Shift+K')).toBeVisible();
   await win.keyboard.press('Escape');

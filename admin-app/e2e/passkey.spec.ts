@@ -255,7 +255,7 @@ test('signing in with the passkey on a NEW computer: QR, number, who is asking, 
   await win.getByRole('button', { name: 'Finish signing in' }).click();
   await expect(win.getByTestId('passkey-result')).toContainText('Signed in.', { timeout: 20_000 });
   await shoot('signin-signed-in');
-  await expect(win.getByRole('heading', { name: /^Welcome back/, level: 1 })).toBeVisible({ timeout: 20_000 });
+  await expect(win.getByRole('heading', { name: 'Dashboard', exact: true, level: 1 })).toBeVisible({ timeout: 20_000 });
 });
 
 test('five wrong numbers end the sign-in: "Not approved", and a new start works', async () => {

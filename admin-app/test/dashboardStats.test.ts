@@ -59,11 +59,13 @@ describe('which cards show', () => {
 });
 
 describe('what a card says', () => {
-  it('Views today says so far, until when, and that it is not compared with a full day; no percent', () => {
+  it('Views today says so far and until when on the card, and in its tooltip that it is not compared with a full day; no percent', () => {
     const c = dashboardCards('owner', set()).cards[0];
     expect(c.value).toBe('106');
     expect(c.notes.join(' ')).toContain('so far, until 14:05');
-    expect(c.notes.join(' ')).toContain('Not compared with a full day');
+    expect(c.notes.join(' ')).not.toContain('Dar es Salaam');
+    expect(c.explain).toContain('not compared with a full day');
+    expect(c.explain).toContain('Dar es Salaam time');
     expect(JSON.stringify(c)).not.toMatch(/%|vs previous/);
   });
   it('has a sparkline of the week with today dotted, and a text alternative that is not colour alone', () => {
@@ -83,7 +85,7 @@ describe('what a card says', () => {
   it('Average daily visitors says at least, includes today so far, and has no percent', () => {
     const c = dashboardCards('owner', set()).cards[1];
     expect(c.value).toBe('at least 41');
-    expect(c.notes.join(' ')).toContain('includes today so far');
+    expect(c.explain).toContain('today so far is included');
     expect(c.spark?.points).toHaveLength(7);
     expect(JSON.stringify(c)).not.toMatch(/%|vs previous/);
   });
@@ -136,13 +138,16 @@ describe('what a card says', () => {
 });
 
 describe('the StatCard', () => {
-  it('shows the notes, the source line and a text alternative for the sparkline', () => {
+  it('shows the figure and its notes, keeps the source in the tooltip and for a screen reader (no Source line), and a text alternative for the week', () => {
     const out = (render as unknown as (c: unknown, o: { props: Record<string, unknown> }) => { body: string })(StatCard, {
-      props: { label: 'Views today (so far)', value: '106', icon: 'eye', tone: 'blue', source: 'Views counted by our counter', sourceLine: 'our counter', notes: ['Counted so far, until 14:05.'], sparkText: 'Views per day: Mon 7 Dec 100.' },
+      props: { label: 'Views today (so far)', value: '106', source: 'Counted by our counter', notes: ['Counted so far, until 14:05.'], sparkText: 'Views per day: Mon 7 Dec 100.', title: 'Dar es Salaam time.' },
     }).body;
     expect(out).toContain('Counted so far, until 14:05.');
     expect(out).toContain('Views per day: Mon 7 Dec 100.');
-    expect(out).toContain('Source: our counter');
+    expect(out).toContain('title="Dar es Salaam time."');
+    expect(out).toContain('Counted by our counter');
+    expect(out).not.toContain('Source:');
+    expect(out).not.toContain('<svg');
   });
 });
 

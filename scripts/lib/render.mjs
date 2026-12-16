@@ -1161,7 +1161,6 @@ ${discover()}`;
   <div class="ap-card" data-reveal>
     ${authorAvatar(a)}
     <div class="ap-main">
-      ${a.role ? `<p class="ap-eyebrow">${e(a.role)}</p>` : ''}
       <h2 class="ap-name">About ${e(a.name)}</h2>
       <div class="ap-bio">${bio}</div>
       <div class="ap-actions">

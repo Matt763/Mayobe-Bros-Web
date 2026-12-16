@@ -136,7 +136,7 @@
 </script>
 
 <div class="site-page">
-  <PageHeader eyebrow="Content" title={T.title} subtitle={T.subtitle} />
+  <PageHeader title={T.title} subtitle={T.subtitle} />
 
   {#if loading}
     <p class="line" role="status"><Loader label="Loading settings" size="sm" inline /></p>
@@ -264,10 +264,10 @@
             {#if err(g, 'homePaths')}<p class="field-error">{err(g, 'homePaths')}</p>{/if}
             <div><Button variant="secondary" disabled={d.homePaths.length >= 6} onclick={addPath}>Add a reading path</Button></div>
           {:else}
-            <p class="hint">These change what visitors are told and what the site collects. Saving asks for the one-time password (OTP) from your authenticator app.</p>
+            <p class="hint">These change what visitors are told and what the site collects. Saving asks for your authenticator one-time password (OTP).</p>
             <div class="field">
               <label class="check"><input type="checkbox" checked={d.newsletterAction === 'api'} onchange={(e) => (d.newsletterAction = e.currentTarget.checked ? 'api' : '')} /> Newsletter sign-up</label>
-              <p class="hint">On shows the sign-up form in the footer, the confirmation page and the newsletter lines in the Privacy and Cookie pages. Off removes them.</p>
+              <p class="hint">On shows the footer sign-up form, the confirmation page and the newsletter lines in the Privacy and Cookie pages.</p>
               {#if err(g, 'newsletterAction')}<p class="field-error">{err(g, 'newsletterAction')}</p>{/if}
             </div>
             <div class="field">
@@ -328,10 +328,10 @@
 <style>
   .site-page { display: grid; gap: 1.25rem; max-width: 56rem; }
   .site-page > :global(.ph) { margin-bottom: 0; }
-  .tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .tab {
-    display: inline-flex; align-items: center; gap: 0.45rem; min-height: 2.5rem; padding: 0.4rem 0.9rem; border-radius: 999px;
-    border: 1px solid var(--t-border); background: var(--t-surface-strong); color: var(--t-text); font: inherit; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.5rem; padding: 0.5rem 1rem; border-radius: 8px;
+    border: 1px solid var(--t-border); background: var(--t-surface-strong); color: var(--t-text); font: inherit; font-weight: 500; cursor: pointer;
   }
   .tab[aria-current='page'] { background: var(--t-accent-fill); color: var(--t-accent-text); border-color: transparent; }
   .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: currentColor; }
@@ -339,13 +339,13 @@
   .card h3 { margin: 1.25rem 0 0.25rem; font-size: 0.9375rem; }
   .narrow { max-width: 22rem; }
   .grid { display: grid; gap: 0 1rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
-  .path { border: 1px solid var(--t-border); border-radius: 0.75rem; padding: 1rem; margin: 0 0 1rem; display: grid; gap: 0.25rem; }
-  .path legend { padding: 0 0.4rem; font-weight: 700; }
-  .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+  .path { border: 1px solid var(--t-border); border-radius: 12px; padding: 1rem; margin: 0 0 1rem; display: grid; gap: 0.25rem; }
+  .path legend { padding: 0 0.5rem; font-weight: 500; }
+  .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
   .row select { flex: 1 1 14rem; min-width: 0; }
   .muted { color: var(--t-text-muted); font-size: 0.875rem; }
-  .line { margin: 0; display: flex; align-items: center; gap: 0.6rem; font-weight: 700; }
+  .line { margin: 0; display: flex; align-items: center; gap: 0.5rem; font-weight: 500; }
   .line.err { color: var(--err); }
-  .fail { display: grid; gap: 0.6rem; }
+  .fail { display: grid; gap: 0.5rem; }
   .notice { display: grid; gap: 0.5rem; margin-top: 1rem; }
 </style>

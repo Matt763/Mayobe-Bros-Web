@@ -11,8 +11,8 @@ const lum = (c: string) => {
   const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 };
-const backdrops = (t: Theme) => [t.page, ...t.mesh.map((p) => over(p, t.page))];
-/** The glass card laid over the brightest mesh pool (the brief's surface). */
+const backdrops = (t: Theme) => [t.page];
+/** The card laid over the brightest backdrop (the surfaces are flat now, so that is the page). */
 const brightestSurface = (t: Theme) => over(t.surface, [...backdrops(t)].sort((a, b) => lum(b) - lum(a))[0]);
 
 const variants: [Role, Mode][] = [];

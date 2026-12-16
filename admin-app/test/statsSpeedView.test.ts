@@ -56,8 +56,11 @@ describe('the Page speed panel', () => {
   });
   it('shows the newest day and the typical day, labelled apart, with the units', () => {
     const t = text(html(props(loaded(answer()))));
-    expect(t).toContain('Latest daily 75th percentile: 10 December 2026');
-    expect(t).toContain('Typical day: the middle of the daily 75th percentiles in this range, 7 days');
+    expect(t).toContain('Latest day, 10 December 2026');
+    expect(t).toContain('Typical day, 7 days');
+    // what the two readings are lives in the card's "i" (always in the page text), the honesty rule included
+    expect(t).toContain('Latest day: the newest day with a value, as its daily 75th percentile.');
+    expect(t).toContain('Typical day: the middle of the daily 75th percentiles in this range. It is not the 75th percentile of the whole range.');
     expect(t).toContain('3.00 s');
     expect(t).toContain('2.35 s');
     expect(t).toContain('180 ms');
@@ -103,17 +106,17 @@ describe('the Page speed panel', () => {
     const a = answer({ asked: 'year', range: { from: '2026-11-11', to: '2026-12-10' }, clamped: { from: '2026-11-11', to: '2026-12-10', reason: 'rows_budget', asked: 'year' } });
     const t = text(html(props(loaded(a), 'year')));
     expect(t).toContain('Showing the last 30 days; the server shortened the last 365 days to stay within its read limit.');
-    expect(t).toContain('Showing: Last 30 days.');
-    expect(t).not.toContain('Showing: Last 365 days');
+    expect(t).toContain('Last 30 days: ');
+    expect(t).not.toContain('Last 365 days: ');
   });
   it('asked "today": it says it is yesterday', () => {
     const t = text(html(props(loaded(answer({ asked: 'today', range: { from: '2026-12-10', to: '2026-12-10' }, days: [day('2026-12-10')] })), 'today')));
-    expect(t).toContain('Showing: Yesterday (the newest day saved).');
+    expect(t).toContain('Yesterday (the newest day saved)');
     expect(t).toContain('Today sentence of the server.');
   });
   it('the range line keeps its spaces', () => {
     const t = text(html(props(loaded(answer()))));
-    expect(t).toContain('Showing: Last 7 days. Days shown: 4 December 2026 to 10 December 2026. Days are UTC');
+    expect(t).toContain('Last 7 days: 4 December 2026 to 10 December 2026');
   });
   it('the days are UTC and the footer says so on every chart', () => {
     const h = html(props(loaded(answer())));

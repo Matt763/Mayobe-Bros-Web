@@ -1,10 +1,8 @@
 <script lang="ts">
-  // The cover on top of the canvas (old panel), at most 12rem tall. Pressing it opens the cover's picture picker in the Featured image card;
-  // a JPEG, PNG or WebP dropped or pasted onto it goes to that picker (its bytes only, lib/drop.ts)
-  // (choose, alt text, credit, link-preview focus); pointing at it or focusing it shows the 1200 x 630 crop the link
-  // preview takes (imageFocus: 0 top, 100 bottom; the site's default 40).
+  // The cover, one row of 40 px above the title: "Add a cover picture", or a small thumbnail with Change. Pressing it opens the
+  // cover's picture picker in the Featured image card (choose, alt text, credit, link-preview focus); a JPEG, PNG or WebP dropped
+  // or pasted onto it goes to that picker (its bytes only, lib/drop.ts)
   import Icon from '../../ui/Icon.svelte';
-  import { focusOf } from '../../lib/picture';
   import { SITE_ORIGIN } from '../../lib/preview';
   import { fileOf, isFileDrag } from '../../lib/drop';
 
@@ -39,74 +37,38 @@
   const path = $derived(typeof data.image === 'string' ? data.image : '');
   const fileName = $derived(/^\/?assets\/posts\/([a-z0-9]+(?:-[a-z0-9]+)*\.webp)$/.exec(path)?.[1] ?? null);
   const url = $derived(
-    fileName && media.has(fileName) ? media.get(fileName)! : /^\/?assets\//.test(path) ? `${SITE_ORIGIN}/${path.replace(/^\//, '')}` : '',
+    fileName && media.has(fileName) ? (media.get(fileName) ?? '') : /^\/?assets\//.test(path) ? `${SITE_ORIGIN}/${path.replace(/^\//, '')}` : '',
   );
-  const focus = $derived(focusOf(data.imageFocus));
-
-  // the picture's own shape, then the share card's 1200 x 630 box inside it
-  let natural = $state(0); // width / height
-  const CARD = 1200 / 630;
-  const crop = $derived.by(() => {
-    if (!natural) return null;
-    if (natural >= CARD) {
-      const w = (CARD / natural) * 100;
-      return { left: (100 - w) / 2, top: 0, width: w, height: 100 };
-    }
-    const h = (natural / CARD) * 100;
-    return { left: 0, top: (focus / 100) * (100 - h), width: 100, height: h };
-  });
-
-  function loaded(e: Event) {
-    const img = e.currentTarget as HTMLImageElement;
-    natural = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 0;
-  }
 </script>
 
-<button type="button" class="cover" class:empty={!url} class:dragging onclick={onOpen} aria-label={url ? 'Change the cover picture' : 'Add a cover picture'}
+<button type="button" class="cover" class:dragging onclick={onOpen} aria-label={url ? 'Change the cover picture' : 'Add a cover picture'}
   title="Choose, drop or paste a JPEG, PNG or WebP picture"
   ondragenter={over} ondragover={over} ondragleave={() => (dragging = false)} ondrop={drop} onpaste={paste}>
   {#if dragging}<span class="drop-tag" aria-hidden="true">Drop the picture here</span>{/if}
   {#if url}
-    <!-- at most 12rem tall (the old panel's cover), in the picture's own shape: never stretched -->
-    <span class="frame" style:aspect-ratio={natural ? String(natural) : '16 / 9'} style:max-width="calc(12rem * {natural || 16 / 9})">
-      <img src={url} alt="" onload={loaded} />
-      {#if crop}
-        <span class="crop" aria-hidden="true" style:left="{crop.left}%" style:top="{crop.top}%" style:width="{crop.width}%" style:height="{crop.height}%">
-          <span class="crop-tag">Link preview 1200 x 630</span>
-        </span>
-      {/if}
-    </span>
+    <span class="thumb"><img src={url} alt="" /></span>
+    <span class="what">Cover picture</span>
+    <span class="act">Change</span>
   {:else}
-    <span class="blank"><Icon name="image-plus" size={26} /><span>Add a cover picture</span></span>
+    <Icon name="image-plus" size={16} /><span>Add a cover picture</span>
   {/if}
 </button>
 
 <style>
+  /* one row of 40 px: the cover is chosen in the Cover picture card of the side panel, which this row opens in place */
   .cover {
-    position: relative; display: block; width: 100%; padding: 0; font: inherit; color: var(--t-text-muted); background: transparent;
-    border: 0; border-radius: 14px; cursor: pointer; overflow: hidden;
+    position: relative; display: inline-flex; align-items: center; gap: 0.5rem; width: max-content; max-width: 100%; min-height: 2.5rem; padding: 0 0.75rem 0 0.5rem;
+    font: inherit; font-size: 0.875rem; color: var(--t-text-muted); background: transparent; border: 0; border-radius: 8px; cursor: pointer;
   }
-  .cover.dragging { outline: 2px dashed var(--t-focus); outline-offset: 3px; }
+  .cover:hover { background: var(--t-hover); color: var(--t-text); }
+  .cover.dragging { outline: 2px dashed var(--t-focus); outline-offset: 2px; }
   .drop-tag {
-    position: absolute; inset: auto 0 0.6rem; z-index: 1; width: max-content; margin: 0 auto; padding: 0.3rem 0.75rem; font-size: 0.875rem;
-    font-weight: 700; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: 8px;
+    position: absolute; inset: auto 0 calc(100% + 0.25rem); z-index: 1; width: max-content; margin: 0 auto; padding: 0.25rem 0.75rem; font-size: 0.875rem;
+    font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: 8px;
   }
-  .cover:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 3px; }
-  .frame { position: relative; display: block; width: 100%; margin: 0 auto; overflow: hidden; border-radius: 14px; background: var(--t-surface-strong); }
-  .frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  .crop {
-    position: absolute; border: 2px dashed #fff; border-radius: 6px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45);
-    opacity: 0; pointer-events: none;
-  }
-  .crop-tag {
-    position: absolute; left: 0.5rem; top: 0.5rem; padding: 0.15rem 0.5rem; font-size: 0.75rem; font-weight: 600; color: #fff;
-    background: rgba(0, 0, 0, 0.72); border-radius: 6px;
-  }
-  .cover:hover .crop, .cover:focus-visible .crop { opacity: 1; }
-  @media (prefers-reduced-motion: no-preference) { .crop { transition: opacity 0.2s ease-out; } }
-  .blank {
-    display: grid; place-items: center; align-content: center; gap: 0.4rem; height: 7rem; font-weight: 600;
-    border: 2px dashed var(--t-border); border-radius: 14px;
-  }
-  .cover.empty:hover .blank { background: var(--t-accent-soft); color: var(--t-text); }
+  .cover:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+  .thumb { flex: none; width: 4rem; height: 2.25rem; overflow: hidden; border-radius: 4px; background: var(--t-surface-strong); border: 1px solid var(--t-hairline); }
+  .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .what { color: var(--t-text); font-weight: 500; }
+  .act { color: var(--t-link, var(--link)); }
 </style>

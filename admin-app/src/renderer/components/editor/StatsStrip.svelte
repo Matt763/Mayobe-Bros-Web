@@ -24,7 +24,7 @@
     <li title="Counted the way the site's build counts words">{plural(stats.words, 'word', 'words')}</li>
     <li title="Sentences end at a full stop, question mark or exclamation mark">{plural(stats.sentences, 'sentence', 'sentences')}</li>
     <li title="Paragraph blocks of the text, counted like the build's long-paragraph check (headings not counted)">{plural(stats.paragraphs, 'paragraph', 'paragraphs')}</li>
-    <li title="At 200 words a minute"><Icon name="clock" size={14} />{stats.minutes} min read</li>
+    <li title="At 200 words a minute"><Icon name="clock" size={16} />{stats.minutes} min read</li>
     {#if grade !== null}
       <li title="Reading grade from the site's build (Flesch-Kincaid). The writing guide asks for 8 or lower." class:warn={grade > 9.5}>Reading grade {grade}</li>
     {/if}
@@ -32,7 +32,7 @@
   <div class="end">
     <button type="button" class="checks" class:ok={allPassed} onclick={onChecks} aria-controls="checks-card"
       title="The site's build checks and the writing guide's rules. Open the Checks card.">
-      <Icon name={allPassed ? 'circle-check' : 'circle-alert'} size={15} />{passed} of {total} checks passed
+      <Icon name={allPassed ? 'circle-check' : 'circle-alert'} size={16} />{passed} of {total} checks passed
     </button>
     <span class="state" data-testid="save-state" role="status" class:warn={saveWarn}>{saveText}</span>
   </div>
@@ -41,18 +41,18 @@
 <style>
   .strip {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.25rem;
-    padding: 0.6rem 1.25rem; border-bottom: 1px solid var(--t-hairline); font-size: 0.8125rem; color: var(--t-text-muted);
+    padding: 0.5rem 1.25rem; border-bottom: 1px solid var(--t-hairline); font-size: 0.8125rem; color: var(--t-text-muted);
   }
-  .facts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1.1rem; }
-  .facts li { display: inline-flex; align-items: center; gap: 0.3rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .facts li.warn { color: var(--t-warn); font-weight: 600; }
-  .end { display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; }
+  .facts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+  .facts li { display: inline-flex; align-items: center; gap: 0.25rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .facts li.warn { color: var(--t-warn); font-weight: 500; }
+  .end { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
   .checks {
-    display: inline-flex; align-items: center; gap: 0.35rem; min-height: 1.9rem; padding: 0.15rem 0.6rem; font: inherit; font-weight: 600;
-    color: var(--t-warn); background: var(--t-warn-bg); border: 0; border-radius: 999px; cursor: pointer; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 0.25rem; min-height: 1.9rem; padding: 0.125rem 0.5rem; font: inherit; font-weight: 500;
+    color: var(--t-warn); background: var(--t-warn-bg); border: 0; border-radius: 8px; cursor: pointer; white-space: nowrap;
   }
   .checks.ok { color: var(--t-ok); background: var(--t-ok-bg); }
   .checks:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
-  .state { font-weight: 600; color: var(--t-ok); }
+  .state { font-weight: 500; color: var(--t-ok); }
   .state.warn { color: var(--t-danger); }
 </style>

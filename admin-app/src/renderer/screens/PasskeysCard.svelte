@@ -286,7 +286,7 @@
       </form>
     {:else}
       <div class="actions">
-        <button type="button" class="btn btn-primary" data-testid="passkey-add" disabled={full} onclick={() => open({ kind: 'add' })}><Icon name="key-round" size={17} />{PASSKEY_TEXT.addGo}</button>
+        <button type="button" class="btn btn-primary" data-testid="passkey-add" disabled={full} onclick={() => open({ kind: 'add' })}><Icon name="key-round" size={16} />{PASSKEY_TEXT.addGo}</button>
       </div>
       {#if full}<p class="hint">{PASSKEY_TEXT.max}</p>{/if}
       <p class="hint honest">{PASSKEY_TEXT.addHonest}</p>
@@ -297,14 +297,14 @@
 </section>
 
 <style>
-  .items { margin: 0.5rem 0 0.75rem; padding: 0; list-style: none; display: grid; gap: 0.6rem; }
-  .items li { display: grid; gap: 0.25rem; padding: 0.65rem 0.8rem; border: 1px solid var(--line-soft); border-radius: 8px; justify-items: start; }
-  .dev { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+  .items { margin: 0.5rem 0 0.75rem; padding: 0; list-style: none; display: grid; gap: 0.5rem; }
+  .items li { display: grid; gap: 0.25rem; padding: 0.75rem 0.75rem; border: 1px solid var(--line-soft); border-radius: 8px; justify-items: start; }
+  .dev { font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
   .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.25rem; }
   .act { margin-top: 0.75rem; }
   .pairing { margin-top: 1rem; }
   .honest { margin-top: 0.75rem; }
   .muted { color: var(--text-3); margin: 0 0 0.75rem; }
-  .tag { margin-left: 0.4rem; padding: 0.1rem 0.45rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: var(--t-warn-bg); color: var(--text); border: 1px solid var(--t-warn); }
+  .tag { margin-left: 0.5rem; padding: 0.125rem 0.5rem; border-radius: 6px; font-size: 0.75rem; font-weight: 500; background: var(--t-warn-bg); color: var(--text); border: 1px solid var(--t-warn); }
   .status { min-height: 1.25rem; margin: 0.5rem 0 0; }
 </style>

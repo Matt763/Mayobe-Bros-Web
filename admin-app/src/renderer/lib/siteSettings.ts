@@ -25,7 +25,7 @@ export interface SiteSettings {
 
 export const SITE_SETTINGS_TEXT = Object.freeze({
   title: 'Website',
-  subtitle: 'Change what the site says about itself. A save goes live the way a post does.',
+  subtitle: 'What the site says about itself. A save goes live like a post',
   tabs: { details: 'Site details', contact: 'Social and contact', home: 'Home page picks', construction: 'Under construction', switches: 'Newsletter and counter' } as Record<GroupName, string>,
   save: 'Save and publish',
   saving: 'Saving…',

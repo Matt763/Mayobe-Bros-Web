@@ -15,7 +15,7 @@ export const REPLY_MAX = 1500;
 
 export const COMMENT_TEXT = Object.freeze({
   title: 'Comments',
-  subtitle: 'What readers wrote on the website. Approve, answer or remove it here.',
+  subtitle: 'What readers wrote on the website',
   tabs: { pending: 'Waiting for approval', needs_reply: 'Questions to answer', all: 'All' } as Record<CommentView, string>,
   empty: { pending: 'No comments are waiting for approval.', needs_reply: 'No questions are waiting for an answer.', all: 'There are no comments yet.' } as Record<CommentView, string>,
   off: 'Comments are not connected yet.',

@@ -96,8 +96,14 @@ describe('dimView: bars with named rows, whole-percent shares, the table with th
   it('estimated views stay apart: not in the bar, a note and a column', () => {
     const e = dimView(dim([row('a', 100, { viewsEst: 30 })]), 'channel', 'week');
     expect(e.bars[0].value).toBe(100);
-    expect(e.estNote).toMatch(/about 30 views estimated/);
+    expect(e.estNote).toMatch(/about 30 estimated views, not in the bars/);
     expect(e.table.rows[0].est).toBe(30);
+  });
+  it('the (other) row is last, whatever its count and wherever the server put it', () => {
+    const v = dimView(dim([row('(other)', 900), row('a', 100), row('b', 20)]), 'channel', 'week');
+    expect(v.table.rows).toHaveLength(3);
+    expect(v.table.rows[2].views).toBe(900);
+    expect(v.table.rows[0].views).toBe(100);
   });
   it('an unknown channel with markup stays text', () => {
     const x = dimView(dim([row('<img src=x onerror=alert(1)>', 60)]), 'channel', 'week');

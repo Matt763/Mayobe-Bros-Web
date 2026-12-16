@@ -3,7 +3,8 @@
   // dotted because it is still counting). SVG by hand, y from 0, whole-number ticks, a recessive grid. The plot is an
   // image with a text alternative (the summary) and the table is one press away in ChartFrame. A zero is drawn as no
   // column (a real count of 0); no minutes at all says "No data for this range.".
-  // Draws in with opacity only; nothing moves under reduced motion.
+  // Live updates move in place with transform and opacity only: each minute is a slot that slides to its place
+  // (translateX), its column is scaled from the baseline (scaleY), and a new minute fades in. Nothing moves under reduced motion.
   import { niceTicks } from './scale';
   import { formatNumber, formatTick } from '../lib/format';
   import { columnSummary, minuteAxisLabel, type Column } from '../lib/statsCompare';
@@ -21,6 +22,7 @@
   const bw = $derived(Math.max(2, slot * 0.7));
   const x = (i: number) => PAD.left + i * slot + (slot - bw) / 2;
   const y = (v: number) => PAD.top + plotH * (1 - v / yMax);
+  const grow = (v: number) => Math.min(1, Math.max(1 / plotH, v / yMax));
   const summary = $derived(columnSummary(rows));
 </script>
 
@@ -36,9 +38,11 @@
         {/each}
         {#each rows as r, i (r.key)}
           {#if r.value > 0}
-            <rect x={x(i)} y={y(r.value)} width={bw} height={Math.max(1, PAD.top + plotH - y(r.value))} class="col" class:partial={r.partial}>
-              <title>{`${r.label}: ${formatNumber(r.value)} ${r.value === 1 ? 'view' : 'views'}${r.partial ? ', still counting' : ''}`}</title>
-            </rect>
+            <g class="slot" style:transform="translateX({x(i)}px)">
+              <rect x="0" y={PAD.top} width={bw} height={plotH} class="col" class:partial={r.partial} style:transform="scaleY({grow(r.value)})">
+                <title>{`${r.label}: ${formatNumber(r.value)} ${r.value === 1 ? 'view' : 'views'}${r.partial ? ', still counting' : ''}`}</title>
+              </rect>
+            </g>
           {/if}
         {/each}
         {#each rows as r, i (r.key)}
@@ -49,10 +53,11 @@
         {/each}
       </svg>
     </div>
-    <ul class="legend">
-      <li><span class="key key-solid" data-mark aria-hidden="true"></span>Counted views per minute</li>
-      <li><span class="key key-dotted" data-mark-edge aria-hidden="true"></span>Dotted: the current minute, still counting</li>
-    </ul>
+    {#if rows.some((r) => r.partial && r.value > 0)}
+      <ul class="legend">
+        <li><span class="key key-dotted" data-mark-edge aria-hidden="true"></span>Dotted: this minute, still counting</li>
+      </ul>
+    {/if}
   {/if}
 </div>
 
@@ -65,13 +70,14 @@
   .axis { stroke: var(--t-axis); stroke-width: 1; }
   .tick { fill: var(--t-text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
   .tick-y { text-anchor: end; dominant-baseline: middle; }
-  .col { fill: var(--t-series1); }
-  .col.partial { fill: color-mix(in srgb, var(--t-series1) 22%, transparent); stroke: var(--t-series1); stroke-width: 2; stroke-dasharray: 2 3; }
+  .slot { transition: transform 280ms var(--ease); animation: mbc-slot 280ms var(--ease) both; }
+  .col { fill: var(--t-series1); transform-box: fill-box; transform-origin: 50% 100%; transition: transform 280ms var(--ease); }
+  .col.partial { fill: color-mix(in srgb, var(--t-series1) 22%, transparent); stroke: var(--t-series1); stroke-width: 2; stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; }
   .legend { display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; margin: 0.6rem 0 0; padding: 0; list-style: none; font-size: 0.8125rem; color: var(--t-text); }
   .legend li { display: inline-flex; align-items: center; gap: 0.4rem; }
   .key { width: 12px; height: 12px; border-radius: 2px; display: inline-block; }
-  .key-solid { background: var(--t-series1); }
   .key-dotted { border: 2px dotted var(--t-series1); background: color-mix(in srgb, var(--t-series1) 22%, transparent); }
   @keyframes mbc-in { from { opacity: 0; } to { opacity: 1; } }
-  @media (prefers-reduced-motion: reduce) { .svg { animation: none; } }
+  @keyframes mbc-slot { from { opacity: 0; } to { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .svg, .slot { animation: none; } .slot, .col { transition: none; } }
 </style>

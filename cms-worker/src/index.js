@@ -43,6 +43,7 @@ import { runCron, JOBS } from './stats/cron.js';
 import { withRollupJobs } from './stats/rollup.js';
 import { withGscJobs } from './stats/gsc.js';
 import { withCwaJobs } from './stats/cwa.js';
+import { withCwaDimsJobs } from './stats/cwa-dims.js';
 import * as statsRoutes from './stats/routes.js';
 
 export const JSON_LIMIT = 64 * 1024; // the most a JSON request body may hold
@@ -63,6 +64,7 @@ const qualityRoute = vaulted(statsRoutes.qualityRoute);
 const searchRoute = vaulted(statsRoutes.searchRoute);
 const indexingRoute = vaulted(statsRoutes.indexingRoute);
 const speedRoute = vaulted(statsRoutes.speedRoute);
+const cloudflareDimsRoute = vaulted(statsRoutes.cloudflareDimsRoute);
 
 // [method, path RegExp, handler(request, match, env, ctx)]
 // Every route that needs a session calls requireSession(), which also applies the first-login setup gate.
@@ -182,6 +184,7 @@ const ROUTES = [
   ['GET', /^\/v1\/stats\/search$/, searchRoute],
   ['GET', /^\/v1\/stats\/indexing$/, indexingRoute],
   ['GET', /^\/v1\/stats\/speed$/, speedRoute],
+  ['GET', /^\/v1\/stats\/cloudflare\/dims$/, cloudflareDimsRoute],
 ];
 
 export default {
@@ -195,7 +198,7 @@ export default {
   // The 15-minute cron (wrangler.jsonc triggers): stats jobs (src/stats/cron.js). The scheduled time, not the clock,
   // decides which days and jobs are due, so a late start does not shift them.
   scheduled(event, env, ctx) {
-    const p = runCron(env, ctx, event?.scheduledTime ?? Date.now(), withCwaJobs(withGscJobs(withRollupJobs(JOBS))));
+    const p = runCron(env, ctx, event?.scheduledTime ?? Date.now(), withCwaDimsJobs(withCwaJobs(withGscJobs(withRollupJobs(JOBS)))));
     ctx.waitUntil(p);
     // Housekeeping, once a day (the first run after 03:00 UTC): old sign-in lockout rows. One D1 statement, so it fits the
     // run's spare subrequests (the stats budget keeps SUBREQUEST_MAX 40 of the Free plan's 50); a failure changes nothing.

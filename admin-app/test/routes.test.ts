@@ -205,6 +205,11 @@ describe('call', () => {
       ['stats.speed', { range: 'forever' }],
       ['stats.speed', { range: 'week', by: 'page' }],
       ['stats.speed', { range: 'week&x=1' }],
+      ['stats.cloudflareDims', {}],
+      ['stats.cloudflareDims', { dim: 'ip' }],
+      ['stats.cloudflareDims', { dim: 'page', range: 'forever' }],
+      ['stats.cloudflareDims', { dim: 'page&x=1' }],
+      ['stats.cloudflareDims', { dim: 'country', range: 'week', from: '2026-12-01' }],
       ['stats.speed', { range: 'week', extra: '1' }],
     ];
     for (const [n, p] of bad) {
@@ -232,6 +237,8 @@ describe('call', () => {
     await api.call('stats.indexing');
     await api.call('stats.speed', { range: 'year' });
     await api.call('stats.speed');
+    await api.call('stats.cloudflareDims', { dim: 'page', range: 'month' });
+    await api.call('stats.cloudflareDims', { dim: 'country' });
     expect(calls.map((c) => c.url.slice(BASE.length))).toEqual([
       '/v1/stats/overview?range=today',
       '/v1/stats/overview',
@@ -249,6 +256,8 @@ describe('call', () => {
       '/v1/stats/indexing',
       '/v1/stats/speed?range=year',
       '/v1/stats/speed',
+      '/v1/stats/cloudflare/dims?dim=page&range=month',
+      '/v1/stats/cloudflare/dims?dim=country',
     ]);
     for (const c of calls) expect(c.init.method).toBe('GET');
   });

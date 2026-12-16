@@ -131,7 +131,7 @@
   <h2 class="pc-title" id={id} tabindex="-1"><Icon name={icon} size={16} />{title}</h2>
 {/snippet}
 
-<section class="pcard glass">
+<section class="pcard flat">
   {@render head('pc-publishing', 'send', 'Publishing')}
   <div class="status-row">
     <span class="label">Status</span>
@@ -170,7 +170,7 @@
   </div>
 </section>
 
-<section class="pcard glass">
+<section class="pcard flat">
   {@render head('pc-organization', 'layout-dashboard', 'Organization')}
   <div class="field">
     <label for="f-category">Category</label>
@@ -216,18 +216,18 @@
   </div>
 </section>
 
-<section class="pcard glass">
+<section class="pcard flat">
   {@render head('pc-featured', 'image', 'Featured image')}
   <PicturePicker bind:this={coverPicker} kind="cover" bind:data {slug} {taken} {media} {ownName} {ensureDraft} {onMedia} {onChange} />
 </section>
 
-<section class="pcard glass">
+<section class="pcard flat">
   {@render head('pc-pictures', 'image-plus', 'More pictures')}
   <PicturePicker kind="hero" bind:data {slug} {taken} {media} {ownName} {ensureDraft} {onMedia} {onChange} />
   <PicturePicker kind="email" bind:data {slug} {taken} {media} {ownName} {ensureDraft} {onMedia} {onChange} />
 </section>
 
-<section class="pcard glass">
+<section class="pcard flat">
   {@render head('pc-search', 'search', 'Excerpt and search')}
   <div class="field">
     <div class="label-row">
@@ -258,18 +258,18 @@
   </div>
 </section>
 
-<section class="pcard glass" id="checks-card" aria-labelledby="q-title">
+<section class="pcard flat" id="checks-card" aria-labelledby="q-title">
   {@render checks()}
 </section>
 
 {#if share}
-  <section class="pcard glass">
+  <section class="pcard flat">
     {@render head('pc-share', 'share-2', 'Share pack')}
     {@render share()}
   </section>
 {/if}
 
-<section class="pcard glass">
+<section class="pcard flat">
   {@render head('pc-aliases', 'link', 'Aliases')}
   <div class="field">
     <label for="f-aliases">Old addresses</label>
@@ -280,23 +280,23 @@
 </section>
 
 <style>
-  .pcard { padding: 1.1rem 1.15rem 0.35rem; border-radius: var(--radius); min-width: 0; }
-  .pc-title { display: flex; align-items: center; gap: 0.45rem; margin: 0 0 0.9rem !important; font-size: 1rem !important; }
+  .pcard { padding: 1rem 1.25rem 0.25rem; border-radius: var(--radius); min-width: 0; }
+  .pc-title { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 1rem !important; font-size: 1rem !important; }
   .pc-title:focus { outline: none; }
   .pc-title:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .pcard select, .pcard input[type='text'], .pcard textarea { width: 100%; }
   .status-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 1rem; }
   .sections { border: 0; padding: 0; margin: 0 0 1rem; min-width: 0; }
-  .checks { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; }
+  .checks { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
   .checks .check { font-weight: 500; }
-  .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35rem; }
+  .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem; }
   .chip {
-    display: inline-flex; align-items: center; gap: 0.25rem; max-width: 100%; padding: 0.15rem 0.25rem 0.15rem 0.6rem; font-size: 0.875rem;
-    background: var(--t-accent-soft); color: var(--t-text); border-radius: 999px; overflow-wrap: anywhere;
+    display: inline-flex; align-items: center; gap: 0.25rem; max-width: 100%; padding: 0.125rem 0.25rem 0.125rem 0.5rem; font-size: 0.875rem;
+    background: var(--t-accent-soft); color: var(--t-text); border-radius: 6px; overflow-wrap: anywhere;
   }
   .chip button {
     flex: none; width: 1.5rem; height: 1.5rem; display: inline-grid; place-items: center; font: inherit; line-height: 1;
-    color: var(--t-text); background: none; border: 0; border-radius: 999px; cursor: pointer;
+    color: var(--t-text); background: none; border: 0; border-radius: 6px; cursor: pointer;
   }
   .chip button:hover { background: var(--t-surface-strong); }
   .chip button:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 1px; }

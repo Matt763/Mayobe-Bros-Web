@@ -197,6 +197,25 @@ function draftExists(user, row) {
   return json(canSee(user, row) ? { error: 'draft_exists', draftId: row.id } : { error: 'draft_exists' }, 409);
 }
 
+// An EMPTY COPY of a live post: a draft made from the live post (live_slug) that was never saved again (rev 1) and holds no
+// pictures. The app used to make one the moment a post was opened, so a post nobody edited showed as "live + draft" and kept
+// other people out. The app now makes the draft at the first change; an empty copy that is still around (made by an older
+// app, or by a crash before the first save) is not a draft: the posts list and the post view ignore it and the next draft
+// of that post replaces it. A saved draft (rev 2 or more) or one with a picture is real.
+const EMPTY_COPY_SQL = `d.live_slug IS NOT NULL AND d.rev = 1 AND NOT EXISTS (SELECT 1 FROM draft_media m WHERE m.draft_id = d.id)`;
+async function isEmptyCopy(env, row) {
+  if (!row || !row.live_slug || row.rev !== 1) return false;
+  const m = await env.DB.prepare('SELECT 1 AS x FROM draft_media WHERE draft_id = ? LIMIT 1').bind(row.id).first();
+  return !m;
+}
+async function dropEmptyCopy(env, id) {
+  // guarded by rev = 1 again: a save that arrives in between keeps the draft (the insert that follows then meets the one-open-draft rule)
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM draft_versions WHERE draft_id = ?1 AND EXISTS (SELECT 1 FROM drafts WHERE id = ?1 AND rev = 1)').bind(id),
+    env.DB.prepare("DELETE FROM drafts WHERE id = ? AND rev = 1 AND status = 'draft'").bind(id),
+  ]);
+}
+
 // One save, atomic: the draft moves from expectedRev to expectedRev + 1 only if nobody saved in between, the new
 // version is written and versions older than the last 50 are dropped. Returns the new rev, or null when the rev moved.
 async function commitSave(env, id, expectedRev, dataJson, body, slug, userId) {
@@ -271,7 +290,8 @@ export async function postsRoute(request, _m, env) {
   await limit(env, user, 'read');
   const c = await fromSite(() => catalog(env));
   const own = isPrivileged(user) ? '' : ' AND d.author_id = ?';
-  let stmt = env.DB.prepare(`SELECT d.id, d.slug, d.live_slug, d.data_json, d.author_id, d.updated_at, d.rev, u.name AS user_name, u.profile_json
+  let stmt = env.DB.prepare(`SELECT d.id, d.slug, d.live_slug, d.data_json, d.author_id, d.updated_at, d.rev, u.name AS user_name, u.profile_json,
+    (${EMPTY_COPY_SQL}) AS empty_copy
     FROM drafts d LEFT JOIN users u ON u.id = d.author_id WHERE d.status = 'draft'${own} ORDER BY d.updated_at DESC`);
   if (own) stmt = stmt.bind(user.id);
   const { results: drafts } = await stmt.all();
@@ -282,7 +302,7 @@ export async function postsRoute(request, _m, env) {
   const draftOfLive = new Map();
   for (const d of drafts) {
     if (d.live_slug && c.postFiles.has(d.live_slug)) {
-      draftOfLive.set(d.live_slug, d);
+      if (!d.empty_copy) draftOfLive.set(d.live_slug, d); // an empty copy is not a draft (see EMPTY_COPY_SQL)
       continue;
     }
     const data = JSON.parse(d.data_json);
@@ -346,9 +366,10 @@ export async function postRoute(request, m, env) {
   stmt = own ? stmt.bind(slug, user.id) : stmt.bind(slug);
   const row = await stmt.first();
   if (!live && !row) return error(404, 'not_found');
+  const real = row && !(await isEmptyCopy(env, row)) ? row : null;
   return json({
     live,
-    draft: row ? await draftOut(env, row) : null,
+    draft: real ? await draftOut(env, real) : null,
     readOnly: Boolean(live && live.data.app !== undefined),
   });
 }
@@ -376,7 +397,7 @@ export async function createDraftRoute(request, _m, env) {
     slug = input.fromLive;
     if (typeof slug !== 'string' || !SLUG_RE.test(slug)) return error(404, 'not_found');
     const existing = await env.DB.prepare(OPEN_FOR_LIVE).bind(slug, 'draft').first();
-    if (existing) return draftExists(user, existing);
+    if (existing && !(await isEmptyCopy(env, existing))) return draftExists(user, existing);
     const live = await liveFile(env, slug);
     if (!live) return error(404, 'not_found');
     if (live.data.app !== undefined) return error(403, 'read_only');
@@ -384,6 +405,7 @@ export async function createDraftRoute(request, _m, env) {
     body = live.body;
     baseBlob = live.oid;
     liveSlug = slug;
+    if (existing) await dropEmptyCopy(env, existing.id); // the empty copy of an older app or an earlier visit
   } else {
     // a new post's request key: the same key again (a lost answer, sent again) returns that draft as it is now
     if (input.clientKey !== undefined) {

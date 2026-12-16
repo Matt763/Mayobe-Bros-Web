@@ -91,14 +91,14 @@
 
 <style>
   .ui-dialog {
-    width: min(28rem, calc(100vw - 2rem)); padding: 1.75rem; color: var(--t-text); background: var(--t-surface-strong);
-    border: 1px solid var(--t-border); border-radius: var(--radius-lg); box-shadow: var(--t-shadow-lg);
+    width: min(28rem, calc(100vw - 2rem)); padding: 1.5rem; color: var(--t-text); background: var(--t-surface-strong);
+    border: 1px solid var(--t-hairline); border-radius: var(--radius-lg); box-shadow: var(--t-shadow-lg);
   }
   .ui-dialog::backdrop { background: var(--t-scrim); }
-  h2 { margin: 0 0 0.5rem; font-size: 1.25rem; line-height: 1.3; overflow-wrap: anywhere; }
+  h2 { margin: 0 0 0.75rem; font-size: 1.125rem; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
   .row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.75rem; margin-top: 1.5rem; }
   @media (prefers-reduced-motion: no-preference) {
-    .ui-dialog[open] { animation: ui-dialog-in 0.22s ease-out; }
+    .ui-dialog[open] { animation: ui-dialog-in var(--dur-enter) var(--ease); }
   }
-  @keyframes ui-dialog-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+  @keyframes ui-dialog-in { from { opacity: 0; transform: translateY(8px); } }
 </style>

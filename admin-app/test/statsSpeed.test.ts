@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   speedState, vitalCards, vitalChart, cfVisits, speedTable, speedNotes, speedFailure, createSpeedController, cloudflareCard, cloudflareHistory,
-  SPEED_SOURCE, SPEED_EMPTY, SPEED_NOT_CONNECTED, SPEED_DAYS_FOOTER, vitalValueText, NO_DATA, CF_GROUP_TITLE, CF_HISTORY_TITLE, CF_COUNTER_NEW,
+  SPEED_SOURCE, LATEST_DEFINITION, TYPICAL_DEFINITION, SPEED_EMPTY, SPEED_NOT_CONNECTED, SPEED_DAYS_FOOTER, vitalValueText, NO_DATA, CF_GROUP_TITLE, CF_HISTORY_TITLE, CF_COUNTER_NEW,
 } from '../src/renderer/lib/statsSpeed';
 
 const DAYS = ['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10'];
@@ -80,9 +80,12 @@ describe('vital cards: latest and median, each with a word and an icon', () => {
   });
   it('the median is labelled as the middle of the daily values, never as a 75th percentile of the range', () => {
     const c = vitalCards(answer())[0];
-    expect(c.medianLabel).toMatch(/middle of the daily/i);
+    // the card says "Typical day"; what it is lives in the definitions of the card's "i"
+    expect(c.medianLabel).toBe('Typical day');
     expect(c.medianLabel).not.toMatch(/^75/);
-    expect(c.latestLabel).toMatch(/latest daily 75th percentile/i);
+    expect(TYPICAL_DEFINITION).toMatch(/middle of the daily 75th percentiles/i);
+    expect(TYPICAL_DEFINITION).toMatch(/not the 75th percentile of the whole range/i);
+    expect(LATEST_DEFINITION).toMatch(/daily 75th percentile/i);
   });
   it('the median shown is the server\'s median, the latest is the server\'s latest (not swapped)', () => {
     const c = vitalCards(answer())[0];
@@ -375,10 +378,13 @@ describe('C3 fix round 1: text and word agree, one wording for a missing number,
     expect(lcpCard(2500).latest).toMatchObject({ text: '2,500 ms', word: 'Good' });
     expect(lcpCard(2501).latest).toMatchObject({ text: '2,501 ms', word: 'Needs work' });
   });
-  it('the cards say what the number is: a 75th percentile', () => {
+  it('the cards say what the number is: a 75th percentile (in the definitions their "i" shows)', () => {
     const c = vitalCards(answer())[0];
-    expect(c.latestLabel).toBe('Latest daily 75th percentile');
-    expect(c.medianLabel).toBe('Typical day: the middle of the daily 75th percentiles in this range');
+    expect(c.latestLabel).toBe('Latest day');
+    expect(c.medianLabel).toBe('Typical day');
+    expect(LATEST_DEFINITION).toContain('daily 75th percentile');
+    expect(TYPICAL_DEFINITION).toContain('the middle of the daily 75th percentiles in this range');
+    expect(TYPICAL_DEFINITION).toContain('not the 75th percentile of the whole range');
   });
   it('one wording, "No data", for a missing page view count: Overview card, table, panel', () => {
     expect(NO_DATA).toBe('No data');

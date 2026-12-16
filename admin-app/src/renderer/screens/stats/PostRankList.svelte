@@ -35,7 +35,7 @@
       {#if r.spark}
         <div class="spark" data-testid="rank-spark">
           <Sparkline points={r.spark.points} est={r.spark.est} width={110} height={28} />
-          <span class="spark-text">{r.sparkText}</span>
+          <span class="spark-text visually-hidden">{r.sparkText}</span>
         </div>
       {/if}
     </li>
@@ -47,17 +47,16 @@
   .row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.2fr) auto; gap: 0.75rem 1rem; align-items: center; padding: 0.8rem 0; border-top: 1px solid var(--t-hairline); }
   .row:first-child { border-top: 0; }
   .main, .figs { min-width: 0; }
-  .ttl { display: block; min-width: 0; font-weight: 600; color: var(--t-text); }
-  .title { display: block; max-width: 100%; padding: 0; font: inherit; font-weight: 600; color: var(--t-text); text-align: left; background: none; border: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ttl { display: block; min-width: 0; font-weight: 500; color: var(--t-text); }
+  .title { display: block; max-width: 100%; padding: 0; font: inherit; font-weight: 500; color: var(--t-text); text-align: left; background: none; border: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button.title { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; min-height: 2.75rem; }
   button.title:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; border-radius: 4px; }
   p { margin: 0; }
   .meta, .est, .spark-text { font-size: 0.8125rem; color: var(--t-text-muted); }
-  .views { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .views { font-weight: 500; font-variant-numeric: tabular-nums; }
   .change { font-variant-numeric: tabular-nums; }
   .pct { color: var(--t-text-muted); }
-  .few { font-size: 0.8125rem; font-weight: 600; color: var(--t-text-muted); }
+  .few { font-size: 0.8125rem; font-weight: 500; color: var(--t-text-muted); }
   .spark { display: grid; justify-items: end; gap: 0.15rem; }
-  .spark-text { max-width: 14rem; text-align: right; }
-  @media (max-width: 760px) { .row { grid-template-columns: minmax(0, 1fr); } .spark { justify-items: start; } .spark-text { text-align: left; } }
+  @media (max-width: 760px) { .row { grid-template-columns: minmax(0, 1fr); } .spark { justify-items: start; } }
 </style>

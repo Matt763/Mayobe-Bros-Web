@@ -102,12 +102,8 @@
     gap: 1.5rem;
     overflow: auto;
     padding: 2rem;
-    /* the page colour and its mesh, so the screen behind never shows through */
+    /* the page colour, so the screen behind never shows through */
     background-color: var(--t-page);
-    background-image:
-      radial-gradient(ellipse at 12% 18%, var(--t-mesh-1), transparent 60%),
-      radial-gradient(ellipse at 88% 16%, var(--t-mesh-2), transparent 60%),
-      radial-gradient(ellipse at 48% 92%, var(--t-mesh-3), transparent 60%);
   }
   .panel > .actions { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--t-hairline); }
   .gap { height: 0.5rem; }

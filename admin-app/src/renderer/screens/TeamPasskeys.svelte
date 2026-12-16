@@ -80,8 +80,8 @@
   .tpk { margin-top: 1rem; }
   h3 { margin: 0 0 0.5rem; font-size: 1rem; }
   .items { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.5rem; }
-  .items li { display: grid; gap: 0.2rem; padding: 0.6rem 0.8rem; border: 1px solid var(--line-soft); border-radius: 8px; justify-items: start; }
-  .dev { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+  .items li { display: grid; gap: 0.25rem; padding: 0.5rem 0.75rem; border: 1px solid var(--line-soft); border-radius: 8px; justify-items: start; }
+  .dev { font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
   .muted { margin: 0; color: var(--text-3); }
   .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
   .status { min-height: 1.25rem; margin: 0.5rem 0 0; }

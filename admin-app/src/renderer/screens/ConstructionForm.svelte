@@ -147,16 +147,16 @@
 
 <style>
   .status {
-    display: flex; align-items: center; gap: 1rem; padding: 1rem 1.1rem; margin-bottom: 1.25rem; border: 1px solid var(--t-border);
-    border-radius: 14px; background: var(--t-surface-strong);
+    display: flex; align-items: center; gap: 1rem; padding: 1rem 1rem; margin-bottom: 1.25rem; border: 1px solid var(--t-border);
+    border-radius: 12px; background: var(--t-surface-strong);
   }
   .status.on { border-color: var(--t-accent-fill); background: var(--t-accent-soft); }
   .bulb { flex: none; width: 0.85rem; height: 0.85rem; border-radius: 50%; background: var(--t-text-muted); opacity: 0.55; transition: opacity 0.2s, transform 0.2s; }
   .status.on .bulb { background: var(--t-accent-fill); opacity: 1; transform: scale(1.25); }
   .status-text { flex: 1; min-width: 0; }
-  .state { margin: 0; font-weight: 700; color: var(--t-text); }
-  .note { margin: 0.15rem 0 0; font-size: 0.875rem; color: var(--t-text-muted); }
-  .switch { display: inline-flex; align-items: center; gap: 0.6rem; cursor: pointer; position: relative; flex: none; min-height: 2.75rem; }
+  .state { margin: 0; font-weight: 500; color: var(--t-text); }
+  .note { margin: 0.125rem 0 0; font-size: 0.875rem; color: var(--t-text-muted); }
+  .switch { display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; position: relative; flex: none; min-height: 2.75rem; }
   .switch input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
   .track, .switch-label { pointer-events: none; }
   .track { position: relative; width: 3rem; height: 1.75rem; border-radius: 999px; border: 1px solid var(--t-border); background: var(--t-surface-strong); transition: background-color 0.2s, border-color 0.2s; }
@@ -164,34 +164,34 @@
   .switch input:checked + .track { background: var(--t-accent-fill); border-color: var(--t-accent-fill); }
   .switch input:checked + .track .knob { transform: translateX(1.25rem); background: var(--t-accent-text); }
   .switch input:focus-visible + .track { outline: 2px solid var(--t-focus); outline-offset: 2px; }
-  .switch-label { font-weight: 700; min-width: 1.6rem; color: var(--t-text); }
+  .switch-label { font-weight: 500; min-width: 1.6rem; color: var(--t-text); }
 
   .scope, .group { border: 0; margin: 0 0 1rem; padding: 0; min-width: 0; display: grid; gap: 0.5rem; }
-  .scope legend, .group legend { padding: 0; margin-bottom: 0.4rem; font-size: 0.875rem; font-weight: 600; color: var(--t-text); }
-  .opt { display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.7rem 0.85rem; border: 1px solid var(--t-border); border-radius: 10px; cursor: pointer; transition: background-color 0.18s, border-color 0.18s; }
+  .scope legend, .group legend { padding: 0; margin-bottom: 0.5rem; font-size: 0.875rem; font-weight: 500; color: var(--t-text); }
+  .opt { display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.75rem 0.75rem; border: 1px solid var(--t-border); border-radius: 8px; cursor: pointer; transition: background-color 0.18s, border-color 0.18s; }
   .opt:hover { background: var(--t-accent-soft); }
   .opt.on { border-color: var(--t-accent-fill); background: var(--t-accent-soft); }
   .opt:has(input:focus-visible) { outline: 2px solid var(--t-focus); outline-offset: 2px; }
-  .opt input { margin: 0.2rem 0 0; width: 1.05rem; height: 1.05rem; flex: none; accent-color: var(--t-accent-fill); }
-  .opt-text { display: grid; gap: 0.15rem; min-width: 0; }
-  .opt-label { font-weight: 600; color: var(--t-text); }
+  .opt input { margin: 0.25rem 0 0; width: 1.05rem; height: 1.05rem; flex: none; accent-color: var(--t-accent-fill); }
+  .opt-text { display: grid; gap: 0.125rem; min-width: 0; }
+  .opt-label { font-weight: 500; color: var(--t-text); }
   .opt-hint { font-size: 0.8125rem; color: var(--t-text-muted); }
 
-  .pages h3, .words h3 { margin: 1.25rem 0 0.4rem; font-size: 0.9375rem; }
-  .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; list-style: none; margin: 0 0 0.75rem; padding: 0; }
-  .chip { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.3rem 0.2rem 0.7rem; border-radius: 999px; background: var(--t-accent-soft); border: 1px solid var(--t-border); font-size: 0.875rem; color: var(--t-text); }
+  .pages h3, .words h3 { margin: 1.25rem 0 0.5rem; font-size: 0.9375rem; }
+  .chips { display: flex; flex-wrap: wrap; gap: 0.5rem; list-style: none; margin: 0 0 0.75rem; padding: 0; }
+  .chip { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.25rem 0.25rem 0.25rem 0.75rem; border-radius: 6px; background: var(--t-accent-soft); border: 1px solid var(--t-border); font-size: 0.875rem; color: var(--t-text); }
   .x { min-width: 1.75rem; min-height: 1.75rem; border: 0; border-radius: 50%; background: none; color: inherit; font: inherit; font-size: 1.1rem; line-height: 1; cursor: pointer; }
   .x:hover { background: var(--t-accent-soft); }
   .x:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 1px; }
-  .boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.35rem 1rem; }
+  .boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.25rem 1rem; }
   .boxes.list { max-height: 15rem; overflow: auto; padding-right: 0.25rem; grid-template-columns: 1fr; }
-  .check { display: flex; gap: 0.55rem; align-items: center; min-height: 2rem; font-weight: 500; overflow-wrap: anywhere; }
+  .check { display: flex; gap: 0.5rem; align-items: center; min-height: 2rem; font-weight: 500; overflow-wrap: anywhere; }
 
-  .preview { margin: 0.5rem 0 0; padding: 1rem 1.1rem; border: 1px dashed var(--t-border); border-radius: 12px; display: grid; gap: 0.3rem; }
-  .preview-eyebrow { margin: 0; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--t-text-muted); }
-  .preview-title { margin: 0; font-size: 1.125rem; font-weight: 700; color: var(--t-text); overflow-wrap: anywhere; }
+  .preview { margin: 0.5rem 0 0; padding: 1rem 1rem; border: 1px dashed var(--t-border); border-radius: 12px; display: grid; gap: 0.25rem; }
+  .preview-eyebrow { margin: 0; font-size: 0.8125rem; font-weight: 500; color: var(--t-text-muted); }
+  .preview-title { margin: 0; font-size: 1.125rem; font-weight: 500; color: var(--t-text); overflow-wrap: anywhere; }
   .preview-msg, .preview-eta { margin: 0; color: var(--t-text); overflow-wrap: anywhere; }
-  .preview-eta { font-weight: 600; }
+  .preview-eta { font-weight: 500; }
   .seo { margin-top: 0.75rem; }
   @media (max-width: 40rem) {
     .status { flex-wrap: wrap; }

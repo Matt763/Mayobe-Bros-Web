@@ -27,15 +27,15 @@ describe('contrast maths', () => {
   });
 });
 
-/** Every backdrop a surface can sit on: the bare page and each mesh pool (at its peak) over it. */
+/** Every backdrop a surface can sit on: the bare page (the surfaces are flat, there is no wash behind them). */
 function backdrops(t: Theme): string[] {
-  return [t.page, ...t.mesh.map((pool) => over(pool, t.page))];
+  return [t.page];
 }
 
 const LAYERS: (keyof Theme)[] = ['page', 'surface', 'surfaceStrong'];
 
-/** Worst ratio of fg on bg. Page, glass and opaque cards sit on the backdrops; a tint (accentSoft, navActiveBg, the
- * status backgrounds) may also sit on a glass or opaque card over them. */
+/** Worst ratio of fg on bg. The page and the cards sit on the backdrop; a tint (accentSoft, navActiveBg, the
+ * status backgrounds) may also sit on a card over it. */
 function worst(t: Theme, fg: keyof Theme, bg: keyof Theme): number {
   const bases = backdrops(t);
   const all = LAYERS.includes(bg) ? bases : [...bases, ...bases.map((b) => over(t.surface, b)), ...bases.map((b) => over(t.surfaceStrong, b))];
@@ -70,9 +70,19 @@ describe('every text, icon and border token passes on every surface it is used o
     for (const bg of ['okBg', 'warnBg', 'dangerBg', 'infoBg'] as (keyof Theme)[]) expect(has('text', bg, 4.5), `text on ${bg}`).toBe(true);
     expect(has('dangerFillText', 'dangerFill', 4.5)).toBe(true);
   });
-  it('the owner badge is the old gold gradient, every stop measured against its text', () => {
-    expect(ROLE_THEMES.owner.dark.badge).toBe('linear-gradient(90deg, #d4af37, #f5e070, #c9a000)');
-    expect(ROLE_THEMES.owner.light.badge).toBe('linear-gradient(90deg, #c9a000, #f5e070, #c9a000)');
+  it('the owner badge is one flat gold (no gradient), measured against its text', () => {
+    expect(ROLE_THEMES.owner.dark.badge).toBe('#d4af37');
+    expect(ROLE_THEMES.owner.light.badge).toBe('#c9a000');
+    for (const [, t] of variants) expect(t.badge).not.toMatch(/gradient/i);
+  });
+  it('the surfaces are one neutral ramp in every role: only the accents differ, and no theme has a wash behind the page', () => {
+    for (const mode of ['light', 'dark'] as Mode[]) {
+      for (const k of ['page', 'surface', 'surfaceStrong', 'border', 'text', 'textMuted'] as (keyof Theme)[]) {
+        expect(ROLE_THEMES.admin[mode][k], `admin ${mode} ${k}`).toBe(ROLE_THEMES.owner[mode][k]);
+        expect(ROLE_THEMES.publisher[mode][k], `publisher ${mode} ${k}`).toBe(ROLE_THEMES.owner[mode][k]);
+      }
+    }
+    for (const [, t] of variants) expect('mesh' in t).toBe(false);
   });
   it('buttons keep the bright old accents where they pass: owner gold, nearest blue with white text, graphite', () => {
     expect(ROLE_THEMES.owner.dark.accentFill).toBe('#d4af37');

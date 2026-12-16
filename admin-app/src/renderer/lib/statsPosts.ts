@@ -120,7 +120,7 @@ export function rankRow(rowIn: unknown, sort: PostSort, today: string): RankRow 
     title: typeof r.title === 'string' && r.title ? r.title : String(r.slug ?? ''),
     age: ageText(isDay(r.date) ? r.date : null, today),
     views: sort === 'none' ? 'No views in the last 30 days' : `${countText(views)} counted ${views === 1 ? 'view' : 'views'}`,
-    estNote: viewsEst > 0 ? `Plus about ${formatNumber(viewsEst)} estimated views from a sample, not added to the number.` : null,
+    estNote: viewsEst > 0 ? `Plus about ${formatNumber(viewsEst)} estimated views, not added.` : null,
     notEnough: small,
     change,
     estimatedMark: r.estimated === true,

@@ -137,7 +137,7 @@ async function openPost(title: string) {
   await win.getByLabel('Search posts').fill(title);
   await win.getByRole('button', { name: title, exact: true }).click();
   await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible();
-  await expect(win.getByTestId('save-state')).toBeVisible();
+  await expect(win.getByTestId('save-state')).toBeAttached();
 }
 
 async function typeAtEnd(text: string) {

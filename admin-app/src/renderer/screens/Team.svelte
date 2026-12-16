@@ -439,7 +439,7 @@
 </script>
 
 <div class="team">
-  <PageHeader eyebrow="Configuration" title="Team" subtitle="Everyone who can sign in to the admin app. Only you see this page.">
+  <PageHeader title="Team">
     {#snippet actions()}
       <Button variant="secondary" icon="refresh-cw" aria-disabled={loading ? 'true' : undefined} aria-busy={loading ? 'true' : undefined}
         onclick={() => { if (!loading) load(); }}>Refresh</Button>
@@ -452,7 +452,7 @@
       {#each ROLES as r, i (r.id)}
         <li class="rcard role-{r.id}" style:--rc-l={ROLE_THEMES[r.id].light.focus} style:--rc-d={ROLE_THEMES[r.id].dark.focus} style:--i={i}>
           <div class="rtop">
-            <span class="rtile"><Icon name={r.icon} size={20} /></span>
+            <span class="rtile"><Icon name={r.icon} size={18} /></span>
             <div class="rname">
               <h3>{r.name}</h3>
               {#if !loading && !loadError}
@@ -462,7 +462,7 @@
           </div>
           <p class="rtext">{r.text}</p>
           <ul class="can" aria-label="{r.name} may">
-            {#each r.can as c (c)}<li><Icon name="check" size={15} />{c}</li>{/each}
+            {#each r.can as c (c)}<li><Icon name="check" size={16} />{c}</li>{/each}
           </ul>
         </li>
       {/each}
@@ -504,7 +504,7 @@
               <tr class:sel={m.id === openId}>
                 <td><span class="name" title={m.name}>{m.name}</span>{#if m.username}<span class="muted uname" data-testid="member-username">{m.username}</span>{/if}<span class="muted email">{emailHead(m.email)}<wbr />{emailTail(m.email)}</span></td>
                 <td class="cap nowrap"><span class="role role-{roleOf(m.role)}" style:--rc-l={ROLE_THEMES[roleOf(m.role)].light.focus}
-                  style:--rc-d={ROLE_THEMES[roleOf(m.role)].dark.focus}><Icon name={ROLE_ICON[roleOf(m.role)]} size={15} />{m.role}</span></td>
+                  style:--rc-d={ROLE_THEMES[roleOf(m.role)].dark.focus}><Icon name={ROLE_ICON[roleOf(m.role)]} size={16} />{m.role}</span></td>
                 <td class="nowrap">{m.setupDone ? 'Done' : 'Not yet'}</td>
                 <td class="nowrap" title={m.lastSeen == null ? undefined : when(m.lastSeen)}>{day(m.lastSeen)}</td>
                 <td class="nowrap" data-testid="device-count">{m.deviceCount ?? 0}</td>
@@ -721,22 +721,18 @@
   .team { display: grid; gap: 1.5rem; max-width: 76rem; container: team / inline-size; }
   .team > :global(.ph) { margin-bottom: 0; }
   .team h2.section-label { /* beats the Shell's .page h2 */
-    display: flex; align-items: center; gap: 0.75rem; margin: 0 0 0.75rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.1em;
-    text-transform: uppercase; color: var(--t-text-muted);
+    margin: 0 0 0.75rem; font-size: 1rem; font-weight: 500; color: var(--t-text);
   }
-  .team h2.section-label::after { content: ''; flex: 1; height: 1px; background: var(--t-hairline); }
   /* each card in its role's colour (the focus colour of that role's theme, light or dark: made for 3:1 on every surface;
      the accents fell under 3:1 on another role's dark page): icons and the top line only */
   .roles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin: 0; padding: 0; list-style: none; }
   .rcard, .role { --rc: var(--rc-l); }
   :global(:root[data-mode='dark']) .rcard, :global(:root[data-mode='dark']) .role { --rc: var(--rc-d); }
   .rcard {
-    position: relative; overflow: hidden; display: grid; align-content: start; gap: 0.6rem; padding: 1.15rem 1.2rem 1.1rem; min-width: 0;
-    border-radius: var(--radius); background: var(--t-surface); backdrop-filter: var(--t-glass-blur);
-    border: 1px solid var(--t-glass-edge); box-shadow: var(--t-glass-shadow);
+    position: relative; overflow: hidden; display: grid; align-content: start; gap: 0.5rem; padding: 1.25rem 1.25rem 1rem; min-width: 0;
+    border-radius: var(--radius); background: var(--t-surface);
+    border: 1px solid var(--t-hairline);
   }
-  .rcard::before { content: ''; position: absolute; inset: 0 0 auto; height: 3px; background: var(--rc); }
-  @media (prefers-reduced-transparency: reduce) { .rcard { background: var(--t-surface-strong); backdrop-filter: none; } }
   @media (prefers-reduced-motion: no-preference) {
     .rcard { animation: team-card-in 0.4s ease-out backwards; animation-delay: calc(var(--i) * 50ms); }
   }
@@ -750,27 +746,27 @@
   .rname h3 { margin: 0; font-size: 1.05rem; line-height: 1.25; }
   .rcount { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); font-variant-numeric: tabular-nums; }
   .rtext { margin: 0; color: var(--t-text-muted); font-size: 0.9rem; }
-  .can { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.35rem; font-size: 0.875rem; color: var(--t-text); }
-  .can li { display: flex; align-items: flex-start; gap: 0.45rem; }
-  .can :global(.icon) { margin-top: 0.15rem; color: var(--rc); }
-  .role { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; color: var(--t-text); }
+  .can { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.25rem; font-size: 0.875rem; color: var(--t-text); }
+  .can li { display: flex; align-items: flex-start; gap: 0.5rem; }
+  .can :global(.icon) { margin-top: 0.125rem; color: var(--rc); }
+  .role { display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 500; color: var(--t-text); }
   .role :global(.icon) { color: var(--rc); }
   @media (max-width: 62rem) { .roles { grid-template-columns: 1fr; } }
   .grid { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 1.5rem; align-items: start; }
   /* a long name: two lines at most, the whole name in the tooltip (Task 9 fix round 1) */
-  .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; font-weight: 700; color: var(--text); }
+  .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; font-weight: 500; color: var(--text); }
   .cap { text-transform: capitalize; }
   .email { overflow-wrap: anywhere; }
-  .uname { display: block; font-weight: 600; }
+  .uname { display: block; font-weight: 500; }
   tr.sel td { background: var(--bg-alt); }
   .code-card { border-color: var(--btn-bg); }
-  .row-acts { display: flex; flex-wrap: wrap; gap: 0.4rem; justify-content: flex-end; }
-  .locked { margin-left: 0.3rem; }
+  .row-acts { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; }
+  .locked { margin-left: 0.25rem; }
   .code {
     margin: 0.5rem 0 0; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 1.6rem;
     letter-spacing: 0.12em; color: var(--text); user-select: all;
   }
-  .note { margin: 0.6rem 0 0; color: var(--text-2); }
+  .note { margin: 0.5rem 0 0; color: var(--text-2); }
   .actions.tight { margin-top: 0.75rem; }
   .person h3 { margin: 0 0 0.5rem; font-size: 1rem; }
   .person .muted { margin: 0; }
@@ -782,9 +778,9 @@
   .edit { display: grid; gap: 0.25rem; max-width: 34rem; margin-top: 0.5rem; }
   .del-text { margin: 0 0 1rem; color: var(--t-text); overflow-wrap: anywhere; }
   .lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem; }
-  .items { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.6rem; }
-  .items li { display: grid; gap: 0.2rem; padding: 0.65rem 0.8rem; border: 1px solid var(--line-soft); border-radius: 8px; justify-items: start; }
-  .dev { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+  .items { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.5rem; }
+  .items li { display: grid; gap: 0.25rem; padding: 0.75rem 0.75rem; border: 1px solid var(--line-soft); border-radius: 8px; justify-items: start; }
+  .dev { font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
   /* by the page's own width (the sidebar takes 256 px): at 1280 px the people table was squeezed beside the invite form,
      a name and a date one word a line (look pass of Plan 1b Task 9) */
   @container team (max-width: 64rem) { .grid, .lists { grid-template-columns: 1fr; } }

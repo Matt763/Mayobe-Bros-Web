@@ -88,6 +88,21 @@ export interface Edit {
   head: number;
 }
 
+/** How many of the toolbar's entries (their widths in px, gaps included) fit in `avail` px. When not all fit, the
+ * "More" button's width is kept free and the entries after the last one that fits go into its menu. */
+export function fitCount(widths: number[], avail: number, moreWidth: number): number {
+  const total = widths.reduce((a, b) => a + b, 0);
+  if (total <= avail) return widths.length;
+  let used = 0;
+  let n = 0;
+  for (const w of widths) {
+    if (used + w > avail - moreWidth) break;
+    used += w;
+    n++;
+  }
+  return n;
+}
+
 const TABLE = '| Column | Column |\n| --- | --- |\n| Text | Text |';
 
 type BlockKind = 'picture' | 'table' | 'video' | 'youtube' | 'pdf' | 'carousel';

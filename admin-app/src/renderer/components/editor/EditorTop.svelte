@@ -53,12 +53,12 @@
 </script>
 
 <div class="top">
-  <button type="button" class="back" aria-label="All posts" title="All posts" onclick={onBack}><Icon name="arrow-left" size={20} /></button>
+  <button type="button" class="back" aria-label="All posts" title="All posts" onclick={onBack}><Icon name="arrow-left" size={18} /></button>
   <div class="head">
     <h1 tabindex="-1">{heading}</h1>
     <p class="sub" title="Counted the way the site's build counts words, read at 200 words a minute">
-      <span><Icon name="file-text" size={13} />{words.toLocaleString('en')} {words === 1 ? 'word' : 'words'}</span>
-      <span><Icon name="clock" size={13} />{minutes} min read</span>
+      <span><Icon name="file-text" size={16} />{words.toLocaleString('en')} {words === 1 ? 'word' : 'words'}</span>
+      <span><Icon name="clock" size={16} />{minutes} min read</span>
     </p>
   </div>
   {#if showActions}
@@ -85,15 +85,15 @@
   .top { display: flex; align-items: center; gap: 0.75rem 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
   .back {
     flex: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; color: var(--t-text); background: transparent;
-    border: 1px solid transparent; border-radius: 10px; cursor: pointer;
+    border: 1px solid transparent; border-radius: 8px; cursor: pointer;
   }
   .back:hover { background: var(--t-accent-soft); }
   .back:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .head { flex: 1 1 12rem; min-width: 0; }
   .head h1 { margin: 0; }
-  .sub { display: flex; gap: 0.9rem; margin: 0.15rem 0 0; font-size: 0.8125rem; color: var(--t-text-muted); }
-  .sub span { display: inline-flex; align-items: center; gap: 0.3rem; font-variant-numeric: tabular-nums; }
+  .sub { display: flex; gap: 1rem; margin: 0.125rem 0 0; font-size: 0.8125rem; color: var(--t-text-muted); }
+  .sub span { display: inline-flex; align-items: center; gap: 0.25rem; font-variant-numeric: tabular-nums; }
   .actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 0.5rem; }
-  .review { display: inline-flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
-  .note { max-width: 17rem; font-size: 0.8125rem; font-weight: 600; line-height: 1.35; color: var(--t-text-muted); }
+  .review { display: inline-flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+  .note { max-width: 17rem; font-size: 0.8125rem; font-weight: 500; line-height: 1.35; color: var(--t-text-muted); }
 </style>

@@ -22,6 +22,8 @@ export interface DashCard {
   source: string;
   /** A longer explanation for the tooltip (the lower-estimate sentence on visitors). */
   title?: string;
+  /** What the figure counts, in one sentence, for the tooltip (kept off the card). */
+  explain: string;
   spark: SparkData | null;
   sparkText: string;
   retry: boolean;
@@ -53,7 +55,7 @@ export function sparkSentence(name: string, days: string[], s: SparkData): strin
   return `${name}: ${parts.join(', ')}.`;
 }
 
-const base = (id: DashCard['id'], label: string): DashCard => ({ id, label, value: '', notes: [], source: SOURCE, spark: null, sparkText: '', retry: false, loading: false });
+const base = (id: DashCard['id'], label: string): DashCard => ({ id, label, value: '', notes: [], source: SOURCE, explain: '', spark: null, sparkText: '', retry: false, loading: false });
 const waiting = (id: DashCard['id'], label: string): DashCard => ({ ...base(id, label), loading: true });
 const failure = (id: DashCard['id'], label: string, l: Loaded): DashCard => {
   const f = failedCard(l)!;
@@ -73,7 +75,8 @@ function viewsToday(today: Loaded | null, week: Loaded | null): DashCard {
   const shown = v.value !== NOT_COLLECTED;
   if (shown) {
     const until = typeof a.today?.until === 'string' ? `, until ${a.today.until}` : '';
-    c.notes.push(`Counted so far${until} (Dar es Salaam time). Not compared with a full day.`);
+    c.notes.push(`Counted so far${until}`);
+    c.explain = 'Dar es Salaam time. Today is not compared with a full day.';
     if (v.note) c.notes.push(v.note);
   }
   const g = gapNote(a.gaps);
@@ -97,7 +100,7 @@ function visitors7(week: Loaded | null): DashCard {
   const v = hasDays(a) && typeof a.cards?.avgDailyVisitors === 'number' ? cardText(a.cards.avgDailyVisitors, est, 'visitors') : cardText(null, est, 'visitors');
   const c: DashCard = { ...base('visitors-7', label), value: v.value, title: LOWER_ESTIMATE };
   if (v.value !== NOT_COLLECTED) {
-    c.notes.push("Mean of the daily figures; includes today so far.");
+    c.explain = 'The mean of the daily figures; today so far is included.';
     if (v.note) c.notes.push(v.note);
   }
   const g = gapNote(a.gaps);
@@ -125,7 +128,7 @@ function ownViews(posts: Loaded | null): DashCard {
   const est = (a.estimated ?? []) as Estimated;
   const t = cardText(views, est, 'views', estViews);
   const c: DashCard = { ...base('own-views-7', label), value: a.truncated === true ? `at least ${t.value}` : t.value };
-  c.notes.push('The last 7 days, today so far included.');
+  c.explain = 'The last 7 days, today so far included.';
   if (a.truncated === true) c.notes.push('The list is cut at 200 posts, so only those are counted.');
   if (t.note) c.notes.push(t.note);
   const g = gapNote(a.gaps);

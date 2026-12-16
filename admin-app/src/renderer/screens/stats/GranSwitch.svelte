@@ -14,11 +14,14 @@
 {/if}
 
 <style>
-  .gran { display: inline-flex; gap: 0.25rem; padding: 0.2rem; border-radius: 10px; background: var(--t-surface-strong); border: 1px solid var(--t-border); }
+  .gran { display: inline-flex; gap: 2px; padding: 2px; border-radius: 10px; border: 1px solid var(--t-hairline); }
   .gran-btn {
-    min-height: 2.75rem; min-width: 2.75rem; padding: 0.3rem 0.85rem; font: inherit; font-size: 0.875rem; font-weight: 600;
-    color: var(--t-text); background: transparent; border: 0; border-radius: 8px; cursor: pointer;
+    min-height: 1.75rem; min-width: 2.5rem; padding: 0.15rem 0.7rem; font: inherit; font-size: 0.8125rem; font-weight: 400;
+    color: var(--t-text-muted); background: transparent; border: 0; border-radius: 8px; cursor: pointer;
+    transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
   }
-  .gran-btn[aria-pressed='true'] { background: var(--t-accent-soft); box-shadow: inset 0 0 0 2px var(--t-text); }
+  .gran-btn:hover { color: var(--t-text); background: var(--t-hover); }
+  .gran-btn[aria-pressed='true'] { color: var(--t-text); background: var(--t-selected); }
   .gran-btn:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { .gran-btn { transition: none; } }
 </style>

@@ -219,7 +219,7 @@
 
 <style>
   .muted { color: var(--text-3); }
-  .result { margin: 0 0 1rem; font-size: 1.125rem; font-weight: 600; color: var(--text); }
+  .result { margin: 0 0 1rem; font-size: 1.125rem; font-weight: 500; color: var(--text); }
   .result.ok { color: var(--ok); }
   .result.bad { color: var(--err); }
 </style>

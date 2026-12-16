@@ -33,7 +33,7 @@ export interface PageView {
 
 export const PAGES_TEXT = Object.freeze({
   title: 'Pages',
-  subtitle: 'Change the words on the site\'s own pages. A save goes live the way a post does.',
+  subtitle: 'The site\'s own pages. A save goes live like a post',
   groups: { legal: 'Legal pages', company: 'Company pages', status: 'Made by the site' } as Record<Tier, string>,
   groupNotes: {
     legal: 'Only the owner changes these. A change needs a reason and a look at what changes.',

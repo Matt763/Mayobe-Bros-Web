@@ -27,6 +27,7 @@ import { outboxOf } from './support/mail';
 import { startDevServer, type DevServer } from './support/global-setup';
 import { setupTeam, OWNER_EMAIL } from './support/owner';
 import { checkContrast } from './support/contrast';
+import { clickTab } from './support/statsTabs';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -91,12 +92,12 @@ async function start(email: string, password: string, who: { secret: string; clo
 
 /** Waits until every part of the panel on screen has answered (no loader), then lets the rise-in settle. */
 async function loaded(win: Page) {
-  await win.waitForFunction(() => !document.querySelector('main.page .mbl-loader.is-shown, main.page .mbl-loader[role=status]') && !!document.querySelector('main.page figure, main.page .stat, main.page [data-testid=rank-list], main.page [data-testid=posts-empty], main.page [data-testid=strip-calendar]'), null, { timeout: 40_000 });
+  await win.waitForFunction(() => !document.querySelector('main.page .mbl-loader.is-shown, main.page .mbl-loader[role=status]') && !!document.querySelector('main.page figure, main.page .fig, main.page .stat, main.page [data-testid=rank-list], main.page [data-testid=posts-empty], main.page [data-testid=strip-calendar]'), null, { timeout: 40_000 });
   await win.waitForTimeout(500);
 }
 
 async function openTab(win: Page, tab: string) {
-  await win.getByTestId('stats-tabs').getByRole('tab', { name: tab, exact: true }).click();
+  await clickTab(win, tab);
   await win.mouse.move(2, 2);
   await loaded(win);
 }
@@ -317,13 +318,13 @@ test('Google Search not connected: the plain card and the Overview line pass con
     await win.getByTestId('stats-range').getByRole('button', { name: /^Month/ }).click();
     for (const [w, h] of SIZES) {
       await size(app, w, h);
-      await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Google Search', exact: true }).click();
+      await clickTab(win, 'Google Search');
       await expect(win.getByTestId('google-empty')).toBeVisible({ timeout: 30_000 });
       await win.waitForTimeout(500);
       if (w !== 1280) await shots(win, `google-empty-${w}`, w);
       await checkContrast(win, 'main.page', `Google Search connected, empty ${w}`, { roles: ['admin', 'publisher'] });
       expect.soft(await sticksOut(win), `empty at ${w}`).toEqual([]);
-      await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Overview', exact: true }).click();
+      await clickTab(win, 'Overview');
       await expect(win.getByTestId('google-kpis-empty')).toBeVisible({ timeout: 30_000 });
       await win.waitForTimeout(500);
       if (w !== 1280) await shots(win, `overview-google-empty-${w}`, w);
@@ -335,13 +336,13 @@ test('Google Search not connected: the plain card and the Overview line pass con
     await win.getByTestId('stats-range').getByRole('button', { name: /^Month/ }).click();
     for (const [w, h] of SIZES) {
       await size(app, w, h);
-      await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Google Search', exact: true }).click();
+      await clickTab(win, 'Google Search');
       await expect(win.getByTestId('google-not-connected')).toBeVisible({ timeout: 30_000 });
       await win.waitForTimeout(500);
       if (w !== 1280) await shots(win, `google-not-connected-${w}`, w);
       await checkContrast(win, 'main.page', `Google Search not connected ${w}`, { roles: ['admin', 'publisher'] });
       expect.soft(await sticksOut(win), `not connected at ${w}`).toEqual([]);
-      await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Overview', exact: true }).click();
+      await clickTab(win, 'Overview');
       await expect(win.getByTestId('google-kpis-off')).toBeVisible({ timeout: 30_000 });
       await win.waitForTimeout(500);
       await checkContrast(win, 'main.page', `Overview, Google not connected ${w}`, { roles: ['admin', 'publisher'] });
@@ -426,13 +427,13 @@ test('Page speed: not connected, connected with nothing saved, failing (with old
       await st.set();
       for (const [w, h] of SIZES) {
         await size(app, w, h);
-        await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Page speed', exact: true }).click();
+        await clickTab(win, 'Page speed');
         await expect(win.getByTestId(st.speed), `${st.name} at ${w}`).toBeVisible({ timeout: 30_000 });
         await win.waitForTimeout(500);
         if (w !== 1280) await shots(win, `speed-${slug(st.name)}-${w}`, w);
         await checkContrast(win, 'main.page', `Page speed ${st.name} ${w}`, { roles: ['admin', 'publisher'] });
         expect.soft(await sticksOut(win), `Page speed ${st.name} at ${w}`).toEqual([]);
-        await win.getByTestId('stats-tabs').getByRole('tab', { name: 'Overview', exact: true }).click();
+        await clickTab(win, 'Overview');
         await expect(win.getByTestId(st.overview), `Overview, ${st.name} at ${w}`).toBeVisible({ timeout: 30_000 });
         await win.waitForTimeout(500);
         if (w !== 1280) await shots(win, `overview-cloudflare-${slug(st.name)}-${w}`, w);

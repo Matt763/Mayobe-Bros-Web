@@ -11,6 +11,9 @@
   import ChartFrame from '../../charts/ChartFrame.svelte';
   import LineChart from '../../charts/LineChart.svelte';
   import BarList from '../../charts/BarList.svelte';
+  import Figure from './Figure.svelte';
+  import StatStrip from './StatStrip.svelte';
+  import Info from './Info.svelte';
 
   let { answer, today }: { answer: Record<string, any>; today: string } = $props();
 
@@ -33,76 +36,54 @@
   const note = $derived.by(() => {
     const parts: string[] = [];
     const e = estimatedNote(est);
-    if (e) parts.push(`Dashed days: views ${e}.`);
+    if (e) parts.push('Dashed days include estimated views.');
     if (gaps) parts.push(gaps);
     return parts.join(' ') || undefined;
+  });
+  const noteAbout = $derived.by(() => {
+    const e = estimatedNote(est);
+    return e ? [`Views ${e}.`] : undefined;
   });
 </script>
 
 <div class="post-stats" data-testid="post-stats">
   <header class="head">
     <h2 class="name"><Trunc text={post.title} lines={2} /></h2>
-    <p class="muted">
-      {#if post.date}Published {longDay(post.date)} ({ageText(post.date, today)}).{/if}
-      Days in Dar es Salaam time.
-    </p>
+    {#if post.date}<p class="muted">Published {longDay(post.date)} ({ageText(post.date, today)})</p>{/if}
     {#if late}<p class="muted" data-testid="post-since">{late}</p>{/if}
     {#if clamp}<p class="muted" data-testid="post-clamped">{clamp}</p>{/if}
   </header>
 
-  <div class="cards">
-    <section class="card glass" aria-labelledby="ps-views" data-testid="post-card-views">
-      <h3 id="ps-views">Views {since}</h3>
-      <p class="value" class:none={views.value === NOT_COLLECTED}>{views.value}</p>
-      {#if views.note}<p class="note">{views.note}</p>{/if}
-      <p class="source" data-source={answer.sourceOf?.cards ?? 'counter'}>Source: {src(answer.sourceOf?.cards ?? 'counter')}</p>
-    </section>
-
+  <StatStrip cols={engage.length + (search ? 1 : 0) + 1 >= 4 ? 4 : engage.length + (search ? 1 : 0) + 1 >= 3 ? 3 : 2}>
+    <Figure label="Views {since}" value={views.value} none={views.value === NOT_COLLECTED} tip={[`Source: ${src(answer.sourceOf?.cards ?? 'counter')}`, ...(views.note ? [views.note] : [])]} testid="post-card-views" />
     {#each engage as c (c.label)}
-      <section class="card glass" aria-label={c.label} data-testid="post-card-engage">
-        <h3>{c.label}</h3>
-        <p class="value" class:none={c.value === NOT_COLLECTED}>{c.value}</p>
-        {#if c.note}<p class="note">{c.note}</p>{/if}
-        <p class="source" data-source="engage">Source: {c.source}</p>
-      </section>
+      <Figure label={c.label} value={c.value} none={c.value === NOT_COLLECTED} tip={[`Source: ${c.source}`, ...(c.note ? [c.note] : [])]} testid="post-card-engage" />
     {/each}
-
     {#if search}
-      <section class="card glass" aria-labelledby="ps-search" data-testid="post-card-search">
-        <h3 id="ps-search">Google search</h3>
-        <p class="value">{search.clicks} clicks</p>
+      <Figure label="Google search" value="{search.clicks} clicks" tip={[`Source: ${search.source}`, `${search.impressions} impressions`]} testid="post-card-search">
         <p class="note">{search.impressions} impressions</p>
-        <p class="source" data-source="search-console">Source: {search.source}</p>
-      </section>
+      </Figure>
     {/if}
-  </div>
+  </StatStrip>
 
-  <section class="card glass chart" data-testid="post-chart">
-    {#if sentence}<p class="sentence" data-testid="post-first-last">{sentence}</p>{/if}
+  <section class="panel" data-testid="post-chart">
+    {#if sentence}<p class="visually-hidden" data-testid="post-first-last">{sentence}</p>{/if}
     <ChartFrame title={`Views per day ${since}`} source={src(answer.source ?? 'counter')} {note} footer={`Days: Dar es Salaam time (UTC+3).${late ? '' : ' The diamond marks the day it was published.'}`} table={chart.table}>
       <LineChart series={chart.series} days={chart.days} estimatedDays={chart.estimatedDays} partialDays={chart.partialDays} partialNote="Dotted: today so far" {marks} {markers} />
     </ChartFrame>
   </section>
 
-  <section class="card glass" aria-labelledby="ps-sources" data-testid="post-sources">
-    <h3 id="ps-sources">Top sources</h3>
-    <p class="note">Where readers came from, the 5 biggest. Exact counted views only; shares are of this post's counted views.</p>
+  <section class="panel" aria-labelledby="ps-sources" data-testid="post-sources">
+    <h3 id="ps-sources"><span>Top sources</span><Info text={[`Source: ${src(answer.sourceOf?.sources ?? 'counter')}`, 'Where readers came from, the 5 biggest. Exact counted views only; shares are of this post\'s counted views.']} cls="source" label="About the top sources" /></h3>
     <BarList rows={sources} />
-    <p class="source" data-source={answer.sourceOf?.sources ?? 'counter'}>Source: {src(answer.sourceOf?.sources ?? 'counter')}</p>
   </section>
 </div>
 
 <style>
   .post-stats { display: grid; gap: 1rem; min-width: 0; }
   .head { display: grid; gap: 0.2rem; }
-  .name { margin: 0; font-size: 1.25rem; min-width: 0; }
+  .name { margin: 0; font-size: 1.25rem; font-weight: 500; min-width: 0; }
   .muted { margin: 0; font-size: 0.875rem; color: var(--t-text-muted); }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem; }
-  .card { padding: 1.1rem 1.15rem 1rem; border-radius: var(--radius); min-width: 0; display: grid; align-content: start; gap: 0.3rem; color: var(--t-text); }
-  .card h3 { margin: 0; font-size: 0.875rem; font-weight: 600; color: var(--t-text-muted); }
-  .value { margin: 0; font-size: 1.75rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
-  .value.none { font-size: 1rem; font-weight: 600; color: var(--t-text-muted); }
-  .note, .source { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
-  .chart { padding: 1.25rem; }
-  .sentence { margin: 0 0 0.75rem; font-size: 0.9375rem; line-height: 1.45; }
+  .panel { padding: 1.1rem 1.25rem 1.25rem; border: 1px solid var(--t-hairline); border-radius: var(--radius); background: var(--t-surface); min-width: 0; color: var(--t-text); }
+  .panel h3 { margin: 0 0 0.75rem; display: flex; align-items: center; gap: 0.4rem; font-size: 0.9375rem; font-weight: 500; }
 </style>

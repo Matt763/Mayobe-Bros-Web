@@ -22,31 +22,28 @@
   const hasRemoved = $derived(rows.some((r) => r.term === '(number or address removed)'));
   const clamp = $derived(data ? clampedNote(data) : null);
   const src = $derived(sourceLabel(typeof data?.source === 'string' ? data.source : 'counter'));
+  const about = $derived([
+    'A row that ends with "(no results)" is a search that found nothing.',
+    'Each search is counted once for a term and a result: the same words can appear twice, once with results and once with none.',
+    ...(hasRare ? [TERM_NOTES.rare] : []),
+    ...(hasRemoved ? [TERM_NOTES.removed] : []),
+    ...(data?.truncated ? ['Only the first terms are listed.'] : []),
+  ]);
 </script>
 
-<section class="card glass" data-testid="search-terms">
+<section class="panel" data-testid="search-terms">
   {#if fail}
     <p class="none" role="status">{fail.value}</p>
   {:else if data}
     {#if clamp}<p class="clamp" data-testid="part-clamp">{clamp}</p>{/if}
-    <ChartFrame title="What readers searched for" source={src} footer={DAYS_FOOTER} {table}>
+    <ChartFrame title="What readers searched for" source={src} footer={DAYS_FOOTER} about={about} {table}>
       <BarList rows={bars} />
-      {#if rows.some((r) => r.none)}<p class="mark-note">A row that ends with "(no results)" is a search that found nothing.</p>{/if}
     </ChartFrame>
-    <div class="notes">
-      <p>Each search is counted once for a term and a result: the same words can appear twice, once with results and once with none.</p>
-      {#if hasRare}<p data-testid="note-rare">{TERM_NOTES.rare}</p>{/if}
-      {#if hasRemoved}<p data-testid="note-removed">{TERM_NOTES.removed}</p>{/if}
-      {#if data.truncated}<p>Only the first terms are listed.</p>{/if}
-    </div>
   {/if}
 </section>
 
 <style>
-  .card { padding: 1.25rem; border-radius: var(--radius); min-width: 0; color: var(--t-text); display: grid; gap: 0.6rem; }
-  .clamp { margin: 0; font-size: 0.8125rem; font-weight: 600; }
-  .none { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--t-text-muted); }
-  .notes { display: grid; gap: 0.25rem; }
-  .notes p, .mark-note { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
-  .mark-note { margin-top: 0.5rem; }
+  .panel { padding: 1.1rem 1.25rem 1.25rem; border-radius: var(--radius); border: 1px solid var(--t-hairline); background: var(--t-surface); min-width: 0; color: var(--t-text); display: grid; gap: 0.75rem; }
+  .clamp { margin: 0; font-size: 0.8125rem; font-weight: 500; }
+  .none { margin: 0; font-size: 0.9375rem; color: var(--t-text-muted); }
 </style>

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   cardText, estimatedNote, rangeLabel, sinceLabel, sourceLabel, hourSpans, eatDay, overviewChart, counterHasViews, engagedReads,
   isRealtimeUnavailable, minuteLabel, minuteRows, listRows, createCallBudget, mayAutoRefresh, newestPublished,
-  CALLS_KEY, DAILY_CALLS, REFRESH_MS, IDLE_STOP_MS, LOWER_ESTIMATE, type Estimated,
+  CALLS_KEY, DAILY_CALLS, REFRESH_MS, OVERVIEW_REFRESH_MS, UNFOCUSED_REFRESH_MS, IDLE_STOP_MS, LOWER_ESTIMATE, type Estimated,
   loadedOf, failedCard, readsCard, gapNote, msToNextDay, createDayClock, LOAD_FAILED, STATS_REFUSED,
   rewriteCandidates, rewriteUnchecked, REWRITE_HINT, REWRITE_RULE, type SearchRow,
 } from '../src/renderer/lib/stats';
@@ -195,15 +195,15 @@ function mem(init: Record<string, string> = {}) {
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), m };
 }
 
-describe('the real-time call budget: 600 a day per person, Tanzania date, one key', () => {
-  it('counts each call and refuses the 601st', () => {
+describe('the live-screens call budget: 2,400 a day per person, Tanzania date, one key', () => {
+  it('counts each call and refuses the 2,401st', () => {
     let t = Date.parse('2026-12-12T10:00:00Z');
     const s = mem();
     const b = createCallBudget({ storage: s, now: () => t, memory: new Map() });
-    expect(DAILY_CALLS).toBe(600);
-    for (let i = 0; i < 600; i++) expect(b.take(7)).toBe(true);
+    expect(DAILY_CALLS).toBe(2400);
+    for (let i = 0; i < 2400; i++) expect(b.take(7)).toBe(true);
     expect(b.take(7)).toBe(false);
-    expect(b.used(7)).toBe(600);
+    expect(b.used(7)).toBe(2400);
     expect(b.take(9)).toBe(true); // another person has their own count
     expect([...s.m.keys()]).toEqual([CALLS_KEY]);
     expect(CALLS_KEY).toBe('mb-admin-stats-calls');
@@ -217,9 +217,9 @@ describe('the real-time call budget: 600 a day per person, Tanzania date, one ke
     const memory = new Map();
     const bad = { getItem: () => { throw new Error('off'); }, setItem: () => { throw new Error('off'); } };
     const b = createCallBudget({ storage: bad, now: () => t, memory });
-    for (let i = 0; i < 600; i++) b.take(7);
+    for (let i = 0; i < 2400; i++) b.take(7);
     expect(createCallBudget({ storage: bad, now: () => t, memory }).take(7)).toBe(false);
-    const s = mem({ [CALLS_KEY]: JSON.stringify({ 7: { day: '2026-12-12', n: 599 } }) });
+    const s = mem({ [CALLS_KEY]: JSON.stringify({ 7: { day: '2026-12-12', n: 2399 } }) });
     const c = createCallBudget({ storage: s, now: () => t, memory: new Map() });
     expect(c.take(7)).toBe(true);
     expect(c.take(7)).toBe(false);
@@ -235,12 +235,15 @@ describe('the real-time call budget: 600 a day per person, Tanzania date, one ke
 
 describe('when real time refreshes by itself', () => {
   const now = 10_000_000;
-  it('every 60 s only while the page is visible AND the window is focused, and not after 30 minutes without input', () => {
-    expect(REFRESH_MS).toBe(60_000);
+  it('every 15 s with the focus, every 120 s without it, never while hidden, and not after 30 minutes without input (with the focus)', () => {
+    expect(REFRESH_MS).toBe(15_000);
+    expect(OVERVIEW_REFRESH_MS).toBe(30_000);
+    expect(UNFOCUSED_REFRESH_MS).toBe(120_000);
     expect(IDLE_STOP_MS).toBe(30 * 60_000);
     expect(mayAutoRefresh({ visible: true, focused: true, lastInput: now - 1000, now })).toBe(true);
     expect(mayAutoRefresh({ visible: false, focused: true, lastInput: now, now })).toBe(false);
-    expect(mayAutoRefresh({ visible: true, focused: false, lastInput: now, now })).toBe(false);
+    expect(mayAutoRefresh({ visible: false, focused: false, lastInput: now, now })).toBe(false);
+    expect(mayAutoRefresh({ visible: true, focused: false, lastInput: now - IDLE_STOP_MS * 4, now })).toBe(true); // no input can come to a window without the focus
     expect(mayAutoRefresh({ visible: true, focused: true, lastInput: now - IDLE_STOP_MS, now })).toBe(false);
   });
 });
@@ -326,7 +329,7 @@ describe('fix round 1: failures, refusals, gap days and the day', () => {
 
   it('Overview.svelte: gapNote under both the Views card and the chart, failures by readsCard/failedCard, the day clock stopped', () => {
     const src = readFileSync(fileURLToPath(new URL('../src/renderer/screens/stats/Overview.svelte', import.meta.url)), 'utf8');
-    expect(src).toMatch(/const viewsNote = \$derived\(\[views\.note, gaps\]/);
+    expect(src).toMatch(/\.\.\.\(gaps \? \[gaps\] : \[\]\)/);
     expect(src).toMatch(/if \(gaps\) parts\.push\(gaps\)/);
     expect(src).toMatch(/readsCard\(ev, today\)/);
     expect(src).not.toMatch(/\? NOT_COLLECTED/);

@@ -81,7 +81,7 @@ describe('rankRow', () => {
   it('estimated views are named apart, never added', () => {
     const r = rankRow(row({ views: 30, viewsEst: 10 }), 'best', TODAY);
     expect(r.views).toBe('30 counted views');
-    expect(r.estNote).toBe('Plus about 10 estimated views from a sample, not added to the number.');
+    expect(r.estNote).toBe('Plus about 10 estimated views, not added.');
   });
   it('rising and falling carry the change and the estimated mark', () => {
     const r = rankRow(row({ complete: { views: 60, viewsEst: 0 }, previous: { views: 12, viewsEst: 0 }, estimated: true }), 'rising', TODAY);

@@ -72,7 +72,7 @@
   <p class="help" id="{uid}-help">Pick a published post. Enter puts the link at the cursor; selected words become its text.</p>
   <div class="field">
     <label for="{uid}-q" class="visually-hidden">Search published posts</label>
-    <Icon name="search" size={17} />
+    <Icon name="search" size={16} />
     <input id="{uid}-q" bind:this={input} bind:value={query} type="text" role="combobox" aria-expanded={order.length > 0}
       aria-controls="{uid}-list" aria-autocomplete="list" aria-activedescendant={order.length ? optId(active) : undefined}
       placeholder="Search by title or slug" autocomplete="off" spellcheck="false" onkeydown={onKey} />
@@ -116,30 +116,30 @@
   :global(.ui-dialog.links-dialog) { width: min(40rem, calc(100vw - 2rem)); max-height: min(38rem, calc(100vh - 4rem)); display: none; flex-direction: column; overflow: hidden; }
   :global(.ui-dialog.links-dialog[open]) { display: flex; }
   .help { margin: 0 0 0.75rem; font-size: 0.875rem; color: var(--t-text-muted); }
-  .field { display: flex; align-items: center; gap: 0.55rem; color: var(--t-text-muted); }
+  .field { display: flex; align-items: center; gap: 0.5rem; color: var(--t-text-muted); }
   .field input { flex: 1; min-width: 0; }
   .field input::placeholder { color: var(--t-text-muted); opacity: 1; }
-  .results { flex: 1; min-height: 6rem; overflow-y: auto; margin-top: 0.6rem; overscroll-behavior: contain; }
+  .results { flex: 1; min-height: 6rem; overflow-y: auto; margin-top: 0.5rem; overscroll-behavior: contain; }
   .group {
-    padding: 0.6rem 0.6rem 0.3rem; font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
+    padding: 0.75rem 0.5rem 0.25rem; font-size: 0.75rem; font-weight: 500;
     color: var(--t-text-muted);
   }
   .opt {
-    position: relative; display: grid; gap: 0.1rem; padding: 0.5rem 0.7rem 0.5rem 0.85rem; min-width: 0; color: var(--t-text);
-    border-radius: 10px; cursor: pointer;
+    position: relative; display: grid; gap: 0.125rem; padding: 0.5rem 0.75rem 0.5rem 0.75rem; min-width: 0; color: var(--t-text);
+    border-radius: 8px; cursor: pointer;
   }
   .opt[aria-selected='true'] { color: var(--t-nav-active); background: var(--t-nav-active-bg); }
   .opt[aria-selected='true']::before {
-    content: ''; position: absolute; left: 0; top: 0.45rem; bottom: 0.45rem; width: 3px; border-radius: 3px; background: var(--t-accent);
+    content: ''; position: absolute; left: 0; top: 0.45rem; bottom: 0.45rem; width: 3px; border-radius: 4px; background: var(--t-accent);
   }
-  .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 0.9375rem; }
+  .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; font-size: 0.9375rem; }
   .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8125rem; color: var(--t-text-muted); }
   .opt[aria-selected='true'] .path { color: inherit; }
   .none, .more { margin: 0; padding: 1rem 0.75rem; text-align: center; color: var(--t-text-muted); font-size: 0.875rem; }
   .foot {
-    display: flex; flex-wrap: wrap; gap: 0.4rem 1.1rem; margin: 0.6rem 0 0; padding-top: 0.55rem; font-size: 0.8125rem; color: var(--t-text-muted);
+    display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin: 0.5rem 0 0; padding-top: 0.5rem; font-size: 0.8125rem; color: var(--t-text-muted);
     border-top: 1px solid var(--t-hairline);
   }
-  .foot span { display: inline-flex; align-items: center; gap: 0.3rem; }
-  kbd { font: inherit; font-size: 0.75rem; line-height: 1.4; padding: 0 0.35rem; color: var(--t-text-muted); border: 1px solid var(--t-border); border-radius: 5px; }
+  .foot span { display: inline-flex; align-items: center; gap: 0.25rem; }
+  kbd { font: inherit; font-size: 0.75rem; line-height: 1.4; padding: 0 0.25rem; color: var(--t-text-muted); border: 1px solid var(--t-border); border-radius: 6px; }
 </style>

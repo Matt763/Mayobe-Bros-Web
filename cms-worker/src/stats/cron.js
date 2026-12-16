@@ -79,6 +79,10 @@ export const JOBS = [
   // Part C (Task C3, src/stats/cwa.js withCwaJobs): Cloudflare Web Analytics, one UTC day a run (visits, page views, Core Web
   // Vitals p75). Before `inspect` on purpose: inspect spends whatever budget is left, so it must come last.
   { name: 'cwa', cost: 4, record: false, run: null },
+  // src/stats/cwa-dims.js withCwaDimsJobs: the same Cloudflare source's breakdowns (pages, referrers, countries, devices, browsers)
+  // of a day the `cwa` job has saved, one day a run: the plan read, one question, one batch (a schema refusal asks one dimension
+  // at a time, up to 5 more). After `cwa` (it needs the day's row) and before `inspect`, which spends whatever is left.
+  { name: 'cwa_dims', cost: 3, record: false, run: null },
   { name: 'inspect', cost: 10, record: false, run: null },
 ];
 

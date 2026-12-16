@@ -47,6 +47,12 @@ export function createFakeEngage(slugs = ['dev-post-one', 'dev-post-two']) {
     const method = (init.method || 'GET').toUpperCase();
     log.push(`${method} ${u.pathname}`);
     if (String(init.headers?.Authorization ?? '') !== `Bearer ${DEV_ENGAGE_TOKEN}`) return json(401, { error: 'unauthorized' });
+    if (method === 'GET' && u.pathname === '/v1/admin/stats-day') {
+      // the cron's nightly engagement call (rollup.js engageDay): an empty, well-formed day, so a dev cron never logs a failure
+      const day = u.searchParams.get('day');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day ?? '')) return json(400, { error: 'day must be one YYYY-MM-DD date.' });
+      return json(200, { source: 'engage', day, tz: 'Africa/Dar_es_Salaam', comments: [], reactions: [], signups: { confirmed: 0, unsubscribed: 0 }, reads: { utcDay: day, rows: [] } });
+    }
     if (method === 'GET' && u.pathname === '/v1/admin/comments/feed') {
       const latest = Math.max(0, ...comments.map((c) => c.id));
       if (u.searchParams.get('since') === null) return json(200, { rows: [], latest, more: false, counts: counts() });

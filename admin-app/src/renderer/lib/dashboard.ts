@@ -4,8 +4,6 @@ import type { Me } from './forms';
 import type { PostRow } from './posts';
 import { dayOf } from './calendar';
 
-export const EYEBROW: Record<string, string> = { owner: 'CEO DASHBOARD', admin: 'ADMIN DASHBOARD', publisher: 'DASHBOARD' };
-
 export const nameOf = (m: Me | null): string => m?.profile?.name ?? m?.name ?? '';
 
 /** The first word of the person's name (profile first), or '' with none. */

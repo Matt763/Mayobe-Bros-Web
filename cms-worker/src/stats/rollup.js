@@ -39,7 +39,7 @@
 // LOST_AFTER_DAYS (AE keeps raw points 3 months) becomes 'lost' (a gap on the screens, never zero).
 //
 // ---- engageDay(env, day), engageNight(env, now), engageCatchup(env, now) ----
-// One call of GET ENGAGE_ORIGIN/v1/admin/stats-day?day=<day> (bearer ENGAGE_ADMIN_TOKEN) per day, through cfFetchText
+// One call of GET ENGAGE_ORIGIN/v1/admin/stats-day?day=<day> (bearer ENGAGE_ADMIN_TOKEN) per day, through engageFetchText (cf.js: the service binding env.ENGAGE when there is one)
 // (counted on the run's budget), then one atomic D1 batch for st_engage_day (+ the day's st_jobs row). Kinds stored:
 //   comment                  approved reader comments WRITTEN that day (a comment approved later shows on a re-roll)
 //   standing:reaction:<type> reactions set that day and still standing when asked (a snapshot: a changed or removed
@@ -55,7 +55,7 @@
 // that already called the route. So the engage route is called at most 3 times per cron run.
 
 import { aeSelect, aeQuery, FLAGS } from './ae.js';
-import { cfFetchText } from './cf.js';
+import { engageFetchText } from './cf.js';
 import { EAT_MS, eatDay, eatHour, engageDayOf, ENGAGE_FROM_HOUR, failureText, recordJob } from './cron.js';
 
 const DAY_MS = 86_400_000;
@@ -107,7 +107,7 @@ const ENGAGE_ROWS_MAX = 20_000;
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ENGAGE_CALL_COST = 3; // the route call, the batch, and room to record a failure
 
-const fail = (id, reason) => Object.assign(new Error(id), { reason });
+const fail = (id, reason, extra) => Object.assign(new Error(id), { reason }, extra);
 
 // ---------------- time ----------------
 
@@ -558,6 +558,23 @@ export async function reopenDay(env, day) {
 
 // ---------------- engage ----------------
 
+// Who sent a refusal, in fixed words only (never the body: it could echo anything). The engage Worker's own errors are JSON
+// ({"error": "..."}); a refusal from Cloudflare's edge (error 1042 for a same-account workers.dev fetch, answered as a 404) or
+// from a wrong address is not. Its last route answers 'Not found.' for a path it does not know: a Worker deployed before
+// stats-day existed says exactly that to an authenticated call. The st_jobs line carries this, so the next look needs no guess.
+export function engageWho(status, text) {
+  let body = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = null;
+  }
+  const own = body && typeof body === 'object' && !Array.isArray(body) && typeof body.error === 'string';
+  if (!own) return 'the answer is not from the engage Worker';
+  if (status === 404 && body.error === 'Not found.') return 'the engage Worker has no stats-day route: deploy worker/';
+  return 'answered by the engage Worker';
+}
+
 function engageConfig(env) {
   const raw = typeof env.ENGAGE_ORIGIN === 'string' ? env.ENGAGE_ORIGIN.trim().replace(/\/+$/, '') : '';
   const token = typeof env.ENGAGE_ADMIN_TOKEN === 'string' ? env.ENGAGE_ADMIN_TOKEN.trim() : '';
@@ -606,11 +623,11 @@ export function engageRows(body, day) {
 export async function engageDay(env, day, { at = Date.now(), record = true } = {}) {
   checkDay(day);
   const { origin, token } = engageConfig(env);
-  const { status, text } = await cfFetchText(env, `${origin}/v1/admin/stats-day?day=${day}`, {
+  const { status, text } = await engageFetchText(env, `${origin}/v1/admin/stats-day?day=${day}`, {
     method: 'GET',
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'User-Agent': 'mayobe-cms' },
   }, 'engage_failed');
-  if (status !== 200) throw fail('engage_failed', `status ${status}`);
+  if (status !== 200) throw fail('engage_failed', `status ${status}`, { detail: engageWho(status, text) });
   let body;
   try {
     body = JSON.parse(text);

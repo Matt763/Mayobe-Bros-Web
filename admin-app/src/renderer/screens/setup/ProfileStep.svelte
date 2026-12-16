@@ -250,8 +250,8 @@
   .preview h3 { margin: 0; font-size: 1rem; }
   .preview .hint { margin-bottom: 0.75rem; }
   .pv-hero { padding: 1.5rem 1.25rem 1.25rem; border-radius: var(--radius) var(--radius) 0 0; background: #0a1a55; color: #ffffff; }
-  .pv-title { margin: 0; font-size: 1.25rem; font-weight: 800; line-height: 1.25; }
-  .pv-link { color: inherit; font-weight: 700; }
+  .pv-title { margin: 0; font-size: 1.25rem; font-weight: 500; line-height: 1.25; }
+  .pv-link { color: inherit; font-weight: 500; }
   .author-name .pv-link { color: var(--link); }
   @media (max-width: 62rem) { .profile { grid-template-columns: 1fr; } .preview { position: static; } }
 </style>

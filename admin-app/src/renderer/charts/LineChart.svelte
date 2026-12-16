@@ -320,7 +320,7 @@
     </div>
 
     <ul class="legend">
-      {#if shown.length > 1}
+      {#if shown.length > 1 && ends.length < shown.length}
         {#each shown as s, si (s.name)}
           <li><svg width="22" height="10" aria-hidden="true"><line x1="1" x2="21" y1="5" y2="5" stroke={colour(s, si)} class="key-line" class:key-prev={s.style === 'previous'} /></svg>{s.name}</li>
         {/each}

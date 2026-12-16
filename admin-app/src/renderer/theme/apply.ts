@@ -28,8 +28,7 @@ export function applyTheme(role: Role | null, mode: Mode): void {
   const root = document.documentElement;
   const t = themeFor(role, mode);
   for (const [k, v] of Object.entries(t)) {
-    if (k === 'mesh') (v as string[]).forEach((c, i) => root.style.setProperty(`--t-mesh-${i + 1}`, c));
-    else root.style.setProperty(`--t-${kebab(k)}`, v as string);
+    root.style.setProperty(`--t-${kebab(k)}`, v as string);
   }
   for (const [k, v] of Object.entries(TONES[mode])) root.style.setProperty(`--t-tone-${k}`, v);
   root.dataset.role = role ?? 'brand';

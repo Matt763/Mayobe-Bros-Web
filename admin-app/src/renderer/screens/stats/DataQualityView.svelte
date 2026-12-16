@@ -6,6 +6,7 @@
   // no figure.
   import DataTable from '../../charts/DataTable.svelte';
   import StripCalendar from './StripCalendar.svelte';
+  import Info from './Info.svelte';
   import { failedCard, sourceLabel, clampedNote, type Loaded } from '../../lib/stats';
   import { qualitySources, qualityDays, qualityJobs, qualityRate, qualityBudget, capSentence, capDay, capResumed, qualityNotes } from '../../lib/statsQuality';
   import type { StatsRange } from '../../lib/statsView';
@@ -31,9 +32,8 @@
 {:else if data && days && jobs && rate && budget}
   {#if clamp}<p class="clamp" data-testid="part-clamp">{clamp}</p>{/if}
 
-  <section class="card glass" aria-labelledby="dq-sources" data-testid="dq-sources">
-    <h3 id="dq-sources">Sources</h3>
-    <p class="src">Source: {src}</p>
+  <section class="panel" aria-labelledby="dq-sources" data-testid="dq-sources">
+    <h3 id="dq-sources"><span>Sources</span><Info text={`Source: ${src}`} label="Where this comes from" cls="source" /></h3>
     <ul class="srcs">
       {#each sources as s (s.id)}
         <li>
@@ -46,23 +46,19 @@
     </ul>
   </section>
 
-  <section class="card glass" aria-labelledby="dq-strip">
-    <h3 id="dq-strip">Days of the range</h3>
-    <p class="src">Source: {src}</p>
+  <section class="panel" aria-labelledby="dq-strip">
+    <h3 id="dq-strip"><span>Days of the range</span><Info text={`Source: ${src}`} label="Where this comes from" cls="source" /></h3>
     <StripCalendar answer={data} {today} />
   </section>
 
-  <section class="card glass" aria-labelledby="dq-days" data-testid="dq-days">
-    <h3 id="dq-days">Accepted and set aside, by day</h3>
-    <p class="src">Source: {src}</p>
-    <p class="muted">Counts only, by reason. Views from browsers that send Do Not Track or Global Privacy Control are counted as views and are not tied to anyone.</p>
+  <section class="panel wide" aria-labelledby="dq-days" data-testid="dq-days">
+    <h3 id="dq-days"><span>Accepted and set aside, by day</span><Info text={[`Source: ${src}`, 'Counts only, by reason. Views from browsers that send Do Not Track or Global Privacy Control are counted as views and are not tied to anyone.']} label="About these counts" cls="source" /></h3>
     {#if days.leftOut > 0}<p class="muted">The newest {days.rows.length} days are listed; {days.leftOut} older {days.leftOut === 1 ? 'day is' : 'days are'} left out.</p>{/if}
     <DataTable columns={days.table.columns} rows={days.table.rows} caption="Accepted and set aside, by day. Source: {src}" />
   </section>
 
-  <section class="card glass" aria-labelledby="dq-jobs" data-testid="dq-jobs">
-    <h3 id="dq-jobs">Failed and lost days</h3>
-    <p class="src">Source: {src} (its daily jobs)</p>
+  <section class="panel wide" aria-labelledby="dq-jobs" data-testid="dq-jobs">
+    <h3 id="dq-jobs"><span>Failed and lost days</span><Info text={`Source: ${src} (its daily jobs)`} label="Where this comes from" cls="source" /></h3>
     {#if jobs.rows.length === 0}
       <p class="muted">No failed or lost days.</p>
     {:else}
@@ -71,9 +67,8 @@
     {/if}
   </section>
 
-  <section class="card glass" aria-labelledby="dq-rate" data-testid="dq-rate">
-    <h3 id="dq-rate">Send rate and budget</h3>
-    <p class="src">Source: {src}</p>
+  <section class="panel" aria-labelledby="dq-rate" data-testid="dq-rate">
+    <h3 id="dq-rate"><span>Send rate and budget</span><Info text={`Source: ${src}`} label="Where this comes from" cls="source" /></h3>
     <p class="strong">{rate.now}</p>
     {#if cap}<p class="strong cap" data-testid="dq-cap">UTC day {capD}. {cap}</p>{#if resumed}<p class="muted">Counting has been switched back on since.</p>{/if}{/if}
     {#each budget.lines as line (line)}<p class="muted">{line}</p>{/each}
@@ -85,28 +80,30 @@
     {/if}
   </section>
 
-  <section class="card glass" aria-labelledby="dq-notes" data-testid="dq-notes">
+  <section class="panel" aria-labelledby="dq-notes" data-testid="dq-notes">
     <h3 id="dq-notes">Good to know</h3>
     <ul class="notes">{#each notes as n (n)}<li>{n}</li>{/each}</ul>
   </section>
 {/if}
 
 <style>
-  .card { padding: 1.25rem; border-radius: var(--radius); min-width: 0; color: var(--t-text); display: grid; gap: 0.6rem; }
-  h3 { margin: 0; font-size: 1rem; }
+  .panel { padding: 1.1rem 1.25rem 1.25rem; border: 1px solid var(--t-hairline); border-radius: var(--radius); background: var(--t-surface); min-width: 0; color: var(--t-text); display: grid; gap: 0.6rem; }
+  /* the two tables run across both columns of the screen: their columns need the width */
+  .wide { column-span: all; }
+  h3 { margin: 0; display: flex; align-items: center; gap: 0.4rem; font-size: 0.9375rem; font-weight: 500; }
   h4 { margin: 0.4rem 0 0; font-size: 0.875rem; }
   p { margin: 0; }
-  .src { font-size: 0.8125rem; color: var(--t-text-muted); }
   .muted { font-size: 0.8125rem; color: var(--t-text-muted); }
-  .strong { font-size: 0.9375rem; font-weight: 600; }
+  .strong { font-size: 0.9375rem; font-weight: 500; }
   .cap { color: var(--t-danger); }
-  .clamp { font-size: 0.8125rem; font-weight: 600; }
-  .none { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--t-text-muted); }
+  .clamp { font-size: 0.8125rem; font-weight: 500; }
+  .none { margin: 0; font-size: 0.9375rem; color: var(--t-text-muted); }
   .srcs { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
   .srcs li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.75rem; padding: 0.5rem 0; border-bottom: 1px solid var(--t-hairline); }
   .srcs li:last-child { border-bottom: 0; }
-  .name { font-weight: 600; min-width: 11rem; }
-  .state { font-size: 0.8125rem; font-weight: 700; padding: 0.1rem 0.5rem; border-radius: 999px; border: 1px solid currentColor; }
+  .name { font-weight: 500; min-width: 11rem; }
+  .name::first-letter { text-transform: uppercase; }
+  .state { font-size: 0.8125rem; font-weight: 500; padding: 0.05rem 0.5rem; border-radius: 999px; border: 1px solid currentColor; }
   .state[data-connected='true'] { color: var(--t-ok); }
   .state[data-connected='false'] { color: var(--t-text-muted); }
   .meta { font-size: 0.8125rem; color: var(--t-text-muted); }

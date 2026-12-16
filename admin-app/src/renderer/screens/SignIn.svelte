@@ -332,7 +332,7 @@
         </form>
         {#if passkeysOn}
           <button type="button" class="btn btn-secondary btn-block passkey-btn" data-testid="passkey-signin" onclick={() => goto('passkey', 'si-title')}>
-            <Icon name="key-round" size={17} />{PASSKEY_TEXT.signInButton}
+            <Icon name="key-round" size={16} />{PASSKEY_TEXT.signInButton}
           </button>
         {/if}
         <p class="hint forgot">{MESSAGES.forgot}</p>

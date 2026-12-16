@@ -64,7 +64,7 @@ export const AGGREGATES = Object.freeze(['n', 'weighted', 'max', 'distinct']);
 export const OPS = Object.freeze(['=', '!=', '>', '>=', '<', '<=', 'IN', 'NOT IN']);
 
 const NUMERIC = new Set(['rate', 'hour']);
-// The only expression a select item may hold besides a column or an aggregate: { minute: true, as } (fixed text).
+// The only expressions a select item may hold besides a column or an aggregate: { minute: true, as } and { timestamp: true, as } (fixed text).
 export const MINUTE = "toStartOfInterval(timestamp, INTERVAL '1' MINUTE)";
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ALIAS_RE = /^[a-z][a-z0-9_]{0,30}$/;
@@ -128,6 +128,12 @@ function selectItem(item) {
     // the start of the data point's minute (UTC, 'YYYY-MM-DD HH:MM:SS'): the real-time screen's per-minute series
     if (item.as === undefined) throw bad('alias');
     return { sql: `${MINUTE} AS ${as}`, as, group: MINUTE };
+  }
+  if (item.timestamp === true && item.col === undefined && item.agg === undefined && item.minute === undefined) {
+    // the data point's own time ('YYYY-MM-DD HH:MM:SS', UTC): the real-time screen groups the last 30 minutes by it (its
+    // per-minute series and its list of the latest arrivals). A plain column: with groupBy it joins the GROUP BY list.
+    if (item.as === undefined) throw bad('alias');
+    return { sql: `timestamp AS ${as}`, as, group: 'timestamp' };
   }
   if (item.col !== undefined && item.agg === undefined) return { sql: `${column(item.col)} AS ${as}`, as, group: column(item.col) };
   switch (item.agg) {

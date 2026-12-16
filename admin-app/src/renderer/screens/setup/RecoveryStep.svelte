@@ -84,6 +84,6 @@
     font-variant-numeric: tabular-nums;
     user-select: all;
   }
-  .confirm { margin-top: 1.75rem; display: grid; gap: 0.35rem; }
+  .confirm { margin-top: 1.75rem; display: grid; gap: 0.25rem; }
   h2:focus { outline: none; }
 </style>

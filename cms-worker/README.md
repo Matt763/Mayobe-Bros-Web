@@ -593,6 +593,21 @@ event, the job records "The Web Analytics site tag was not found or has no data 
 visitors only (`bot: 0`); compare one day with the Cloudflare dashboard after the first run to confirm they match. The sample
 interval of each day is saved (`sample_interval`; `sampled` is 1 when it is above 1).
 
+**The breakdowns of the same day (job `cwa_dims`, migration `0022_stats_cwa_dims.sql`, added 2026-12-16).** After the day job has saved a day,
+the cron asks Cloudflare once more for that day's top pages (`requestPath`), referrers (`refererHost`), countries (`countryName`), device types
+(`deviceType`) and browsers (`userAgentBrowser`), one GraphQL question with five groups (`rumPageloadEventsAdaptiveGroups`, the same filter as the
+visits question: site tag, `bot: 0`, the exact UTC day), top 50, 30, 30, 10 and 15 rows by page loads. Each day is written in one batch to
+`st_cwa_dim_day(day, dim, key, visits, views)`; what is not in the top rows is one `(other)` row (page loads only, no visits: visits of different
+rows overlap, so only the day's own total is a visit count). The job follows the day job (the newest saved day first, then one older day a run, 60
+days back, only days the day job saved; a day it marked `lost` is skipped; a day with no page loads needs no question and is recorded with the
+note "no events recorded"). If Cloudflare refuses a field name the question is asked again one dimension at a time (only while the run has room
+for all five and the write), the other dimensions are saved and the day's `st_jobs` row (job `cwa_dims`) says which one was refused ("Some
+breakdowns were not available: browser"); if every field is refused the day is recorded `failed` (not counted toward giving up) and retried
+every hour. The cost is declared as 3 of the run's 40 calls. The app reads it with `GET /v1/stats/cloudflare/dims?dim=page|referrer|country|device|browser&range=...`
+(owner and admin; contract: `docs/superpowers/specs/2026-12-16-stats-live-and-redesign.md`). **First deploy check:** the five field names were
+written from Cloudflare's documentation and public examples, not from a live answer; after the first run read `st_jobs` (job `cwa_dims`) and
+`SELECT dim, COUNT(*) FROM st_cwa_dim_day GROUP BY dim`. `countryName` may come back as a name or as a code: the app shows what is saved.
+
 ## Stats (the visit counter's rollup, the budget guard and the Stats screens)
 
 The 15-minute cron in this Worker (`wrangler.jsonc` `triggers.crons`, `src/stats/cron.js`) reads the visit counter's raw points from Workers
@@ -604,13 +619,13 @@ everything was tested against fakes and a local SQLite.** Details for Claude: `C
 ### Order (do not skip)
 
 1. `cd worker && npx wrangler d1 migrations apply mayobe-engage --remote`, then `cd worker && npx wrangler deploy` (the counter's route and AE binding).
-2. `cd cms-worker && npx wrangler d1 migrations apply mayobe-cms --remote` (the four stats migrations below, in order).
+2. `cd cms-worker && npx wrangler d1 migrations apply mayobe-cms --remote` (the five stats migrations below, in order; `0022` is the Cloudflare breakdowns).
 3. Fill in the vars in `wrangler.jsonc` and set the secrets with `npx wrangler secret put <NAME>` (table below).
 4. `cd cms-worker && npx wrangler deploy` (the cron starts). Then the site: `stats.enabled: true` in `site.config.json`, build, push.
 
 Run every `wrangler` command with `NODE_OPTIONS=--dns-result-order=ipv4first`. Only the owner runs them.
 
-### Migrations (wrangler applies each file once; `0014`, `0016` and `0017` can be repeated by hand, `0015` cannot)
+### Migrations (wrangler applies each file once; `0014`, `0016`, `0017` and `0022` can be repeated by hand, `0015` cannot)
 
 | File | What it adds |
 | --- | --- |
@@ -618,13 +633,16 @@ Run every `wrangler` command with `NODE_OPTIONS=--dns-result-order=ipv4first`. O
 | `0015_published_author.sql` | `drafts.published_author_id` and `published_author` (two `ALTER TABLE ADD COLUMN`; a second run by hand fails with "duplicate column", no damage): who published a post, so a publisher sees only their own posts. No backfill: older posts are in nobody's publisher scope. |
 | `0016_stats_external.sql` | Search Console: `st_gsc_page_day`, `st_gsc_query_day`, `st_gsc_inspect`. |
 | `0017_stats_cwa.sql` | Cloudflare Web Analytics: `st_cwa_day`. |
+| `0022_stats_cwa_dims.sql` | Cloudflare Web Analytics breakdowns: `st_cwa_dim_day` (day, dim page/referrer/country/device/browser, key, visits, views). Every statement is `IF NOT EXISTS`; apply it before deploying this Worker (the cron's new job `cwa_dims` reads and writes it). |
 
 ### Vars and secrets the stats code reads
 
 | Name | Kind | Purpose | Who sets it |
 | --- | --- | --- | --- |
 | `CF_ACCOUNT_ID` | var | The Cloudflare account id (32 characters; not a secret). Placeholder until filled in. | Owner, in `wrangler.jsonc` |
-| `ENGAGE_ORIGIN` | var | The engage Worker's address; the cron calls its day route. | Already set |
+| `ENGAGE_ORIGIN` | var | The engage Worker's address; the cron calls its day route (the path and the token are what matter when `ENGAGE` is set). | Already set |
+| `ENGAGE` | service binding (`wrangler.jsonc` `services`) | The engage Worker called by name, not through its public workers.dev address (a Worker may not fetch another Worker of the same account over workers.dev: Cloudflare can refuse it at its edge, error 1042, before the engage Worker sees the request). The stats cron, the key test and the comments proxy use it first and fall back to `ENGAGE_ORIGIN`. The named Worker (`mayobe-engage`) must exist in the account. | Added to `wrangler.jsonc`; takes effect with `wrangler deploy` |
+| `LIVE_CACHE_MS` | var (optional) | Shortens the 10 s / 30 s share of today's live questions (see "Live figures" below); never lengthens it. Tests set 0. Leave it unset. | Nobody |
 | `STATS_DATASET` | var | The AE dataset name, `mayobe_hits`. | Already set |
 | `GSC_PROPERTY` | var | The Search Console property (`sc-domain:...` or `https://.../`). Placeholder until filled in. | Owner |
 | `CWA_SITE_TAG` | var | The Web Analytics site tag (32 hex characters; not a secret). Placeholder until filled in. | Owner |
@@ -643,8 +661,31 @@ Tests and the dev server put fakes on `env` (`CLOUDFLARE`, `GOOGLE`, `GITHUB`, `
 
 In this order: `guard` (lowers the counter's send rate before the free plan runs out; Cloudflare's allowance is a UTC day), `rollup`
 (up to 3 finished days, newest first), `engage` (yesterday's comments, reactions, reads and sign-ups, from 01:00 Dar es Salaam),
-`engage_catchup`, `gsc`, `cwa`, `inspect`. A lease stops two runs overlapping. The whole run may make 40 calls (fetches and D1 calls) and a job
+`engage_catchup`, `gsc`, `cwa`, `cwa_dims`, `inspect`. A lease stops two runs overlapping. The whole run may make 40 calls (fetches and D1 calls) and a job
 that does not fit waits for the next run; the Free plan allows a Cron Trigger only 10 ms of CPU, so each day is written in one batch.
+
+### Live figures: Real time and today so far (2026-12-16)
+
+AE is limited to 10,000 read questions a day for the whole account, so today's live questions are shared. One server instance asks each question
+at most once in 10 s (`LIVE_CACHE_MS` in `src/stats/routes.js`) or, for the ones that change slowly (today's hours, today's visitors,
+today's keys, the 30-minute visitors), once in 30 s, whoever asks and whichever route needs it; a failed answer is never kept. `GET /v1/stats/realtime`
+asks **one** grouped AE question for the last 30 whole minutes (grouped by each view's second, page, rate, flags, channel, referrer host, country,
+device class and browser: the per-minute series, the lists and the latest arrivals are all worked out from that one answer) plus the 30-minute
+visitors, today's hours and today's visitors (the last two are shared with the Overview). So a call costs 4 AE questions at most, and a poll
+every 15 s costs about 2.5 on average. The app must not poll faster than every 15 s (it keeps its own budget of 2,400 calls a day per person). Every
+range route that includes today (Overview, Posts, a post, every dimension route) adds today's live views to the rolled finished days: the
+rollup takes finished days only, so a day is never counted twice; today's part is labelled partial (`today`, `partial`) and a key only today has
+shows no visitor mean. If AE cannot answer, today is a gap with the reason `live_unavailable`, never 0. The answer holds no visitor hash, IP
+address or user agent: the arrivals are `{t, path, title, country, channel, device}` only.
+
+### When the cron's `engage` job says `engage_failed (status 404)`
+
+`st_jobs` (job `engage`) carries a plain reason after the status, from `engageWho()` in `src/stats/rollup.js`:
+"the answer is not from the engage Worker" (a wrong host, or Cloudflare's own page), "the engage Worker has no stats-day route: deploy worker/"
+(an engage Worker deployed before `GET /v1/admin/stats-day` existed: it answers an authenticated call with `{"error":"Not found."}`),
+or "answered by the engage Worker". To tell them apart, call the route with the admin token yourself:
+`curl -H "Authorization: Bearer <ADMIN_TOKEN>" "https://<engage address>/v1/admin/stats-day?day=2026-12-15"` (200 with `"source":"engage"` = deployed; a 404
+`{"error":"Not found."}` = deploy `worker/`). With the `ENGAGE` service binding the cron no longer depends on the public address at all.
 
 ### Reading Data quality in the app
 

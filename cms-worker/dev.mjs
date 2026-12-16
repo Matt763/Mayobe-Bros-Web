@@ -36,11 +36,11 @@
 //        connected or not (the property is taken out and put back), data "empty" (connected, not one day saved) or "full" (the seeded days), and the saved inspections as 93% indexed and fresh
 //        (good), 80% indexed (low), the same but 20 days old (stale) or none (e2e/stats.spec.ts). No Google call is ever made.
 //   POST /__dev/cwa {connected?: bool, data?: "empty"|"full", failing?: bool}  with --seed-stats: Cloudflare Web Analytics as connected or not (the site tag is
-//        taken out and put back), data "empty" (connected, no day saved) or "full" (45 made-up UTC days, one gap, one day without speed). No Cloudflare call is made.
+//        taken out and put back), data "empty" (connected, no day saved) or "full" (45 made-up UTC days, one gap, one day without speed, and each day's pages, referrers, countries, devices and browsers). No Cloudflare call is made.
 //   POST /__dev/comments/arrive {slug?, body?}  with --comments: a new held comment arrives on the fake engage Worker (the app's bell and
 //        notice tests); GET /__dev/comments/state lists the fake's comments (id, status), GET /__dev/comments/log the calls it received
 //   GET  /__dev/requests  how many times each /v1 route was asked (the e2e tests check that a refused form sent nothing)
-//   GET  /__dev/stats/calls  with --seed-stats: { realtime, ae }, the real-time questions (the ones by minute) and all
+//   GET  /__dev/stats/calls  with --seed-stats: { realtime, ae }, the real-time window questions (grouped by the point's own time) and all
 //        Analytics Engine questions asked so far (e2e/stats.spec.ts proves Real time stops asking without focus)
 import fs from 'node:fs';
 import os from 'node:os';
@@ -664,6 +664,31 @@ export function gscControls(db, env, files, now = () => Date.now()) {
   };
 }
 
+// One made-up UTC day of Cloudflare's breakdowns (st_cwa_dim_day, job cwa_dims): the top rows of each dimension and the rest as
+// '(other)' with page loads only, like the job writes them. `loads` = the day's page loads (the top rows add up to less than it).
+const DIM_SEED = {
+  page: [['/', 0.22], ['/category/educational/results/', 0.16], ['/post/educational/results/necta-csee-results-2025/', 0.14], ['/past-papers/', 0.1], ['/post/', 0.07]],
+  referrer: [['www.google.com', 0.4], ['', 0.3], ['l.facebook.com', 0.1], ['wa.me', 0.06]],
+  country: [['Tanzania', 0.82], ['Kenya', 0.07], ['Uganda', 0.04], ['United States', 0.02]],
+  device: [['mobile', 0.78], ['desktop', 0.2], ['tablet', 0.015]],
+  browser: [['Chrome', 0.6], ['Safari', 0.14], ['Samsung Internet', 0.1], ['Firefox', 0.05], ['Opera Mini', 0.04]],
+};
+function seedCwaDims(db, day, loads, r, now) {
+  const ins = db.prepare('INSERT OR REPLACE INTO st_cwa_dim_day (day, dim, key, visits, views) VALUES (?, ?, ?, ?, ?)');
+  let n = 0;
+  for (const [dim, list] of Object.entries(DIM_SEED)) {
+    let used = 0;
+    for (const [key, share] of list) {
+      const views = Math.max(1, Math.round(loads * share * (0.85 + 0.3 * r())));
+      ins.run(day, dim, key, Math.max(1, Math.round(views * 0.6)), views);
+      used += views;
+      n++;
+    }
+    if (loads > used) { ins.run(day, dim, '(other)', null, loads - used); n++; }
+  }
+  db.prepare("INSERT OR REPLACE INTO st_jobs (job, day, status, tries, rows, at, error) VALUES ('cwa_dims', ?, 'done', 1, ?, ?, NULL)").run(day, n, now);
+}
+
 // Cloudflare Web Analytics (Task C3): made-up UTC days of visits, page views and speed, with one gap and one day that has
 // visits but no speed numbers (NULL), so the screens can show both. Never a call to Cloudflare.
 export function seedCwa(db, now = Date.now(), total = 45) {
@@ -675,7 +700,8 @@ export function seedCwa(db, now = Date.now(), total = 45) {
   db.exec('BEGIN');
   try {
     db.exec('DELETE FROM st_cwa_day');
-    db.exec("DELETE FROM st_jobs WHERE job = 'cwa'");
+    db.exec('DELETE FROM st_cwa_dim_day');
+    db.exec("DELETE FROM st_jobs WHERE job IN ('cwa', 'cwa_dims')");
     for (let i = total - 1; i >= 0; i--) {
       const day = gscAddDay(newest, -i);
       if (day === gap) continue;
@@ -684,6 +710,7 @@ export function seedCwa(db, now = Date.now(), total = 45) {
       const bare = day === noVitals;
       ins.run(day, visits, Math.round(visits * (1.8 + r())), bare ? null : Math.round(2000 + 900 * r()), bare ? null : Math.round(120 + 160 * r()), bare ? null : Math.round((0.04 + 0.1 * r()) * 1000) / 1000);
       insJob.run(day, now, bare ? 'Page speed numbers were not available for this day' : null);
+      seedCwaDims(db, day, Math.round(visits * (1.8 + r())), r, now);
     }
     db.exec('COMMIT');
   } catch (e) {
@@ -707,7 +734,8 @@ export function cwaControls(db, env, now = () => Date.now()) {
         return;
       }
       db.exec('DELETE FROM st_cwa_day');
-      db.exec("DELETE FROM st_jobs WHERE job = 'cwa'");
+      db.exec('DELETE FROM st_cwa_dim_day');
+      db.exec("DELETE FROM st_jobs WHERE job IN ('cwa', 'cwa_dims')");
     },
     // A failed sync newer than the last saved day: the speed answer says state "failing" with the server's fixed sentence (the
     // numbers already saved stay). Dev only: nothing here calls Cloudflare. Seeding or emptying the data clears it.
@@ -722,7 +750,10 @@ export function cwaControls(db, env, now = () => Date.now()) {
 }
 
 /** A fake Analytics Engine for the dev server (env.CLOUDFLARE): today's views by hour and the last 30 minutes, made
- * afresh from the clock on every question; `counts` holds the questions asked (realtime = the ones by minute). */
+ * afresh from the clock on every question; `counts` holds the questions asked (realtime = the window question, the one grouped by the
+ * point's own time). Points carry a device class, a browser and a referrer host so the real-time lists have something to show. */
+const SCREENS = ['phone', 'phone', 'phone', 'laptop', 'tablet'];
+const BROWSERS = ['Chrome', 'Chrome', 'Safari', 'Firefox', 'Samsung Internet'];
 export function liveStatsAe(files, now = () => Date.now()) {
   const ae = fakeAe([]);
   const counts = { realtime: 0, ae: 0 };
@@ -736,11 +767,12 @@ export function liveStatsAe(files, now = () => Date.now()) {
     for (let h = 0; h < hourNow; h++) {
       for (const [i, p] of list.entries()) {
         if (r() < 0.4) continue;
-        rows.push(point({ kind: 'v', day: today, path: p.path, hour: h, visitor: `dev-${h}-${i}`, channel: 'search', country: 'TZ', sample: 1 + Math.floor(r() * 4) }));
+        rows.push(point({ kind: 'v', day: today, path: p.path, hour: h, visitor: `dev-${h}-${i}`, channel: 'search', ref: 'www.google.com', screen: SCREENS[(h + i) % SCREENS.length], browser: BROWSERS[(h + 2 * i) % BROWSERS.length], country: 'TZ', sample: 1 + Math.floor(r() * 4) }));
       }
     }
     const minute0 = Math.floor(t / 60e3) * 60e3;
     const CH = ['search', 'direct', 'whatsapp', 'social'];
+    const REF = ['www.google.com', '', 'wa.me', 'l.facebook.com'];
     const CO = ['TZ', 'TZ', 'TZ', 'KE', 'UG'];
     for (let m = 0; m < 30; m++) {
       const ts = Math.min(minute0 - m * 60e3 + 1000, t);
@@ -748,7 +780,7 @@ export function liveStatsAe(files, now = () => Date.now()) {
       const k = 1 + ((m * 7) % 4);
       for (let j = 0; j < k; j++) {
         const p = list[(m + j) % list.length];
-        const f = { kind: 'v', day: eatDayOf(ts), path: p.path, hour, visitor: `dev-m${m}-${j}`, channel: CH[(m + j) % CH.length], country: CO[(m * 3 + j) % CO.length], timestamp: ts, sample: 1 + (j % 3) };
+        const f = { kind: 'v', day: eatDayOf(ts), path: p.path, hour, visitor: `dev-m${m}-${j}`, channel: CH[(m + j) % CH.length], ref: REF[(m + j) % REF.length], screen: SCREENS[(m + 2 * j) % SCREENS.length], browser: BROWSERS[(m + j) % BROWSERS.length], country: CO[(m * 3 + j) % CO.length], timestamp: ts, sample: 1 + (j % 3) };
         if (m === 4 && j === 0) f.rate = 4; // one sampled point: an estimated part in the lists
         rows.push(point(f));
       }
@@ -759,7 +791,7 @@ export function liveStatsAe(files, now = () => Date.now()) {
     counts,
     fetch(url, init = {}) {
       counts.ae++;
-      if (typeof init.body === 'string' && init.body.includes('toStartOfInterval')) counts.realtime++;
+      if (typeof init.body === 'string' && init.body.includes('timestamp AS t')) counts.realtime++;
       ae.rows = points();
       return ae.fetch(url, init);
     },

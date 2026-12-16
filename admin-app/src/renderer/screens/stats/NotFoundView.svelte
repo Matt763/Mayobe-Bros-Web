@@ -21,14 +21,19 @@
   });
   const clamp = $derived(data ? clampedNote(data) : null);
   const src = $derived(sourceLabel(typeof data?.source === 'string' ? data.source : 'counter'));
+  const about = $derived([
+    'First seen and last seen are days within the range you chose, not the first time the address was ever asked for.',
+    '"(other paths)" groups the addresses beyond the most asked for of each day.',
+    ...(data?.truncated ? ['Only the first addresses are listed.'] : []),
+  ]);
 </script>
 
-<section class="card glass" data-testid="notfound-list">
+<section class="panel" data-testid="notfound-list">
   {#if fail}
     <p class="none" role="status">{fail.value}</p>
   {:else if data}
     {#if clamp}<p class="clamp" data-testid="part-clamp">{clamp}</p>{/if}
-    <ChartFrame title="Addresses that were not found" source={src} footer={DAYS_FOOTER} {table}>
+    <ChartFrame title="Addresses that were not found" source={src} footer={DAYS_FOOTER} about={about} {table}>
       {#if rows.length === 0}
         <p class="none">No data for this range.</p>
       {:else}
@@ -49,25 +54,20 @@
         </ul>
       {/if}
     </ChartFrame>
-    <div class="notes">
-      <p>First seen and last seen are days within the range you chose, not the first time the address was ever asked for.</p>
-      <p>"(other paths)" groups the addresses beyond the most asked for of each day.</p>
-      {#if data.truncated}<p>Only the first addresses are listed.</p>{/if}
-    </div>
   {/if}
 </section>
 
 <style>
-  .card { padding: 1.25rem; border-radius: var(--radius); min-width: 0; color: var(--t-text); display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
-  .clamp { margin: 0; font-size: 0.8125rem; font-weight: 600; }
-  .none { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--t-text-muted); }
-  .rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.35rem; margin: 0; padding: 0; list-style: none; font-size: 0.875rem; }
-  .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.1rem 0.75rem; min-width: 0; align-items: center; }
+  .panel { padding: 1.1rem 1.25rem 1.25rem; border-radius: var(--radius); border: 1px solid var(--t-hairline); background: var(--t-surface); min-width: 0; color: var(--t-text); display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
+  .clamp { margin: 0; font-size: 0.8125rem; font-weight: 500; }
+  .none { margin: 0; font-size: 0.9375rem; color: var(--t-text-muted); }
+  .rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0; list-style: none; font-size: 0.875rem; }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 0.75rem; min-width: 0; align-items: center; padding: 0.35rem 0; border-top: 1px solid var(--t-hairline); }
+  .row:first-child { border-top: 0; }
   .path { min-width: 0; }
-  .path a { position: relative; color: var(--t-text); text-decoration: underline; display: inline-block; min-height: 2.75rem; line-height: 2.75rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+  .path a { position: relative; color: var(--t-text); text-decoration: underline; text-decoration-color: var(--t-border); text-underline-offset: 0.2em; display: inline-block; min-height: 2.75rem; line-height: 2.75rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+  .path a:hover { text-decoration-color: currentColor; }
   .path a:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
-  .n { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
-  .days { grid-column: 1 / -1; font-size: 0.8125rem; color: var(--t-text-muted); }
-  .notes { display: grid; gap: 0.25rem; }
-  .notes p { margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
+  .n { font-variant-numeric: tabular-nums; font-weight: 500; text-align: right; }
+  .days { grid-column: 1 / -1; padding-bottom: 0.2rem; font-size: 0.8125rem; color: var(--t-text-muted); }
 </style>

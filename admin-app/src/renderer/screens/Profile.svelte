@@ -93,7 +93,7 @@
 </script>
 
 <div class="profile-page">
-  <PageHeader eyebrow="Account" title="Author profile" subtitle="How readers see you on every article and on your author page." />
+  <PageHeader title="Author profile" subtitle="Shown on your articles and your author page" />
   {#if $me?.role === 'owner' && (pages || pageError)}
     <section class="card pages" aria-labelledby="pages-title" data-testid="author-page">
       <h2 id="pages-title">{PAGE_TEXT.title}</h2>
@@ -143,15 +143,15 @@
   .profile-page { display: grid; gap: 1.5rem; max-width: 76rem; }
   .profile-page > :global(.ph) { margin-bottom: 0; }
   .site:empty { display: none; }
-  .pages { display: grid; gap: 0.7rem; max-width: 40rem; }
+  .pages { display: grid; gap: 0.75rem; max-width: 40rem; }
   .pages h2 { margin: 0; font-size: 1.125rem; }
   .pages .note { margin: 0; color: var(--text-2); }
-  .pick { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.6rem; }
-  .pick label { font-weight: 700; }
+  .pick { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; }
+  .pick label { font-weight: 500; }
   .pick select { min-width: 0; min-height: 44px; }
-  .err { margin: 0; color: var(--err); font-weight: 700; }
+  .err { margin: 0; color: var(--err); font-weight: 500; }
   @media (max-width: 40rem) { .pick { grid-template-columns: 1fr; } }
-  .line { margin: 0; display: flex; align-items: center; gap: 0.6rem; font-weight: 700; color: var(--text); }
-  .fail { display: grid; gap: 0.6rem; }
+  .line { margin: 0; display: flex; align-items: center; gap: 0.5rem; font-weight: 500; color: var(--text); }
+  .fail { display: grid; gap: 0.5rem; }
   .fail .line { color: var(--err); }
 </style>

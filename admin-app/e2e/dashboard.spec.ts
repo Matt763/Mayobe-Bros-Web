@@ -1,7 +1,7 @@
 // The Dashboard, the failed-publish alert and the editorial calendar (Plan 1b Task 6), on this spec's OWN dev server:
 // owner, admin and publisher are set up over HTTP (one email OTP each), then each signs in to the app once.
 //
-// Owner: the Dashboard is the first page (CEO DASHBOARD, "Welcome back, Baraka", the cards with their sources, nothing
+// Owner: the Dashboard is the first page (the title "Dashboard", the cards with their sources in the tooltip, nothing
 // in Needs you, no count on the bell). A live post is edited and published; the fake GitHub's run FAILS (dev-only
 // control /__dev/github/run in cms-worker/dev.mjs): the Dashboard shows Needs you with the post's title and the bell
 // counts 1, also after a reload (the status route is asked once when the Dashboard opens). The bell opens a small panel
@@ -129,8 +129,7 @@ let win: Page;
 test('owner: the Dashboard is the first page; a failed publish shows in Needs you and on the bell until the next publish goes live', async () => {
   test.setTimeout(300_000);
   ({ win } = await start(OWNER_EMAIL, OWNER_PW, team.owner));
-  await expect(win.locator('main.page .eyebrow')).toHaveText('CEO DASHBOARD');
-  await expect(dashboardHeading(win)).toHaveText('Welcome back, Baraka');
+  await expect(dashboardHeading(win)).toHaveText('Dashboard');
   await expect(nav(win, 'Dashboard')).toHaveAttribute('aria-current', 'page');
   // every number names its source
   const published = win.locator('.stat', { hasText: 'Published posts' });
@@ -272,11 +271,10 @@ test('owner: the calendar grid (arrows, PageUp/PageDown, Home/End, Enter), a new
   await win.getByRole('button', { name: 'All posts' }).click();
 });
 
-test('admin: ADMIN DASHBOARD, own activity only, no Team or Activity', async () => {
+test('admin: the Dashboard, own activity only, no Team or Activity', async () => {
   test.setTimeout(180_000);
   const { win: w } = await start(ADMIN.email, ADMIN.password, team.members[ADMIN.email]);
-  await expect(w.locator('main.page .eyebrow')).toHaveText('ADMIN DASHBOARD');
-  await expect(dashboardHeading(w)).toHaveText('Welcome back, Amani');
+  await expect(dashboardHeading(w)).toHaveText('Dashboard');
   await expect(nav(w, 'Team')).toHaveCount(0);
   await expect(w.getByRole('region', { name: 'Recent activity' })).not.toContainText('Baraka Dashboard Owner');
   await expect(w.getByTestId('bell-count')).toHaveCount(0);
@@ -285,14 +283,13 @@ test('admin: ADMIN DASHBOARD, own activity only, no Team or Activity', async () 
   await shoot(w, 'admin-calendar');
 });
 
-test("publisher: DASHBOARD, no Recent activity of others, never the owner's draft, no alert of the owner", async () => {
+test("publisher: the Dashboard, no Recent activity of others, never the owner's draft, no alert of the owner", async () => {
   test.setTimeout(180_000);
   const { win: w } = await start(PUB.email, PUB.password, team.members[PUB.email]);
-  await expect(w.locator('main.page .eyebrow')).toHaveText('DASHBOARD');
-  await expect(dashboardHeading(w)).toHaveText('Welcome back, Neema');
+  await expect(dashboardHeading(w)).toHaveText('Dashboard');
   for (const n of ['Team', 'Activity', 'Settings', 'AdSense readiness']) await expect(nav(w, n)).toHaveCount(0);
   const activity = w.getByRole('region', { name: 'Recent activity' });
-  await expect(activity).toContainText('Nothing of yours yet.', { timeout: 20_000 });
+  await expect(activity).toContainText('Nothing of yours yet', { timeout: 20_000 });
   await expect(activity).not.toContainText('Baraka');
   await expect(activity.getByRole('button', { name: /View all/ })).toHaveCount(0);
   await expect(w.getByTestId('recent-posts')).not.toContainText(SECRET);

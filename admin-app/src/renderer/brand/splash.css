@@ -38,7 +38,7 @@
   user-select: none;
   isolation: isolate;
   contain: layout paint style;
-  background: radial-gradient(120% 90% at 50% 38%, #ffffff 0%, #eef3fb 55%, #e6efe9 100%);
+  background: #f6f6f7; /* the page colour of the light theme: flat, no wash */
   color: #070d2b;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
   line-height: 1.2;
@@ -46,8 +46,8 @@
 }
 @media (prefers-color-scheme: dark) {
   #splash {
-    background: radial-gradient(120% 90% at 50% 38%, #0d1b4d 0%, #070d2b 60%, #050a20 100%);
-    color: #f5f3ec;
+    background: #0f0f11;
+    color: #ececee;
     --mbs-muted: #b8bcd0;
   }
 }
@@ -65,35 +65,6 @@ html:has(> body > #splash:not(.is-leaving)), html.mbs-fit { overflow: hidden; }
 #splash:not(.is-playing):not(.is-leaving) *::after { animation-play-state: paused; }
 @supports not (animation-timing-function: linear(0, 1)) {
   #splash { --mbs-spring: cubic-bezier(0.2, 1.12, 0.3, 1); }
-}
-
-/* Two soft pools of the logo's colours drift slowly behind it (plain gradients moved by transform: no filter). */
-.mbs-aurora {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  animation: mbs-aurora-in 700ms ease-out both;
-}
-.mbs-aurora::before,
-.mbs-aurora::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 41%;
-  width: 90vmin;
-  height: 90vmin;
-  margin: -45vmin 0 0 -45vmin;
-  border-radius: 50%;
-}
-.mbs-aurora::before {
-  transform: translate(-17vmin, 9vmin); /* where the drift starts; also where it rests under reduced motion */
-  background: radial-gradient(closest-side, rgb(var(--mbs-blue) / 0.22), rgb(var(--mbs-blue) / 0.09) 55%, rgb(var(--mbs-blue) / 0));
-  animation: mbs-drift-blue 14s ease-in-out infinite alternate both;
-}
-.mbs-aurora::after {
-  transform: translate(17vmin, -9vmin);
-  background: radial-gradient(closest-side, rgb(var(--mbs-green) / 0.22), rgb(var(--mbs-green) / 0.09) 55%, rgb(var(--mbs-green) / 0));
-  animation: mbs-drift-green 14s ease-in-out infinite alternate both;
 }
 
 /* The pulse at the lock sits on the stage and the breathing on the logo: one transform animation per element. With
@@ -134,7 +105,7 @@ html:has(> body > #splash:not(.is-leaving)), html.mbs-fit { overflow: hidden; }
 .mbs-word {
   margin: calc(var(--mbs-size) * 0.15) 0 0;
   font-size: clamp(1.2rem, calc(var(--mbs-size) * 0.13), 1.65rem);
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0.04em;
   animation: var(--mbs-word-anim);
 }
@@ -156,9 +127,8 @@ html:has(> body > #splash:not(.is-leaving)), html.mbs-fit { overflow: hidden; }
 #splash.is-leaving .mbl-half { will-change: auto; }
 #splash.is-leaving .mbs-word { animation: var(--mbs-word-anim), mbs-out-fade 240ms ease-out both; }
 #splash.is-leaving .mbs-sub { animation: var(--mbs-sub-anim), mbs-out-fade 240ms ease-out both; }
-#splash.is-leaving .mbs-aurora { animation: mbs-aurora-in 700ms ease-out both, mbs-out-fade 240ms ease-out both; }
 /* The rise is transform alone: the panel above it already fades, and an opacity animation on #app would make it a
-   backdrop root, so the sign-in card's frosted glass would blur only #app while it rises and snap to the real page
+   backdrop root, so the sign-in card would be cut off from the page behind it while #app rises and snap to the real page
    behind it when the class goes (measured in the dark frames: up to 29 levels inside the card). */
 #app.mbs-reveal { animation: mbs-reveal 380ms var(--mbs-ease-out, cubic-bezier(0.2, 0.7, 0.2, 1)) 90ms both; }
 /* App.svelte's waiting screen under the splash: nothing shows behind it; its one line appears only when the splash
@@ -168,9 +138,6 @@ html:has(> body > #splash:not(.is-leaving)), html.mbs-fit { overflow: hidden; }
 /* the boot loader (App.svelte, ui/Loader.svelte) never turns under the splash: it shows only if the splash left first */
 #splash:not(.is-leaving) ~ #app .boot-wait * { animation: none; will-change: auto; }
 
-@keyframes mbs-aurora-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes mbs-drift-blue { from { transform: translate(-17vmin, 9vmin); } to { transform: translate(-9vmin, 15vmin); } }
-@keyframes mbs-drift-green { from { transform: translate(17vmin, -9vmin); } to { transform: translate(10vmin, -15vmin); } }
 @keyframes mbs-stage-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes mbs-in-blue {
   from { transform: translate(-30%, 14%) rotate(-70deg) scale(0.72); }
@@ -194,7 +161,6 @@ html:has(> body > #splash:not(.is-leaving)), html.mbs-fit { overflow: hidden; }
 /* Windows high contrast and other forced colours: the system's own two colours, the logo kept as it is. */
 @media (forced-colors: active) {
   #splash { background: Canvas; color: CanvasText; --mbs-muted: CanvasText; }
-  .mbs-aurora { display: none; }
   .mbs-ring { border-color: CanvasText; }
 }
 
