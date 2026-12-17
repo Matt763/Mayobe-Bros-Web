@@ -31,7 +31,12 @@
       "database_id": "cacaf5f7-0c3c-4904-9a32-f8b857956bb2",
       "migrations_dir": "migrations"
     }
-  ]
+  ],
+  // Stats counter (POST /v1/hit, src/hit.js): one data point per counted view or event; the CMS cron rolls them up. No binding = the
+  // route answers 204 and counts nothing. Workers Free allowance, checked 2026-12-13 on
+  // https://developers.cloudflare.com/analytics/analytics-engine/pricing/ : 100,000 data points written and 10,000 read queries a day
+  // (not billed yet: "Currently, you will not be billed for your use of Workers Analytics Engine."). Rows are kept three months.
+  "analytics_engine_datasets": [{ "binding": "STATS", "dataset": "mayobe_hits" }]
   // Secrets (never put these in this file; set them with `wrangler secret put`):
   //   ADMIN_TOKEN       long random string used by scripts/comments.mjs to moderate
   //   HASH_SALT         any long random string (used to hash visitor IPs, rotates daily)

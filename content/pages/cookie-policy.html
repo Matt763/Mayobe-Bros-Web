@@ -19,7 +19,8 @@ updated: 2026-11-22
     <tr><td><code>mayobebros-listen-rate</code>, <code>mayobebros-listen-voice</code></td><td>Local storage</td><td>Remember the reading speed and the voice you picked for "Listen to this article". Created only when you change them.</td><td>Until you clear them</td></tr>
     {{#newsletter}}<tr><td><code>mayobebros-from-oldblog</code></td><td>Session storage</td><td>If you arrive from our old blog, remembers this during your visit, so that the email sign-up box is shown once, after you finish an article. It then says the box was shown. Nothing is sent anywhere.</td><td>Until you close the tab</td></tr>{{/newsletter}}
     {{#newsletter}}<tr><td><code>mayobebros-oldblog-prompt</code></td><td>Local storage</td><td>Remembers, as a date only, that you closed that sign-up box (it stays away for 14 days) or signed up for the newsletter (it stays away for a year). Created only when you close the box or sign up.</td><td>14 days after you close the box, a year after you sign up, or until you clear it</td></tr>{{/newsletter}}
-    {{#comments}}<tr><td><code>mb_own</code></td><td>Local storage</td><td>The secret codes that let you edit or delete your own comments. Created when you comment, or when you press the button on the page the link in our email opens.</td><td>Until you clear it or delete the comment</td></tr>{{/comments}}
+    {{#stats}}<tr><td><code>mayobebros-stats-off</code></td><td>Local storage</td><td>Remembers that you asked us not to count visits from this browser. Created when you press the button on the Privacy Policy page or open a link that ends in #stats-off.</td><td>Until you clear it or press the button again</td></tr>
+    {{/stats}}{{#comments}}<tr><td><code>mb_own</code></td><td>Local storage</td><td>The secret codes that let you edit or delete your own comments. Created when you comment, or when you press the button on the page the link in our email opens.</td><td>Until you clear it or delete the comment</td></tr>{{/comments}}
     {{#comments}}<tr><td><code>mb_stats</code></td><td>Session storage</td><td>Keeps comment and reaction counts for a minute so pages load faster.</td><td>Until you close the tab</td></tr>{{/comments}}
   </tbody>
 </table>
@@ -31,7 +32,9 @@ updated: 2026-11-22
 {{#comments}}<h2>Article read counts (no cookies, nothing stored)</h2>
 <p>Our own server counts how many people read each article, to order the Popular page. This stores nothing in your browser and sets no cookie. It counts a read only after an article has been open for about 20 seconds and you have scrolled part of it, and it skips browsers that send the Global Privacy Control or Do Not Track signal. See "Which articles are read most" in the <a href="{{base}}/privacy-policy/">Privacy Policy</a>.</p>
 {{/comments}}
-{{#cfanalytics}}<h2>Visitor counts without cookies (Cloudflare Web Analytics)</h2>
+{{#stats}}<h2>Visit counts (no cookies)</h2>
+<p>Our own server counts visits to pages. It sets no cookie and stores nothing in your browser, except the item in the table above if you ask us not to count you. {{#stats-accept}}Counting starts only after you press <strong>Accept</strong>.{{/stats-accept}}{{^stats-accept}}It counts whether or not you press <strong>Reject</strong>.{{/stats-accept}} Your cookie choice is only read, never changed. See "Counting visits" in the <a href="{{base}}/privacy-policy/">Privacy Policy</a>.</p>
+{{/stats}}{{#cfanalytics}}<h2>Visitor counts without cookies (Cloudflare Web Analytics)</h2>
 <p>We also count visits with Cloudflare Web Analytics. It sets no cookies and stores nothing in your browser, so it runs even if you press <strong>Reject</strong>. We see only totals, such as visits per day, pages, countries and browsers. A browser extension that blocks trackers can stop it.</p>
 {{/cfanalytics}}
 <h2>Advertising cookies (Google AdSense)</h2>

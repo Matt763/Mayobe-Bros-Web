@@ -252,3 +252,35 @@ Added 2026-11-09. The browser sends `POST /v1/read { slug, p }` after an article
 - Apply the new tables first: `npx wrangler d1 migrations apply mayobe-engage --remote` (migration `0010_reads.sql`, safe to run twice), then `npx wrangler deploy`. On this machine add `NODE_OPTIONS=--dns-result-order=ipv4first`.
 - It writes about 3 rows per counted read (the visitor code, the daily total, the rate-limit counter), so the Free plan's 100,000 rows a day allow roughly 30,000 reads a day, shared with comments and the newsletter.
 - Tests: `scripts/tests/reads.test.mjs` (Worker), `reads-client.test.mjs` (browser), `popular.test.mjs` (order, sync command, no numbers on the site).
+
+## Stats (the visit counter: `POST /v1/hit`)
+Added 2026-12-14. Not deployed yet; the owner's steps are in `docs/superpowers/plans/2026-12-14-stats-go-live-checklist.md`.
+
+- **The route** (`src/hit.js`): `POST /v1/hit`, a text/plain JSON body of at most 1,000 characters, sent by `js/stats.js` with `sendBeacon`. It always answers
+  `204` with no body, so the visitor never learns whether a view counted. Another site's browser is refused by the Origin check (403) before the route runs.
+  It writes ONE Analytics Engine (AE) data point and makes no D1 write per hit; the only D1 use is the salt of the day.
+- **What it accepts:** a page view (`k: 'v'`) or one of five events (`pdf_open`, `results_centre`, `results_cand`, `search`, `search_none`), a clean path (no query,
+  no fragment), the referrer's host only, four utm tags (40 characters each), the window width (kept only as a class: phone, tablet, laptop or wide), and the
+  sampling number `n` (only 1, 2 or 4 count; anything else counts as 1). The data point's layout is the comment at the top of `src/hit.js` (the CMS rollup reads it).
+- **What it never stores:** the IP address, the full user agent, a cookie, a query string, a fragment, the exact screen size. The visitor number is a daily
+  hash of the day, the network and the browser kind with a secret salt; the salt is deleted by the next cron run after the day ends (07:00 to 07:50 in Tanzania).
+  The AE rows themselves are kept 3 months by Cloudflare.
+- **Do Not Track and Global Privacy Control** are read from the request headers (`DNT: 1`, `Sec-GPC: 1`), never from the body: such a view counts with no visitor
+  number. Without a salt (the salt store failed) the view also counts with no visitor number and carries the flag `nosalt`.
+- **What it sets aside** (written as kind `x` with a reason, so the app can show the number): `bot_ua` (crawlers, headless tools, bare scripts), `flood` (one network
+  and browser kind over 60 hits a minute in one isolate), `bad_body`, `unknown_event`.
+- **Sampling:** the Worker does not sample. The budget guard in the CMS Worker lowers the rate in `content/stats-rate.json`; the site then sends 1 view in 2 or 4
+  (or none at rate 0) and each point carries its weight.
+- **Limits, stated plainly:** the Origin check stops only browsers on other sites; the flood brake is per isolate; every hit uses one of the account's 100,000
+  Worker requests a day. A Cloudflare rate-limit rule on mayobebros.com does not cover this Worker's `workers.dev` address.
+- **The binding** (`wrangler.jsonc` `analytics_engine_datasets`): `STATS`, dataset `mayobe_hits`. Without it the route answers 204 and counts nothing. The dataset is
+  created by Cloudflare at the first write. Free plan allowance (checked 2026-12-13): 100,000 points written and 10,000 read queries a day.
+- **The day route** `GET /v1/admin/stats-day?day=YYYY-MM-DD` (Authorization: Bearer `ADMIN_TOKEN`, so 401 without it): one Dar es Salaam day's comments, reactions,
+  sign-ups and engaged reads as counts and slugs only (reads are a UTC day). The CMS cron calls it with its secret `ENGAGE_ADMIN_TOKEN`, which holds the same value.
+  The CMS Worker reaches this Worker through a **service binding** (`ENGAGE` in `cms-worker/wrangler.jsonc`, service `mayobe-engage`), not through this
+  Worker's public address: one Worker fetching another Worker of the same account over workers.dev can be refused by Cloudflare before this Worker
+  sees the request (the CMS job `engage` then logs `engage_failed (status 404)` and this Worker's own log shows nothing). An engage Worker deployed before
+  this route existed answers an authenticated call with `{"error":"Not found."}`: deploy this folder. The CMS job's note says which of the two it met.
+- **Migration:** `migrations/0011_stats_salt.sql` (table `stats_salt`, one row per day). Apply it first: `npx wrangler d1 migrations apply mayobe-engage --remote`, then
+  `npx wrangler deploy` (with `NODE_OPTIONS=--dns-result-order=ipv4first`).
+- **Tests:** `scripts/tests/stats-hit.test.mjs`, `stats-rules.test.mjs`, `stats-engage-day.test.mjs`.

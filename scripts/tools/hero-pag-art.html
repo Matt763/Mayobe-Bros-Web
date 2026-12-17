@@ -671,7 +671,7 @@ SCENES['author'] = function () {
     P('M' + (ax - 210) + ' ' + (top + ah + 10) + ' Q' + (ax - 210) + ' ' + (top + 462) + ' ' + (ax - 40) + ' ' + (top + 418) + ' Q' + ax + ' ' + (top + 404) + ' ' + (ax + 40) + ' ' + (top + 418) + ' Q' + (ax + 210) + ' ' + (top + 462) + ' ' + (ax + 210) + ' ' + (top + ah + 10) + 'Z', fig, { stroke: '#b4d0ff', 'stroke-opacity': 0.7, 'stroke-width': 3 }) + '</g>';
   // a byline that overlaps the arch
   a += glass(1230, 700, 400, 134, 28, { rot: -2 });
-  a += '<g transform="' + rot(-2, 1430, 767) + '">' + avatar(1296, 767, 40, '#7aa5ff', '#3b5bdb') + bar(1360, 742, 190, 15, '#fff', 0.85) + bar(1360, 772, 130, 11, '#fff', 0.45) + ico('pen', 1362, 794, 24, '#9ec2ff', 2.2) + '</g>';
+  a += '<g transform="' + rot(-2, 1430, 767) + '">' + bar(1290, 742, 260, 15, '#fff', 0.85) + bar(1290, 772, 170, 11, '#fff', 0.45) + ico('pen', 1292, 794, 24, '#9ec2ff', 2.2) + '</g>';
   // pages that were written, fanned out on the left
   [[130, 280, -9], [180, 250, -1], [230, 230, 8]].forEach(function (p, i) {
     a += '<g transform="' + rot(p[2], p[0] + 170, p[1] + 250) + '"><g filter="url(#shadowL)">' + page(p[0], p[1], 340, 470, { rows: i === 2 ? 11 : 0, fill: lin([[0, '#fff', 0.24 - i * 0.03], [1, '#fff', 0.06]]) }) + '</g>';
@@ -681,7 +681,6 @@ SCENES['author'] = function () {
   // a pen resting across them
   a += '<g transform="translate(600 800) rotate(-24)" filter="url(#shadow)">' + Rr(-300, -17, 480, 34, 17, lin([[0, '#3f66dc'], [1, '#14246a']], [0, 0, 0, 1]), { stroke: 'rgba(255,255,255,.35)', 'stroke-width': 2 }) + P('M180 -17 L250 0 L180 17Z', lin([[0, '#fff4d3'], [1, '#c9a45c']], [0, 0, 1, 1])) + Rr(-300, -8, 460, 5, 2.5, '#fff', { opacity: 0.25 }) + '</g>';
   // phone column
-  a += Ci(930, 214, 86, 'none', { stroke: '#fff', 'stroke-opacity': 0.14, 'stroke-width': 2 }) + avatar(930, 214, 62, '#7aa5ff', '#3b5bdb');
   return frame({ base: ['#04091a', '#0a1a54', '#13308a'], dir: [0, 0, 1, 1], lights: [[1640, 380, 760, 640, '#4a78ff', 0.62], [250, 760, 760, 520, '#22c55e', 0.34]], dots: 0.1, art: a });
 };
 

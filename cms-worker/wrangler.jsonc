@@ -1,0 +1,76 @@
+{
+  // Mayobe Bros CMS API (Cloudflare Worker + D1 + R2), called only by the desktop admin app.
+  "name": "mayobe-cms",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "vars": {
+    "SITE_ORIGIN": "https://mayobebros.com",
+    "GH_OWNER": "Matt763",
+    "GH_REPO": "Mayobe-Bros-Web",
+    "GH_BRANCH": "main",
+    // The sender of the sign-in one-time passwords (OTPs), new-device alerts and security notices, sent through Resend with the
+    // secret RESEND_API_KEY (a key restricted to sending from mayobebros.com; mayobebros.com is already verified in Resend for
+    // the newsletter). The address must be on that domain. README, "Email for the sign-in one-time passwords (OTPs)".
+    "MAIL_FROM": "Mayobe Bros Admin <admin@mayobebros.com>",
+    // Stats (Phase 4): the Cloudflare account that holds the engage Worker's Analytics Engine dataset. Not a secret (it
+    // is in every dashboard address), but the owner fills it in: the 32-character id under Account Home > Account details.
+    "CF_ACCOUNT_ID": "0adc90867e4de32f672f38ea91105c7f",
+    // The engage Worker (comments, reactions, reads, sign-ups); the cron reads one day's figures from its admin route.
+    "ENGAGE_ORIGIN": "https://mayobe-engage.mattmclean763.workers.dev",
+    // The Analytics Engine dataset the engage Worker writes page views and events to (worker/wrangler.jsonc).
+    "STATS_DATASET": "mayobe_hits",
+    // Stats (Task C1): the Search Console property, exactly as Search Console names it ("sc-domain:mayobebros.com" or
+    // "https://mayobebros.com/"). A placeholder: the owner fills it in. Not a secret. README: "Google Search Console".
+    "GSC_PROPERTY": "sc-domain:mayobebros.com",
+    // Stats (Task C3): the Cloudflare Web Analytics site tag of mayobebros.com (32 hex characters; Cloudflare dashboard >
+    // Web Analytics > the site, or the "token" in its beacon snippet). A placeholder: the owner fills it in. Not a secret.
+    // The job also needs CF_ACCOUNT_ID and CF_API_TOKEN (Account Analytics Read). README: "Cloudflare Web Analytics".
+    "CWA_SITE_TAG": "0082ead8a13a4f5cb940c36800583630",
+    // Stats budget guard: the account's Worker requests in a UTC day at which the visit counter is switched off. The default
+    // (85,000) protects the Free plan's 100,000 a day. This account logged 245,243 and 193,725 on 14 and 15 December, which the
+    // Free plan cannot serve, so it is on a paid plan and the guard was switching the counter off every afternoon. 1,000,000 is
+    // a safety net for a runaway, not a quota. Lower it (never below 85,000) if the plan ever goes back to Free.
+    "STATS_ACCOUNT_OFF": "1000000"
+  },
+  // Every 15 minutes: the stats cron (src/stats/cron.js: budget guard, rollup, engagement, outside sources). One of the
+  // 5 cron triggers a Workers Free account may have (the engage Worker uses 1). Phase 2 scheduling shares this trigger.
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "mayobe-cms",
+      // The owner fills this in with the id printed by `npx wrangler d1 create mayobe-cms`.
+      "database_id": "49e4af1f-5709-4bf7-b958-02ab73491938",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // The engage Worker, called by name instead of by its public workers.dev address: a Worker may not fetch another Worker of the
+  // same account over workers.dev (Cloudflare may refuse it at its edge, error 1042, before the engage Worker sees the request, which would fit
+  // the cron's `engage` job logging "engage_failed (status 404)" while the engage Worker's own log shows no such request).
+  // src/stats/cf.js engageFetchText uses env.ENGAGE first and falls back to ENGAGE_ORIGIN; src/comments.js does the same.
+  // The Worker named here must exist in this account (worker/wrangler.jsonc "name").
+  "services": [{ "binding": "ENGAGE", "service": "mayobe-engage" }],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      // The owner creates it with `npx wrangler r2 bucket create cms-media`.
+      "bucket_name": "cms-media"
+    }
+  ]
+  // Secrets (never put these in this file; set them with `wrangler secret put`):
+  //   PEPPER          long random string mixed into every password hash
+  //   TOTP_KEY        32 random bytes (base64) that encrypt the two-step sign-in secrets
+  //   GH_APP_ID           the GitHub App's numeric id (used to publish)
+  //   GH_APP_KEY          the GitHub App's private key as PKCS#8 PEM ("BEGIN PRIVATE KEY"); GitHub downloads PKCS#1,
+  //                       convert it first: openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem
+  //   GH_INSTALLATION_ID  the id of the app's installation on the site repository
+  //   CF_API_TOKEN        Stats: a Cloudflare API token with ONLY "Account > Account Analytics > Read" on this account
+  //                       (reads the Analytics Engine SQL API and the GraphQL Analytics API)
+  //   ENGAGE_ADMIN_TOKEN  Stats: the engage Worker's ADMIN_TOKEN (GET /v1/admin/stats-day); the same value as there
+  //   GOOGLE_SA_KEY       Stats (Search Console): a Google service account's JSON key file (whole file). OR, instead:
+  //   GOOGLE_GSC_CLIENT, GOOGLE_GSC_SECRET, GOOGLE_GSC_REFRESH  an OAuth client and its refresh token
+  //                       (node scripts/google-gsc-auth.mjs). The owner sets them; see README "Google Search Console".
+}

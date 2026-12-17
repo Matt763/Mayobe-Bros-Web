@@ -1,0 +1,66 @@
+// Launches the built app against the dev server from global-setup, each time with its own user-data folder (so a
+// remembered session never leaks between launches unless a test reuses the folder on purpose).
+import { _electron as electron, type ElectronApplication } from '@playwright/test';
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+// E2E_EXECUTABLE=<path to an unpacked electron-builder app>: drive the PACKAGED binary instead of out/main/index.js.
+const EXEC = process.env.E2E_EXECUTABLE;
+export const MAIN = fileURLToPath(new URL('../../out/main/index.js', import.meta.url));
+// Only for machines whose chrome-sandbox helper is not setuid root; the app itself never turns the sandbox off.
+const extra = process.env.E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : [];
+
+export function userDir(): string {
+  return mkdtempSync(join(process.env.E2E_DIR || tmpdir(), 'user-'));
+}
+
+export type LaunchOptions = {
+  /** Play the splash at launch (default false: MB_SPLASH=off, so no test waits for it; e2e/splash.spec.ts plays it). */
+  splash?: boolean;
+  /** Extra Chromium switches before the app (for example --force-device-scale-factor=2). */
+  args?: string[];
+  /** Playwright emulates a light computer by default; null leaves prefers-color-scheme to the app (nativeTheme). */
+  colorScheme?: null | 'light' | 'dark';
+  /** Extra environment variables for the app (for example MB_UPDATE_FEED_URL for the update tests). */
+  env?: Record<string, string>;
+  /** The post editor's view when it opens (default 'source', see launch()). */
+  editorView?: 'live' | 'source';
+};
+
+/** `cmsUrl`: another dev server than the run's (default: the one from global-setup). */
+export async function launch(dir = userDir(), cmsUrl = process.env.CMS_URL ?? '', opts: LaunchOptions = {}): Promise<ElectronApplication> {
+  const env: Record<string, string> = { ...(process.env as Record<string, string>), CMS_URL: cmsUrl, ...(opts.env ?? {}) };
+  if (opts.splash) delete env.MB_SPLASH;
+  else env.MB_SPLASH = 'off';
+  const app = await electron.launch({
+    ...(EXEC ? { executablePath: EXEC } : {}),
+    args: [...extra, ...(opts.args ?? []), `--user-data-dir=${dir}`, ...(EXEC ? [] : [MAIN])],
+    env,
+    ...('colorScheme' in opts ? { colorScheme: opts.colorScheme } : {}),
+  });
+  // The post editor opens in Live view by default. Most specs type and read plain Markdown, so they start in Source;
+  // e2e/editor-live.spec.ts asks for 'live' and the choice is also what a person's own saved choice does.
+  const view = opts.editorView ?? 'source';
+  void app
+    .firstWindow()
+    .then(async (w) => {
+      await w.waitForLoadState('domcontentloaded');
+      await w.evaluate((v) => localStorage.setItem('mb-admin-editor-view', v), view);
+    })
+    .catch(() => {});
+  return app;
+}
+
+/** Presses a toolbar tool by its name; a narrow window keeps some tools in the "More tools" menu, so it opens that when the button is not shown. */
+export async function pressTool(win: import('@playwright/test').Page, name: string) {
+  const bar = win.getByRole('toolbar', { name: 'Formatting' });
+  const btn = bar.getByRole('button', { name, exact: true });
+  if ((await btn.count()) && (await btn.first().isVisible())) {
+    await btn.first().click();
+    return;
+  }
+  await bar.getByRole('button', { name: 'More tools' }).click();
+  await win.getByRole('menuitem', { name, exact: true }).click();
+}

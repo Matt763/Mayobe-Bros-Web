@@ -302,6 +302,16 @@
   var results = $('#search-results');
   var searchOpener = null;
   var timer = null;
+  // the visitor counter (js/stats.js, loaded after this file): a search whose results stayed on screen for 1.5 s with no more typing is one
+  // "search" event (or "search_none" when nothing was found); js/stats.js sends at most one per term in a page view
+  var statTimer = 0;
+  function countSearch(q, none) {
+    clearTimeout(statTimer);
+    if (!q) return;
+    statTimer = setTimeout(function () {
+      try { if (window.MBStats) window.MBStats.event(none ? 'search_none' : 'search', q); } catch (err) { /* counting never breaks search */ }
+    }, 1500);
+  }
   var riseOnce = false, closeTimer = 0;
   function reduceSearch() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
   // Draws the list, then makes the change smooth: the first results rise in one after another, and the list eases to its new height
@@ -332,6 +342,7 @@
     if (!index) { results.appendChild(el('p', 'search-hint', 'Loading…')); return; }
     var terms = tokens(q);
     var list = terms.length ? search(q, 6) : index.slice(0, 5);
+    countSearch(terms.length ? q : '', !list.length);
     if (!terms.length) results.appendChild(el('p', 'search-hint', 'Latest articles. Start typing to search ' + index.length + ' posts.'));
     if (!list.length) { results.appendChild(el('p', 'search-hint', 'No articles found for “' + q + '”.')); return; }
     list.forEach(function (p) { results.appendChild(resultNode(p, terms)); });
@@ -383,7 +394,7 @@
       b.addEventListener('click', function () { openSearch(b); });
     });
     $$('[data-search-close]').forEach(function (b) { b.addEventListener('click', closeSearch); });
-    input.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(renderModal, 80); });
+    input.addEventListener('input', function () { clearTimeout(timer); clearTimeout(statTimer); timer = setTimeout(renderModal, 80); });
     modal.addEventListener('keydown', function (e) {
       trapTab(modal, e);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -426,6 +437,7 @@
         var list = search(q, 100);
         var terms = tokens(q);
         pageCount.textContent = list.length ? list.length + (list.length === 1 ? ' result' : ' results') + ' for “' + q + '”' : 'No articles found for “' + q + '”. Try a different word.';
+        countSearch(q, !list.length);
         // 15 results at a time; a button shows the next 15
         var shown = 0, BATCH = 15, more = null;
         var showNext = function () {
@@ -448,6 +460,7 @@
       }).catch(function () { pageCount.textContent = 'Search is unavailable right now.'; });
     };
     pageInput.value = new URLSearchParams(location.search).get('q') || '';
+    pageInput.addEventListener('input', function () { clearTimeout(statTimer); }); // still typing: not a search yet
     runPage();
     pageInput.form.addEventListener('submit', function (e) {
       e.preventDefault();
@@ -603,6 +616,7 @@
       closing = true;
       var value = b.getAttribute('data-consent');
       store(CONSENT, value);
+      try { doc.dispatchEvent(new CustomEvent('mb:consent', { detail: value })); } catch (err) { /* very old browsers */ } // js/stats.js waits for it when consent is 'accept'
       $$('button', wrap).forEach(function (x) { x.disabled = true; });
       // the choice takes effect at once; the card slides away and is then removed
       if (value === 'rejected') adSlots(false);

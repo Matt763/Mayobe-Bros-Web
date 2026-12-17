@@ -1,0 +1,90 @@
+/* The post text in Live view: it looks like the site's article (proportional text, a comfortable line, a reading column
+   of about 46rem) and the Markdown marks are away from the cursor (lib/live/extension.ts). Source view keeps the
+   monospace look. Colours are the app's tokens, so light, dark and the role accents all follow. */
+.cm-editor.cm-mode-live .cm-scroller {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  line-height: 1.7;
+}
+.cm .cm-editor.cm-mode-live .cm-content { max-width: none; margin: 0; padding: 0.5rem 0.5rem 0.5rem var(--gutter, 4.5rem); font-size: 1.0625rem; }
+/* an empty line between two blocks is a gap, not a whole line of text: the page keeps the site's paragraph rhythm */
+.cm-editor.cm-mode-live .cm-line.cm-live-empty { padding: 0; line-height: 0.875rem; }
+.cm-editor.cm-mode-live .cm-line:has(> .cm-live-rule) { line-height: 1rem; }
+.cm-editor.cm-mode-live .cm-line { padding: 0.125rem 0; }
+.cm-editor.cm-mode-live .cm-activeLine { background: transparent; }
+
+/* headings */
+.cm-live-h { font-weight: 600; line-height: 1.3; color: var(--t-text); }
+.cm-live-h.cm-live-h1 { font-size: 1.875rem; padding-top: 1.25rem !important; }
+.cm-live-h.cm-live-h2 { font-size: 1.5rem; padding-top: 1.25rem !important; }
+.cm-live-h.cm-live-h3 { font-size: 1.25rem; padding-top: 0.75rem !important; }
+.cm-live-h.cm-live-h4, .cm-live-h.cm-live-h5, .cm-live-h.cm-live-h6 { font-size: 1.0625rem; padding-top: 0.5rem !important; }
+.cm-live-h .cm-formatting-header, .cm-editor.cm-mode-live .cm-line.cm-live-h { color: var(--t-text); }
+
+/* quote */
+.cm-live-quote { padding-left: 1rem !important; color: var(--t-text-muted); border-left: 3px solid var(--t-border); }
+
+/* lists: the bullet widget and the hanging indent share one width, so wrapped lines line up under the text */
+.cm-live-li { text-indent: 0; }
+.cm-live-bullet { display: inline-block; color: var(--t-text-muted); text-indent: 0; }
+.cm-live-li[class*='cm-live-hang-'] { box-sizing: border-box; }
+.cm-live-hang-2 { padding-left: 2ch !important; text-indent: -2ch; } .cm-live-bw-2 { width: 2ch; }
+.cm-live-hang-3 { padding-left: 3ch !important; text-indent: -3ch; } .cm-live-bw-3 { width: 3ch; }
+.cm-live-hang-4 { padding-left: 4ch !important; text-indent: -4ch; } .cm-live-bw-4 { width: 4ch; }
+.cm-live-hang-5 { padding-left: 5ch !important; text-indent: -5ch; } .cm-live-bw-5 { width: 5ch; }
+.cm-live-hang-6 { padding-left: 6ch !important; text-indent: -6ch; } .cm-live-bw-6 { width: 6ch; }
+.cm-live-hang-7 { padding-left: 7ch !important; text-indent: -7ch; } .cm-live-bw-7 { width: 7ch; }
+.cm-live-hang-8 { padding-left: 8ch !important; text-indent: -8ch; } .cm-live-bw-8 { width: 8ch; }
+.cm-live-hang-9 { padding-left: 9ch !important; text-indent: -9ch; } .cm-live-bw-9 { width: 9ch; }
+.cm-live-hang-10 { padding-left: 10ch !important; text-indent: -10ch; } .cm-live-bw-10 { width: 10ch; }
+.cm-live-hang-11 { padding-left: 11ch !important; text-indent: -11ch; } .cm-live-bw-11 { width: 11ch; }
+.cm-live-hang-12 { padding-left: 12ch !important; text-indent: -12ch; } .cm-live-bw-12 { width: 12ch; }
+.cm-live-hang-13 { padding-left: 13ch !important; text-indent: -13ch; } .cm-live-bw-13 { width: 13ch; }
+.cm-live-hang-14 { padding-left: 14ch !important; text-indent: -14ch; } .cm-live-bw-14 { width: 14ch; }
+
+/* inline */
+.cm-live-code { padding: 0 0.25rem; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 0.92em; color: var(--t-text); background: var(--t-hover); border-radius: 4px; }
+.cm-live-link { color: var(--t-link, var(--link)); text-decoration: underline; text-underline-offset: 2px; }
+.cm-live-rule { display: block; height: 0; margin: 0.5rem 0; border-top: 1px solid var(--t-border); }
+.cm-live-bad { text-decoration: underline wavy var(--t-danger); text-underline-offset: 3px; }
+
+/* code, HTML and tables stay source: a quiet panel and the monospace face */
+.cm-live-fence, .cm-live-html, .cm-live-table { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 0.9375rem; background: var(--t-hover); }
+.cm-live-table { white-space: pre; }
+
+/* cards for ::video, ::youtube and ::pdf */
+.cm-live-card {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 0.5rem 0.75rem; margin: 0.25rem 0; padding: 0.5rem 0.75rem;
+  color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 8px; font-size: 0.9375rem; line-height: 1.4;
+}
+.cm-live-card-kind { padding: 0.0625rem 0.5rem; font-size: 0.75rem; font-weight: 500; color: var(--t-text-muted); border: 1px solid var(--t-hairline); border-radius: 999px; }
+.cm-live-card-body { display: grid; min-width: 0; }
+.cm-live-card-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-live-card-file { font-size: 0.8125rem; color: var(--t-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-live-card-chips { display: flex; gap: 0.25rem; }
+.cm-live-chip { padding: 0.0625rem 0.5rem; font-size: 0.75rem; color: var(--t-text-muted); border: 1px dashed var(--t-border); border-radius: 999px; }
+.cm-live-chip.on { color: var(--t-text); border-style: solid; }
+.cm-live-edit {
+  min-height: 2rem; padding: 0 0.75rem; font: inherit; font-size: 0.875rem; color: var(--t-text); background: var(--t-surface-strong);
+  border: 1px solid var(--t-border); border-radius: 8px; cursor: pointer;
+}
+.cm-live-edit:hover { background: var(--t-hover); }
+.cm-live-edit:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 1px; }
+
+/* the picture with its credit */
+.cm-live-figure { margin: 0.25rem 0; }
+.cm-live-img { display: block; max-width: 100%; max-height: 24rem; border-radius: 8px; border: 1px solid var(--t-hairline); }
+.cm-live-img-none { display: block; padding: 1.5rem; color: var(--t-text-muted); background: var(--t-hover); border-radius: 8px; }
+.cm-live-alt { margin: 0.25rem 0 0; font-size: 0.8125rem; color: var(--t-text-muted); }
+.cm-live-alt.missing { color: var(--t-danger); font-weight: 500; }
+.cm-live-credit { margin: 0.125rem 0 0; font-size: 0.875rem; font-style: italic; color: var(--t-text-muted); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .cm-live-edit { transition: background-color 120ms ease; }
+}
+
+/* focus in the live view: a 2 px bar between the handle and the text, not a box round the page */
+.cm .cm-editor.cm-mode-live.cm-focused { box-shadow: none; }
+.cm-editor.cm-mode-live.cm-focused::before {
+  content: ''; position: absolute; top: 0; bottom: 0; z-index: 1; pointer-events: none;
+  width: 3px; left: calc(var(--gutter, 4.5rem) - 0.5rem); background: var(--t-focus);
+}

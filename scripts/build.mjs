@@ -9,7 +9,7 @@
 //
 // Sources:  site.config.json · content/categories.json · content/posts/*.md · content/pages/*.html
 // Output:   index.html, post/, category/, label/, popular/, search/, author/, <page>/, 404.html,
-//           sitemap.xml, feed.xml, robots.txt, manifest.json, data/search.json, assets/share/*.jpg (link-preview pictures,
+//           sitemap.xml, feed.xml, robots.txt, manifest.json, data/search.json, data/post-index.json, assets/share/*.jpg (link-preview pictures,
 //           see scripts/lib/share.mjs) and assets/email/* (email pictures, see scripts/lib/email-images.mjs); both need Chromium
 //           and ffmpeg, otherwise the build only warns
 // Every generated file is recorded in .build-manifest.json so removed posts are cleaned up.
@@ -18,9 +18,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { parseFrontMatter } from './lib/frontmatter.mjs';
-import { markdown, addHeadingIds, plainText, slugify } from './lib/markdown.mjs';
-import { createRenderer, newsletterOn, newsletterSetting } from './lib/render.mjs';
+import { postRefs, postIndexJson } from './lib/post-index.mjs';
+import { markdown, slugify } from './lib/markdown.mjs';
+import { createRenderer, newsletterOn, newsletterSetting, statsSetting } from './lib/render.mjs';
 import { lintPost } from './lib/lint.mjs';
+import { checkPost, checkAuthor, SLUG_RE, bodyFacts, excerptOf, tagsOf } from './lib/validate.mjs';
 import { decodeList } from '../js/results-codec.js';
 import { letterOf } from '../js/results-app.js';
 import { buildIndex as buildPapersIndex } from '../js/papers-core.js';
@@ -29,17 +31,26 @@ import { buildPaperPages, yearPostMeta, SECTION_OF as PAPER_SECTION } from './li
 import { makeShareCards } from './lib/share.mjs';
 import { makeEmailImages, emailSpec } from './lib/email-images.mjs';
 import { licenseXml } from './lib/ai-policy.mjs';
+import { maintenanceSetting, coverOutput, checkUnpublished } from './lib/maintenance.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const args = new Set(argv);
 const CHECK_ONLY = args.has('--check');
+// --maintenance=site covers every page with the under-construction page for this build, --maintenance=off shows the real site whatever
+// site.config.json "maintenance" says (see docs/under-construction.md). Anything else is an error.
+const MAINT_FLAG = (argv.find((a) => a.startsWith('--maintenance=')) || '').slice('--maintenance='.length);
+// --out=<folder> writes the built site into that folder instead of the project (a preview that leaves the committed files, the link-preview
+// pictures and the manifests alone; serve it over the project with scripts/serve.mjs or any static server that falls back to the project)
+const OUT_ARG = argv.find((a) => a.startsWith('--out='));
+const OUT_DIR = OUT_ARG ? path.resolve(process.cwd(), OUT_ARG.slice('--out='.length)) : '';
+if (OUT_ARG && (!OUT_DIR || OUT_DIR === ROOT || ROOT.startsWith(OUT_DIR + path.sep))) { console.error('--out=<folder> needs a folder that is not the project and does not contain it'); process.exit(1); }
+const NO_WRITE = CHECK_ONLY || !!OUT_DIR; // nothing in the project is touched (pictures, manifests, built pages)
 const NO_SAMPLES = args.has('--no-samples');
 const API_OVERRIDE = argv.includes('--api') ? argv[argv.indexOf('--api') + 1] : null;
 const NEWSLETTER_FLAG = args.has('--newsletter');
 
 const RESERVED_TOP = new Set(['past-papers', 'pdf', 'view', 'post', 'category', 'label', 'popular', 'search', 'data', 'assets', 'css', 'js', 'content', 'scripts', 'worker', 'vendor', 'tag', 'results-data', 'results', 'author', '404', 'index', 'feed', 'sitemap']);
-const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const errors = [];
 const warnings = [];
@@ -118,6 +129,12 @@ if (config.commentsApi && !/^https?:\/\//.test(config.commentsApi)) fail('site.c
   if (nl.action === 'api' && !config.commentsApi) warn('site.config.json', `the newsletter needs "commentsApi"${NEWSLETTER_FLAG ? ' (or --api)' : ''}; the footer keeps the RSS button until it is set`);
 }
 const NEWSLETTER_ON = !errors.length && newsletterOn(config);
+// The visitor counter: site.config.json "stats" and the sample rate in content/stats-rate.json (changed by the CMS budget guard); the
+// builder writes { rate, consent } to data/stats.json, which js/stats.js reads (see statsSetting() in scripts/lib/render.mjs)
+let statsRateFile = null;
+try { statsRateFile = JSON.parse(fs.readFileSync(path.join(ROOT, 'content/stats-rate.json'), 'utf8')); } catch { statsRateFile = null; }
+const STATS = statsSetting(config.stats, statsRateFile);
+for (const [where, msg] of STATS.errors) fail(where, msg);
 if (config.adsense.sidebarSlot && !/^\d{6,20}$/.test(String(config.adsense.sidebarSlot).trim())) warn('site.config.json', '"adsense.sidebarSlot" should be only the numbers of the ad unit (data-ad-slot), for example "1234567890"; the sidebar ad is left out until it is');
 /* ------------------------------------------------- results search pages (front matter `app: results`)
    The nine NECTA results posts show a search app instead of an article (docs/superpowers/specs/2026-11-10-results-app-design.md). The data is
@@ -254,6 +271,7 @@ const postFiles = fs.existsSync(postsDir) ? fs.readdirSync(postsDir).filter((f) 
 const posts = [];
 const seen = new Map();
 let drafts = 0;
+const notices = []; // drafts taken offline for a while (front matter `unpublished: updating | review`): one notice page each, see checkUnpublished()
 let skippedSamples = 0;
 let noPapers = 0;
 const now = Date.now();
@@ -261,8 +279,13 @@ const now = Date.now();
 for (const file of postFiles) {
   const where = `content/posts/${file}`;
   const { data, body } = parseFrontMatter(fs.readFileSync(path.join(postsDir, file), 'utf8'));
+  // `unpublished`, `unpublishedNote`, `unpublishedAt` (set by the admin app when it takes a post offline): checked on every post file
+  const un = checkUnpublished(data, { file, categories: allCategories });
+  for (const m of un.errors) fail(where, m);
+  for (const m of un.warnings) warn(where, m);
   if (data.draft === true) {
     drafts++;
+    if (un.notice) notices.push({ ...un.notice, file });
     continue;
   }
   if (NO_SAMPLES && data.sample === true) {
@@ -274,92 +297,17 @@ for (const file of postFiles) {
     const k = /^necta-([a-z]+)-past-papers-(\d{4})/.exec(file);
     if (k && !papersYears[`${k[1]}-${k[2]}`]) { noPapers++; continue; }
   }
-  const slug = String(data.slug || file.replace(/\.[^.]+$/, ''));
-  if (!SLUG_RE.test(slug)) fail(where, `slug "${slug}" must be lowercase letters, numbers and hyphens`);
-  if (seen.has(slug)) fail(where, `slug "${slug}" is already used by ${seen.get(slug)}`);
-  seen.set(slug, file);
-  if (!data.title) fail(where, 'missing "title"');
-  if (!data.date) fail(where, 'missing "date" (YYYY-MM-DD)');
-  if (!data.category) fail(where, 'missing "category"');
-  const cat = allCategories.find((c) => c.slug === data.category);
-  if (data.category && !cat) fail(where, `unknown category "${data.category}". Known: ${[...catSlugs].join(', ')}`);
-  let label = null;
-  if (data.label) {
-    label = cat?.labels.find((l) => l.slug === data.label) || null;
-    if (cat && !label) fail(where, `unknown label "${data.label}" in category "${cat.slug}". Known: ${cat.labels.map((l) => l.slug).join(', ') || '(none)'}`);
-  }
-  // section: one or more sub-sections of the label (a list, or words separated by commas); see "sections" in content/categories.json
-  const sectionSlugs = Array.isArray(data.section) ? data.section.map(String) : data.section ? String(data.section).split(',').map((t) => t.trim()).filter(Boolean) : [];
-  if (sectionSlugs.length) {
-    if (!label) fail(where, '"section" needs a "label" (sections sit under a label)');
-    else for (const s of sectionSlugs) if (!(label.sections || []).some((x) => x.slug === s)) fail(where, `unknown section "${s}" in label "${label.slug}". Known: ${(label.sections || []).map((x) => x.slug).join(', ') || '(none)'}`);
-  }
-  const date = parseDate(data.date, where);
-  const updated = parseDate(data.updated, where, 'updated');
-  if (date && date.getTime() > now + 86400000) warn(where, `date ${data.date} is in the future; it is still published by this build`);
+  const checked = checkPost(data, body, { file, categories: allCategories, seen, exists: (rel) => fs.existsSync(path.join(ROOT, rel)), now, papersYears, resultsDataset, config });
+  for (const m of checked.errors) fail(where, m);
+  for (const m of checked.warnings) warn(where, m);
+  const { slug, cat, label, sectionSlugs, date, updated, imageFocus, app } = checked;
 
-  let html = /\.html$/i.test(file) ? body : markdown(body);
-  html = html.replace(/<(\/?)h1\b/gi, '<$1h2'); // the page title is the only <h1>
-  const withIds = addHeadingIds(html);
-  withIds.html = localizeHtml(withIds.html);
-  const text = plainText(withIds.html);
-  const words = text ? text.split(/\s+/).length : 0;
-  let excerpt = data.excerpt ? String(data.excerpt) : '';
-  if (!excerpt) {
-    excerpt = text.length > 155 ? `${text.slice(0, 155).replace(/\s+\S*$/, '')}…` : text;
-    warn(where, 'no "excerpt"; using the first sentence of the post');
-  } else if (excerpt.length > 190) warn(where, `excerpt is ${excerpt.length} characters; search engines cut it near 160`);
-  if (!data.image) warn(where, 'no "image"; the category picture is shown instead');
-  else if (/^\/?assets\//.test(String(data.image)) && !fs.existsSync(path.join(ROOT, String(data.image).replace(/^\//, '')))) fail(where, `image file not found: ${data.image}`);
-  // heroImage: a different picture for the article's own hero (the cover in `image` stays what cards, search, link previews and emails use);
-  // used by the combination guides, whose cover carries a badge that would sit under the title in the hero. A local file like image:
-  if (data.heroImage) {
-    if (!/^\/?assets\//.test(String(data.heroImage))) fail(where, `heroImage must be a picture in assets/ (got ${data.heroImage})`);
-    else if (!fs.existsSync(path.join(ROOT, String(data.heroImage).replace(/^\//, '')))) fail(where, `heroImage file not found: ${data.heroImage}`);
-    if (!data.heroImageAlt) warn(where, 'heroImage has no "heroImageAlt"; the hero picture is shown without a description');
-  }
-  // emailImage: only when the cover cannot be used in email (for example it shows real company logos); a local file like image:
-  if (data.emailImage) {
-    if (!/^\/?assets\//.test(String(data.emailImage))) fail(where, `emailImage must be a picture in assets/ (got ${data.emailImage})`);
-    else if (!fs.existsSync(path.join(ROOT, String(data.emailImage).replace(/^\//, '')))) fail(where, `emailImage file not found: ${data.emailImage}`);
-    if (!data.emailImageAlt) warn(where, 'emailImage has no "emailImageAlt"; emails show the picture without a description');
-  }
+  const withIds = bodyFacts(body, /\.html$/i.test(file), localizeHtml);
+  const { text, words } = withIds;
+  let excerpt = excerptOf(data, text);
   if (!cat || !date) continue;
-  const tags = Array.isArray(data.tags) ? data.tags : data.tags ? String(data.tags).split(',').map((t) => t.trim()).filter(Boolean) : [];
+  const tags = tagsOf(data.tags);
   const size = imageSize(data.image ? String(data.image) : '');
-  // imageFocus: 0 to 100, how far down the cover the link-preview picture looks (0 = top edge, 100 = bottom edge; default 40)
-  let imageFocus;
-  if (data.imageFocus !== undefined && data.imageFocus !== '') {
-    imageFocus = Number(data.imageFocus);
-    if (!Number.isFinite(imageFocus) || imageFocus < 0 || imageFocus > 100) {
-      warn(where, `"imageFocus: ${data.imageFocus}" must be a number from 0 to 100; using the default`);
-      imageFocus = undefined;
-    }
-  }
-  // app: results turns the post into the results search page (see resultsDataset above); it must be one of the nine NECTA results posts
-  let app = null;
-  if (String(data.app) === 'papers') {
-    const pm = /^necta-(csee|acsee|psle|ftna|qt|gatce|dsee|dtee)-past-papers-(\d{4})$/.exec(slug);
-    if (!pm || data.label !== 'examination-past-papers') fail(where, '"app: papers" is only for necta-<csee|acsee|psle|ftna|qt|gatce|dsee|dtee>-past-papers-<year> posts with label: examination-past-papers');
-    else {
-      const entry = papersYears[`${pm[1]}-${pm[2]}`];
-      if (!entry) fail(where, `no papers for ${pm[1]}-${pm[2]} in content/papers-manifest.json (run scripts/papers-manifest.mjs)`);
-      else {
-        const flat = entry.subjects.flatMap((s) => s.papers);
-        app = { type: 'papers', cat: pm[1], year: Number(pm[2]), exam: `${pm[1]}-${pm[2]}`, dataset: { subjects: entry.subjects, nSubjects: entry.subjects.length, papers: flat.length, pages: flat.reduce((n, x) => n + (x.pages || 0), 0) } };
-      }
-      if (body.trim()) fail(where, 'a past papers post has no body text: the page is made from the papers list');
-    }
-  } else if (data.app !== undefined) {
-    const m = /^necta-(csee|acsee|psle|ftna|sfna|dsee|dpee|dppee|dspee|dte|qt)-results-(\d{4})$/.exec(slug);
-    if (String(data.app) !== 'results') fail(where, `unknown "app: ${data.app}" (only "results" and "papers" exist)`);
-    else if (!m || data.label !== 'results' || !sectionSlugs.includes(m[1])) fail(where, '"app: results" is only for necta-<exam>-results-<year> posts with label: results and the matching section');
-    else {
-      const ds = resultsDataset(`${m[1]}-${m[2]}`);
-      app = { type: 'results', cat: m[1], year: Number(m[2]), exam: `${m[1]}-${m[2]}`, kind: m[1] === 'psle' || m[1] === 'sfna' ? 'primary' : 'secondary', dataset: ds ? { total: ds.total, online: ds.online, verified: ds.verified, key: ds.key || '', mirror: !!ds.mirror, archive: !!ds.archive, letters: ds.letters || null } : null, pending: !ds && !(config.resultsData.unavailable || []).includes(`${m[1]}-${m[2]}`), official: ds?.official || config.resultsData.datasets?.[`${m[1]}-${m[2]}`]?.official || '' };
-      if (body.trim()) fail(where, 'a results search post has no body text: the page is made by the app');
-    }
-  }
   // the title, description and excerpt of a past papers post come from its papers (never stale, nothing about solutions): see yearPostMeta()
   let paperMeta = null;
   if (app && app.type === 'papers') { paperMeta = yearPostMeta(app.cat, app.year, { subjects: app.dataset.subjects, papers: app.dataset.papers, nSubjects: app.dataset.nSubjects }); excerpt = paperMeta.excerpt; }
@@ -419,6 +367,18 @@ const categories = allCategories.map((c) => {
   };
 }).filter((c) => SHOW_EMPTY || !c.empty);
 
+// Under construction mode: site.config.json "maintenance" (and --maintenance=site|off); see scripts/lib/maintenance.mjs
+const maintenance = maintenanceSetting(config.maintenance, { flag: MAINT_FLAG, posts, categories });
+for (const [where, msg] of maintenance.errors) fail(where, msg);
+// two notices at one address (two drafts with the same slug) cannot both be written
+{
+  const first = new Map();
+  for (const n of notices) {
+    if (first.has(n.path)) fail(`content/posts/${n.file}`, `the notice for ${n.path} is already written for content/posts/${first.get(n.path)}`);
+    else first.set(n.path, n.file);
+  }
+}
+
 /* ------------------------------------------------------------------ pages */
 const pagesDir = path.join(ROOT, 'content/pages');
 const pageFiles = fs.existsSync(pagesDir) ? fs.readdirSync(pagesDir).filter((f) => /\.(html|md)$/i.test(f)).sort() : [];
@@ -448,7 +408,7 @@ for (const file of pageFiles) {
 }
 pages.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
 for (const a of authors) if (!a.name || !a.bio) fail('site.config.json', `each author needs "name" and "bio" (${a.name || '?'})`);
-for (const p of posts) if (p.author !== config.author && !authors.some((a) => a.name === p.author)) warn(`content/posts/${p.file}`, `author "${p.author}" has no entry in site.config.json "authors" (no author page or bio)`);
+for (const p of posts) { const m = checkAuthor(p.author, config); if (m) warn(`content/posts/${p.file}`, m); }
 
 if (errors.length) {
   console.error(`\n✖ ${errors.length} problem${errors.length > 1 ? 's' : ''} found. Nothing was built.\n`);
@@ -459,8 +419,8 @@ if (errors.length) {
 
 /* ------------------------------------------------------------------ build */
 const hashFile = (f) => (fs.existsSync(path.join(ROOT, f)) ? crypto.createHash('sha1').update(fs.readFileSync(path.join(ROOT, f))).digest('hex').slice(0, 8) : '');
-const versions = { 'css/style.css': hashFile('css/style.css'), 'css/results.css': hashFile('css/results.css'), 'js/results-app.js': hashFile('js/results-app.js'), 'js/results-codec.js': hashFile('js/results-codec.js'), 'js/motion.js': hashFile('js/motion.js'), 'js/site.js': hashFile('js/site.js'), 'js/engage.js': hashFile('js/engage.js'), 'js/manage.js': hashFile('js/manage.js'), 'js/listen.js': hashFile('js/listen.js'), 'js/pager.js': hashFile('js/pager.js'), 'js/subscribe.js': hashFile('js/subscribe.js'), 'js/turnstile.js': hashFile('js/turnstile.js'), 'js/status-theme.js': hashFile('js/status-theme.js'), 'js/newsletter.js': hashFile('js/newsletter.js'), 'js/notfound.js': hashFile('js/notfound.js'), 'js/notfound-posts.js': hashFile('js/notfound-posts.js'), 'js/reads.js': hashFile('js/reads.js'), 'js/hero-video.js': hashFile('js/hero-video.js') };
-if (manifestChanged && !CHECK_ONLY) fs.writeFileSync(manifestFile, `${JSON.stringify(resultsManifest, null, 2)}\n`);
+const versions = { 'css/style.css': hashFile('css/style.css'), 'css/results.css': hashFile('css/results.css'), 'js/results-app.js': hashFile('js/results-app.js'), 'js/results-codec.js': hashFile('js/results-codec.js'), 'js/motion.js': hashFile('js/motion.js'), 'js/site.js': hashFile('js/site.js'), 'js/engage.js': hashFile('js/engage.js'), 'js/manage.js': hashFile('js/manage.js'), 'js/listen.js': hashFile('js/listen.js'), 'js/pager.js': hashFile('js/pager.js'), 'js/subscribe.js': hashFile('js/subscribe.js'), 'js/turnstile.js': hashFile('js/turnstile.js'), 'js/status-theme.js': hashFile('js/status-theme.js'), 'js/newsletter.js': hashFile('js/newsletter.js'), 'js/notfound.js': hashFile('js/notfound.js'), 'js/notfound-posts.js': hashFile('js/notfound-posts.js'), 'js/reads.js': hashFile('js/reads.js'), 'js/stats.js': hashFile('js/stats.js'), 'js/hero-video.js': hashFile('js/hero-video.js'), 'css/maintenance.css': hashFile('css/maintenance.css'), 'js/maintenance.js': hashFile('js/maintenance.js') };
+if (manifestChanged && !NO_WRITE) fs.writeFileSync(manifestFile, `${JSON.stringify(resultsManifest, null, 2)}\n`);
 // Topic photographs: assets/img/topics/<name>-<width>.webp -> { name: [1280, 2560, 3840] }
 const heroSets = {};
 const topicsDir = path.join(ROOT, 'assets/img/topics');
@@ -483,14 +443,14 @@ for (const c of categories) {
   }
 }
 for (const p of posts) shareSpecs.push({ id: `post-${p.slug}`, source: localCover(p.image, p.category.image, config.heroImage), chip: p.category.name, focus: p.imageFocus });
-const share = makeShareCards(shareSpecs.filter((s) => s.source), { root: ROOT, host: new URL(config.siteUrl).host, dryRun: CHECK_ONLY });
+const share = makeShareCards(shareSpecs.filter((s) => s.source), { root: ROOT, host: new URL(config.siteUrl).host, dryRun: NO_WRITE });
 for (const m of share.warnings) warn('share pictures', m);
 
 // Email pictures (the welcome and new-article emails): post-, thumb- and video-<slug>.jpg and logo.png in assets/email/, see
 // scripts/lib/email-images.mjs. A post with a video gets a video- picture drawn from its own poster or cover, never a video frame;
 // emailImage: in the front matter replaces the cover in email (see emailSpec).
 const emailSpecs = posts.map((p) => emailSpec({ slug: p.slug, image: p.image, emailImage: p.emailImage, focus: p.imageFocus, videos: p.videos, categoryImage: p.category.image, heroImage: config.heroImage }));
-const email = makeEmailImages(emailSpecs, { root: ROOT, dryRun: CHECK_ONLY });
+const email = makeEmailImages(emailSpecs, { root: ROOT, dryRun: NO_WRITE });
 for (const m of email.warnings) warn('email pictures', m);
 
 // Questions readers asked that the team answered, saved by `node scripts/qa-sync.mjs` so search engines can read them in the page
@@ -556,6 +516,14 @@ posts.forEach((p, i) => {
     if (p.label) emit(pageFile(`/post/${p.category.slug}/${p.label.slug}/${a}/`), R.aliasStub(`/post/${p.category.slug}/${p.label.slug}/${a}/`, p.path, p.title, p));
   }
 });
+// An article taken offline for a while (draft + `unpublished: updating | review`): one notice page at its normal address. Never over a real page
+// or a redirect stub (a live post, an alias or another notice already holds the address); the post stays out of every list, sitemap and index.
+let noticesWritten = 0;
+for (const n of notices) {
+  if (out.has(pageFile(n.path))) { warn(`content/posts/${n.file}`, `unpublished notice not written: ${n.path} is already used by a published page or a redirect`); continue; }
+  emit(pageFile(n.path), R.unpublishedNotice({ path: n.path, state: n.state, note: n.note, at: n.at }));
+  noticesWritten++;
+}
 // /past-papers/<exam>/<subject>/ (hub) and /past-papers/<exam>/<subject>/<year>/ (the page a QR code opens); /past-papers/ and /past-papers/<exam>/ move to the label and section pages
 {
   const hubOf = new Map(paperPages.hubs.map((h) => [`${h.exam}/${h.slug}`, h]));
@@ -590,8 +558,25 @@ emit('robots.txt', R.robots());
 if (config.blockAiCrawlers) emit('license.xml', licenseXml({ abs: R.helpers.abs, answers: config.aiAnswers }));
 emit('manifest.json', R.manifest());
 emit('data/search.json', R.searchIndex());
+// every post file (drafts and app posts too): git blob id, aliases and pictures, for the admin CMS (scripts/lib/post-index.mjs)
+emit('data/post-index.json', postIndexJson(postFiles.map((file) => {
+  const bytes = fs.readFileSync(path.join(postsDir, file));
+  const b = crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  const { data, body } = parseFrontMatter(bytes.toString('utf8'));
+  return [file.replace(/\.[^.]+$/, ''), { b, ...postRefs(data, body) }];
+})));
 emit('data/tags.json', JSON.stringify(R.tagsJson()));
+// what js/stats.js reads before counting: the sample rate (0 = off) and the consent mode; tiny, so a browser may cache it (Pages: 10 minutes)
+emit('data/stats.json', JSON.stringify({ rate: STATS.rate, consent: STATS.consent }));
 if (Object.keys(papersYears).length) emit('data/papers-index.json', JSON.stringify(buildPapersIndex(papersManifest, PAPER_ORDER, Object.fromEntries(Object.entries(PAPER_EXAMS).map(([id, x]) => [id, x.who])), Object.fromEntries(Object.entries(PAPER_EXAMS).filter(([, x]) => x.group).map(([id, x]) => [id, x.group])), PAPER_GROUPS)));
+
+// Under construction: the last pass over everything built (scripts/lib/maintenance.mjs). Every public page, or only the pages named, is replaced
+// by the under-construction page at the same address; legal pages, /manage/, /newsletter/, redirect stubs and every non-HTML file stay as built.
+const cover = coverOutput(out, maintenance, {
+  posts,
+  contactMailto: config.contact.general || '',
+  render: (o) => R.maintenancePage({ ...o, title: maintenance.title, message: maintenance.message, eta: maintenance.eta }),
+});
 
 if (CHECK_ONLY) {
   report(0, 0);
@@ -601,9 +586,11 @@ if (CHECK_ONLY) {
 
 /* ------------------------------------------------------- write + cleanup */
 const MANIFEST = '.build-manifest.json';
+// --out=<folder>: write there, leave the project and its manifest alone
+const WRITE_TO = OUT_DIR || ROOT;
 const inRoot = (p) => {
-  const abs = path.resolve(ROOT, p);
-  return abs.startsWith(ROOT + path.sep) ? abs : null;
+  const abs = path.resolve(WRITE_TO, p);
+  return abs.startsWith(WRITE_TO + path.sep) ? abs : null;
 };
 let written = 0;
 for (const [relPath, content] of out) {
@@ -618,7 +605,7 @@ for (const [relPath, content] of out) {
 
 let removed = 0;
 const manifestPath = path.join(ROOT, MANIFEST);
-if (fs.existsSync(manifestPath)) {
+if (!OUT_DIR && fs.existsSync(manifestPath)) {
   let previous = [];
   try {
     previous = JSON.parse(fs.readFileSync(manifestPath, 'utf8')).files || [];
@@ -633,7 +620,7 @@ if (fs.existsSync(manifestPath)) {
     }
   }
 }
-fs.writeFileSync(manifestPath, JSON.stringify({ note: 'Files generated by scripts/build.mjs. Do not edit by hand.', files: [...out.keys()].sort() }, null, 1) + '\n');
+if (!OUT_DIR) fs.writeFileSync(manifestPath, JSON.stringify({ note: 'Files generated by scripts/build.mjs. Do not edit by hand.', files: [...out.keys()].sort() }, null, 1) + '\n');
 
 report(written, removed);
 
@@ -643,7 +630,9 @@ function report(w, r) {
   console.log(
     `\n✔ ${posts.length} post${posts.length === 1 ? '' : 's'}${sampleCount ? ` (${sampleCount} sample)` : ''}, ${categories.length} categories shown, ${pages.length} pages → ${out.size} files` +
       `${CHECK_ONLY ? '' : ` (${w} written, ${r} removed)`}` +
-      `${drafts ? ` · ${drafts} draft${drafts > 1 ? 's' : ''} skipped` : ''}${noPapers ? ` · ${noPapers} past-papers post${noPapers > 1 ? 's' : ''} left out (no retyped paper yet)` : ''}${skippedSamples ? ` · ${skippedSamples} sample${skippedSamples > 1 ? 's' : ''} left out` : ''}` +
+      `${drafts ? ` · ${drafts} draft${drafts > 1 ? 's' : ''} skipped${noticesWritten ? ` (${noticesWritten} with a notice page)` : ''}` : ''}${noPapers ? ` · ${noPapers} past-papers post${noPapers > 1 ? 's' : ''} left out (no retyped paper yet)` : ''}${skippedSamples ? ` · ${skippedSamples} sample${skippedSamples > 1 ? 's' : ''} left out` : ''}` +
+      `${maintenance.enabled ? `\n  ⚠ UNDER CONSTRUCTION is ON (${maintenance.scope === 'site' ? 'every page' : `${maintenance.pages.length} entr${maintenance.pages.length === 1 ? 'y' : 'ies'}`}): ${cover.covered} page${cover.covered === 1 ? '' : 's'} show the under-construction page, ${cover.kept} left as built (legal pages, /manage/, /newsletter/, redirects)${MAINT_FLAG ? ` [--maintenance=${MAINT_FLAG}]` : ''}` : MAINT_FLAG === 'off' ? '\n  (--maintenance=off: the site is shown as normal)' : ''}` +
+      `${OUT_DIR ? `\n  (--out: written to ${OUT_DIR}; the project was not touched)` : ''}` +
       `${config.commentsApi ? '' : '\n  (comments and reactions are OFF: set "commentsApi" in site.config.json once the Worker is deployed)'}`,
   );
 }

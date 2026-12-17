@@ -1,0 +1,13 @@
+* text=auto eol=lf
+scripts/tests/fixtures/** -text
+
+*.webp binary
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.ico binary
+*.pdf binary
+*.mp4 binary
+*.webm binary
+*.woff2 binary
+*.wasm binary

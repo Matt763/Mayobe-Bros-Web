@@ -198,6 +198,17 @@ const btn = (act, label, ic, extra = {}) =>
 /* ---------------- public API ---------------- */
 export function closeReader() { if (active) active.close(); }
 
+/** Tells the visitor counter (js/stats.js) that a PDF was opened: a past paper by its 16-hex name, a post's PDF by its assets/pdf/ path.
+ *  Every caller (the papers pages, the papers search, a ::pdf card in a post) comes through openReader, so this is the only place. */
+function countOpen(href) {
+  try {
+    if (!window.MBStats) return;
+    const p = new URL(href).pathname;
+    const m = /\/pdf\/([0-9a-f]{16})\.pdf$/.exec(p) || /\/(assets\/pdf\/[a-z0-9][a-z0-9_-]{0,99}\.pdf)$/.exec(p);
+    if (m) window.MBStats.event('pdf_open', m[1]);
+  } catch { /* counting never stops the reader */ }
+}
+
 export function openReader({ docs = [], index = 0, title = 'Document', subtitle = '', trust = [], onClose } = {}) {
   TRUST = trust.map((t) => { try { return new URL(t, location.href).origin; } catch { return ''; } }).filter(Boolean);
   const list = docs.map((d) => {
@@ -210,6 +221,7 @@ export function openReader({ docs = [], index = 0, title = 'Document', subtitle 
   if (!list.length) throw new TypeError('openReader: only .pdf URLs on this site (or a trusted host) can be opened');
   const at = Math.max(0, Math.min(list.length - 1, index | 0));
   const { href, label, stem, patchHref } = list[at];
+  countOpen(href);
   let opener = document.activeElement;
   let pushed = false;
   if (active) { opener = active.opener || opener; pushed = active.pushed; active.pushed = false; active.close({ restoreFocus: false, silent: true }); }

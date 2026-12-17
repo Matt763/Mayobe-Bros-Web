@@ -9,6 +9,10 @@ import { papersAppHtml, EXAMS as PAPER_EXAMS, GROUPS as PAPER_GROUPS, SEARCH_ORD
 import { subjectYearHtml, subjectHubHtml, subjectYearMeta, subjectHubMeta, nameForms, SECTION_OF, yearPostSlug } from './papers-pages.mjs';
 import { papersSearchHtml } from './papers-search.mjs';
 import { aiRobotsGroups, AI_TERMS_DATE } from './ai-policy.mjs';
+import { maintenanceBodyHtml, noticeBodyHtml } from './maintenance.mjs';
+// the day the Privacy and Cookie Policies began to describe the visit counter (shown as their date while stats.enabled is true)
+const STATS_POLICY_DATE = '2026-12-14';
+const STATS_POLICY_PAGES = ['privacy-policy', 'cookie-policy'];
 
 /* ------------------------------------------------------------------ icons */
 const ICONS = {
@@ -128,6 +132,30 @@ export function newsletterSetting(action, flag = false) {
 // On only when there is a comments API to post to.
 export const newsletterOn = (config) => !!(config.commentsApi || '').trim() && config.newsletterAction === 'api';
 
+/* The visitor counter (js/stats.js, Stats phase). site.config.json "stats" = { enabled, consent, budget }: enabled puts the script on every
+   page that has the comments API (it posts to <commentsApi>/v1/hit), consent "none" counts at once, "accept" only after the cookie notice's
+   Accept, budget is the counter's share of the Worker's daily requests (read by the CMS budget guard). content/stats-rate.json =
+   { rate, set: 'YYYY-MM-DD', reason } is the sample rate the guard changes: 0 = off, 1 = every view, 2 or 4 = one view in 2 or 4 (the Worker
+   honours only these). The builder writes { rate, consent } to /data/stats.json, which the script reads. Errors come as [file, message]. */
+export const STATS_RATES = Object.freeze([0, 1, 2, 4]);
+export function statsSetting(stats, rateFile) {
+  const s = stats === undefined || stats === null ? { enabled: false, consent: 'none', budget: 50000 } : stats;
+  const errors = [];
+  const enabled = s.enabled === undefined ? false : s.enabled;
+  const consent = s.consent === undefined ? 'none' : s.consent;
+  const budget = s.budget === undefined ? 50000 : s.budget;
+  if (typeof enabled !== 'boolean') errors.push(['site.config.json', '"stats.enabled" must be true or false (true = the visitor counter js/stats.js is on every page)']);
+  if (consent !== 'none' && consent !== 'accept') errors.push(['site.config.json', '"stats.consent" must be "none" (views are counted at once) or "accept" (only after the reader pressed Accept)']);
+  if (!Number.isInteger(budget) || budget < 1 || budget > 100000) errors.push(['site.config.json', '"stats.budget" must be a whole number from 1 to 100000 (the counter\'s share of the Worker\'s daily requests)']);
+  const r = rateFile && typeof rateFile === 'object' ? rateFile : null;
+  if (!r) errors.push(['content/stats-rate.json', 'must be { "rate": 0 | 1 | 2 | 4, "set": "YYYY-MM-DD", "reason": "..." }']);
+  else {
+    if (!STATS_RATES.includes(r.rate)) errors.push(['content/stats-rate.json', `"rate" must be 0 (counter off), 1 (every view), 2 or 4 (one view in 2 or 4), not ${JSON.stringify(r.rate)}`]);
+    else if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.set)) || typeof r.reason !== 'string') errors.push(['content/stats-rate.json', '"set" must be a date like 2026-12-09 and "reason" a short text']);
+  }
+  return { enabled, consent, budget, rate: r && STATS_RATES.includes(r.rate) ? r.rate : 0, errors };
+}
+
 export function createRenderer(ctx) {
   const { config, categories, posts, pages, authors, versions, heroSets = {}, shareCards = new Map(), emailImages = new Map(), qa = {}, popularRanked = [], resultsLastmod = '', papersSearch = false, paperPages = null } = ctx;
   const base = (config.basePath || '').replace(/\/$/, '');
@@ -136,6 +164,8 @@ export function createRenderer(ctx) {
   const copyGuard = { mode: 'attribute', minChars: 160, ...config.copyGuard };
   const api = (config.commentsApi || '').replace(/\/$/, '');
   const newsletter = newsletterOn(config);
+  // the visitor counter: only with the comments API (it posts to <api>/v1/hit, an origin connect-src already lists) and stats.enabled
+  const statsOn = !!api && !!(config.stats && config.stats.enabled === true);
   const adsenseId = (config.adsense?.client || '').trim();
   const cfToken = /^[a-f0-9]{32}$/.test(config.analytics?.cloudflareToken || '') ? config.analytics.cloudflareToken : ''; // Cloudflare Web Analytics: no cookies, so it loads for every visitor
   const gtmId = /^GTM-[A-Z0-9]{4,12}$/.test(config.analytics?.gtmId || '') ? config.analytics.gtmId : '';
@@ -198,9 +228,9 @@ export function createRenderer(ctx) {
      protection without a real header), and a policy cannot be checked by a test alone: after changing a host, load a post, press play on a video
      and press Accept with the browser console open. When ads are switched on (adsense.autoAds), re-test ads: Google's host list changes. */
   const adsOn = !!(adsenseId && config.adsense?.autoAds);
-  function contentSecurityPolicy(inlineScripts, bare, extraConnect = [], pdfjs = false, turnstile = false) {
+  function contentSecurityPolicy(inlineScripts, bare, extraConnect = [], pdfjs = false, turnstile = false, isolated = false) {
     let apiOrigin = '';
-    try { apiOrigin = api ? new URL(api).origin : ''; } catch { apiOrigin = ''; }
+    try { apiOrigin = api && !isolated ? new URL(api).origin : ''; } catch { apiOrigin = ''; } // isolated (the under-construction page): nothing but this site's own files
     const hashes = inlineScripts.map((t) => `'sha256-${createHash('sha256').update(t, 'utf8').digest('base64')}'`);
     const google = ['https://*.google-analytics.com', 'https://analytics.google.com', 'https://*.analytics.google.com', 'https://*.googletagmanager.com', 'https://*.g.doubleclick.net', 'https://www.google.com'];
     const script = ["'self'", ...hashes];
@@ -230,23 +260,26 @@ export function createRenderer(ctx) {
     ].join('; ');
   }
   // Puts the policy first in <head> (right after the viewport tag, before any script) and a referrer policy on pages that do not set their own.
-  function withPolicy(headHtml, bare, noReferrer, extraConnect = [], pdfjs = false, turnstile = false) {
+  function withPolicy(headHtml, bare, noReferrer, extraConnect = [], pdfjs = false, turnstile = false, isolated = false) {
     const inline = [...headHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
-    const tag = `<meta http-equiv="Content-Security-Policy" content="${e(contentSecurityPolicy(inline, bare, extraConnect, pdfjs, turnstile))}">${noReferrer ? '' : '\n<meta name="referrer" content="strict-origin-when-cross-origin">'}`;
+    const tag = `<meta http-equiv="Content-Security-Policy" content="${e(contentSecurityPolicy(inline, bare, extraConnect, pdfjs, turnstile, isolated))}">${noReferrer ? '' : '\n<meta name="referrer" content="strict-origin-when-cross-origin">'}`;
     return headHtml.replace('<meta name="viewport" content="width=device-width, initial-scale=1">', (m) => `${m}\n${tag}`);
   }
 
-  function head({ title, description, path, share = '', imageAlt = '', type = 'website', jsonLd = [], noindex = false, article = null, preload = '', noReferrer = false, bare = false, skeleton = false, connect = [], pdfjs = false, turnstile = false }) {
+  // robots: the whole robots meta text when a page needs its own (the under-construction page asks for "noarchive" only, the notice for an
+  // unpublished article for "noindex, nofollow"); sheets: the stylesheets to link instead of css/style.css alone; isolated: no comments Worker
+  // origin in the policy and no preconnect to it (the under-construction page makes no request of any kind beyond its own files)
+  function head({ title, description, path, share = '', imageAlt = '', type = 'website', jsonLd = [], noindex = false, article = null, preload = '', noReferrer = false, bare = false, skeleton = false, connect = [], pdfjs = false, turnstile = false, robots: robotsText = '', sheets = null, isolated = false, plainTitle = false }) {
     // the brand is added only when the whole title still fits in search results (about 60 characters)
     // a title that already ends with the brand ("NECTA CSEE RESULTS 2025 | MAYOBE BROS") is not branded twice, and og:title / twitter:title drop it
     const brandTail = new RegExp(`\\s*\\|\\s*${config.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i');
     const hasBrand = brandTail.test(title), shareTitle = title.replace(brandTail, '');
     const branded = `${title} | ${config.name}`;
-    const fullTitle = title === config.title || hasBrand || branded.length > 62 ? title : branded;
+    const fullTitle = plainTitle || title === config.title || hasBrand || branded.length > 62 ? title : branded;
     const url = abs(path);
     const si = shareImage(share, imageAlt);
     const img = si.url;
-    const robots = noindex ? 'noindex, follow' : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
+    const robots = robotsText || (noindex ? 'noindex, follow' : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1');
     const ogSize = `\n<meta property="og:image:secure_url" content="${img}">\n<meta property="og:image:type" content="${si.type}">\n<meta property="og:image:width" content="${si.w}">\n<meta property="og:image:height" content="${si.h}">${si.alt ? `\n<meta property="og:image:alt" content="${e(si.alt)}">` : ''}`;
     const art = article
       ? `
@@ -283,10 +316,10 @@ export function createRenderer(ctx) {
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${e(shareTitle)}">
 <meta name="twitter:description" content="${e(description)}">
-<meta name="twitter:image" content="${img}">${si.alt ? `\n<meta name="twitter:image:alt" content="${e(si.alt)}">` : ''}${art}${preload ? `\n<link rel="preload" as="image" href="${preload}"${topicSet(preload) ? ` imagesrcset="${topicSet(preload)}" imagesizes="100vw"` : ''} fetchpriority="high">` : ''}${api ? `\n<link rel="preconnect" href="${new URL(api).origin}" crossorigin>` : ''}
+<meta name="twitter:image" content="${img}">${si.alt ? `\n<meta name="twitter:image:alt" content="${e(si.alt)}">` : ''}${art}${preload ? `\n<link rel="preload" as="image" href="${preload}"${topicSet(preload) ? ` imagesrcset="${topicSet(preload)}" imagesizes="100vw"` : ''} fetchpriority="high">` : ''}${api && !isolated ? `\n<link rel="preconnect" href="${new URL(api).origin}" crossorigin>` : ''}
 <script>(function(){var d=document.documentElement,t=null;d.classList.add('js');try{t=localStorage.getItem('theme')}catch(e){}if(t==='dark')d.classList.add('dark');else if(t==='light')d.classList.add('light');else if(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)d.classList.add('dark')})();</script>
-${skeleton ? `<style>${skeletonCss}</style>\n<script>${skeletonScript(assetUrl('css/style.css'))}</script>\n<link rel="preload" as="style" href="${assetUrl('css/style.css')}">` : `<link rel="stylesheet" href="${assetUrl('css/style.css')}">`}${jsonLd.map((j) => `\n<script type="application/ld+json">${json(j)}</script>`).join('')}`;
-    return withPolicy(out, bare, noReferrer, connect, pdfjs, turnstile);
+${skeleton ? `<style>${skeletonCss}</style>\n<script>${skeletonScript(assetUrl('css/style.css'))}</script>\n<link rel="preload" as="style" href="${assetUrl('css/style.css')}">` : (sheets || ['css/style.css']).map((f) => `<link rel="stylesheet" href="${assetUrl(f)}">`).join('\n')}${jsonLd.map((j) => `\n<script type="application/ld+json">${json(j)}</script>`).join('')}`;
+    return withPolicy(out, bare, noReferrer, connect, pdfjs, turnstile, isolated);
   }
 
   /* ------------------------------------------------------------- header */
@@ -338,7 +371,7 @@ ${skeleton ? `<style>${skeletonCss}</style>\n<script>${skeletonScript(assetUrl('
       .join('');
     const resultsHub = categories.flatMap((c) => c.labels.map((l) => ({ c, l }))).find((x) => (x.l.sections || []).length);
     const drawerResults = resultsHub
-      ? `<section class="drawer-results" aria-labelledby="drawer-res-h"><p class="drawer-res-h" id="drawer-res-h">${icon('award', 16)} Exam results</p><div class="drawer-res-chips">${resultsHub.l.sections.slice(0, 6).map((x) => `<a href="${u(`/category/${resultsHub.c.slug}/${resultsHub.l.slug}/${x.slug}/`)}">${e(x.short || x.name)}</a>`).join('')}<a class="drawer-res-all" href="${u(`/category/${resultsHub.c.slug}/${resultsHub.l.slug}/`)}">All ${icon('arrowRight', 14)}</a></div></section>`
+      ? `<section class="drawer-results" aria-labelledby="drawer-res-h"><p class="drawer-res-h" id="drawer-res-h">Exam results</p><div class="drawer-res-chips">${resultsHub.l.sections.slice(0, 6).map((x) => `<a href="${u(`/category/${resultsHub.c.slug}/${resultsHub.l.slug}/${x.slug}/`)}">${e(x.short || x.name)}</a>`).join('')}<a class="drawer-res-all" href="${u(`/category/${resultsHub.c.slug}/${resultsHub.l.slug}/`)}">All ${icon('arrowRight', 14)}</a></div></section>`
       : '';
     const brand = `<img src="${resolveImage(config.logoSmall || config.logo)}" alt="${e(config.name)}" width="246" height="48">`;
     return `<a class="skip-link" href="#main">Skip to content</a>
@@ -499,17 +532,17 @@ ${skeleton ? `<style>${skeletonCss}</style>\n<script>${skeletonScript(assetUrl('
     return `<!doctype html>
 <html lang="${config.language}" data-base="${base}"${api ? ` data-api="${e(api)}"` : ''}${config.turnstileSiteKey ? ` data-turnstile="${e(config.turnstileSiteKey)}"` : ''}${adsenseId ? ` data-adsense="${e(adsenseId)}"` : ''}${gtmId ? ` data-gtm="${e(gtmId)}"` : ''}>
 <head>
-${head({ ...meta, skeleton: !meta.notFound })}
+${head({ ...meta, skeleton: !meta.notFound && !meta.noSkeleton, ...(meta.noSkeleton ? { sheets: ['css/style.css', ...(meta.extraCss || [])] } : {}) })}
 </head>
 <body class="${meta.bodyClass || ''}"${ads ? ' data-ads="1"' : ''}>
-${meta.notFound ? '' : `${skeletonHtml(meta.bodyClass === 'page-post' || !!meta.skeletonLeft)}\n<link rel="stylesheet" href="${assetUrl('css/style.css')}">\n${(meta.extraCss || []).map((f) => `<link rel="stylesheet" href="${assetUrl(f)}" data-extra>\n`).join('')}`}${header(cur)}
+${meta.notFound || meta.noSkeleton ? '' : `${skeletonHtml(meta.bodyClass === 'page-post' || !!meta.skeletonLeft)}\n<link rel="stylesheet" href="${assetUrl('css/style.css')}">\n${(meta.extraCss || []).map((f) => `<link rel="stylesheet" href="${assetUrl(f)}" data-extra>\n`).join('')}`}${header(cur)}
 <main id="main">
 ${body}
 </main>
 ${meta.footer === false ? '' : footer()}
 ${SEARCH_MODAL()}
 <script src="${assetUrl('js/motion.js')}" defer></script>
-${config.turnstileSiteKey && !meta.app ? `<script src="${assetUrl('js/turnstile.js')}" defer></script>\n` : ''}${meta.notFound ? `<script src="${assetUrl('js/notfound.js')}" defer></script>\n<script src="${assetUrl('js/notfound-posts.js')}" defer></script>\n` : ''}<script src="${assetUrl('js/site.js')}" defer></script>${meta.heroVideo ? `\n<script src="${assetUrl('js/hero-video.js')}" defer></script>` : ''}${meta.listen ? `\n<script src="${assetUrl('js/listen.js')}" defer></script>` : ''}${meta.listen && copyGuard.mode !== 'off' ? `\n<script src="${assetUrl('js/copy-note.js')}" defer data-copy-mode="${copyGuard.mode}" data-copy-min="${copyGuard.minChars}"></script>` : ''}${!meta.app && body.includes('class="table-wrapper"') ? `\n<script src="${assetUrl('js/tables.js')}" defer></script>` : ''}${!meta.app && (body.includes('class="pagination"') || body.includes('hero-listing')) ? `\n<script src="${assetUrl('js/pager.js')}" defer></script>` : ''}${api && !meta.app ? `\n<script src="${assetUrl('js/engage.js')}" defer></script>` : ''}${api && meta.listen ? `\n<script src="${assetUrl('js/reads.js')}" defer></script>` : ''}${api && meta.contact ? `\n<script src="${assetUrl('js/contact.js')}" defer></script>` : ''}${api && meta.manage ? `\n<script src="${assetUrl('js/manage.js')}" defer></script>` : ''}${newsletter ? `\n<script src="${assetUrl('js/subscribe.js')}" defer></script>` : ''}${(meta.moduleScripts || []).map((f) => `\n<script type="module" src="${assetUrl(f)}"></script>`).join('')}${newsletter && meta.newsletterPage ? `\n<script src="${assetUrl('js/newsletter.js')}" defer></script>` : ''}${cfToken && !meta.manage && !meta.newsletterPage ?`\n<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${cfToken}"}'></script>` : ''}
+${config.turnstileSiteKey && !meta.app ? `<script src="${assetUrl('js/turnstile.js')}" defer></script>\n` : ''}${meta.notFound ? `<script src="${assetUrl('js/notfound.js')}" defer></script>\n<script src="${assetUrl('js/notfound-posts.js')}" defer></script>\n` : ''}<script src="${assetUrl('js/site.js')}" defer></script>${statsOn && !meta.manage && !meta.newsletterPage ? `\n<script src="${assetUrl('js/stats.js')}" defer data-api="${e(api)}"${meta.notFound || meta.stats404 ? ' data-404="1"' : ''}></script>` : ''}${meta.heroVideo ? `\n<script src="${assetUrl('js/hero-video.js')}" defer></script>` : ''}${meta.listen ? `\n<script src="${assetUrl('js/listen.js')}" defer></script>` : ''}${meta.listen && copyGuard.mode !== 'off' ? `\n<script src="${assetUrl('js/copy-note.js')}" defer data-copy-mode="${copyGuard.mode}" data-copy-min="${copyGuard.minChars}"></script>` : ''}${!meta.app && body.includes('class="table-wrapper"') ? `\n<script src="${assetUrl('js/tables.js')}" defer></script>` : ''}${!meta.app && (body.includes('class="pagination"') || body.includes('hero-listing')) ? `\n<script src="${assetUrl('js/pager.js')}" defer></script>` : ''}${api && !meta.app ? `\n<script src="${assetUrl('js/engage.js')}" defer></script>` : ''}${api && meta.listen ? `\n<script src="${assetUrl('js/reads.js')}" defer></script>` : ''}${api && meta.contact ? `\n<script src="${assetUrl('js/contact.js')}" defer></script>` : ''}${api && meta.manage ? `\n<script src="${assetUrl('js/manage.js')}" defer></script>` : ''}${newsletter ? `\n<script src="${assetUrl('js/subscribe.js')}" defer></script>` : ''}${(meta.moduleScripts || []).map((f) => `\n<script type="module" src="${assetUrl(f)}"></script>`).join('')}${newsletter && meta.newsletterPage ? `\n<script src="${assetUrl('js/newsletter.js')}" defer></script>` : ''}${cfToken && !meta.manage && !meta.newsletterPage ?`\n<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${cfToken}"}'></script>` : ''}
 </body>
 </html>
 `;
@@ -1128,7 +1161,6 @@ ${discover()}`;
   <div class="ap-card" data-reveal>
     ${authorAvatar(a)}
     <div class="ap-main">
-      ${a.role ? `<p class="ap-eyebrow">${e(a.role)}</p>` : ''}
       <h2 class="ap-name">About ${e(a.name)}</h2>
       <div class="ap-bio">${bio}</div>
       <div class="ap-actions">
@@ -1252,12 +1284,23 @@ ${inner}
   }
 
   function staticPage(pg) {
+    // the two policy pages that describe the visit counter carry its date as their "Last updated" while it is on (nothing changes while it is off)
+    const statsDate = new Date(`${STATS_POLICY_DATE}T00:00:00Z`);
+    const updated = statsOn && STATS_POLICY_PAGES.includes(pg.slug) && (!pg.updated || pg.updated < statsDate) ? statsDate : (pg.updated || new Date());
     // {{#comments}}...{{/comments}} is kept only when the comments server is switched on; {{^comments}}...{{/comments}} only when it is not
     const fill = (h) =>
       h
         .replace(/\{\{#comments\}\}([\s\S]*?)\{\{\/comments\}\}/g, (_m, t) => (api ? t : ''))
         .replace(/\{\{\^comments\}\}([\s\S]*?)\{\{\/comments\}\}/g, (_m, t) => (api ? '' : t))
         // {{#newsletter}}...{{/newsletter}} only when the newsletter is on (newsletterAction "api" with a comments API); {{^newsletter}} when it is not
+        // {{#stats-accept}} only when the visit counter is on AND waits for Accept; {{^stats-accept}} when it is off or counts at once. {{#stats}} / {{^stats}}:
+        // the counter is on (the same test as the js/stats.js tag). Order matters: the longer name first.
+        .replace(/\{\{#stats-accept\}\}([\s\S]*?)\{\{\/stats-accept\}\}/g, (_m, t) => (statsOn && config.stats.consent === 'accept' ? t : ''))
+        .replace(/\{\{\^stats-accept\}\}([\s\S]*?)\{\{\/stats-accept\}\}/g, (_m, t) => (statsOn && config.stats.consent === 'accept' ? '' : t))
+        .replace(/\{\{#stats\}\}([\s\S]*?)\{\{\/stats\}\}/g, (_m, t) => (statsOn ? t : ''))
+        .replace(/\{\{\^stats\}\}([\s\S]*?)\{\{\/stats\}\}/g, (_m, t) => (statsOn ? '' : t))
+        // the opt-out of the visit counter: js/stats.js wires the button and writes the state text (it also answers #stats-off / #stats-on)
+        .replace(/\{\{stats-optout\}\}/g, () => '<p><button type="button" class="btn btn-outline" data-stats-toggle>Stop or start counting</button></p><p data-stats-state role="status"></p>')
         .replace(/\{\{#newsletter\}\}([\s\S]*?)\{\{\/newsletter\}\}/g, (_m, t) => (newsletter ? t : ''))
         .replace(/\{\{\^newsletter\}\}([\s\S]*?)\{\{\/newsletter\}\}/g, (_m, t) => (newsletter ? '' : t))
         .replace(/\{\{#turnstile\}\}([\s\S]*?)\{\{\/turnstile\}\}/g, (_m, t) => (config.turnstileSiteKey ? t : ''))
@@ -1272,7 +1315,7 @@ ${inner}
         .replace(/\{\{mail:(general|support|executive)\}\}/g, (_m, k) => config.contact[k])
         .replace(/\{\{site-name\}\}/g, e(config.name))
         .replace(/\{\{site-url\}\}/g, e(siteUrl))
-        .replace(/\{\{updated\}\}/g, fmtDate(pg.updated || new Date(), true));
+        .replace(/\{\{updated\}\}/g, fmtDate(updated, true));
     const withIds = addHeadingIds(fill(pg.html));
     // {{latest-posts:N}} (N 1 to 6): the newest articles as horizontal cards, hidden until a page script shows them (/manage/, /newsletter/).
     // Filled after the heading ids, so the card titles do not join the page's contents list.
@@ -1291,7 +1334,7 @@ ${inner}
       ? `<div class="doc wrap">
   <aside class="doc-toc" aria-label="On this page">${toc.filter((t) => t.level === 2).length > 2 ? `<p class="aside-title">On this page</p>${tocList(toc)}` : ''}</aside>
   <div class="prose-page">
-    ${pg.updatedLabel ? '' : `<p class="doc-updated">Last updated: ${fmtDate(pg.updated || new Date(), true)}</p>`}
+    ${pg.updatedLabel ? '' : `<p class="doc-updated">Last updated: ${fmtDate(updated, true)}</p>`}
 ${withIds.html}
   </div>
   <aside class="doc-rail" aria-label="Related pages"><p class="aside-title">Other policies</p><ul>${rail.map((p) => `<li><a href="${u(`/${p.slug}/`)}">${e(p.title)}</a></li>`).join('')}</ul><div class="aside-box"><strong>Questions?</strong><p>Email <a href="mailto:${e(config.contact.general)}">${e(config.contact.general)}</a></p></div></aside>
@@ -1335,6 +1378,39 @@ ${withIds.html}
     <p class="sr-only" role="status" aria-live="polite" data-nf-pager-status></p>
   </div>
 </section>`,
+    );
+  }
+
+  /* Under construction (scripts/lib/maintenance.mjs, docs/under-construction.md): a bare page with the crew at work, written over the
+     site's pages by the build's last pass. It makes no request beyond this site's own files (isolated policy, no analytics, ads, comments or
+     newsletter scripts), keeps the canonical on the page's own address and asks only for "noarchive" (the page must not drop out of the index).
+     `path` is the address being covered, `contactHref` a link that still works while that page is covered (a mailto when /contact/ is). */
+  function maintenancePage({ path: pagePath, title, message, eta = '', contactHref = '', is404 = false }) {
+    const socials = [['whatsapp', 'WhatsApp channel'], ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['twitter', 'X'], ['linkedin', 'LinkedIn']].filter(([k]) => /^https:\/\//.test(config.social?.[k] || ''));
+    const meta = { title, description: message, path: pagePath, robots: is404 ? 'noindex, noarchive' : 'noarchive', bare: true, isolated: true, plainTitle: true, sheets: ['css/maintenance.css'], jsonLd: [] };
+    return `<!doctype html>
+<html lang="${config.language}">
+<head>
+${head(meta)}
+</head>
+<body class="mt-page">
+${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveImage(config.logoSmall || config.logo), contactHref: contactHref.startsWith('/') ? u(contactHref) : contactHref, socials: socials.map(([k, l]) => ({ label: l, href: config.social[k], icon: brandIcon(k === 'twitter' ? 'x' : k, 18) })), icons: { mail: icon('mail', 18), clock: icon('clock', 18) } })}
+<script src="${assetUrl('js/maintenance.js')}" defer></script>
+</body>
+</html>
+`;
+  }
+
+  /* The page at the address of an article that was taken offline for a while (front matter draft: true + unpublished: updating | review, see
+     checkUnpublished() in scripts/lib/maintenance.mjs). The site's own header and footer like the 404 page, no ads, noindex. */
+  function unpublishedNotice({ path: pagePath, state, note = '', at = '' }) {
+    const review = state === 'review';
+    const heading = review ? 'This article is under review' : 'This article is not available right now';
+    const text = review ? 'We are checking it and will publish it again when it is ready.' : 'We are updating it and it will be back soon.';
+    return layout(
+      { title: heading, description: `${text} Meanwhile, the home page and all of our other articles are open.`, path: pagePath, robots: 'noindex, nofollow', noSkeleton: true, extraCss: ['css/maintenance.css'], stats404: true, adKind: 'notfound', bodyClass: 'page-unpublished' },
+      {},
+      noticeBodyHtml({ state, heading, text, note, at: at ? fmtDate(new Date(`${at}T00:00:00Z`), true) : '', home: u('/'), all: u('/post/'), arrowRight: icon('arrowRight', 18), homeIcon: icon('home', 18) }),
     );
   }
 
@@ -2209,5 +2285,5 @@ ${items.map((p) => `  <item>
     );
   }
 
-  return { papersSubjectYearPage, papersSubjectHubPage, resultsShell, authorsIndex, popularList, rssPage, sitemapHtml, tagTopics, tagsIndex, tagsJson, tagPage, home, category, categoriesIndex, labelsIndex, postsDirectory, popular, searchPage, staticPage, authorPage, notFound, post, aliasStub, sitemaps, feed, robots, manifest, searchIndex, helpers: { u, abs } };
+  return { maintenancePage, unpublishedNotice, papersSubjectYearPage, papersSubjectHubPage, resultsShell, authorsIndex, popularList, rssPage, sitemapHtml, tagTopics, tagsIndex, tagsJson, tagPage, home, category, categoriesIndex, labelsIndex, postsDirectory, popular, searchPage, staticPage, authorPage, notFound, post, aliasStub, sitemaps, feed, robots, manifest, searchIndex, helpers: { u, abs } };
 }

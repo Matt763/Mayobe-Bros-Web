@@ -17,8 +17,11 @@ function countSyllables(word) {
   return Math.max(1, m ? m.length : 1);
 }
 
+/** The sentences of plain text: each ends at . ! or ? and holds a letter (also the admin app's stats strip). */
+export const sentencesOf = (text) => text.split(/(?<=[.!?])\s+/).filter((s) => /[a-z]/i.test(s));
+
 export function readability(text) {
-  const sentences = text.split(/(?<=[.!?])\s+/).filter((s) => /[a-z]/i.test(s));
+  const sentences = sentencesOf(text);
   const words = text.match(/[A-Za-z][A-Za-z'’-]*/g) || [];
   if (!sentences.length || !words.length) return { grade: 0, avgSentence: 0 };
   const syl = words.reduce((a, w) => a + countSyllables(w), 0);
@@ -39,12 +42,12 @@ export function lintPost(p, md = '') {
   if (hits.length) w.push(`AI-sounding phrases found: ${hits.slice(0, 6).join(', ')}`);
   const dashes = (p.html.match(/—/g) || []).length;
   if (dashes > 3) w.push(`${dashes} em dashes; use commas or full stops instead`);
-  if (!/<h2[^>]*>[^<]*(sources|further reading|references)/i.test(p.html)) w.push('no "Sources and further reading" section');
-  const external = (p.html.match(/<a [^>]*href="https?:\/\/(?!(?:www\.)?mayobebros\.com)/gi) || []).length;
+  if (!/<h2[^<>]*>[^<]*(sources|further reading|references)/i.test(p.html)) w.push('no "Sources and further reading" section');
+  const external = (p.html.match(/<a [^<>]*href="https?:\/\/(?!(?:www\.)?mayobebros\.com)/gi) || []).length;
   if (external < 1) w.push('no external source links; factual posts should cite real sources');
   if (/mayobebros\.com\/post\//i.test(p.html)) w.push('absolute links to mayobebros.com posts; use site-relative links like /post/...');
   // the poster inside a video's play button is decorative on purpose (alt=""): the button has its own aria-label and the figure a caption
-  const imgs = [...p.html.replace(/<button class="video-load"[\s\S]*?<\/button>/gi, '').replace(/<img class="pdf-cover"[^>]*>/gi, '').matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
+  const imgs = [...p.html.replace(/<button class="video-load"[\s\S]*?<\/button>/gi, '').replace(/<img class="pdf-cover"[^<>]*>/gi, '').matchAll(/<img\b[^<>]*>/gi)].map((m) => m[0]);
   imgs.forEach((t) => {
     const alt = (t.match(/\salt="([^"]*)"/) || [])[1];
     if (!alt || alt.length < 8) w.push(`image with missing/short alt text: ${(t.match(/src="([^"]+)"/) || [])[1]}`);
@@ -64,7 +67,16 @@ export function lintPost(p, md = '') {
   }
   if (/\b(old|earlier|older|previous) (version|post|article)\b|\bwe (have )?removed\b/i.test(body)) w.push('mentions an "old version" or what was removed; readers should only see the finished article');
   if (!/<h2/i.test(p.html)) w.push('no H2 headings; add sections so readers can scan');
-  const paras = (p.html.match(/<p>[\s\S]*?<\/p>/g) || []).map((x) => x.replace(/<[^>]+>/g, '').split(/\s+/).length);
+  // every <p>...</p>, found by scanning (a lazy pattern tried from every "<p>" is quadratic when none is closed)
+  const paraHtml = [];
+  for (let at = 0; ;) {
+    const a = p.html.indexOf('<p>', at);
+    const b = a < 0 ? -1 : p.html.indexOf('</p>', a + 3);
+    if (b < 0) break;
+    paraHtml.push(p.html.slice(a, b + 4));
+    at = b + 4;
+  }
+  const paras = paraHtml.map((x) => x.replace(/<[^<>]+>/g, '').split(/\s+/).length);
   const long = paras.filter((n) => n > 110).length;
   if (long > 2) w.push(`${long} very long paragraphs; split them`);
   return w;

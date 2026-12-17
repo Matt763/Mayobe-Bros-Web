@@ -1,0 +1,175 @@
+/* The splash at launch: the circle logo's two halves find each other. Plain CSS and the markup in index.html, so it
+   paints before the app's script has loaded (the page policy allows no inline script). lib/splash.ts ends it with one
+   animated exit once the first screen is ready (at most 8 s after launch), then removes it. Only transform and
+   opacity move; keyframes are named mbs-*; under reduced motion nothing moves (a still logo, then a 150 ms fade).
+   The timings are the custom properties right below: shorten them here (and MIN_INTRO_MS in lib/splash.ts, the
+   moment the halves have locked, with them). The logo itself comes from brand/logo.css. */
+#splash {
+  --mbs-size: clamp(112px, 24vmin, 200px);
+  --mbs-settle: 900ms; /* each half glides, turns and locks into place */
+  --mbs-green-delay: 90ms;
+  --mbs-lock: 760ms; /* the halves lock: a ring goes out and the logo pulses once */
+  --mbs-word-at: 700ms;
+  --mbs-out: 420ms; /* the exit; the panel itself is gone by 450 ms */
+  /* a damped spring (zeta 0.667, omega 7.5 per run): 6% past the end at 56%, back home as the halves lock (760 ms),
+     its last wobble eased onto 1 so nothing snaps at the end */
+  --mbs-spring: linear(0, 0.0074 1.7%, 0.0279 3.3%, 0.0629 5.2%, 0.1173 7.3%, 0.231 11%, 0.4866 18.3%, 0.5974 21.7%,
+    0.698 25%, 0.7861 28.3%, 0.8537 31.3%, 0.9101 34.3%, 0.958 37.5%, 0.995 40.7%, 1.0233 44%, 1.0439 47.7%,
+    1.056 51.7%, 1.06 56%, 1.0499 65.3%, 1.0063 84.8%, 1);
+  --mbs-ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --mbs-ease-exit: cubic-bezier(0.4, 0, 0.2, 1);
+  --mbs-blue: 16 86 177; /* the logo's own blue and green (mean of the halves) */
+  --mbs-green: 119 175 104;
+  --mbs-muted: #454a66;
+  --mbs-word-anim: mbs-word-in 420ms var(--mbs-ease-out) var(--mbs-word-at) both;
+  --mbs-sub-anim: mbs-word-in 420ms var(--mbs-ease-out) calc(var(--mbs-word-at) + 60ms) both;
+  --mbs-stage-anim: mbs-stage-in 160ms ease-out both;
+
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: 100vw; /* the whole window, under a scrollbar that comes back during the exit: the logo never shifts */
+  z-index: 2147483000;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding-bottom: 6vh; /* the logo sits a little above the middle, where the light is */
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  isolation: isolate;
+  contain: layout paint style;
+  background: #f6f6f7; /* the page colour of the light theme: flat, no wash */
+  color: #070d2b;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+  line-height: 1.2;
+  text-align: center;
+}
+@media (prefers-color-scheme: dark) {
+  #splash {
+    background: #0f0f11;
+    color: #ececee;
+    --mbs-muted: #b8bcd0;
+  }
+}
+/* No page scrollbar beside the splash while it plays (the first screen is drawn under it, and one taller than the
+   window would bring a scrollbar in halfway through). When the exit starts it comes back only for a screen that
+   really scrolls (lib/splash.ts keeps a screen that fits on mbs-fit until #app has risen), and the panel is 100vw
+   wide, so its logo stays centred on the window either way: nothing hops sideways. */
+html:has(> body > #splash:not(.is-leaving)), html.mbs-fit { overflow: hidden; }
+/* Nothing plays until the window is on screen (lib/splash.ts adds is-playing): animations running in the hidden window
+   (it is shown at ready-to-show) held its first paint back by about a second (measured: 1.4 s, 0.3 s when held), so
+   the intro would have played unseen. The exit is never held. */
+#splash:not(.is-playing):not(.is-leaving),
+#splash:not(.is-playing):not(.is-leaving) *,
+#splash:not(.is-playing):not(.is-leaving) *::before,
+#splash:not(.is-playing):not(.is-leaving) *::after { animation-play-state: paused; }
+@supports not (animation-timing-function: linear(0, 1)) {
+  #splash { --mbs-spring: cubic-bezier(0.2, 1.12, 0.3, 1); }
+}
+
+/* The pulse at the lock sits on the stage and the breathing on the logo: one transform animation per element. With
+   both in one list on the logo the breathing ran on the main thread (measured 2026-12-13: 60 style recalculations a
+   second, 150 ms of main-thread work in 10 s; alone on the element it is composited, 0 and 9 ms). */
+.mbs-stage {
+  position: relative;
+  width: var(--mbs-size);
+  aspect-ratio: 1;
+  animation: var(--mbs-stage-anim), mbs-pulse 360ms ease-in-out var(--mbs-lock);
+}
+.mbs-logo {
+  width: 100%;
+  animation: mbs-breathe 2.6s ease-in-out calc(var(--mbs-lock) + 360ms) infinite;
+}
+.mbs-logo > .mbl-half { will-change: transform; }
+.mbs-logo > .mbl-blue {
+  animation:
+    mbs-in-blue var(--mbs-settle) var(--mbs-spring) both,
+    mbs-in-fade 300ms ease-out both;
+}
+.mbs-logo > .mbl-green {
+  animation:
+    mbs-in-green var(--mbs-settle) var(--mbs-spring) var(--mbs-green-delay) both,
+    mbs-in-fade 300ms ease-out var(--mbs-green-delay) both;
+}
+/* the ring follows the logo's own circle (it fills 96% of the picture) and starts hidden behind it; it grows only to
+   1.32 (its edge stops just above "Mayobe Bros", where it has faded out: at 1.9 it crossed the words) */
+.mbs-ring {
+  position: absolute;
+  inset: 2%;
+  border: 2px solid rgb(var(--mbs-blue) / 0.4);
+  border-radius: 50%;
+  opacity: 0;
+  animation: mbs-ring 900ms var(--mbs-ease-out) var(--mbs-lock);
+}
+
+.mbs-word {
+  margin: calc(var(--mbs-size) * 0.15) 0 0;
+  font-size: clamp(1.2rem, calc(var(--mbs-size) * 0.13), 1.65rem);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  animation: var(--mbs-word-anim);
+}
+.mbs-sub {
+  margin: 0.35em 0 0;
+  color: var(--mbs-muted);
+  font-size: clamp(0.8125rem, calc(var(--mbs-size) * 0.075), 0.9375rem);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  animation: var(--mbs-sub-anim);
+}
+
+/* Leaving (lib/splash.ts adds .is-leaving): the logo grows and fades, the words and the light fade, and the panel
+   goes see-through so the first screen is seen rising under it (#app.mbs-reveal). Every exit is an mbs-out-*
+   animation: the script waits for those (900 ms at most) and then removes the splash. */
+#splash.is-leaving { animation: mbs-out-panel 360ms var(--mbs-ease-exit) 90ms both; }
+#splash.is-leaving .mbs-stage { animation: var(--mbs-stage-anim), mbs-out-logo var(--mbs-out) var(--mbs-ease-exit) both; }
+#splash.is-leaving .mbs-logo { animation-play-state: paused; }
+#splash.is-leaving .mbl-half { will-change: auto; }
+#splash.is-leaving .mbs-word { animation: var(--mbs-word-anim), mbs-out-fade 240ms ease-out both; }
+#splash.is-leaving .mbs-sub { animation: var(--mbs-sub-anim), mbs-out-fade 240ms ease-out both; }
+/* The rise is transform alone: the panel above it already fades, and an opacity animation on #app would make it a
+   backdrop root, so the sign-in card would be cut off from the page behind it while #app rises and snap to the real page
+   behind it when the class goes (measured in the dark frames: up to 29 levels inside the card). */
+#app.mbs-reveal { animation: mbs-reveal 380ms var(--mbs-ease-out, cubic-bezier(0.2, 0.7, 0.2, 1)) 90ms both; }
+/* App.svelte's waiting screen under the splash: nothing shows behind it; its one line appears only when the splash
+   leaves before the first screen is ready (the watchdog) */
+.boot-wait { margin: 0; color: var(--t-text-muted); }
+#splash:not(.is-leaving) ~ #app .boot-wait { visibility: hidden; }
+/* the boot loader (App.svelte, ui/Loader.svelte) never turns under the splash: it shows only if the splash left first */
+#splash:not(.is-leaving) ~ #app .boot-wait * { animation: none; will-change: auto; }
+
+@keyframes mbs-stage-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes mbs-in-blue {
+  from { transform: translate(-30%, 14%) rotate(-70deg) scale(0.72); }
+  to { transform: translate(0, 0) rotate(0deg) scale(1); }
+}
+@keyframes mbs-in-green {
+  from { transform: translate(30%, -14%) rotate(64deg) scale(0.72); }
+  to { transform: translate(0, 0) rotate(0deg) scale(1); }
+}
+@keyframes mbs-in-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes mbs-ring { from { opacity: 0.55; transform: scale(0.7); } to { opacity: 0; transform: scale(1.32); } }
+@keyframes mbs-pulse { 0%, 100% { transform: scale(1); } 45% { transform: scale(1.05); } }
+@keyframes mbs-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.035); } }
+@keyframes mbs-word-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes mbs-out-panel { from { opacity: 1; } to { opacity: 0; } }
+/* the logo grows for the whole exit but is gone by 70% of it, so it never lingers as a ghost over the first screen */
+@keyframes mbs-out-logo { from { transform: scale(1); opacity: 1; } 70% { opacity: 0; } to { transform: scale(1.38); opacity: 0; } }
+@keyframes mbs-out-fade { to { opacity: 0; } }
+@keyframes mbs-reveal { from { transform: translateY(12px); } to { transform: translateY(0); } }
+
+/* Windows high contrast and other forced colours: the system's own two colours, the logo kept as it is. */
+@media (forced-colors: active) {
+  #splash { background: Canvas; color: CanvasText; --mbs-muted: CanvasText; }
+  .mbs-ring { border-color: CanvasText; }
+}
+
+/* Reduced motion: nothing moves. The logo is shown still and whole, and the exit is a 150 ms fade of the panel. */
+@media (prefers-reduced-motion: reduce) {
+  #splash *,
+  #splash *::before,
+  #splash *::after { animation: none !important; }
+  #splash .mbl-half { will-change: auto; }
+  #splash.is-leaving { animation: mbs-out-panel 150ms ease-out both; }
+  #app.mbs-reveal { animation: none; }
+}

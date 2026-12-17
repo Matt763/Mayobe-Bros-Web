@@ -2288,3 +2288,91 @@ body.obp-lock { overflow: hidden; }
 /* Picture credit in an article (2026-11-23): an italic-only line right after a picture is a small caption, not body text (the combination guides credit every photograph this way) */
 .article-content p:has(> img:only-child) + p:has(> em:only-child) { margin-top: -0.6rem; font-size: 0.875rem; line-height: 1.5; color: var(--text-3); }
 .article-content p:has(> img:only-child) + p:has(> em:only-child) > em { font-style: normal; }
+
+/* Unslop pass (2026-12-16, owner's request): the contents list, the author page and the phone menu.
+   Sentence-case labels with no tracking, one active mark, flat rings and tiles (no hue gradients, no coloured glow),
+   weights 400 to 600 inside these parts, quiet hovers that change colour only (nothing slides or lifts), a flat dimmed
+   backdrop behind the menu (no blur). The site's own brand (navy accent, green/blue logo) is unchanged. Everything is
+   the existing tokens; the rules sit here, after the older ones, so they win at the same specificity. */
+
+/* ---- article contents list ---- */
+.toc .aside-title { font-size: 0.9375rem; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text); }
+.toc summary { letter-spacing: 0; }
+.post-toc .toc { box-shadow: none; }
+.toc a { font-weight: 400; }
+.toc a.is-current { background: transparent; color: var(--link); font-weight: 600; }
+.toc ol ol { border-left-width: 1px; }
+
+/* ---- author page ---- */
+.ap-ring { padding: 3px; background: var(--btn-bg); box-shadow: none; }
+.ap-avatar { border-width: 3px; background: var(--bg-alt); font-weight: 600; }
+.ap-card { border-radius: 20px; box-shadow: var(--shadow-md); }
+@media (min-width: 760px) { .ap-card > .ap-ring { align-self: start; } .ap-card { align-items: start; } }
+.ap-name { font-weight: 700; letter-spacing: 0; }
+.ap-stat { padding-left: 0; border-left: 0; }
+.ap-stat dt { font-size: 0.9375rem; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text-3); }
+.ap-stat dd { font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.ap-box h2, .ap-list-head h2 { font-weight: 700; letter-spacing: 0; }
+.ap-box-ico { width: auto; height: auto; border-radius: 0; background: none; color: var(--link); }
+.ap-topics a:hover { transform: none; }
+.ap-topics b { font-weight: 500; }
+.ap-count { padding: 0; background: none; color: var(--text-3); font-weight: 500; }
+.ap-mail a, .ap-links a { font-weight: 600; }
+.au-card:hover { transform: none; box-shadow: none; }
+.au-name { font-weight: 700; }
+.au-count { font-weight: 500; }
+
+/* ---- phone menu ---- */
+.drawer-backdrop { background: rgba(5, 9, 20, 0.5); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.drawer { border-radius: 0 16px 16px 0; box-shadow: var(--shadow-md); }
+.drawer-results { padding: 0.75rem 0.75rem 0.5rem; border-radius: 12px; background: var(--bg-alt); border: 1px solid var(--line-soft); }
+.drawer-res-h, .drawer-title { font-size: 0.875rem; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--text-3); }
+.drawer-res-h { color: var(--text-2); }
+.drawer-res-chips a { font-weight: 500; letter-spacing: 0; box-shadow: none; border: 1px solid var(--line); background: var(--surface); }
+.drawer-res-chips .drawer-res-all { border-color: transparent; background: transparent; font-weight: 500; }
+.drawer-row { gap: 0.75rem; border-radius: 10px; font-weight: 500; }
+.drawer-row.is-active, .drawer a.is-current { background: var(--bg-alt); color: var(--link); font-weight: 500; }
+.drawer-ico { width: 1.5rem; height: 1.5rem; border-radius: 0; background: none; color: var(--text-2); }
+.drawer-group { border-radius: 10px; }
+.drawer-group[open] { background: transparent; }
+.drawer-group[open] > summary .drawer-ico { background: none; color: var(--link); }
+.drawer-group.has-current > summary { color: var(--link); }
+.drawer-sub, .drawer-sub2 { border-left-width: 1px; }
+.drawer-sub a.is-current, .drawer-sub2 a.is-current { box-shadow: none; background: transparent; color: var(--link); font-weight: 600; }
+.drawer-subgroup[open] > summary { font-weight: 500; }
+.drawer-theme, .drawer-theme-state, .drawer-quick a { font-weight: 500; }
+.drawer .drawer-row.is-current .drawer-ico { background: none; color: var(--link); }
+
+/* Phone menu and the cookie notice (2026-12-16): the notice (z-index 80) sat on top of the open menu and hid its lower
+   rows and footer. While a menu or the search overlay holds the page (body.no-scroll) the notice steps aside; it is back
+   the moment the menu closes, so the choice is never lost. */
+body.no-scroll .cookie { opacity: 0; visibility: hidden; transition: opacity 0.2s, visibility 0.2s; }
+
+/* ---- Phone menu, set by hand (2026-12-16) ----
+   One 4px rhythm: rows 44 tall, 2 apart, a 20px icon column, labels on one line. Icons are plain (no tiles).
+   The exam results are one ruled slip: a 3-column grid cut by hairlines, figures set in tabular type.
+   The page you are on gets a navy rule on its left edge (the margin line of an exercise book), nowhere else. */
+.drawer-nav { padding: 8px 16px 16px; }
+.drawer-search { min-height: 44px; gap: 12px; padding: 0 12px; border-radius: 10px; font-size: 1rem; }
+.drawer-results { margin: 16px 0 8px; padding: 0; border: 0; background: none; }
+.drawer-res-h { margin: 0 0 8px; padding: 0 4px; font-size: 0.8125rem; font-weight: 500; color: var(--text-3); }
+.drawer-res-chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--line); }
+.drawer-res-chips a, .drawer .drawer-res-chips a.is-current { justify-content: center; min-height: 44px; padding: 0 8px; border: 0; border-radius: 0; background: var(--surface); color: var(--text); font-size: 0.9375rem; font-weight: 500; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; box-shadow: none; }
+.drawer .drawer-res-chips a.is-current { color: var(--link); font-weight: 600; box-shadow: inset 0 -2px 0 var(--btn-bg); }
+.drawer-res-chips a:hover, .drawer-res-chips a:active { background: var(--bg-alt); color: var(--link); transform: none; }
+.drawer-res-chips .drawer-res-all { grid-column: 1 / -1; justify-content: space-between; padding: 0 12px; border: 0; background: var(--bg-alt); color: var(--link); font-weight: 500; letter-spacing: 0; }
+.drawer-title { padding: 16px 4px 4px; font-size: 0.8125rem; font-weight: 500; color: var(--text-3); }
+.drawer-row { gap: 12px; min-height: 44px; margin-top: 2px; padding: 0 8px; border-radius: 8px; font-size: 1rem; font-weight: 500; }
+.drawer-ico { width: 20px; height: 20px; border-radius: 0; background: none; color: var(--text-2); }
+.drawer-row.is-active, .drawer a.is-current, .drawer-group.has-current > summary { background: var(--bg-alt); }
+.drawer .drawer-row.is-current, .drawer-row.is-active { box-shadow: inset 3px 0 0 var(--btn-bg); }
+.drawer .drawer-row.is-current .drawer-ico, .drawer-group[open] > summary .drawer-ico { background: none; color: var(--link); }
+.drawer-group, .drawer-group[open] { border-radius: 8px; background: none; }
+.drawer-group[open] > summary { color: var(--text); }
+.drawer-sub { margin: 2px 0 8px 18px; padding-left: 12px; border-left: 1px solid var(--line); }
+.drawer-sub a, .drawer-sub2 a, .drawer-subgroup summary { gap: 12px; min-height: 44px; padding: 0 8px; border-radius: 8px; font-size: 0.9375rem; }
+.drawer-subico { width: 20px; height: 20px; border-radius: 0; background: none; color: var(--text-3); }
+.drawer-sub a.is-current .drawer-subico { background: none; color: var(--link); }
+.drawer-sub a.is-current, .drawer-sub2 a.is-current { background: var(--bg-alt); box-shadow: inset 3px 0 0 var(--btn-bg); }
+.drawer-theme { min-height: 44px; gap: 12px; padding: 0 8px; border-radius: 8px; font-weight: 500; }
+.drawer-quick { padding-inline: 8px; }

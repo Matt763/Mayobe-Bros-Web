@@ -1,0 +1,71 @@
+// Sandboxed preload (CommonJS). Exposes exactly window.cms (frozen) and the app version; never ipcRenderer itself.
+// Passwords pass through once to main, which turns them into keys; the session token never comes back here.
+import { contextBridge, ipcRenderer } from 'electron';
+import { CHANNELS, APP_EVENTS } from '../shared/ipc';
+
+declare const __APP_VERSION__: string; // set from package.json by electron.vite.config.ts
+const VERSION: string = __APP_VERSION__;
+
+const cms = Object.freeze({
+  call: (name: string, params?: unknown, body?: unknown) => ipcRenderer.invoke(CHANNELS.call, name, params, body),
+  /** Sign-in step 1. Answers {step:'totp'|'email', ...}, {me}, or a failure. Main keeps the key. */
+  deriveAndLogin: (email: string, password: string) => ipcRenderer.invoke(CHANNELS.login, email, password),
+  acceptInvite: (email: string, code: string, password: string) => ipcRenderer.invoke(CHANNELS.accept, email, code, password),
+  /** The next step: exactly one of {totp, backup, emailOtp} for the sign-in or invite waiting in main. */
+  submitCodes: (otp: { emailOtp?: string; totp?: string; backup?: string }) => ipcRenderer.invoke(CHANNELS.codes, otp),
+  resendCode: () => ipcRenderer.invoke(CHANNELS.resend),
+  cancelSignIn: () => ipcRenderer.invoke(CHANNELS.cancelSignIn),
+  unlock: (password: string, email?: string) => ipcRenderer.invoke(CHANNELS.unlock, password, email),
+  changePassword: (current: string, next: string, totp?: string, backup?: string) =>
+    ipcRenderer.invoke(CHANNELS.password, current, next, totp, backup),
+  /** "Create your new password": username (or email), the temporary password, the new password. Main checks the policy, derives the key and asks the server; answers {username} or a failure. */
+  createPassword: (who: string, temp: string, next: string) => ipcRenderer.invoke(CHANNELS.createPassword, who, temp, next),
+  /** A JPEG, PNG or WebP of at most 10 MB for the author photo (cropped and made WebP in the renderer). */
+  pickPhoto: () => ipcRenderer.invoke(CHANNELS.pickPhoto),
+  /** Asks where to save `text` (at most 4 KB) as a .txt file readable by this user only. Answers {saved}. */
+  saveText: (suggestedName: string, text: string) => ipcRenderer.invoke(CHANNELS.saveText, suggestedName, text),
+  /** Puts `text` (at most 1000 characters: an invitation key, a share pack text) on the clipboard. `secret` (a temporary
+   * password, an invitation key, the authenticator seed) is cleared again after 60 seconds if still there. Answers nothing. */
+  copyText: (text: string, secret?: boolean) => (secret ? ipcRenderer.invoke(CHANNELS.copyText, text, true) : ipcRenderer.invoke(CHANNELS.copyText, text)),
+  /** Tells main the Light / Dark / System choice ('light' | 'dark' | 'system'), kept for the window's first paint. Answers nothing. */
+  setThemePref: (pref: string) => ipcRenderer.invoke(CHANNELS.setTheme, pref),
+  /** Passkey sign-in: 'available' | 'begin' (answers {url, number, expiresIn}) | 'poll' | 'deviceOtp' (arg: the email OTP) | 'cancel'. */
+  passkey: (op: string, arg?: string) => (arg === undefined ? ipcRenderer.invoke(CHANNELS.passkey, op) : ipcRenderer.invoke(CHANNELS.passkey, op, arg)),
+  /** The comment notifier's counts { state, pending, needsReply } (never a name or text). `true` asks the server again first. */
+  commentCounts: (refresh?: boolean) => (refresh === true ? ipcRenderer.invoke(CHANNELS.commentCounts, true) : ipcRenderer.invoke(CHANNELS.commentCounts)),
+  /** Video for a post, made in main with ffmpeg: 'tools' | 'pick' | 'start' (arg: { height: 720 | 480, keepSound }) | 'status' | 'take' | 'cancel' | 'discard'. */
+  video: (op: string, arg?: unknown) => (arg === undefined ? ipcRenderer.invoke(CHANNELS.video, op) : ipcRenderer.invoke(CHANNELS.video, op, arg)),
+  /** App updates: each answers the whole state (idle, checking, none, available, downloading, verifying, ready, error, unsupported). The state moving is the event 'app:update-state'. */
+  update: Object.freeze({
+    state: () => ipcRenderer.invoke(CHANNELS.update, 'state'),
+    check: () => ipcRenderer.invoke(CHANNELS.update, 'check'),
+    download: () => ipcRenderer.invoke(CHANNELS.update, 'download'),
+    install: () => ipcRenderer.invoke(CHANNELS.update, 'install'),
+    later: () => ipcRenderer.invoke(CHANNELS.update, 'later'),
+  }),
+  state: () => ipcRenderer.invoke(CHANNELS.state),
+  /** Listens to one of APP_EVENTS (signed out, account off, device removed, the daily end, the unlock end, locked, comments changed, open comments); the callback gets no arguments. Returns an unsubscribe function. */
+  on: (event: string, cb: () => void): (() => void) => {
+    if (!APP_EVENTS.includes(event)) throw new Error('unknown event');
+    if (typeof cb !== 'function') throw new Error('callback must be a function');
+    const listener = () => cb();
+    ipcRenderer.on(event, listener);
+    return () => {
+      ipcRenderer.removeListener(event, listener);
+    };
+  },
+});
+
+contextBridge.exposeInMainWorld('cms', cms);
+/** Main's CURRENT Light / Dark / System, asked on every load (a reload included), so the page always starts from the
+ * latest choice: main is the one source of truth (theme/apply.ts). Null when main has none yet. */
+function themeNow(): 'light' | 'dark' | 'system' | null {
+  try {
+    const v: unknown = ipcRenderer.sendSync(CHANNELS.themeNow);
+    return v === 'light' || v === 'dark' || v === 'system' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+contextBridge.exposeInMainWorld('mayobe', Object.freeze({ version: VERSION, theme: themeNow() }));
