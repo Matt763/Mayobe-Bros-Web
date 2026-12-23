@@ -54,6 +54,7 @@ import worker from './src/index.js';
 import { wrapD1 } from '../scripts/lib/d1-shim.mjs';
 import { makeR2 } from './test/helpers.mjs';
 import { FakeGitHub } from './test/fake-github.mjs';
+import { wildlifeHub } from './dev-wildlife.mjs';
 import { fakeAe, point, ACCOUNT } from './test/fake-ae.mjs';
 import { createFakeEngage, DEV_ENGAGE_TOKEN } from './test/fake-engage.mjs';
 import { ownerInviteSql, ownerFirstRunSql } from './scripts/owner-invite.mjs';
@@ -259,7 +260,7 @@ export function devKeyServices(env, inner = null) {
   return env;
 }
 
-const DEV_PATH_RE = /^(?:content\/posts\/[a-z0-9]+(?:-[a-z0-9]+)*\.md|content\/pages\/[a-z0-9-]+\.html|site\.config\.json|data\/[a-z-]+\.json)$/;
+const DEV_PATH_RE = /^(?:content\/posts\/[a-z0-9]+(?:-[a-z0-9]+)*\.(?:md|html)|content\/cms\/[a-z0-9]+(?:-[a-z0-9]+)*\.json|content\/pages\/[a-z0-9-]+\.html|site\.config\.json|data\/[a-z-]+\.json)$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
 const RUN_STATES = new Set(['queued', 'in_progress', 'success', 'failure']);
 const POST_PATH_RE = /^content\/posts\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
@@ -863,6 +864,15 @@ async function main() {
   // server needs an https host, PASSKEY_ALLOW_LOCALHOST is accepted only with this exact pair). The ceremony is done by a real
   // browser page with Chromium's virtual authenticator in the tests (e2e/passkey*.spec.ts): there is no fake in this server.
   if (opt.passkeys) Object.assign(env, { PASSKEY_RP_ID: 'localhost', PASSKEY_ORIGIN: `http://localhost:${port}`, PASSKEY_ALLOW_LOCALHOST: '1' });
+  // DEV_SITES (development only): more websites behind this sign-in, as the SITES variable of the real server (src/sites.js)
+  // A site of the "wildlife" kind gets its own small made-up repository (dev-wildlife.mjs); its commits are read at
+  // GET /__dev/sites/<id>/commits and another push is made with POST /__dev/sites/<id>/move-head, as for the first website.
+  let wild = null;
+  if (process.env.DEV_SITES) {
+    env.SITES = process.env.DEV_SITES;
+    wild = wildlifeHub(env.GITHUB, JSON.parse(process.env.DEV_SITES), fake);
+    env.GITHUB = wild;
+  }
   let stats = null;
   let gsc = null;
   let cwa = null;
@@ -914,7 +924,10 @@ async function main() {
           } catch {
             input = null;
           }
-          out = input === null ? { status: 400, json: { error: 'bad_json' } } : await devControl(fake, method, req.url, input, failing, slow, stats, fail, gsc, cwa, engage);
+          const ofSite = /^\/__dev\/sites\/([a-z0-9-]+)\/(commits|move-head)$/.exec(new URL(req.url, 'http://dev').pathname);
+          if (input === null) out = { status: 400, json: { error: 'bad_json' } };
+          else if (ofSite) out = wild?.fakes.has(ofSite[1]) ? await devControl(wild.fakes.get(ofSite[1]).fake, method, `/__dev/github/${ofSite[2]}`, input) : { status: 404, json: { error: 'not_found' } };
+          else out = await devControl(fake, method, req.url, input, failing, slow, stats, fail, gsc, cwa, engage);
         }
         res.writeHead(out.status, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(out.json));

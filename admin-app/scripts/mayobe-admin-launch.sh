@@ -2,14 +2,17 @@
 # Starts Mayobe Bros Admin (the AppImage next to this file). The menu entry runs this file, not the app, so that a problem
 # that stops the app before it can show anything is still said out loud: what is missing and the command that installs it.
 #
-# Tested by admin-app/test/linux-launcher.test.ts with a fake AppImage and fake tools on PATH.
+# Tested by admin-app/test/linuxLauncher.test.ts with a fake AppImage and fake tools on PATH.
 #   MAYOBE_ADMIN_APPIMAGE  use this file instead of Mayobe-Admin.AppImage next to this script (tests)
+#   MAYOBE_ADMIN_WAIT_SECONDS  how long a launch may wait for a copy that is already open before the notice (default 8; tests)
 set -u
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 APP="${MAYOBE_ADMIN_APPIMAGE:-$HERE/Mayobe-Admin.AppImage}"
 TITLE="Mayobe Bros Admin"
 LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/mayobe-admin"
+# Where the app keeps its settings. While a copy is open it holds a link there named SingletonLock.
+PROFILE="${XDG_CONFIG_HOME:-$HOME/.config}/mayobe-admin"
 
 # One message, in a window when there is a screen, always also in the terminal.
 tell() {
@@ -28,6 +31,30 @@ tell() {
   if command -v notify-send >/dev/null 2>&1; then
     notify-send -u critical "$title" "$text" >/dev/null 2>&1
   fi
+  return 0
+}
+
+# A short notice that needs no answer (never a dialog: the app is on its way). Always also in the terminal.
+note() {
+  local title="$1" text="$2"
+  printf '%s\n%s\n' "$title" "$text" >&2
+  [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 0
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -a "$TITLE" "$title" "$text" >/dev/null 2>&1 || true
+  elif command -v zenity >/dev/null 2>&1; then
+    zenity --notification --text="$title"$'\n'"$text" >/dev/null 2>&1 || true
+  fi
+  return 0
+}
+
+# The process number of the copy of the app that is open (the target of SingletonLock ends in "-<process number>"), or nothing
+# when no copy is open or the link is left over from one that is gone.
+open_copy() {
+  local link pid
+  link="$(readlink "$PROFILE/SingletonLock" 2>/dev/null)" || return 0
+  pid="${link##*-}"
+  case "$pid" in '' | *[!0-9]*) return 0 ;; esac
+  kill -0 "$pid" 2>/dev/null && printf '%s' "$pid"
   return 0
 }
 
@@ -68,9 +95,35 @@ fi
 # Run the app and watch how it ends: one that stops within seconds with an error is told to the person, with the last lines it printed.
 mkdir -p "$LOGDIR" 2>/dev/null || true
 LOG="$LOGDIR/last-start.log"
+before="$(open_copy)" # a copy that was open before this launch (empty: none)
 started="$(date +%s)"
-"$APP" "$@" 2> >(tee "$LOG" >&2)
+"$APP" "$@" 2> >(tee "$LOG" >&2) &
+app=$!
+
+# A copy that is already open answers this launch within a second or two: it shows its window and this launch ends. A copy that
+# has stopped answering is closed by the app itself after about 20 seconds, and this launch then opens the app (measured
+# 2026-12-23). Nothing shows on the screen meanwhile, so say what is happening. A copy that is only slow (still starting on a busy
+# computer: 7 seconds was measured) may answer after the notice, so the notice says "if it stays that way".
+# MAYOBE_ADMIN_WAIT_SECONDS: how long to wait (tests).
+watch=""
+if [ -n "$before" ]; then
+  (
+    n="${MAYOBE_ADMIN_WAIT_SECONDS:-8}"
+    while [ "$n" -gt 0 ]; do
+      sleep 1
+      n=$((n - 1))
+    done
+    # still waiting, and the same copy still holds the app
+    if kill -0 "$app" 2>/dev/null && [ "$(open_copy)" = "$before" ]; then
+      note "Mayobe Bros Admin is still opening" "The copy that was already open is not answering. If it stays that way, it is closed and a new one opens. This can take about half a minute."
+    fi
+  ) &
+  watch=$!
+fi
+
+wait "$app"
 status=$?
+[ -z "$watch" ] || kill "$watch" 2>/dev/null || true
 wait 2>/dev/null || true
 elapsed=$(( $(date +%s) - started ))
 

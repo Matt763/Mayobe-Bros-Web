@@ -18,7 +18,7 @@ import { outboxOf } from './support/mail';
 import { startDevServer, type DevServer } from './support/global-setup';
 import { setupOwner, OWNER_EMAIL } from './support/owner';
 import { checkContrast } from './support/contrast';
-import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
+import { parseFrontMatter } from '../site/scripts/lib/frontmatter.mjs';
 
 test.describe.configure({ mode: 'serial' });
 

@@ -20,7 +20,7 @@ const SHOTS = join(homedir(), '.cache', 'mayobe-admin-shots', 'pages');
 const OWNER_PW = 'copper-heron-violet-93';
 const ADMIN = { email: 'admin@dev.local', name: 'Pages Admin', role: 'admin' as const, password: 'granite-lantern-marsh-58' };
 const BIO = 'Writes and checks guides on study, careers and small business for readers in Tanzania. Every fact is compared with an official source before it goes out.';
-const PAGES_DIR = fileURLToPath(new URL('../../content/pages/', import.meta.url));
+const PAGES_DIR = fileURLToPath(new URL('../site/content/pages/', import.meta.url));
 const real = (slug: string) => readFileSync(PAGES_DIR + `${slug}.html`, 'utf8');
 const bodyOf = (text: string) => text.replace(/^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n/, '');
 const headOf = (text: string) => text.slice(0, text.length - bodyOf(text).length);

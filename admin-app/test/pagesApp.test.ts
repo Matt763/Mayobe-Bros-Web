@@ -12,7 +12,7 @@ import { fillTokens, pageUrls, renderPagePreview } from '../src/renderer/lib/pag
 import { navFor } from '../src/renderer/shell/nav';
 import { mayOpen } from '../src/renderer/lib/pages';
 
-const dir = fileURLToPath(new URL('../../content/pages/', import.meta.url));
+const dir = fileURLToPath(new URL('../site/content/pages/', import.meta.url));
 const real = (slug: string) => readFileSync(dir + `${slug}.html`, 'utf8');
 const me = (role: string) => ({ id: 1, name: 'X', email: 'x@example.com', role }) as never;
 

@@ -263,7 +263,7 @@ describe('newestPublished: the newest live post up to today', () => {
 
 describe('the dev seed stays out of the Worker', () => {
   it('no file under cms-worker/src imports dev.mjs or the test fakes', () => {
-    const src = fileURLToPath(new URL('../../cms-worker/src', import.meta.url));
+    const src = fileURLToPath(new URL('../site/cms-worker/src', import.meta.url));
     const walk = (d: string): string[] => readdirSync(d).flatMap((n) => (statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)]));
     const files = walk(src).filter((f) => f.endsWith('.js'));
     expect(files.length).toBeGreaterThan(10);

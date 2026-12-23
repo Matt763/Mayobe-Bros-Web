@@ -61,7 +61,7 @@ describe('the site reads what the editor writes', () => {
     }
   });
   it('every video, YouTube and PDF line of every real post parses and builds to the same html', () => {
-    const dir = fileURLToPath(new URL('../../content/posts/', import.meta.url));
+    const dir = fileURLToPath(new URL('../site/content/posts/', import.meta.url));
     let n = 0;
     for (const file of readdirSync(dir).filter((x) => x.endsWith('.md'))) {
       for (const line of readFileSync(dir + file, 'utf8').split('\n')) {

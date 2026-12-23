@@ -43,6 +43,14 @@ const cms = Object.freeze({
     install: () => ipcRenderer.invoke(CHANNELS.update, 'install'),
     later: () => ipcRenderer.invoke(CHANNELS.update, 'later'),
   }),
+  /** The website the person works on. Each answers { site, sites }: the chosen site's id (null while the server gives no list) and
+   * the sites this sign-in may work on. `choose` takes an id from that list; main then sends every post, draft, comment and stats
+   * call to that site. */
+  site: Object.freeze({
+    current: () => ipcRenderer.invoke(CHANNELS.site, 'current'),
+    load: () => ipcRenderer.invoke(CHANNELS.site, 'load'),
+    choose: (id: string) => ipcRenderer.invoke(CHANNELS.site, 'choose', id),
+  }),
   state: () => ipcRenderer.invoke(CHANNELS.state),
   /** Listens to one of APP_EVENTS (signed out, account off, device removed, the daily end, the unlock end, locked, comments changed, open comments); the callback gets no arguments. Returns an unsubscribe function. */
   on: (event: string, cb: () => void): (() => void) => {

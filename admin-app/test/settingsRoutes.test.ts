@@ -36,7 +36,7 @@ async function signedIn(answer?: (c: Call) => Response | Promise<Response>) {
 }
 
 const serverList = (name: string): string[] => {
-  const src = readFileSync(fileURLToPath(new URL('../../cms-worker/src/vault.js', import.meta.url)), 'utf8');
+  const src = readFileSync(fileURLToPath(new URL('../site/cms-worker/src/vault.js', import.meta.url)), 'utf8');
   const start = src.indexOf(`export const ${name} = Object.freeze([`);
   expect(start, name).toBeGreaterThanOrEqual(0);
   return [...src.slice(start, src.indexOf(']', start)).matchAll(/'([^']+)'/g)].map((x) => x[1]);

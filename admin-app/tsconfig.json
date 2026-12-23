@@ -12,7 +12,7 @@
     "resolveJsonModule": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["node"],
-    "paths": { "@site/*": ["../scripts/lib/*"], "@siteimg/*": ["../assets/img/*"], "@cms/*": ["../cms-worker/src/*"] }
+    "paths": { "@site/*": ["./site/scripts/lib/*"], "@siteimg/*": ["./site/assets/img/*"], "@cms/*": ["./site/cms-worker/src/*"] }
   },
   "include": ["src/**/*.ts", "src/**/*.svelte", "test/**/*.ts", "e2e/**/*.ts", "*.config.ts"]
 }

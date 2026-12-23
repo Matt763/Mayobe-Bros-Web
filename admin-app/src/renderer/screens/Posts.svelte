@@ -17,6 +17,7 @@
     STATUS_TEXT, STATUS_HINT, type PostRow, type Site, type Show, type Density,
   } from '../lib/posts';
   import Editor from './Editor.svelte';
+  import WildlifeEditor from './WildlifeEditor.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
 import UnpublishDialog from './UnpublishDialog.svelte';
   import Dialog from '../ui/Dialog.svelte';
@@ -67,7 +68,10 @@ import UnpublishDialog from './UnpublishDialog.svelte';
   ];
 
   const myName = $derived($me?.profile?.name ?? $me?.name ?? '');
-  const canRemove = $derived($me?.role === 'owner' || $me?.role === 'admin');
+  // a website of another kind (lib/sites.ts) has its own editor; what the server does not offer for it yet (stats, the share
+  // pack, unpublish and delete) is not shown
+  const wild = $derived(site?.kind === 'wildlife');
+  const canRemove = $derived(!wild && ($me?.role === 'owner' || $me?.role === 'admin'));
 
   /** "Stats" on a published row: that post's own numbers on the Stats screen (owner and admin on any post, a publisher
    * only on their own; the server refuses the rest). */
@@ -332,7 +336,11 @@ import UnpublishDialog from './UnpublishDialog.svelte';
     <BuildStatus commit={removed.commit} title={removed.title} kind={removed.kind} />
   </div>
 {:else if (openId || openLiveSlug || fresh) && site}
-  <Editor draftId={openId} liveSlug={openLiveSlug} fresh={fresh ?? {}} {site} posts={rows} onClose={closeEditor} />
+  {#if wild}
+    <WildlifeEditor draftId={openId} liveSlug={openLiveSlug} {site} onClose={closeEditor} />
+  {:else}
+    <Editor draftId={openId} liveSlug={openLiveSlug} fresh={fresh ?? {}} {site} posts={rows} onClose={closeEditor} />
+  {/if}
 {:else}
   <div class="content" id="posts">
     <PageHeader title="Posts">
@@ -418,11 +426,11 @@ import UnpublishDialog from './UnpublishDialog.svelte';
                       {#if !r.readOnly}
                         <Button variant="ghost" size="sm" icon="pen-line" disabled={busy} aria-label="Edit {nameOf(r)}" onclick={() => open(r)}>Edit</Button>
                       {/if}
-                      {#if canSeeStats($me?.role, r, myName, eatDay(Date.now()))}
+                      {#if !wild && canSeeStats($me?.role, r, myName, eatDay(Date.now()))}
                         <button type="button" class="icon-btn" data-testid="row-stats" aria-label="Stats for {nameOf(r)}" title="Stats"
                           onclick={() => openStats(r)}><Icon name="chart-column" size={16} /></button>
                       {/if}
-                      {#if !r.readOnly && r.status !== 'draft' && r.url}
+                      {#if !wild && !r.readOnly && r.status !== 'draft' && r.url}
                         <button type="button" class="icon-btn" aria-label="Share pack for {nameOf(r)}" title="Share pack" aria-haspopup="dialog"
                           onclick={() => openShare(r)}><Icon name="share-2" size={16} /></button>
                       {/if}
@@ -494,7 +502,8 @@ import UnpublishDialog from './UnpublishDialog.svelte';
   }
   .dens[aria-pressed='true'] { background: var(--t-accent-soft); color: var(--t-nav-active); }
   .none { color: var(--t-text); }
-  .list { padding: 0.25rem 0.5rem; }
+  /* a window too narrow for every column: the list scrolls sideways inside its card, the page itself never does */
+  .list { padding: 0.25rem 0.5rem; overflow-x: auto; }
   .table tbody tr:hover td { background: color-mix(in srgb, var(--t-accent-soft) 60%, transparent); }
   .table.compact td { padding-top: 0.25rem; padding-bottom: 0.25rem; }
   .table.compact .slug, .table.compact .reason { display: none; }

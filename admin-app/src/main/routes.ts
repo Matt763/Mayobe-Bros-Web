@@ -155,6 +155,8 @@ export const ROUTES = Object.freeze({
   }),
   'setup.recoveryAck': r('POST', '/v1/setup/recovery-ack', P.none),
   'setup.recoveryRegenerate': r('POST', '/v1/setup/recovery-regenerate', P.none),
+  // the websites this sign-in may work on (main asks; the chosen one is added to content addresses in main, sitePaths.ts)
+  'sites.list': r('GET', '/v1/sites', P.none, { internal: true }),
   // me
   'me.get': r('GET', '/v1/me', P.none),
   'me.sessions': r('GET', '/v1/me/sessions', P.none),

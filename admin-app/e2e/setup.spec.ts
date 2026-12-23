@@ -29,7 +29,7 @@ test.describe.configure({ mode: 'serial' });
 const EMAIL = 'owner@dev.local';
 const MASKED = 'o•••@d•••.local';
 const PASSWORD = 'River-Lantern-Quiet-471';
-const PHOTO = fileURLToPath(new URL('../../assets/img/icon-512.png', import.meta.url));
+const PHOTO = fileURLToPath(new URL('../site/assets/img/icon-512.png', import.meta.url));
 const BIO =
   'Writes and checks guides on study, careers and small business for readers in Tanzania. Every fact is compared with an official source before it goes out.';
 let backupOtps: string[] = [];

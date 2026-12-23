@@ -3,6 +3,7 @@
 import type { Me } from '../lib/forms';
 import { mayOpen, BUILT, type Page } from '../lib/pages';
 import type { IconName } from '../ui/icons';
+import { siteServes, type SiteInfo } from '../lib/sites';
 
 export { BUILT };
 
@@ -45,7 +46,7 @@ const MENU: NavSection[] = [
   },
 ];
 
-/** The menu for this person. `built`: the screens that exist (the app's own list unless a test passes another). */
-export function navFor(m: Me | null, built: ReadonlySet<Page> = BUILT): NavSection[] {
-  return MENU.map((s) => ({ label: s.label, items: s.items.filter((i) => built.has(i.id) && mayOpen(m, i.id)) })).filter((s) => s.items.length > 0);
+/** The menu for this person on this website (`site`: null on a server without a list of sites, which shows every screen). `built`: the screens that exist (the app's own list unless a test passes another). */
+export function navFor(m: Me | null, built: ReadonlySet<Page> = BUILT, site: SiteInfo | null = null): NavSection[] {
+  return MENU.map((s) => ({ label: s.label, items: s.items.filter((i) => built.has(i.id) && mayOpen(m, i.id) && siteServes(site, i.id)) })).filter((s) => s.items.length > 0);
 }

@@ -519,7 +519,11 @@ export async function teamAuthenticatorResetRoute(request, m, env, ctx) {
 // published (no draft of theirs or published by them that is anything but an open draft, and no published draft that names them as
 // author). The route also looks at the live site (see liveWork). The SAME condition is in every statement of the delete, so a race
 // (reactivated, or a draft published, a moment before) removes nothing at all.
-const ELIGIBLE = `((SELECT role FROM users WHERE id = ?1) != 'owner' AND (SELECT active FROM users WHERE id = ?1) = 0
+// Drafts of the other websites (site_drafts, migration 0023) point at the person too: anyone with one, open or published, or with a
+// saved version of one, can only be deactivated (nothing of another website is removed from here).
+export const ELIGIBLE = `((SELECT role FROM users WHERE id = ?1) != 'owner' AND (SELECT active FROM users WHERE id = ?1) = 0
+  AND NOT EXISTS (SELECT 1 FROM site_drafts s WHERE s.author_id = ?1)
+  AND NOT EXISTS (SELECT 1 FROM site_draft_versions v WHERE v.saved_by = ?1)
   AND (SELECT author_slug FROM users WHERE id = ?1) IS NULL
   AND NOT EXISTS (SELECT 1 FROM drafts d WHERE (d.author_id = ?1 OR d.published_author_id = ?1)
     AND (d.status != 'draft' OR d.published_author_id IS NOT NULL OR d.commit_oid IS NOT NULL))

@@ -3,6 +3,7 @@
 //   POST /app/installations/{id}/access_tokens (needs a JWT), POST /graphql (also Blobs: many files in one query,
 //   variables e0, e1, ... answered as f0, f1, ...), GET /repos/{o}/{r}/actions/..., GET /repos/{o}/{r}/compare/{base}...{head}
 //   (from the commit history: identical, ahead, behind or diverged),
+//   GET /repos/{o}/{r}/contents/{path} (raw media type only),
 //   and GET <any site origin>/data/<name>.json, e.g. search.json and tags.json (from the file map key data/<name>.json),
 //   and <any site origin>/build.json (file map key build.json; a query string is ignored).
 // Every request is recorded in .requests ({ method, url, headers (lower-case), op, body }).
@@ -246,6 +247,17 @@ export class FakeGitHub {
     if (cmp && method === 'GET') {
       const status = this.#compare(cmp[1], cmp[2]);
       return status ? json({ status }) : json({ message: 'Not Found' }, 404);
+    }
+    // GET /repos/{o}/{r}/contents/{path}?ref= with the raw media type: the file's bytes (what the CMS uses for a file too large
+    // for GraphQL, whose Blob.text stops at 512,000 bytes)
+    const raw = /^\/repos\/[^/]+\/[^/]+\/contents\/(.+)$/.exec(u.pathname);
+    if (raw && method === 'GET') {
+      if (!/application\/vnd\.github\.raw/.test(h.accept ?? '')) return json({ message: 'FakeGitHub: only the raw media type is answered' }, 415);
+      const ref = u.searchParams.get('ref') ?? this.branch;
+      const files = ref === this.branch ? this.files : this.snapshots.get(ref);
+      const path = decodeURIComponent(raw[1]);
+      if (!files || !files.has(path)) return json({ message: 'Not Found' }, 404);
+      return new Response(files.get(path), { headers: { 'content-type': 'application/vnd.github.raw+json; charset=utf-8' } });
     }
     const wf = /^\/repos\/[^/]+\/[^/]+\/actions\/workflows\/deploy\.yml\/runs$/.exec(u.pathname);
     if (wf && method === 'GET') {

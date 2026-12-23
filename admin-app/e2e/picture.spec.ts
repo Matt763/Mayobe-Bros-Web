@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { rolldown } from 'rolldown';
-import { webpInfo } from '../../cms-worker/src/webp.js';
+import { webpInfo } from '../site/cms-worker/src/webp.js';
 
 const SRC = fileURLToPath(new URL('../src/renderer/lib/picture.ts', import.meta.url));
 const extra = process.env.E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : [];

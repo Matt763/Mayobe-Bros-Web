@@ -23,7 +23,7 @@ const NAME = 'Media Owner';
 const BIO =
   'Writes and checks guides on study, careers and small business for readers in Tanzania. Every fact is compared with an official source before it goes out.';
 const SHOTS = process.env.E2E_SHOTS;
-const REAL = readFileSync(fileURLToPath(new URL('../../site.config.json', import.meta.url)), 'utf8');
+const REAL = readFileSync(fileURLToPath(new URL('../site/site.config.json', import.meta.url)), 'utf8');
 
 let server: DevServer;
 let outbox = '';

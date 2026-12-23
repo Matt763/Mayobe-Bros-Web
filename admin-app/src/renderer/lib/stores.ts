@@ -8,12 +8,22 @@ import { PAGES, mayOpen, DEFAULT_PAGE, BUILT, type Page } from './pages';
 import type { PostRow } from './posts';
 import { posts, postRows, postsState } from './postsStore';
 import { publishAlert } from './lastPublish';
+import { siteState, siteNow, siteOf, siteServes, loadSites, chooseSite, forgetSites, pickLanding, draftPrefix } from './sites';
+import { setLiveOrigin } from './publish';
+import { setDraftPrefix } from './autosave';
 
 export type Screen = 'loading' | 'signin' | 'setup' | Page;
 export { PAGES, mayOpen, DEFAULT_PAGE, BUILT, type Page };
 
 /** A page this user may open now: allowed for the role and its screen exists. */
-const opens = (m: Me | null, p: Page): boolean => BUILT.has(p) && mayOpen(m, p);
+const opens = (m: Me | null, p: Page): boolean => BUILT.has(p) && mayOpen(m, p) && siteServes(siteNow(), p);
+
+// Drafts kept on this computer belong to the website they were written for (lib/sites.ts draftPrefix).
+siteState.subscribe((st) => setDraftPrefix(draftPrefix(st.site)));
+// An address the server answers after a publish is kept only when it is on the website being worked on (lib/publish.ts).
+siteState.subscribe((st) => setLiveOrigin(siteOf(st)?.origin));
+/** Whether this session has asked the server which websites there are (once per sign-in). */
+let sitesAsked = false;
 
 /** Red count pills beside menu items (the old panel's badges); the Dashboard task fills it. */
 export const badges = writable<Partial<Record<Page, number>>>({});
@@ -50,7 +60,36 @@ export function route(m: Me | null): void {
   if (!m) return screen.set('signin');
   if (!isSetUp(m)) return screen.set('setup');
   const now = get(screen);
-  screen.set(PAGES.includes(now as Page) && opens(m, now as Page) ? now : DEFAULT_PAGE);
+  screen.set(PAGES.includes(now as Page) && opens(m, now as Page) ? now : pickLanding(m, siteNow(), DEFAULT_PAGE));
+  // the websites of this sign-in, asked once; the screen is looked at again when the list says the chosen site has no such screen
+  if (!sitesAsked) {
+    sitesAsked = true;
+    void loadSites(cms).then(() => {
+      const open = get(screen);
+      const mNow = get(me);
+      if (mNow && PAGES.includes(open as Page) && !opens(mNow, open as Page)) screen.set(pickLanding(mNow, siteNow(), DEFAULT_PAGE));
+    });
+  }
+}
+
+/** Changes the website the person works on. Everything shown from the other website is dropped first (the post list, the
+ * failed-publish alert, the counts beside the menu), so nothing of one site is ever shown or sent under another. Answers false
+ * when main refused, and changes nothing then. */
+export async function switchSite(id: string): Promise<boolean> {
+  if (get(siteState).site === id) return true;
+  const forget = () => {
+    posts.reset();
+    publishAlert.set(null);
+    badges.set({});
+    paletteOpen.set(false);
+    postRequest.set(null);
+    statsPostRequest.set(null);
+  };
+  if (!(await chooseSite(cms, id, forget))) return false;
+  const m = get(me);
+  const open = get(screen);
+  screen.set(pickLanding(m, siteNow(), PAGES.includes(open as Page) ? (open as Page) : DEFAULT_PAGE));
+  return true;
 }
 
 /** Opens a page of the menu (refused for a page that is not this user's). */
@@ -60,6 +99,8 @@ export function openPage(p: Page): void {
 
 export function signedOut(message = ''): void {
   locked.set(false);
+  sitesAsked = false;
+  forgetSites();
   posts.reset();
   publishAlert.set(null);
   paletteOpen.set(false);

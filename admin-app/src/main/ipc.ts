@@ -8,7 +8,7 @@ import { open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CHANNELS, UPDATE_OPS, type AppState, type CallResult, type CommentCounts, type PhotoPick, type SaveResult, type ThemePref, type UpdateOp, type UpdateState } from '../shared/ipc';
+import { CHANNELS, UPDATE_OPS, type SiteOp, type AppState, type CallResult, type CommentCounts, type PhotoPick, type SaveResult, type ThemePref, type UpdateOp, type UpdateState } from '../shared/ipc';
 import { MAX_PHOTO_PICK, PHOTO_EXT, isWebp, checkPhoto } from '../shared/photo';
 export { MAX_PHOTO_PICK, MAX_PHOTO_SIDE, MAX_PHOTO_PIXELS, imageSize } from '../shared/photo';
 
@@ -75,6 +75,8 @@ export interface IpcDeps {
   video?: (event: IpcMainInvokeEvent | EventLike, op: string, arg?: { height: 720 | 480; keepSound: boolean }) => Promise<unknown>;
   /** App updates (updater.ts): the op asked for; answers the whole state. */
   update?: (op: UpdateOp) => UpdateState | Promise<UpdateState>;
+  /** The website the person works on: the op asked for; answers { site, sites }. `choose` THROWS for an id the server did not list. */
+  site?: (op: SiteOp, id?: string) => unknown;
   isTrusted: (event: EventLike) => boolean;
 }
 
@@ -97,6 +99,7 @@ const ARGS = {
   copyText: z.tuple([s(MAX_COPY_TEXT), z.boolean().optional()]),
   setTheme: z.tuple([z.enum(['light', 'dark', 'system'])]),
   state: z.tuple([]),
+  site: z.union([z.tuple([z.enum(['current', 'load'])]), z.tuple([z.literal('choose'), z.string().regex(/^[a-z0-9-]{1,40}$/)])]),
   commentCounts: z.union([z.tuple([]), z.tuple([z.boolean()])]),
   video: z.union([
     z.tuple([z.enum(['tools', 'pick', 'status', 'take', 'cancel', 'discard'])]),
@@ -112,7 +115,7 @@ function args<T>(schema: z.ZodType<T>, a: unknown[]): T {
   return r.data;
 }
 
-export function registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setThemePref, themeNow, commentCounts, video, update, isTrusted }: IpcDeps): void {
+export function registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setThemePref, themeNow, commentCounts, video, update, site, isTrusted }: IpcDeps): void {
   const guard = (fn: (event: IpcMainInvokeEvent | EventLike, a: unknown[]) => unknown): Handler => (event, ...a) => {
     if (!isTrusted(event as EventLike)) throw new Error('forbidden');
     return fn(event, a);
@@ -170,6 +173,11 @@ export function registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setTh
     args(ARGS.state, a);
     const { signedIn, locked, canRemember } = api.state();
     return { signedIn, locked, canRemember };
+  }));
+  ipcMain.handle(CHANNELS.site, guard((_e, a) => {
+    const [op, id] = args(ARGS.site, a) as [SiteOp, string?];
+    if (!site) return { site: null, sites: [] };
+    return site(op, id);
   }));
   ipcMain.handle(CHANNELS.commentCounts, guard(async (_e, a) => {
     const [refresh] = args(ARGS.commentCounts, a);

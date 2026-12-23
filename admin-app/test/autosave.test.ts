@@ -1,7 +1,8 @@
 // Autosave: 3 s after the last change, the text kept on this computer until the server confirms (Review Focus 3).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { get } from 'svelte/store';
-import { autosave, storageKey, NEW_DRAFT, readStored, clearAllDrafts, hasUnsaved, restorePlan, firstChange, AUTOSAVE_TEXT, type KeyValueStore, type Stored } from '../src/renderer/lib/autosave';
+import { draftPrefix } from '../src/renderer/lib/sites';
+import { autosave, storageKey, setDraftPrefix, NEW_DRAFT, readStored, clearAllDrafts, hasUnsaved, restorePlan, firstChange, AUTOSAVE_TEXT, type KeyValueStore, type Stored } from '../src/renderer/lib/autosave';
 import type { CallResult } from '../src/shared/ipc';
 
 class MemStore implements KeyValueStore {
@@ -178,6 +179,39 @@ describe('autosave', () => {
     clearAllDrafts(storage);
     expect([...storage.m.keys()]).toEqual(['theme']);
     expect(hasUnsaved(storage)).toBe(false);
+  });
+});
+
+describe('drafts of several websites (lib/sites.ts draftPrefix, set by stores.ts when the website changes)', () => {
+  afterEach(() => setDraftPrefix(draftPrefix(null)));
+
+  it('a copy kept for one website is not found, restored or overwritten under another', () => {
+    const body = JSON.stringify({ v: 1, userId: 7, rev: 3, at: 1, data: { title: 'Habari' }, body: 'first site', slug: 'habari' });
+    setDraftPrefix(draftPrefix('mayobe'));
+    storage.setItem(storageKey('d1'), body);
+    expect(storageKey('d1')).toBe('mb-admin-draft-d1'); // the key from before there were several websites
+    expect(readStored(storage, 'd1')?.body).toBe('first site');
+    setDraftPrefix(draftPrefix('wildlife'));
+    expect(storageKey('d1')).toBe('mb-admin-draft@wildlife:d1');
+    expect(readStored(storage, 'd1')).toBe(null); // the same draft id on the other website: nothing of the first site's
+    expect(readStored(storage, NEW_DRAFT)).toBe(null);
+    storage.setItem(storageKey('d1'), body.replace('first site', 'second site'));
+    setDraftPrefix(draftPrefix('mayobe'));
+    expect(readStored(storage, 'd1')?.body).toBe('first site');
+  });
+
+  it('a sign-out warns about, and clears, the copies of every website', () => {
+    storage.setItem('mb-admin-draft@wildlife:new', '{}');
+    storage.setItem('theme', 'dark');
+    expect(hasUnsaved(storage)).toBe(true);
+    storage.setItem('mb-admin-draft-a', '{}');
+    clearAllDrafts(storage);
+    expect([...storage.m.keys()]).toEqual(['theme']);
+  });
+
+  it('an odd prefix is not taken', () => {
+    setDraftPrefix('mb-admin-theme');
+    expect(storageKey('x')).toBe('mb-admin-draft-x');
   });
 });
 

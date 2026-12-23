@@ -93,6 +93,28 @@ describe('hardenApp', () => {
     c.emit(name, { preventDefault: () => { p = true; } }, ...args);
     return p;
   }
+  it('a second website\'s front page opens only while the server lists that website', () => {
+    const app = new EventEmitter() as any;
+    const opened: string[] = [];
+    let more: string[] = [];
+    hardenApp(app, { openExternal: async (u: string) => { opened.push(u); }, hosts: HOSTS, moreHosts: () => more });
+    const c = fakeContents();
+    app.emit('web-contents-created', {}, c);
+    const press = (url: string) => {
+      c.emit('input-event', {}, { type: 'mouseUp' });
+      return c.handlers.open({ url });
+    };
+    expect(press('https://www.wildlifeuniverse.org/')).toEqual({ action: 'deny' });
+    expect(opened).toEqual([]);
+    more = ['www.wildlifeuniverse.org'];
+    press('https://www.wildlifeuniverse.org/');
+    press('http://www.wildlifeuniverse.org/');
+    press('https://evil.example/');
+    expect(opened).toEqual(['https://www.wildlifeuniverse.org/']);
+    more = [];
+    press('https://www.wildlifeuniverse.org/');
+    expect(opened).toHaveLength(1);
+  });
   it('blocks every navigation and every webview', () => {
     const { c } = setup();
     expect(prevented(c, 'will-navigate', 'https://mayobebros.com/')).toBe(true);

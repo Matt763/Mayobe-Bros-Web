@@ -7,7 +7,7 @@ import { parseFrontMatter } from '@site/frontmatter.mjs';
 import { bodyFacts } from '@site/validate.mjs';
 import { renderPreview, PREVIEW_CSP, PREVIEW_SANDBOX } from '../src/renderer/lib/preview';
 
-const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const ROOT = fileURLToPath(new URL('../site/', import.meta.url));
 const previewComponent = readFileSync(fileURLToPath(new URL('../src/renderer/components/Preview.svelte', import.meta.url)), 'utf8');
 const post = (slug: string) => parseFrontMatter(readFileSync(`${ROOT}content/posts/${slug}.md`, 'utf8')) as { data: Record<string, unknown>; body: string };
 

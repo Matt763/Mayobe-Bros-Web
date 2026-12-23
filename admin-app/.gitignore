@@ -3,3 +3,5 @@ out/
 dist/
 test-results/
 playwright-report/
+# the site this app is built against: a link to the repository root, made by the release workflow (locally: ln -s .. site)
+/site

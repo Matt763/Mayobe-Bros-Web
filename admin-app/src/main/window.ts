@@ -93,10 +93,12 @@ const isGesture = (i: InputLike) => i.type === 'mouseUp' || (i.type === 'keyUp' 
 export interface HardenOptions {
   openExternal: (url: string) => Promise<void>;
   hosts: readonly string[];
+  /** More hosts, read at the moment a link is pressed: the front pages of the other websites the server listed for this sign-in. */
+  moreHosts?: () => readonly string[];
 }
 
 /** Blocks navigation, webviews, new windows, permissions and devices for every web contents the app ever creates. */
-export function hardenApp(app: App, { openExternal, hosts }: HardenOptions): void {
+export function hardenApp(app: App, { openExternal, hosts, moreHosts }: HardenOptions): void {
   app.on('web-contents-created', (_e, contents: WebContents) => {
     let lastInput = -Infinity;
     contents.on('input-event', (_ev, input) => {
@@ -108,7 +110,7 @@ export function hardenApp(app: App, { openExternal, hosts }: HardenOptions): voi
     });
     contents.on('will-attach-webview', (ev) => ev.preventDefault());
     contents.setWindowOpenHandler(({ url }) => {
-      const href = allowExternal(url, Date.now() - lastInput, hosts);
+      const href = allowExternal(url, Date.now() - lastInput, moreHosts ? [...hosts, ...moreHosts()] : hosts);
       if (href) {
         lastInput = -Infinity; // one gesture opens one link
         openExternal(href).catch(() => {});
@@ -131,4 +133,49 @@ export function cancelSignInWith(win: Emitter & { webContents: Emitter }, cancel
   });
   win.webContents.on('render-process-gone', () => cancel());
   win.on('closed', () => cancel());
+}
+
+/** What revealWhenReady needs of a window (a BrowserWindow has all of it). */
+export interface RevealTarget {
+  once(event: 'ready-to-show', fn: () => void): unknown;
+  isDestroyed(): boolean;
+  isVisible(): boolean;
+  show(): void;
+  webContents: { once(event: 'did-finish-load' | 'did-fail-load', fn: () => void): unknown };
+}
+
+/** After the page has loaded, 'ready-to-show' gets this long to come first (it means "painted": no flash of an empty window). */
+export const REVEAL_AFTER_LOAD_MS = 600;
+/** Whatever happens, the window is on screen this long after it was made. */
+export const REVEAL_LATEST_MS = 6000;
+
+export interface RevealOptions {
+  /** Runs once, just before the window is first shown (maximize goes here). */
+  onReveal?: () => void;
+  setTimeout?: (fn: () => void, ms: number) => unknown;
+  afterLoadMs?: number;
+  latestMs?: number;
+}
+
+/**
+ * Shows a window that was made with show: false, and answers a function that shows it now. 'ready-to-show' is the usual signal,
+ * but it is not a promise: it depends on the hidden page being drawn, and with safe graphics (software drawing) on GNOME Wayland
+ * it did not come at all (measured 2026-12-23, Electron 45.6.1: the page loaded, the event never arrived). A window that waits
+ * only for it then stays invisible while the app keeps running, and every later launch is handed to that invisible copy. So the
+ * page having loaded, the page having failed to load, and a last deadline each show the window too.
+ */
+export function revealWhenReady(win: RevealTarget, opts: RevealOptions = {}): () => void {
+  const later = opts.setTimeout ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+  let done = false;
+  const reveal = (): void => {
+    if (done || win.isDestroyed()) return;
+    done = true;
+    opts.onReveal?.();
+    if (!win.isVisible()) win.show();
+  };
+  win.once('ready-to-show', reveal);
+  win.webContents.once('did-finish-load', () => void later(reveal, opts.afterLoadMs ?? REVEAL_AFTER_LOAD_MS));
+  win.webContents.once('did-fail-load', reveal);
+  later(reveal, opts.latestMs ?? REVEAL_LATEST_MS);
+  return reveal;
 }

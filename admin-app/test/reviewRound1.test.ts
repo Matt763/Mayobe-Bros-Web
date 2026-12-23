@@ -162,7 +162,7 @@ describe('8. the clipboard guard also flushes when a session ends', () => {
     expect(file('../src/main/index.ts')).toMatch(/emit: \(event\) => \{\s+clipboardGuard\.flush\(\);\s+emit\(event\);/);
   });
   it('CLAUDE.md says Windows clipboard history and cloud sync cannot be cleared by the app', () => {
-    expect(file('../../CLAUDE.md')).toMatch(/clipboard history/i);
+    expect(file('../site/CLAUDE.md')).toMatch(/clipboard history/i);
   });
 });
 
@@ -267,9 +267,9 @@ describe('13. polish: motion rules of the checklist and the button', () => {
 
 describe('12. cleanups', () => {
   it('the dev server no longer prints the made-up initial password, and the phone-shaped value is gone from the repository files', () => {
-    const dev = file('../../cms-worker/dev.mjs');
+    const dev = file('../site/cms-worker/dev.mjs');
     expect(dev).not.toMatch(/the initial password is /);
-    for (const f of ['../../CLAUDE.md', '../e2e/first-run.spec.ts', '../test/firstRun.test.ts', '../../cms-worker/dev.mjs']) expect(file(f)).not.toContain('0700000000');
+    for (const f of ['../site/CLAUDE.md', '../e2e/first-run.spec.ts', '../test/firstRun.test.ts', '../site/cms-worker/dev.mjs']) expect(file(f)).not.toContain('0700000000');
     expect(file('../e2e/password-look.spec.ts')).not.toContain("console.log('EMPH'");
   });
 });

@@ -24,7 +24,15 @@ export const AUTOSAVE_TEXT = Object.freeze({
 });
 
 export const KEY_PREFIX = 'mb-admin-draft-';
-export const storageKey = (draftId: string) => `${KEY_PREFIX}${draftId}`;
+/** Every key of a kept draft starts with one of these: the first website's (the keys from before there were several websites)
+ * and every other website's (mb-admin-draft@<site>:, lib/sites.ts draftPrefix). */
+const ALL_PREFIXES = [KEY_PREFIX, 'mb-admin-draft@'];
+let prefixNow = KEY_PREFIX;
+/** The website whose drafts are read and written from now on (stores.ts sets it whenever the chosen website changes). */
+export function setDraftPrefix(prefix: string): void {
+  prefixNow = ALL_PREFIXES.some((p) => prefix.startsWith(p)) ? prefix : KEY_PREFIX;
+}
+export const storageKey = (draftId: string) => `${prefixNow}${draftId}`;
 /** The id a new post is kept under until the server has made its draft. */
 export const NEW_DRAFT = 'new';
 
@@ -77,7 +85,7 @@ function draftKeys(storage: KeyValueStore): string[] {
   const keys: string[] = [];
   for (let i = 0; i < storage.length; i++) {
     const k = storage.key(i);
-    if (k && k.startsWith(KEY_PREFIX)) keys.push(k);
+    if (k && ALL_PREFIXES.some((p) => k.startsWith(p))) keys.push(k); // of every website: a sign-out warns about all of them
   }
   return keys;
 }

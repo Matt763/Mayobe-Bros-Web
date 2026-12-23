@@ -1,6 +1,6 @@
 {
   "name": "mayobe-admin",
-  "version": "0.3.4",
+  "version": "0.3.6",
   "private": true,
   "description": "Mayobe Bros desktop admin app",
   "type": "module",

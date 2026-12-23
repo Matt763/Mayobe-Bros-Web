@@ -24,6 +24,8 @@ export const CHANNELS = Object.freeze({
   video: 'cms:video',
   /** App updates (updater.ts): ops state | check | download | install | later. Answers the whole UpdateState. */
   update: 'cms:update',
+  /** The website the person works on (sitePaths.ts): ops current | load | choose (arg: a site id the server listed). Answers SiteState. */
+  site: 'cms:site',
 } as const);
 
 /** Events main sends to every window; the only ones the renderer may listen to. A sign-out sends exactly one of
@@ -57,6 +59,10 @@ export const UPDATE_EVENTS = Object.freeze({ changed: 'app:update-state' } as co
 export const APP_EVENTS: readonly string[] = Object.freeze([...Object.values(EVENTS), ...Object.values(COMMENT_EVENTS), ...Object.values(UPDATE_EVENTS)]);
 
 /** The operations of the update channel. */
+/** The operations of the site channel. */
+export const SITE_OPS = Object.freeze(['current', 'load', 'choose'] as const);
+export type SiteOp = (typeof SITE_OPS)[number];
+
 export const UPDATE_OPS = Object.freeze(['state', 'check', 'download', 'install', 'later'] as const);
 export type UpdateOp = (typeof UPDATE_OPS)[number];
 

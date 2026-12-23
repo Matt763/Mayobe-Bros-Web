@@ -3,7 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { appendFileSync, existsSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { windowOptions, hardenApp, debugSwitch, externalHosts, rendererDevUrl, cancelSignInWith } from './window';
+import { windowOptions, hardenApp, debugSwitch, externalHosts, rendererDevUrl, cancelSignInWith, revealWhenReady } from './window';
+import { createSecondLaunch } from './secondLaunch';
 import { readBounds, writeBounds, clampToDisplays, type Rect } from './windowState';
 import { createVault } from './vault';
 import { appMenuTemplate } from './menu';
@@ -21,6 +22,7 @@ import { createReporter, firstTime, logLine, markSafeGraphics, safeGraphicsOn } 
 import { RELEASES_URL, redact } from '../shared/problems';
 import { createElectronDriver } from './updaterElectron';
 import { ROUTES, isRouteName } from './routes';
+import { readSiteChoice, writeSiteChoice } from './siteChoice';
 import { UPDATE_PUBLIC_KEY, UPDATE_TEST_PUBLIC_KEY } from '../shared/updateKey';
 import { COMMENT_EVENTS, EVENTS, UPDATE_EVENTS, type AppEvent } from '../shared/ipc';
 
@@ -35,7 +37,9 @@ if (app.isPackaged && !__ALLOW_DEBUG__ && debugSwitch(process.argv.slice(1))) ap
 app.enableSandbox();
 // Linux: the window's app id (Wayland) and desktop file are 'mayobe-admin', so the dock, Alt-Tab and the launcher use the installed icon.
 if (process.platform === 'linux') app.setDesktopName('mayobe-admin.desktop');
-hardenApp(app, { openExternal: (url) => shell.openExternal(url), hosts: [...externalHosts(__CMS_URL__), 'github.com'] }); // github.com: the "download the new version" link of an install that cannot update itself
+/** The hosts of the websites the server listed for this sign-in ("Visit site" of a second website); emptied at sign-out. */
+let siteHosts: () => string[] = () => [];
+hardenApp(app, { openExternal: (url) => shell.openExternal(url), hosts: [...externalHosts(__CMS_URL__), 'github.com'], moreHosts: () => siteHosts() }); // github.com: the "download the new version" link of an install that cannot update itself
 
 const RENDERER_FILE = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
 const devUrl = rendererDevUrl(app.isPackaged, process.env.ELECTRON_RENDERER_URL);
@@ -89,6 +93,38 @@ function showCommentNotice(text: string): void {
   n.show();
 }
 
+/** The one "already open" notice on screen: a new one replaces it, and it goes away when a window gets the focus. */
+let alreadyOpenNotice: Notification | null = null;
+
+/** The notice of a second launch whose window the desktop did not bring forward (secondLaunch.ts). Pressing it asks again: a press
+ * is the person's own act, which the desktop accepts. MB_NOTIFY_LOG (a development build only) records it for the tests. */
+function showAlreadyOpenNotice(text: { title: string; body: string }, onPress: () => void): void {
+  const log = app.isPackaged ? undefined : process.env.MB_NOTIFY_LOG;
+  if (log) {
+    try {
+      appendFileSync(log, `${JSON.stringify({ text: text.title, kind: 'already_open' })}\n`);
+    } catch {
+      /* a test seam only */
+    }
+  }
+  if (!Notification.isSupported()) return;
+  alreadyOpenNotice?.close();
+  const n = new Notification({ title: text.title, body: text.body });
+  alreadyOpenNotice = n;
+  liveNotices.add(n);
+  const done = () => {
+    liveNotices.delete(n);
+    if (alreadyOpenNotice === n) alreadyOpenNotice = null;
+  };
+  n.on('close', done);
+  n.on('failed', done);
+  n.on('click', () => {
+    done();
+    onPress();
+  });
+  n.show();
+}
+
 /** True once start() has made the first window (a second launch before that must not make another). */
 let started = false;
 
@@ -99,6 +135,8 @@ let cancelSignIn: () => void = () => {};
 const boundsFile = () => join(app.getPath('userData'), 'window.json');
 /** Light / Dark / System for the first paint (the renderer tells main through setThemePref). */
 const themeFile = () => join(app.getPath('userData'), 'theme.json');
+/** The website chosen last on this computer ({ "site": id }); only a hint, the server's list decides (api.site.load). */
+const siteFile = () => join(app.getPath('userData'), 'site.json');
 /** The CURRENT choice (the one source of truth): the file's at launch, then every setThemePref. The preload asks for
  * it on every load of the page, so a reload starts from the latest choice. Null until main has one. */
 let themeNow: ThemePref | null = null;
@@ -170,9 +208,11 @@ function createWindow(): void {
   // the circle logo as the window and taskbar icon (admin-app/build/icon.png, made by scripts/tools/make-admin-icon.mjs)
   const iconFile = join(app.getAppPath(), 'build', 'icon.png');
   const win = new BrowserWindow({ ...windowOptions(app.isPackaged), backgroundColor, ...(existsSync(iconFile) ? { icon: iconFile } : {}), ...(b ? { x: b.x, y: b.y, width: b.width, height: b.height } : {}) });
-  win.once('ready-to-show', () => {
-    if (b?.maximized) win.maximize();
-    win.show();
+  // on screen once it is painted, and also when that signal never comes (window.ts: with safe graphics it did not)
+  revealWhenReady(win, {
+    onReveal: () => {
+      if (b?.maximized) win.maximize();
+    },
   });
   win.on('close', () => writeBounds(boundsFile(), { ...win.getNormalBounds(), maximized: win.isMaximized() }));
   cancelSignInWith(win, () => cancelSignIn());
@@ -204,6 +244,7 @@ async function start(): Promise<void> {
   if (app.isPackaged && process.platform === 'linux' && !vault.canRemember() && firstTime(join(app.getPath('userData'), 'seen-no-keyring'))) {
     void reporter.report('no_keyring', 'safeStorage unavailable or basic_text');
   }
+  siteHosts = () => api.site.current().sites.map((s) => new URL(s.origin).hostname);
   const api = createApi({
     baseUrl: cmsBaseUrl(__CMS_URL__, app.isPackaged, process.env.CMS_URL),
     fetch: (url, init) => net.fetch(url, init),
@@ -291,6 +332,11 @@ async function start(): Promise<void> {
       for (const w of BrowserWindow.getAllWindows()) w.setBackgroundColor(bg);
     },
     themeNow: () => themeNow,
+    site: async (op, id) => {
+      const next = op === 'current' ? api.site.current() : op === 'load' ? await api.site.load(readSiteChoice(siteFile())) : api.site.choose(id);
+      if (op === 'choose') writeSiteChoice(siteFile(), next.site);
+      return next;
+    },
     commentCounts: (refresh) => (refresh ? watch.refresh() : Promise.resolve(watch.counts())),
     video: async (event, op, arg) => {
       if (op === 'tools') return video.tools();
@@ -336,16 +382,18 @@ async function start(): Promise<void> {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    const [win] = BrowserWindow.getAllWindows();
-    // a copy that is running with no window (a closed or crashed screen) must not make the menu entry look dead
-    if (!win || win.isDestroyed()) {
-      if (started) createWindow(); // not before start() has made the first window
-    } else {
-      if (win.isMinimized()) win.restore();
-      win.focus();
-    }
+  // The app was started again while this copy is open. The menu entry must never look dead: a window that is not on screen
+  // (never shown, hidden, minimised) is put on it and asked to the front, a copy with no window opens one, and when the desktop
+  // does not bring the window forward the "already open" notice says so (secondLaunch.ts).
+  const secondLaunch = createSecondLaunch({
+    windows: () => BrowserWindow.getAllWindows(),
+    started: () => started,
+    createWindow,
+    notice: showAlreadyOpenNotice,
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
   });
+  app.on('second-instance', () => void secondLaunch.onSecondLaunch());
+  app.on('browser-window-focus', () => alreadyOpenNotice?.close());
   app.whenReady().then(async () => {
     // no default menu anywhere: it held Reload and the developer tools' shortcuts. Windows and Linux have none; macOS gets a
     // minimal explicit one (Edit and Quit only: Cut, Copy and Paste in text fields need it).

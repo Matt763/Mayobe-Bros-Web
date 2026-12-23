@@ -58,6 +58,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/admin-v')
         run: node scripts/check-release-tag.mjs "$GITHUB_REF_NAME" --public-key-final
 
+      # The app reads the site's shared files (scripts/lib, css, assets/img, cms-worker/src) through a folder named "site"
+      # beside its own: here that is the repository root. A junction on Windows, a link elsewhere.
+      - name: Link the site
+        run: node -e "require('fs').symlinkSync(require('path').resolve('..'), 'site', 'junction')"
+
       - name: Install
         run: npm ci
 

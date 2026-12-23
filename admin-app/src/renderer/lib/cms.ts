@@ -26,6 +26,8 @@ export interface CmsBridge {
   video(op: 'start', arg: { height: 720 | 480; keepSound: boolean }): Promise<unknown>;
   /** App updates (main/updater.ts). Every method answers the whole state; the event 'app:update-state' says it moved. */
   update: { state(): Promise<UpdateState>; check(): Promise<UpdateState>; download(): Promise<UpdateState>; install(): Promise<UpdateState>; later(): Promise<UpdateState> };
+  /** The website the person works on (main holds the choice; lib/sites.ts checks the answers). */
+  site: { current(): Promise<unknown>; load(): Promise<unknown>; choose(id: string): Promise<unknown> };
   saveText(suggestedName: string, text: string): Promise<SaveResult>;
   copyText(text: string, secret?: boolean): Promise<void>;
   /** Main keeps the choice too, so the window and the splash wear it on the next launch's first frame. */

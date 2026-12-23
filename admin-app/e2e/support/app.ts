@@ -5,12 +5,19 @@ import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 // E2E_EXECUTABLE=<path to an unpacked electron-builder app>: drive the PACKAGED binary instead of out/main/index.js.
 const EXEC = process.env.E2E_EXECUTABLE;
 export const MAIN = fileURLToPath(new URL('../../out/main/index.js', import.meta.url));
 // Only for machines whose chrome-sandbox helper is not setuid root; the app itself never turns the sandbox off.
 const extra = process.env.E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : [];
+
+/** The command line of a plain second start of the same app with profile `dir` (no Playwright: it hands over and ends). */
+export function plainStart(dir: string): { file: string; args: string[] } {
+  const file = EXEC ?? (createRequire(import.meta.url)('electron') as unknown as string);
+  return { file, args: [...extra, `--user-data-dir=${dir}`, ...(EXEC ? [] : [MAIN])] };
+}
 
 export function userDir(): string {
   return mkdtempSync(join(process.env.E2E_DIR || tmpdir(), 'user-'));
@@ -27,6 +34,8 @@ export type LaunchOptions = {
   env?: Record<string, string>;
   /** The post editor's view when it opens (default 'source', see launch()). */
   editorView?: 'live' | 'source';
+  /** How long the launch may take (default: Playwright's 30 s). A launch that first waits for a copy that does not answer needs more. */
+  timeout?: number;
 };
 
 /** `cmsUrl`: another dev server than the run's (default: the one from global-setup). */
@@ -39,6 +48,7 @@ export async function launch(dir = userDir(), cmsUrl = process.env.CMS_URL ?? ''
     args: [...extra, ...(opts.args ?? []), `--user-data-dir=${dir}`, ...(EXEC ? [] : [MAIN])],
     env,
     ...('colorScheme' in opts ? { colorScheme: opts.colorScheme } : {}),
+    ...(opts.timeout ? { timeout: opts.timeout } : {}),
   });
   // The post editor opens in Live view by default. Most specs type and read plain Markdown, so they start in Source;
   // e2e/editor-live.spec.ts asks for 'live' and the choice is also what a person's own saved choice does.

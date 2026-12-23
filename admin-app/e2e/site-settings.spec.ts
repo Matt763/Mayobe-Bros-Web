@@ -34,7 +34,7 @@ const commits = async () => (await dev('/__dev/github/commits')).commits as { he
 const nav = (name: string) => win.getByRole('navigation', { name: 'Main' }).getByRole('button', { name, exact: true });
 const tab = (name: RegExp) => win.getByRole('navigation', { name: 'Website settings' }).getByRole('button', { name });
 const save = () => win.getByRole('button', { name: 'Save and publish' });
-const REAL = readFileSync(fileURLToPath(new URL('../../site.config.json', import.meta.url)), 'utf8');
+const REAL = readFileSync(fileURLToPath(new URL('../site/site.config.json', import.meta.url)), 'utf8');
 const changedLines = (a: string, b: string) => {
   const x = a.split('\n');
   return b.split('\n').filter((l, i) => l !== x[i]);

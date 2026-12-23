@@ -9,9 +9,12 @@
   import type { NavSection } from './nav';
   import type { Page } from '../lib/pages';
   import type { Pref } from '../theme/tokens';
+  import SiteSwitcher from './SiteSwitcher.svelte';
+  import type { SiteInfo } from '../lib/sites';
 
   let {
     id, sections, current, mode, drawerOpen, badges, role, name, avatar, pref, leaving, version = '',
+    sites = [], site = null, siteBusy = false, siteHome = 'https://mayobebros.com/', onSite = () => {},
     onGo, onClose, onPref, onSignOut,
   }: {
     id: string;
@@ -27,6 +30,13 @@
     leaving: boolean;
     /** The app's version, shown small at the foot of the menu. */
     version?: string;
+    /** The websites of this sign-in and the chosen one (the switcher shows only when there is more than one). */
+    sites?: SiteInfo[];
+    site?: string | null;
+    siteBusy?: boolean;
+    /** The chosen website's front page ("Visit site"). */
+    siteHome?: string;
+    onSite?: (siteId: string) => void;
     onGo: (p: Page) => void;
     onClose: () => void;
     onPref: (p: Pref) => void;
@@ -94,6 +104,7 @@
       <button type="button" class="close" aria-label="Close menu" title="Close menu" onclick={onClose}><Icon name="x" size={18} /></button>
     </div>
   {/if}
+  <SiteSwitcher id="{id}-site" {sites} current={site} {rail} busy={siteBusy} onChoose={onSite} />
   <nav aria-label="Main" class="nav">
     {#each sections as s (s.label)}
       <p class="sec" aria-hidden="true"><span>{s.label}</span></p>
@@ -139,7 +150,7 @@
       </fieldset>
     {/if}
     <div class="tools">
-      <a class="tool" href="https://mayobebros.com/" target="_blank" rel="noopener noreferrer" aria-label={rail ? 'Visit site' : undefined}
+      <a class="tool" href={siteHome} target="_blank" rel="noopener noreferrer" aria-label={rail ? 'Visit site' : undefined}
         title={rail ? 'Visit site' : undefined}><Icon name="house" size={16} /><span class="label">Visit site</span></a>
       <button type="button" class="tool out" onclick={onSignOut} disabled={leaving} aria-label={rail ? 'Sign out' : undefined}
         title={rail ? 'Sign out' : undefined}><Icon name="log-out" size={16} /><span class="label">Sign out</span></button>

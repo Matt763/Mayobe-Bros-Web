@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CSS_FILE = join(ROOT, 'src/renderer/brand/logo.css');
-const LOGO = join(ROOT, '..', 'assets/img/icon-512.png');
+const LOGO = join(ROOT, 'site', 'assets/img/icon-512.png');
 const SHARP = join(homedir(), 'design-tools/node_modules/sharp');
 // sharp is never a dependency of the repo: the pixel checks run where ~/design-tools has it (the owner's computer)
 const sharp = existsSync(SHARP) ? createRequire(import.meta.url)(SHARP) : null;

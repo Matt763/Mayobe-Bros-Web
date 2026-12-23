@@ -9,6 +9,7 @@
 // (cancelSignIn). The flow ends on success, a lockout, an expired step, cancel, lock or sign-out, or after FLOW_MS.
 // The server may also lock a session that was idle for over an hour (401 locked: the app locks, the password opens
 // it) and ends it 24 hours after the full sign-in (401 session_ended, reason daily).
+import { withSite, sitesAnswer, SITE_ID_RE, type SiteInfo, type SiteState } from './sitePaths';
 import { CAPS, PASSWORD_UNITS, cpLen } from '../shared/caps';
 import { z } from 'zod';
 import { ROUTES, MEDIA_MAX, isRouteName, buildPath, type RouteName, type RouteDef } from './routes';
@@ -215,6 +216,8 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
   let flowTimer: ReturnType<typeof setTimeout> | null = null; // drops the flow after FLOW_MS
   let pk: { id: string; poll: string; challenge: string | null; until: number } | null = null; // the passkey sign-in's pairing
   let add: { id: string; poll: string } | null = null; // the pairing of a passkey being ADDED (Account): its poll secret stays here too
+  let site: string | null = null; // the website the person works on (sitePaths.ts); null while the server has given no list
+  let sites: SiteInfo[] = []; // what GET /v1/sites last answered: the only ids that can be chosen
   let gen = 0; // bumped by every end of a flow (cancel, lock, sign-out): a derivation started earlier is dropped
 
   /** Ends the open flow (its key and challenge leave memory) and anything still on its way to start one. */
@@ -263,6 +266,8 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     locked = false;
     account = null;
     add = null;
+    site = null;
+    sites = [];
     endFlow();
     await vault.clear().catch(() => {});
     if (tell) emit(tell);
@@ -301,7 +306,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     }
     let res: Response;
     try {
-      res = await fetch(baseUrl + buildPath(def.path, params), {
+      res = await fetch(baseUrl + buildPath(withSite(def.path, site), params), {
         method: def.method,
         headers,
         body: payload,
@@ -761,6 +766,33 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
         if (!a.success) return fail(0, 'bad_answer');
         return { ok: true, data: { username: a.data.username ?? null } };
       });
+    },
+
+    /** The website the person works on. The renderer never names a site in a call: it chooses one here and main adds it to the
+     * address of every content route (sitePaths.ts), so a screen cannot send one site's post to another. */
+    site: {
+      current: (): SiteState => ({ site, sites }),
+      /** Asks the server for the list. `preferred`: the site chosen last time on this computer, kept when it is still listed.
+       * A server without a list (an older one answers 404) or a list that is not as agreed leaves the app on its one site. */
+      async load(preferred?: string | null): Promise<SiteState> {
+        const r = await send('sites.list', {}, undefined);
+        const a = r.ok ? sitesAnswer.safeParse(r.data) : null;
+        if (!a?.success) {
+          site = null;
+          sites = [];
+          return { site, sites };
+        }
+        sites = a.data.sites;
+        const keep = [site, preferred, a.data.default].find((id) => typeof id === 'string' && sites.some((x) => x.id === id));
+        site = keep ?? sites[0].id;
+        return { site, sites };
+      },
+      /** THROWS unknown_site for anything the server did not list. */
+      choose(id: unknown): SiteState {
+        if (typeof id !== 'string' || !SITE_ID_RE.test(id) || !sites.some((x) => x.id === id)) throw new Error('unknown_site');
+        site = id;
+        return { site, sites };
+      },
     },
 
     /** At start: a remembered token is taken back, locked by default (the password is asked before anything is sent). */

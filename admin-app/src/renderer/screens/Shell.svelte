@@ -5,7 +5,8 @@
   import { tick } from 'svelte';
   import { get } from 'svelte/store';
   import { cms, safe } from '../lib/cms';
-  import { me, screen, signedOut, openPage, editorFlush, badges, connection, posts, postRows, postsState, paletteOpen, postRequest, type Page, type PostRequest } from '../lib/stores';
+  import { me, screen, signedOut, openPage, switchSite, editorFlush, badges, connection, posts, postRows, postsState, paletteOpen, postRequest, type Page, type PostRequest } from '../lib/stores';
+  import { siteState, currentSite, SWITCH_TEXT } from '../lib/sites';
   import { publishAlert } from '../lib/lastPublish';
   import { findPost, type PostWant } from '../lib/postsLoader';
   import { AUTOSAVE_TEXT, clearAllDrafts, hasUnsaved } from '../lib/autosave';
@@ -47,7 +48,29 @@
   // the sidebar is left out when it is the drawer (its own transform keeps it out of view)
   const RISE = ['aside.side:not(.drawer)', 'header.topbar', 'main.page'];
 
-  const sections = $derived(navFor($me));
+  const sections = $derived(navFor($me, undefined, $currentSite));
+  const siteHome = $derived(`${$currentSite?.origin ?? 'https://mayobebros.com'}/`);
+
+  // Another website: an open editor saves first (text the server has not taken stays on this computer, under that website, and
+  // the person is asked before leaving it); then everything shown from the old website is dropped and the new one loads.
+  let switching = $state(false);
+  let siteSaid = $state(''); // read out by screen readers: which website the app works on now, or that the change failed
+  async function changeSite(id: string) {
+    if (switching || id === $siteState.site) return;
+    if (mode === 'drawer') drawerOpen = false;
+    await leaveThen(async () => {
+      switching = true;
+      siteSaid = '';
+      try {
+        const ok = await switchSite(id);
+        siteSaid = ok ? SWITCH_TEXT.switched($currentSite?.name ?? '') : SWITCH_TEXT.failed;
+        await tick();
+        if (ok) document.querySelector<HTMLElement>('.page h1')?.focus({ preventScroll: true });
+      } finally {
+        switching = false;
+      }
+    });
+  }
 
   // Sidebar: 'open' or 'rail' on wide windows (remembered under mb-admin-sidebar), a drawer below 1100 px.
   const SIDEBAR_KEY = 'mb-admin-sidebar';
@@ -162,7 +185,7 @@
           edit: (row) => void toPosts({ kind: 'edit', row }),
           newPost: () => void toPosts({ kind: 'new' }),
           setTheme: (p) => themePref.set(p),
-          visitSite: () => void window.open('https://mayobebros.com/', '_blank', 'noopener,noreferrer'),
+          visitSite: () => void window.open(siteHome, '_blank', 'noopener,noreferrer'),
           signOut: () => void signOut(),
           shortcuts: () => (helpOpen = true),
         })
@@ -300,7 +323,9 @@
   <div class="body {mode}">
     <Sidebar id={SIDE_ID} {sections} current={$screen} {mode} {drawerOpen} badges={$badges} role={$me?.role ?? ''}
       name={$me?.profile?.name ?? $me?.name ?? ''} {avatar} pref={$themePref} {leaving} version={appVersion}
+      sites={$siteState.sites} site={$siteState.site} siteBusy={switching} {siteHome} onSite={(s) => void changeSite(s)}
       onGo={(p) => void go(p)} onClose={closeDrawer} onPref={(p) => themePref.set(p)} onSignOut={signOut} />
+    <p class="visually-hidden" role="status" data-testid="site-said">{siteSaid}</p>
     <main class="page">
       {#if $connection === 'offline'}
         <p class="offline" role="status">Offline. The CMS server cannot be reached.</p>
@@ -308,6 +333,8 @@
       <!-- not a second "Loading posts" status where the page's own loader already says it (both wait for the same list) -->
       {#if openingPost}<Loader class="opening" label="Loading posts" size="sm" inline data-testid="opening-post"
         status={$screen !== 'dashboard' && $screen !== 'calendar'} />{/if}
+      <!-- another website: the open screen starts again, so nothing it loaded from the other website stays on show -->
+      {#key $siteState.site}
       {#if $screen === 'dashboard'}
         <Dashboard onGo={(p) => void go(p)} onNewPost={() => void toPosts({ kind: 'new' })} onOpenPost={openPostBySlug} />
       {:else if $screen === 'calendar'}
@@ -337,6 +364,7 @@
       {:else}
         <Posts />
       {/if}
+      {/key}
     </main>
   </div>
 </div>

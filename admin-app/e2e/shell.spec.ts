@@ -101,6 +101,8 @@ test('owner: the CEO tag whole, a 60-character name inside a 256 px sidebar', as
   // signInApp opens Posts after landing (the Dashboard as the first page is checked in dashboard.spec)
   await expect(nav(win, 'Posts')).toHaveAttribute('aria-current', 'page');
   await expect(win.getByRole('link', { name: 'Visit site' })).toHaveAttribute('href', 'https://mayobebros.com/');
+  // one website behind this sign-in: no switcher (e2e/sites.spec.ts has two)
+  await expect(win.getByTestId('site-switcher')).toHaveCount(0);
   await shoot(win, 'owner-1440');
 });
 

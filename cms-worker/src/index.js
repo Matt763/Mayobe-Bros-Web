@@ -27,6 +27,8 @@ import {
   teamIdentityRoute, teamEmailConfirmRoute, teamAuthenticatorResetRoute, teamDeleteRoute, purgeAccount,
 } from './account.js';
 import { withVault } from './vault.js';
+import { sitesRoute, routeSite } from './sites.js';
+import { WILDLIFE_ROUTES } from './wildlife.js';
 import { feedRoute as commentsFeedRoute, listRoute as commentsListRoute, approveRoute as commentApproveRoute, spamRoute as commentSpamRoute, deleteRoute as commentDeleteRoute, replyRoute as commentReplyRoute } from './comments.js';
 import {
   connectionsRoute, stepUpRoute, putSecretRoute, testSecretRoute, deleteSecretRoute, restoreSecretRoute, putPlainRoute, deletePlainRoute,
@@ -138,6 +140,8 @@ const ROUTES = [
   ['GET', /^\/v1\/team\/([0-9]{1,12})\/passkeys$/, passkeyTeamListRoute],
   ['DELETE', /^\/v1\/team\/([0-9]{1,12})\/passkeys\/([0-9]{1,12})$/, passkeyTeamRemoveRoute],
   ['GET', /^\/v1\/audit$/, auditRoute],
+  // Several websites behind one sign-in (src/sites.js): the list, and every content route below also as /v1/sites/:site/...
+  ['GET', /^\/v1\/sites$/, sitesRoute],
   ['GET', /^\/v1\/site$/, siteRoute],
   ['GET', /^\/v1\/posts$/, postsRoute],
   ['GET', /^\/v1\/posts\/([^/]{1,200})$/, postRoute],
@@ -190,7 +194,7 @@ const ROUTES = [
 export default {
   async fetch(request, env, ctx) {
     try {
-      return await route(ROUTES, request, env, ctx);
+      return (await routeSite({ mayobe: ROUTES, wildlife: WILDLIFE_ROUTES }, request, env, ctx)) ?? (await route(ROUTES, request, env, ctx));
     } catch {
       return error(500, 'server_error');
     }
