@@ -1,0 +1,16 @@
+{
+ "note": "Solutions of the owner that passed their check but are NOT put on the site, with the reason. Remove a line and run scripts/tools/papers-pipeline.sh to publish it.",
+ "hold": {
+  "gatce-2023-civics-solution": "the cover printed in the file says 2024 but the paper is filed under 2023: correct the cover year, then take it off this list",
+  "gatce-2023-haiba-na-michezo-solution": "the cover printed in the file says 2024 but the paper is filed under 2023: correct the cover year, then take it off this list",
+  "gatce-2023-mathematics-solution": "the cover printed in the file says 2024 but the paper is filed under 2023: correct the cover year, then take it off this list",
+  "gatce-2023-social-studies-solution": "the cover printed in the file says 2024 but the paper is filed under 2023: correct the cover year, then take it off this list",
+  "gatce-2023-vielelezo-na-teknolojia-solution": "the cover printed in the file says 2024 but the paper is filed under 2023: correct the cover year, then take it off this list",
+  "gatce-2023-vocational-skills-solution": "the cover printed in the file says 2024 but the paper is filed under 2023: correct the cover year, then take it off this list",
+  "dsee-2020-development-studies-solution": "the cover printed in the file says 2021 but the paper is filed under 2020: correct the cover year, then take it off this list",
+  "gatce-2024-mathematics-solution": "questions 1 to 10 of the source scan are History and Geography, not Mathematics: the scan mixes two papers",
+  "csee-2022-agriculture-p2-solution": "the cover says two questions but only question 1 was in the source file, and the solution does not say so",
+  "gatce-2024-kiswahili-solution": "the source scan holds the 2024 Social Studies questions, not Kiswahili",
+  "csee-2022-bible-knowledge-solution": "its own check says the PDF was not rebuilt after the last wording edits: rebuild it in the Results Website project (tool.js build), then take it off this list"
+ }
+}

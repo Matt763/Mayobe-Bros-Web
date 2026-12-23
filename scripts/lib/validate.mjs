@@ -1,8 +1,9 @@
 // The checks every post must pass, shared by the build (scripts/build.mjs) and the admin CMS.
-// Messages are the build's own; the build adds the "content/posts/<file>: " prefix. No dependencies (only the pure markdown.mjs), no file access:
+// Messages are the build's own; the build adds the "content/posts/<file>: " prefix. No dependencies (only the pure markdown.mjs and papers-count.mjs), no file access:
 // the caller passes `exists(relPath)` and the site's data in `ctx`.
 
 import { markdown, addHeadingIds, plainText } from './markdown.mjs';
+import { papersDataset } from './papers-count.mjs';
 
 export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -93,10 +94,9 @@ export function checkPost(data, body, ctx) {
     if (!pm || data.label !== 'examination-past-papers') fail('"app: papers" is only for necta-<csee|acsee|psle|ftna|qt|gatce|dsee|dtee>-past-papers-<year> posts with label: examination-past-papers');
     else {
       const entry = papersYears[`${pm[1]}-${pm[2]}`];
-      if (!entry) fail(`no papers for ${pm[1]}-${pm[2]} in content/papers-manifest.json (run scripts/papers-manifest.mjs)`);
+      if (!entry) fail(`no papers and no solutions for ${pm[1]}-${pm[2]} in content/papers-manifest.json (run scripts/papers-manifest.mjs)`);
       else {
-        const flat = entry.subjects.flatMap((s) => s.papers);
-        out.app = { type: 'papers', cat: pm[1], year: Number(pm[2]), exam: `${pm[1]}-${pm[2]}`, dataset: { subjects: entry.subjects, nSubjects: entry.subjects.length, papers: flat.length, pages: flat.reduce((n, x) => n + (x.pages || 0), 0) } };
+        out.app = { type: 'papers', cat: pm[1], year: Number(pm[2]), exam: `${pm[1]}-${pm[2]}`, dataset: papersDataset(entry) }; // subjects, papers, solutions, pages (papers-count.mjs)
       }
       if (body.trim()) fail('a past papers post has no body text: the page is made from the papers list');
     }

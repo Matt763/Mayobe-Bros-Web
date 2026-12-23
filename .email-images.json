@@ -173,6 +173,14 @@
    "thumbBytes": 13180,
    "thumbQuality": 2
   },
+  "post:bad-test-result-how-to-learn-from-your-mistakes": {
+   "hash": "57bfe4781846cf3c09e85908592e480169ac03c7",
+   "source": "assets/posts/bad-test-result-how-to-learn-from-your-mistakes.webp",
+   "bytes": 54282,
+   "quality": 2,
+   "thumbBytes": 8627,
+   "thumbQuality": 2
+  },
   "post:bank-of-tanzania-interest-rate-6-25-percent-explained": {
    "hash": "fad9b6fea09d4c05a8311beb590bb54995b6405c",
    "source": "assets/posts/bank-of-tanzania-interest-rate-6-25-percent-explained.webp",
@@ -749,6 +757,14 @@
    "thumbBytes": 17995,
    "thumbQuality": 3
   },
+  "post:job-advert-asks-for-experience-should-you-apply": {
+   "hash": "c23fe0f607f14d8e589c838233230ea9658471b6",
+   "source": "assets/posts/job-advert-asks-for-experience-should-you-apply.webp",
+   "bytes": 52056,
+   "quality": 2,
+   "thumbBytes": 7863,
+   "thumbQuality": 2
+  },
   "post:job-interview-questions-and-answers-for-graduates-tanzania": {
    "hash": "b392fc1d0c496c499c1d95bc4a82e5adca4c01f5",
    "source": "assets/posts/job-interview-questions-and-answers-for-graduates-tanzania.webp",
@@ -885,6 +901,14 @@
    "thumbBytes": 17007,
    "thumbQuality": 2
   },
+  "post:kula-mtaji-stop-eating-your-business-capital": {
+   "hash": "ebb4fdada0681643ffb5a8051526511be40a44fd",
+   "source": "assets/posts/kula-mtaji-stop-eating-your-business-capital.webp",
+   "bytes": 46086,
+   "quality": 2,
+   "thumbBytes": 6640,
+   "thumbQuality": 2
+  },
   "post:learn-english-free-online-british-council-cambridge": {
    "hash": "057ad60c3f566255aeab2f267e1cc210205ef657",
    "source": "assets/posts/learn-english-free-online-british-council-cambridge.webp",
@@ -925,6 +949,14 @@
    "thumbBytes": 7533,
    "thumbQuality": 2
   },
+  "post:locked-out-of-gmail-google-account-how-to-recover": {
+   "hash": "09f2efdea917dad3a372c96ff2c06d30e1a422e0",
+   "source": "assets/posts/locked-out-of-gmail-google-account-how-to-recover.webp",
+   "bytes": 48183,
+   "quality": 2,
+   "thumbBytes": 7383,
+   "thumbQuality": 2
+  },
   "post:loot-boxes-and-in-game-purchases-protect-your-money": {
    "hash": "e2e0c6eae2152540d0c722e1c85b406b2045f663",
    "source": "assets/posts/loot-boxes-and-in-game-purchases-protect-your-money.webp",
@@ -963,6 +995,14 @@
    "bytes": 90532,
    "quality": 7,
    "thumbBytes": 18625,
+   "thumbQuality": 2
+  },
+  "post:mansa-musa-mali-empire-hajj-1324": {
+   "hash": "d2cc88b4389a358c8b704d126193706bb8976a21",
+   "source": "assets/posts/mansa-musa-mali-empire-hajj-1324.webp",
+   "bytes": 48466,
+   "quality": 2,
+   "thumbBytes": 7154,
    "thumbQuality": 2
   },
   "post:merge-split-and-shrink-pdf-files-for-free": {
@@ -2101,6 +2141,38 @@
    "thumbBytes": 11355,
    "thumbQuality": 2
   },
+  "post:necta-dsee-past-papers-2021": {
+   "hash": "42d1a73a217ab7fa588da29ee86cdabdf0724aa4",
+   "source": "assets/posts/necta-dsee-past-papers-2021.webp",
+   "bytes": 78267,
+   "quality": 3,
+   "thumbBytes": 12383,
+   "thumbQuality": 2
+  },
+  "post:necta-dsee-past-papers-2022": {
+   "hash": "2185fe48433ff32ef6737d47af3c016f0b2096ff",
+   "source": "assets/posts/necta-dsee-past-papers-2022.webp",
+   "bytes": 82916,
+   "quality": 3,
+   "thumbBytes": 11808,
+   "thumbQuality": 2
+  },
+  "post:necta-dsee-past-papers-2023": {
+   "hash": "958e85211817dedcb32e592ac17f5c50812ec669",
+   "source": "assets/posts/necta-dsee-past-papers-2023.webp",
+   "bytes": 77797,
+   "quality": 3,
+   "thumbBytes": 11792,
+   "thumbQuality": 2
+  },
+  "post:necta-dsee-past-papers-2024": {
+   "hash": "39eecd6d3462bad65e32cdb4d82494097cf4b59d",
+   "source": "assets/posts/necta-dsee-past-papers-2024.webp",
+   "bytes": 82324,
+   "quality": 2,
+   "thumbBytes": 10368,
+   "thumbQuality": 2
+  },
   "post:necta-dsee-results-2014": {
    "hash": "13245dc6ac1a59473602f5f2783bc4beed133898",
    "source": "assets/posts/necta-dsee-results-2014.webp",
@@ -2747,6 +2819,22 @@
    "bytes": 87122,
    "quality": 2,
    "thumbBytes": 10717,
+   "thumbQuality": 2
+  },
+  "post:necta-gatce-past-papers-2023": {
+   "hash": "feb08d94842d72e6021d7b426144746e80a91b2f",
+   "source": "assets/posts/necta-gatce-past-papers-2023.webp",
+   "bytes": 87339,
+   "quality": 2,
+   "thumbBytes": 11174,
+   "thumbQuality": 2
+  },
+  "post:necta-gatce-past-papers-2024": {
+   "hash": "7210684bb21c0a95119b7693e7061bd39dc1187e",
+   "source": "assets/posts/necta-gatce-past-papers-2024.webp",
+   "bytes": 72525,
+   "quality": 3,
+   "thumbBytes": 11632,
    "thumbQuality": 2
   },
   "post:necta-psle-past-papers-2004": {
@@ -3405,6 +3493,14 @@
    "thumbBytes": 8665,
    "thumbQuality": 2
   },
+  "post:serengeti-wildebeest-migration-month-by-month": {
+   "hash": "3ccd77260dfb92e0f9b9600f0b6216d233dfc9fb",
+   "source": "assets/posts/serengeti-wildebeest-migration-month-by-month.webp",
+   "bytes": 43474,
+   "quality": 2,
+   "thumbBytes": 6038,
+   "thumbQuality": 2
+  },
   "post:sgr-train-tanzania-dar-es-salaam-dodoma-fares-tickets": {
    "hash": "cba9cb8ecf2b6a1745b1bebcf87d23007d32786f",
    "source": "assets/posts/sgr-train-tanzania.webp",
@@ -3467,6 +3563,14 @@
    "bytes": 42675,
    "quality": 2,
    "thumbBytes": 5818,
+   "thumbQuality": 2
+  },
+  "post:snake-on-nokia-phones-how-the-game-began": {
+   "hash": "1c8e3d787747f3df0b29a66c2b08543fad94957a",
+   "source": "assets/posts/snake-on-nokia-phones-how-the-game-began.webp",
+   "bytes": 46500,
+   "quality": 2,
+   "thumbBytes": 4944,
    "thumbQuality": 2
   },
   "post:speed-up-slow-windows-pc-for-games": {

@@ -4,10 +4,13 @@
 //
 //   papersSearchHtml({ u, e, indexUrl, pdfBase, viewBase?, trust, levels, groups }) -> string
 //   levels: [{ id, name, group? }]   groups: { groupId: "Heading" }
-//   Every result is one retyped paper: a View paper button (the in-site reader gets every paper of that subject and year) and an "Open page" link to
+//   Every result is one retyped paper, our own solution to it, or both: View paper and View solution buttons (the in-site reader gets every file of that subject and
+//   year) and an "Open page" link to
 //   /past-papers/<exam>/<subject>/<year>/ (data-page: the same address with the words in braces, which the script fills in). `viewBase` is where the view patches
 //   live (data-view-base); it defaults to pdfBase with a trailing /pdf turned into /view, which is where papers-worker serves them. `postPath` of the earlier
 //   version is no longer used (a result links to its own page, not to the year's post): it can be left out of the call.
+// "With solutions" (data-pps-sol) sits beside the count of the results, not in the card: a pressed / unpressed button the script shows only when the current matches
+// include rows with a solution and rows without one.
 // The subject list is a child of the card (not of the field) so that it can be as wide as the card: a long subject name never wraps in a narrow strip
 // (css/papers-search.css places it in the grid, under the subject field). On small screens the fields stack as Level, Year, Subject.
 // There is no Search button (the search is live and Enter sends it); a Clear button takes its place and opens only while something is typed, chosen or being chosen (.is-dirty).
@@ -38,8 +41,8 @@ ${selectHtml('year', 'Year', 'All years', optionHtml('year', { value: '', label:
 <p class="pps-sr" role="status" aria-live="polite" data-pps-live></p>
 <div class="pps-out" data-pps-out hidden>
 <div class="pps-out-in" data-pps-out-in>
-<p class="pps-count" role="status" aria-live="polite" data-pps-count></p>
-<ol class="pps-results" data-pps-results aria-label="Matching past papers"></ol>
+<div class="pps-head"><p class="pps-count" role="status" aria-live="polite" data-pps-count></p><button type="button" class="pps-toggle" data-pps-sol aria-pressed="false" hidden>${ic('check', 'pps-ico pps-tick')}<span>With solutions</span> <small class="num" data-pps-sol-n></small></button></div>
+<ol class="pps-results" data-pps-results aria-label="Matching past papers and solutions"></ol>
 <div class="pps-empty" data-pps-empty hidden></div>
 <div class="pps-error" data-pps-error hidden><p>The past papers could not be loaded.</p><button type="button" class="pps-btn pps-btn--line" data-pps-retry>Try again</button></div>
 <div class="pps-foot"><button type="button" class="pps-more" data-pps-more hidden>Show 5 more</button></div>

@@ -8,6 +8,9 @@
 //   node scripts/newsletter.mjs seed                                           record every post now listed and not yet recorded (also this week's) as
 //                                                                              already handled, so it is never emailed; sends nothing. Run seed, then
 //                                                                              dry-run, right before setting NEWSLETTER_SEND to "true".
+//   node scripts/newsletter.mjs announce solutions                             preview of the ONE email that says the past paper solutions are on the
+//                                                                              site: what it would say and how many readers would get it; changes nothing
+//   node scripts/newsletter.mjs announce solutions --yes                       queues that email. It can be queued once, ever; the next morning runs send it
 //
 // Sending is done only by the Cron Trigger (six runs each morning). The admin token is read as in scripts/comments.mjs
 // (ADMIN_TOKEN, or the git-ignored file ".admin-token").
@@ -40,14 +43,28 @@ async function call(method, p, body) {
 const day = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
 // what a batch email lists, from its key (results-digest-<time>, guides-digest-<time>)
 const what = (slug) => (/^guides-digest-/.test(String(slug)) ? 'combination guides' : /^papers-digest-/.test(String(slug)) ? 'past papers pages' : 'results pages');
+// the solutions announcement is one email too, but it lists no posts: its line is written out
+const SOLUTIONS = 'solutions-digest-announcement';
 const csvCell = (s) => { let v = safe(s); if (/^[=+\-@]/.test(v)) v = `'${v}`; return /[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v; }; // a spreadsheet must not run an address as a formula
 
 function show(r) {
   console.log(`mode: ${safe(r.paused ? 'paused (NEWSLETTER_SEND is not "true")' : 'sending on')}`);
-  console.log(`emails to send: ${(r.posts || []).map((p) => `${safe(p.slug)} (${safe(p.recipients)} recipients${p.posts ? (/^papers-digest-/.test(String(p.slug)) ? `, one email announcing past papers (${safe(p.posts)} year pages)` : `, one email listing ${safe(p.posts)} ${what(p.slug)}`) : ''})`).join(', ') || 'none'}`);
+  console.log(`emails to send: ${(r.posts || []).map((p) => `${safe(p.slug)} (${safe(p.recipients)} recipients${p.slug === SOLUTIONS ? `, one email announcing ${safe(p.solutions)} past paper solutions, sent once` : p.posts ? (/^papers-digest-/.test(String(p.slug)) ? `, one email announcing past papers (${safe(p.posts)} year pages)` : `, one email listing ${safe(p.posts)} ${what(p.slug)}`) : ''})`).join(', ') || 'none'}`);
   console.log(`seeded: ${safe((r.seeded || []).length ? [].concat(r.seeded).join(', ') : 'none')}`);
   console.log(`too old, recorded and never emailed: ${safe((r.tooOld || []).join(', ') || 'none')}`);
+  if (r.announcement?.waiting) console.log(`the solutions announcement is queued but waits: /data/solutions.json on the live site cannot be used (${safe(r.announcement.waiting)})`);
   if (r.stopped) console.log(`stopped: ${safe(r.stopped)}`);
+}
+
+const readersOf = (n) => `${safe(n)} ${Number(n) === 1 ? 'reader' : 'readers'}`;
+function showAnnouncement(a) {
+  console.log(`subject: ${safe(a.subject)}`);
+  if (a.problem) console.log(`the email cannot be written now: /data/solutions.json on the live site cannot be used (${safe(a.problem)})`);
+  else {
+    const years = a.exams.flatMap((x) => Object.keys(x.years).map(Number));
+    console.log(`it would say: ${safe(a.total)} solutions, ${Math.min(...years)} to ${Math.max(...years)} (live /data/solutions.json, dated ${safe(a.updated)})`);
+    for (const x of a.exams) console.log(`  ${safe(x.exam).toUpperCase()} ${safe(x.solutions)}: ${Object.entries(x.years).sort((p, q) => q[0] - p[0]).map(([y, n]) => `${safe(y)} (${safe(n)})`).join(', ')}`);
+  }
 }
 
 try {
@@ -72,7 +89,7 @@ try {
     console.log(`news mail units used today (UTC): ${safe(c.newsToday)} of ${safe(c.newsCap)} (article emails stop at ${safe(c.articleCap)}; the rest is kept for confirmations, welcomes and goodbyes)`);
     console.log(c.paused ? 'sending of new-article emails is paused (NEWSLETTER_SEND is not "true")' : 'sending of new-article emails is on');
     if (!c.queue.length) console.log('no article is being sent now');
-    for (const q of c.queue) console.log(`being sent: ${safe(q.slug)}${q.posts ? (/^papers-digest-/.test(String(q.slug)) ? ` (one email announcing past papers, ${safe(q.posts)} year pages)` : ` (one email listing ${safe(q.posts)} ${what(q.slug)})`) : ''}  sent ${safe(q.sent)}, still to send ${safe(q.left)}`);
+    for (const q of c.queue) console.log(`being sent: ${safe(q.slug)}${q.slug === SOLUTIONS ? ' (one email announcing the past paper solutions, sent once)' : q.posts ? (/^papers-digest-/.test(String(q.slug)) ? ` (one email announcing past papers, ${safe(q.posts)} year pages)` : ` (one email listing ${safe(q.posts)} ${what(q.slug)})`) : ''}  sent ${safe(q.sent)}, still to send ${safe(q.left)}`);
   } else if (cmd === 'remove') {
     if (!rest[0]) throw new Error('Usage: remove <email> --yes');
     if (!yes) throw new Error(`Removing ${safe(rest[0])} cannot be undone. Run it again with --yes to confirm.`);
@@ -80,7 +97,23 @@ try {
     console.log(`removed ${safe(j.removed)}`);
   } else if (cmd === 'dry-run' || cmd === 'seed') {
     show(await call('POST', '/admin/newsletter/run', { mode: cmd === 'seed' ? 'seed' : 'dry' }));
-  } else throw new Error(`Unknown command "${safe(cmd)}". Use: list, count, remove, dry-run, seed.`);
+  } else if (cmd === 'announce') {
+    if (rest[0] !== 'solutions') throw new Error('Usage: announce solutions [--yes]');
+    if (yes) {
+      const a = await call('POST', '/admin/newsletter/announce', { what: 'solutions' });
+      showAnnouncement(a);
+      console.log(`queued for ${readersOf(a.readers)}. The morning runs send it (07:00 to 07:50 in Tanzania, at most ${safe(a.articleCap)} article emails a day), one email to each reader, once.`);
+      if (a.paused) console.log('sending is paused (NEWSLETTER_SEND is not "true"): nothing goes out until it is switched on');
+    } else {
+      const a = await call('GET', '/admin/newsletter/announce?what=solutions');
+      console.log('Preview. Nothing was changed.');
+      showAnnouncement(a);
+      if (a.state === 'sent') console.log(`already finished on ${day(a.sentAt)}: it goes out only once`);
+      else if (a.state === 'queued') console.log(`already queued on ${day(a.queuedAt)}: sent to ${readersOf(a.sent)}, still to send to ${readersOf(a.readers)}`);
+      else console.log(`not queued yet. ${readersOf(a.readers)} would get it. To queue it (once, ever), run the same command with --yes.`);
+      if (a.paused) console.log('sending is paused (NEWSLETTER_SEND is not "true")');
+    }
+  } else throw new Error(`Unknown command "${safe(cmd)}". Use: list, count, remove, dry-run, seed, announce.`);
 } catch (err) {
   console.error(`✖ ${safe(err.message)}`);
   process.exit(1);

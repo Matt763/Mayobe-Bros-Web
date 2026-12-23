@@ -5,7 +5,7 @@ import { emailAlt } from './email-images.mjs';
 import { skeletonCss, skeletonScript, skeletonHtml } from './skeleton.mjs';
 import { popularOrder } from './popular.mjs';
 import { resultsAppHtml, resultsPostDescription, resultsPostTitle } from './results-app.mjs';
-import { papersAppHtml, EXAMS as PAPER_EXAMS, GROUPS as PAPER_GROUPS, SEARCH_ORDER as PAPER_ORDER } from './papers-app.mjs';
+import { papersAppHtml, yearH1, EXAMS as PAPER_EXAMS, GROUPS as PAPER_GROUPS, SEARCH_ORDER as PAPER_ORDER } from './papers-app.mjs';
 import { subjectYearHtml, subjectHubHtml, subjectYearMeta, subjectHubMeta, nameForms, SECTION_OF, yearPostSlug } from './papers-pages.mjs';
 import { papersSearchHtml } from './papers-search.mjs';
 import { aiRobotsGroups, AI_TERMS_DATE } from './ai-policy.mjs';
@@ -1701,7 +1701,7 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
     return { base, view: base.replace(/\/pdf$/, '/view'), origin };
   }
 
-  /* The past papers page (front matter `app: papers`): hero with the year's cover, filter, one card per subject and the in-site reader.
+  /* The past papers page (front matter `app: papers`): hero with the year's cover, filter, one card per subject (papers and solutions) and the in-site reader.
      Built from content/papers-manifest.json (see scripts/lib/papers-app.mjs); the PDFs are read from config.pastPapers.pdfBase. */
   function papersAppPage(p) {
     const a = p.app;
@@ -1732,7 +1732,7 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
         moduleScripts: ['js/papers-app.js'],
         connect: pdfOrigin ? [pdfOrigin] : [],
         jsonLd: [
-          { '@context': 'https://schema.org', '@type': 'CollectionPage', name: p.title.replace(/\s*\|\s*MAYOBE BROS\s*$/i, ''), description: p.excerpt, url: abs(p.path), inLanguage: config.language, isPartOf: { '@type': 'WebSite', name: config.name, url: abs('/') }, about: `${ex.name} ${a.year}` },
+          { '@context': 'https://schema.org', '@type': 'CollectionPage', name: a.dataset.solutions ? yearH1(a.cat, a.year, a.dataset) : p.title.replace(/\s*\|\s*MAYOBE BROS\s*$/i, ''), description: p.excerpt, url: abs(p.path), inLanguage: config.language, isPartOf: { '@type': 'WebSite', name: config.name, url: abs('/') }, about: `${ex.name} ${a.year}` },
           { '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: crumbs.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: c.name, item: c.href ? `${siteUrl}${c.href}` : abs(p.path) })) },
         ],
       },
@@ -1741,7 +1741,7 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
     );
   }
 
-  /* The pages under /past-papers/ (docs/past-papers-publishing.md): one page for every exam + subject + year (what the QR code on the paper opens)
+  /* The pages under /past-papers/ (docs/past-papers-publishing.md): one page for every exam + subject + year (what the QR code on the paper and on its solution opens)
      and one hub for every exam + subject. Made from content/papers-manifest.json by scripts/lib/papers-pages.mjs. */
   function papersPageShell(exam, year, title, description, path, indexable, jsonLdExtra, body) {
     const { origin: pdfOrigin } = pdfSource();
@@ -1775,6 +1775,7 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
       u, e, pdfBase, viewBase, trust: pdfOrigin ? [pdfOrigin] : [],
       labelHref: u(`/category/${cat}/${lab}/`), sectionHref: u(`/category/${cat}/${lab}/${SECTION_OF(exam)}/`),
       yearPostHref: year ? u(`/post/${cat}/${lab}/${yearPostSlug(exam, year)}/`) : '',
+      contactHref: u('/contact/'),
       cat, lab,
     };
   }
@@ -1958,7 +1959,8 @@ ${newsletter ? oldBlogPrompt() : ''}
     // a results post changes when its data is checked again (the date shown on the page), not when the post file was written
     const when = (p) => {
       const base = p.updated || p.date;
-      const v = p.app && p.app.dataset && p.app.dataset.verified ? new Date(`${p.app.dataset.verified}T00:00:00Z`) : null;
+      const d = p.app && p.app.dataset && (p.app.dataset.verified || p.app.dataset.updated); // results: the day the data was checked; past papers: the newest paper or solution
+      const v = d ? new Date(`${d}T00:00:00Z`) : null;
       return v && !Number.isNaN(v.getTime()) && v > base ? v : base;
     };
     const url = (loc, lastmod, changefreq, priority, extra = '', info = {}) =>
@@ -1990,7 +1992,7 @@ ${newsletter ? oldBlogPrompt() : ''}
     }
 
     // the pages under /past-papers/: subject hubs with three or more years and subject-year pages that have the paper's own facts (the same rule as their noindex);
-    // lastmod is the date the newest retyped paper was published, never the build date
+    // lastmod is the date the newest paper or solution of the page was published, never the build date
     const paperUrls = [];
     if (paperPages) {
       const when2 = (d) => (d ? new Date(`${d}T00:00:00Z`) : newest);

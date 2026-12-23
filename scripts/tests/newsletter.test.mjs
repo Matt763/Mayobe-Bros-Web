@@ -2,9 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
+import fs from 'node:fs';
 import { canonicalEmail } from '../../worker/src/util.js';
 import worker from '../../worker/src/index.js';
-import { unsubscribeKit, runNewsletter } from '../../worker/src/newsletter.js';
+import { unsubscribeKit, runNewsletter, BATCHES, GUIDES_SLUG_RE } from '../../worker/src/newsletter.js';
+import { cleanSolutions, SOLUTIONS_KEY } from '../../worker/src/solutions.js';
 import { takeBudget } from '../../worker/src/mail.js';
 import { makeD1 } from '../lib/d1-shim.mjs';
 
@@ -23,6 +25,9 @@ let resendMode = 'ok';
 let pendingMail = [];
 let searchList = FIXTURE; // what /data/search.json answers
 let searchMode = 'ok'; // 'ok' | 'fail' (HTTP 500) | 'throw'
+let solutionsBody = null; // what /data/solutions.json answers: null = 404, an Error = the site is down, a string as it is, anything else as JSON
+let solutionsReads = 0; // how often it was asked for
+let solutionsGate = null; // optional function whose promise its answer waits for (makes two calls overlap)
 let resendFn = null; // optional (callNumber, body) => Response, or throws; replaces the default 200
 let onFetch = null; // optional hook called for every fetch (counts subrequests)
 test.before(() => {
@@ -32,6 +37,13 @@ test.before(() => {
       if (searchMode === 'throw') throw new Error('site down');
       if (searchMode === 'fail') return new Response('oops', { status: 500 });
       return new Response(JSON.stringify(searchList), { status: 200 });
+    }
+    if (String(u) === `${ORIGIN}/data/solutions.json`) {
+      solutionsReads++;
+      if (solutionsGate) await solutionsGate();
+      if (solutionsBody instanceof Error) throw solutionsBody;
+      if (solutionsBody === null) return new Response('<!DOCTYPE html><title>Page not found</title>', { status: 404 });
+      return new Response(typeof solutionsBody === 'string' ? solutionsBody : JSON.stringify(solutionsBody), { status: 200 });
     }
     if (String(u) === 'https://api.resend.com/emails') {
       sent.push({ body: JSON.parse(init.body), headers: init.headers });
@@ -45,7 +57,7 @@ test.before(() => {
 test.after(() => { globalThis.fetch = realFetch; });
 const flushMail = async () => { while (pendingMail.length) await Promise.all(pendingMail.splice(0)); };
 test.afterEach(flushMail);
-test.beforeEach(() => { sent = []; resendMode = 'ok'; pendingMail = []; searchList = FIXTURE; searchMode = 'ok'; resendFn = null; onFetch = null; env = { DB: makeD1(), SITE_ORIGIN: ORIGIN, RESEND_API_KEY: 're_test_key', API_ORIGIN: 'https://worker.test' }; });
+test.beforeEach(() => { sent = []; resendMode = 'ok'; pendingMail = []; searchList = FIXTURE; searchMode = 'ok'; solutionsBody = null; solutionsReads = 0; solutionsGate = null; resendFn = null; onFetch = null; env = { DB: makeD1(), SITE_ORIGIN: ORIGIN, RESEND_API_KEY: 're_test_key', API_ORIGIN: 'https://worker.test' }; });
 
 async function call(path, { body, origin = ORIGIN, ip = '1.1.1.1' } = {}) {
   const headers = { 'CF-Connecting-IP': ip, 'Content-Type': 'application/json' };
@@ -1017,11 +1029,13 @@ test('admin newsletter routes are 401 without the token', async () => {
   const snap = () => JSON.stringify(['newsletter_sent', 'newsletter_subscribers', 'newsletter_tokens'].map((t) => rows(`SELECT * FROM ${t}`)));
   const before = snap();
   searchList = OLD_LIST;
-  for (const [m, p] of [['GET', '/v1/admin/newsletter'], ['GET', '/v1/admin/newsletter/count'], ['POST', '/v1/admin/newsletter/remove'], ['POST', '/v1/admin/newsletter/run']]) {
-    assert.equal((await admin(p, { method: m, body: m === 'POST' ? { email: 'a@b.co', mode: 'seed' } : undefined, token: null })).status, 401, p);
-    assert.equal((await admin(p, { method: m, body: m === 'POST' ? { email: 'victim@example.com', mode: 'seed' } : undefined, token: 'wrong-token-wrong-token' })).status, 401, p);
+  for (const [m, p] of [['GET', '/v1/admin/newsletter'], ['GET', '/v1/admin/newsletter/count'], ['POST', '/v1/admin/newsletter/remove'], ['POST', '/v1/admin/newsletter/run'], ['GET', '/v1/admin/newsletter/announce?what=solutions'], ['POST', '/v1/admin/newsletter/announce']]) {
+    solutionsBody = solutionsFile();
+    assert.equal((await admin(p, { method: m, body: m === 'POST' ? { email: 'a@b.co', mode: 'seed', what: 'solutions' } : undefined, token: null })).status, 401, p);
+    assert.equal((await admin(p, { method: m, body: m === 'POST' ? { email: 'victim@example.com', mode: 'seed', what: 'solutions' } : undefined, token: 'wrong-token-wrong-token' })).status, 401, p);
   }
-  assert.equal(snap(), before, 'rejected remove and run changed nothing');
+  assert.equal(solutionsReads, 0, 'a rejected announce does not even read the site');
+  assert.equal(snap(), before, 'rejected remove, run and announce changed nothing');
 });
 
 test('list never contains hash or token fields and filters by status', async () => {
@@ -1680,4 +1694,427 @@ test('past papers: a run cut short keeps the announcement open; count shows one 
   assert.equal(paperMails().length, 3, 'everyone got exactly one');
   assert.equal(rows('SELECT COUNT(*) AS n FROM newsletter_deliveries')[0].n, 3);
   assert.equal(rows("SELECT COUNT(*) AS n FROM newsletter_sent WHERE slug = 'papers-digest-announcement' AND sent_at > 0")[0].n, 1);
+});
+
+// The state of the live database since the papers announcement went out: its sentinel row exists. Six more papers posts then appear on the
+// site (dsee 2021 to 2024, gatce 2023 and 2024: years that have a solution but no retyped paper).
+test('past papers: once the announcement is finished, the six pages that appear with the solutions are recorded and never emailed', async () => {
+  await seeded();
+  env.DB.raw.prepare("INSERT INTO newsletter_sent(slug, title, queued_at, sent_at, seeded) VALUES('papers-digest-announcement', 'Past papers are now on Mayobe Bros', ?, ?, 1)").run(Date.now() - 20 * 86400000, Date.now() - 18 * 86400000);
+  addSub('a@example.com');
+  sendOn();
+  const six = [['dsee', 2021], ['dsee', 2022], ['dsee', 2023], ['dsee', 2024], ['gatce', 2023], ['gatce', 2024]]
+    .map(([x, y]) => entry(`necta-${x}-past-papers-${y}`, dayOf(0), { u: `/post/educational/examination-past-papers/necta-${x}-past-papers-${y}/` }));
+  searchList = [...OLD_LIST, ...six];
+  const slugs = six.map((p) => p.s).sort();
+  const d = (await admin('/v1/admin/newsletter/run', { method: 'POST', body: { mode: 'dry' } })).json;
+  assert.deepEqual([d.posts, [...d.tooOld].sort()], [[], slugs]);
+  const r = await run();
+  assert.deepEqual([...r.tooOld].sort(), slugs);
+  assert.equal(r.papersDigest, undefined);
+  for (const row of rows("SELECT slug, sent_at, seeded FROM newsletter_sent WHERE slug GLOB 'necta-*-past-papers-*'")) assert.ok(row.sent_at > 0 && row.seeded === 1, row.slug);
+  for (const day of [0, 1, 40, 200]) await run({ now: Date.now() + day * 86400000 });
+  assert.equal(sent.length, 0);
+  assert.equal(rows("SELECT 1 FROM newsletter_sent WHERE slug = 'papers-digest-announcement'").length, 1, 'the sentinel is never cleaned away');
+});
+
+// ---- D1's own limit: a LIKE or GLOB pattern of more than 50 bytes is refused ("LIKE or GLOB pattern too complex") ----
+test('no LIKE or GLOB pattern of the Worker is longer than the 50 bytes D1 accepts', () => {
+  const bytes = (x) => Buffer.byteLength(x);
+  for (const b of BATCHES) for (const g of b.globs) assert.ok(bytes(g) <= 50, `${b.key}: ${bytes(g)} bytes: ${g}`);
+  const dir = new URL('../../worker/src/', import.meta.url);
+  let literals = 0;
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
+    const src = fs.readFileSync(new URL(f, dir), 'utf8');
+    for (const m of src.matchAll(/\b(?:LIKE|GLOB)\s*(.{0,120})/g)) {
+      const lit = /^'((?:[^']|'')*)'/.exec(m[1]);
+      if (lit && !lit[1].includes('${')) { literals++; assert.ok(bytes(lit[1]) <= 50, `${f}: ${lit[1]}`); continue; }
+      // anything that is not a plain literal must be the one place that writes the batch patterns checked above; a bound or built pattern
+      // would need its own check here
+      if (/^['`?$]/.test(m[1])) assert.ok(f === 'newsletter.js' && m[1].startsWith("'${g}'"), `${f}: a LIKE or GLOB pattern this test cannot measure: ${m[0]}`);
+    }
+  }
+  assert.ok(literals >= 0);
+  assert.equal(env.DB.raw.limits.likePatternLength, 50, 'the test database refuses what D1 refuses');
+});
+
+test('combination guides: the slug rule and the SQL patterns accept exactly the same codes', () => {
+  const kind = BATCHES.find((b) => b.key === 'guidesDigest');
+  const slugs = ['', 'a', 'pc', 'pcm', 'pcmb', 'pcmbg', 'pcmbgh', 'pcmbghi', 'PCM', 'p1m', 'a-b', 'p-m'].map((c) => `jobs-for-${c}-combination`).concat(['jobs-for-pcm-combinations', 'xjobs-for-pcm-combination']);
+  for (const slug of slugs) {
+    const sql = rows(`SELECT (${kind.globs.map((g) => `?1 GLOB '${g}'`).join(' OR ')}) AS hit`, slug)[0].hit === 1;
+    assert.equal(sql, GUIDES_SLUG_RE.test(slug), slug);
+  }
+  assert.ok(GUIDES_SLUG_RE.test('jobs-for-pcm-combination') && !GUIDES_SLUG_RE.test('jobs-for-pcmbgh-combination'));
+});
+
+test('count answers 200 while ordinary posts, results pages, guides and papers all wait (it answered 500 on D1)', async () => {
+  await seeded();
+  const t = Date.now();
+  for (const s of ['some-post', 'necta-csee-results-2030', 'jobs-for-pcm-combination', 'necta-csee-past-papers-2030']) env.DB.raw.prepare('INSERT INTO newsletter_sent(slug, title, queued_at, sent_at, seeded) VALUES(?, ?, ?, NULL, 0)').run(s, s, t);
+  const c = await admin('/v1/admin/newsletter/count');
+  assert.equal(c.status, 200);
+  assert.deepEqual(c.json.queue.map((q) => q.slug), ['some-post', `results-digest-${t}`, `guides-digest-${t}`, 'papers-digest-announcement']);
+});
+
+// ---- The solutions announcement: ONE email, once, only after the owner queued it, only with the live /data/solutions.json ----
+const ANNOUNCE = '/v1/admin/newsletter/announce';
+const DAY = 86400000;
+const solUrl = (exam, year) => `/post/educational/examination-past-papers/necta-${exam}-past-papers-${year}/`;
+// data/solutions.json as scripts/build.mjs writes it, from { exam: { year: count } }
+function solutionsFile(by = { psle: { 2024: 2 }, csee: { 2025: 3, 2024: 4 }, gatce: { 2020: 1 } }) {
+  const exams = Object.entries(by).map(([exam, y]) => {
+    const years = Object.entries(y).map(([year, n]) => ({ year: Number(year), solutions: n, url: solUrl(exam, year) })).sort((a, b) => b.year - a.year);
+    return { exam, solutions: years.reduce((n, x) => n + x.solutions, 0), years };
+  });
+  return { v: 1, updated: '2026-12-23', total: exams.reduce((n, x) => n + x.solutions, 0), exams };
+}
+const solutionMails = () => sent.filter((m) => m.body.subject.startsWith('Solutions to NECTA past papers'));
+const annRow = () => { const r = rows('SELECT slug, queued_at, sent_at, seeded FROM newsletter_sent WHERE slug = ?', SOLUTIONS_KEY)[0]; return r ? { ...r } : null; };
+const queueSolutions = () => admin(ANNOUNCE, { method: 'POST', body: { what: 'solutions' } });
+const previewSolutions = () => admin(`${ANNOUNCE}?what=solutions`);
+const everything = () => JSON.stringify(['newsletter_sent', 'newsletter_deliveries', 'newsletter_subscribers', 'newsletter_tokens', 'mail_budget'].map((t) => rows(`SELECT * FROM ${t}`)));
+async function readyToAnnounce(subs = 3) {
+  await seeded();
+  for (let i = 1; i <= subs; i++) addSub(`r${i}@example.com`);
+  solutionsBody = solutionsFile();
+  sendOn();
+}
+// what must be refused, by name: every way the file can be wrong
+const BAD_FILES = {
+  'missing (404)': null,
+  'site down': new Error('site down'),
+  'not JSON': '<!DOCTYPE html><title>Hello</title>',
+  'cut short': JSON.stringify(solutionsFile()).slice(0, -20),
+  'an array': [],
+  null: 'null',
+  'another version': { ...solutionsFile(), v: 2 },
+  'no date': { ...solutionsFile(), updated: 'soon' },
+  'nothing listed': { v: 1, updated: '2026-12-23', total: 0, exams: [] },
+  'a total that is not the sum': { ...solutionsFile(), total: 11 },
+  'a total as text': { ...solutionsFile(), total: '10' },
+  'an exam sum that is wrong': (() => { const f = solutionsFile(); f.exams[1].solutions = 8; return f; })(),
+  'an unknown exam': solutionsFile({ kcse: { 2025: 3 } }),
+  'an exam listed twice': (() => { const f = solutionsFile({ csee: { 2025: 3 } }); f.exams.push(f.exams[0]); f.total = 6; return f; })(),
+  'a year listed twice': (() => { const f = solutionsFile({ csee: { 2025: 3 } }); f.exams[0].years.push(f.exams[0].years[0]); f.exams[0].solutions = 6; f.total = 6; return f; })(),
+  'an impossible year': solutionsFile({ csee: { 1825: 3 } }),
+  'a year as text': (() => { const f = solutionsFile({ csee: { 2025: 3 } }); f.exams[0].years[0].year = '2025'; return f; })(),
+  'a count of zero': (() => { const f = solutionsFile({ csee: { 2025: 3, 2024: 1 } }); f.exams[0].years[1].solutions = 0; f.exams[0].solutions = 3; f.total = 3; return f; })(),
+  'a broken count': (() => { const f = solutionsFile({ csee: { 2025: 3 } }); f.exams[0].years[0].solutions = 2.5; f.exams[0].solutions = 2.5; f.total = 2.5; return f; })(),
+  'an exam without years': (() => { const f = solutionsFile(); f.exams[0].years = []; return f; })(),
+  ...Object.fromEntries(['https://evil.example/post/necta-csee-past-papers-2025/', '//evil.example/post/necta-csee-past-papers-2025/', 'https://mayobebros.com/post/necta-csee-past-papers-2025/', '/category/necta-csee-past-papers-2025/', '/post/../x/necta-csee-past-papers-2025/', '/post//necta-csee-past-papers-2025/', '/post/educational/necta-csee-past-papers-2024/', 'javascript:alert(1)', ''].map((u) => [`the address ${u || '(empty)'}`, (() => { const f = solutionsFile({ csee: { 2025: 3 } }); f.exams[0].years[0].url = u; return f; })()])),
+};
+
+test('solutions.json: the file the build writes is read whole; a wrong one is refused whole', () => {
+  const good = cleanSolutions(solutionsFile());
+  assert.equal(good.error, undefined);
+  assert.equal(good.total, 10);
+  assert.deepEqual(good.years.slice(0, 2), [{ exam: 'psle', year: 2024, solutions: 2, path: solUrl('psle', 2024) }, { exam: 'csee', year: 2025, solutions: 3, path: solUrl('csee', 2025) }]);
+  for (const [name, f] of Object.entries(BAD_FILES)) if (f && typeof f === 'object' && !(f instanceof Error)) assert.equal(typeof cleanSolutions(f).error, 'string', name);
+  for (const f of [undefined, null, 5, 'x', { v: 1 }, { v: 1, updated: '2026-12-23', total: 1, exams: 'csee' }, { v: 1, updated: '2026-12-23', total: 1, exams: [null] }]) assert.equal(typeof cleanSolutions(f).error, 'string');
+});
+
+test('announce: the preview says what the email would hold and who would get it, and writes nothing', async () => {
+  await readyToAnnounce(3);
+  addSub('pending@example.com', { status: 'pending' });
+  addSub('gone@example.com', { status: 'unsubscribed', unsubscribed: Date.now() });
+  addSub('bounced@example.com');
+  env.DB.raw.exec("INSERT INTO suppressed(email, reason, created) VALUES('bounced@example.com', 'bounce', 1)");
+  const before = everything();
+  const r = await previewSolutions();
+  assert.equal(r.status, 200);
+  assert.deepEqual({ ...r.json, exams: r.json.exams.map((x) => [x.exam, x.solutions, x.years]) }, {
+    slug: SOLUTIONS_KEY, state: 'none', queuedAt: null, sentAt: null, problem: null, subject: 'Solutions to NECTA past papers are now on Mayobe Bros',
+    total: 10, updated: '2026-12-23', exams: [['psle', 2, { 2024: 2 }], ['csee', 7, { 2025: 3, 2024: 4 }], ['gatce', 1, { 2020: 1 }]],
+    readers: 3, sent: 0, paused: false, articleCap: 25,
+  });
+  assert.equal(everything(), before);
+  assert.equal(sent.length, 0);
+  // with a bad file the preview says why and still writes nothing
+  solutionsBody = null;
+  const bad = await previewSolutions();
+  assert.equal(bad.status, 200);
+  assert.match(bad.json.problem, /404/);
+  assert.equal(bad.json.total, 0);
+  assert.equal(everything(), before);
+});
+
+test('announce: only "solutions" can be announced, and only with POST', async () => {
+  await readyToAnnounce();
+  const before = everything();
+  for (const what of ['papers', '', undefined, 'SOLUTIONS', ['solutions'], { a: 1 }]) assert.equal((await admin(ANNOUNCE, { method: 'POST', body: { what } })).status, 400, String(what));
+  assert.equal((await admin(ANNOUNCE)).status, 400);
+  assert.equal((await admin(`${ANNOUNCE}?what=solutions&yes=1&confirm=true`)).status, 200);
+  assert.equal(everything(), before, 'a GET never queues');
+});
+
+test('announce: queueing is refused while the live site has no good solutions list, and nothing is written', async () => {
+  await readyToAnnounce();
+  const before = everything();
+  for (const [name, f] of Object.entries(BAD_FILES)) {
+    solutionsBody = f;
+    const r = await queueSolutions();
+    assert.equal(r.status, 409, name);
+    assert.match(r.json.error, /Nothing was queued\.$/, name);
+    assert.equal(everything(), before, name);
+  }
+  await run();
+  assert.equal(sent.length, 0);
+  assert.equal(annRow(), null);
+});
+
+test('announce: queueing is refused when nobody would get it (the one chance would be spent on an empty list)', async () => {
+  await seeded();
+  solutionsBody = solutionsFile();
+  addSub('pending@example.com', { status: 'pending' });
+  const r = await queueSolutions();
+  assert.equal(r.status, 409);
+  assert.equal(annRow(), null);
+});
+
+test('announce: queued once, refused after that, also when two calls race; nothing goes out by the call itself', async () => {
+  await readyToAnnounce(2);
+  // both calls have found no row and are reading the site's file before either may write
+  solutionsGate = async () => { for (let i = 0; i < 500 && solutionsReads < 2; i++) await new Promise((ok) => setTimeout(ok, 2)); };
+  const two = await Promise.all([queueSolutions(), queueSolutions()]);
+  assert.equal(solutionsReads, 2, 'the two calls really overlapped');
+  assert.deepEqual(two.map((r) => r.status).sort(), [200, 409]);
+  const ok = two.find((r) => r.status === 200).json;
+  assert.deepEqual([ok.queued, ok.slug, ok.total, ok.readers], [true, SOLUTIONS_KEY, 10, 2]);
+  assert.match(two.find((r) => r.status === 409).json.error, /^Already queued on \d{4}-\d{2}-\d{2}\./);
+  assert.equal(rows('SELECT COUNT(*) AS n FROM newsletter_sent WHERE slug = ?', SOLUTIONS_KEY)[0].n, 1);
+  assert.deepEqual([annRow().sent_at, annRow().seeded], [null, 0]);
+  assert.equal(sent.length, 0);
+  const first = annRow();
+  const again = await queueSolutions();
+  assert.equal(again.status, 409);
+  assert.match(again.json.error, /^Already queued on /);
+  assert.deepEqual(annRow(), first, 'the first row stays as it was');
+  assert.equal((await previewSolutions()).json.state, 'queued');
+});
+
+test('solutions announcement: one email per reader, from the live data, with a working unsubscribe; then it is finished for good', async () => {
+  await readyToAnnounce(3);
+  assert.equal((await queueSolutions()).status, 200);
+  env.DB.raw.prepare('UPDATE newsletter_sent SET queued_at = queued_at - 7200000 WHERE slug = ?').run(SOLUTIONS_KEY); // queued two hours ago
+  addSub('late@example.com', { confirmed: Date.now() - 3600000 }); // confirmed after it was queued, before this run
+  solutionsBody = solutionsFile({ csee: { 2025: 5, 2024: 4 } }); // the site was built again since
+  const r = await run();
+  assert.equal(r.stopped, null);
+  assert.deepEqual(r.announcement, { slug: SOLUTIONS_KEY, solutions: 9 });
+  assert.deepEqual(r.posts, [{ slug: SOLUTIONS_KEY, recipients: 3, sent: 3, skipped: 0, failed: 0, solutions: 9 }]);
+  assert.deepEqual(sent.map(to).sort(), ['r1@example.com', 'r2@example.com', 'r3@example.com']);
+  const m = solutionMails()[0].body;
+  assert.equal(m.subject, 'Solutions to NECTA past papers are now on Mayobe Bros');
+  assert.ok(m.text.includes('There are 9 ') && !m.text.includes('PSLE'), 'the figures are the ones on the site now');
+  assert.ok(m.html.includes(`https://mayobebros.com${solUrl('csee', 2025)}`));
+  assert.equal(new Set(solutionMails().map((x) => x.headers['Idempotency-Key'])).size, 3);
+  // the unsubscribe link and header of the email work
+  const h = m.headers['List-Unsubscribe'];
+  assert.match(h, /^<https:\/\/worker\.test\/v1\/newsletter\/one-click\?t=[A-Za-z0-9_-]{32,64}>/);
+  assert.equal(m.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+  const token = tokenFrom({ body: m }, 'newsletter/#u=');
+  assert.equal((await call('/v1/newsletter/unsubscribe', { body: { token } })).status, 200);
+  sent = [];
+  assert.ok(annRow().sent_at > 0);
+  await run(); await run({ now: Date.now() + DAY });
+  assert.equal(solutionMails().length, 0);
+  const no = await queueSolutions();
+  assert.equal(no.status, 409);
+  assert.match(no.json.error, /^Already finished on \d{4}-\d{2}-\d{2}\./);
+  assert.equal((await previewSolutions()).json.state, 'sent');
+});
+
+test('solutions announcement: overlapping runs send each reader one email', async () => {
+  await readyToAnnounce(12);
+  await queueSolutions();
+  sleepHook = () => new Promise((ok) => setTimeout(ok, 1));
+  await Promise.all([run(), run(), run()]);
+  await runAll();
+  assert.equal(solutionMails().length, 12);
+  assert.equal(new Set(solutionMails().map(to)).size, 12);
+  assert.ok(annRow().sent_at > 0);
+});
+
+test('solutions announcement: a list longer than a day of budget is finished over days (also more than a week), each reader once', async () => {
+  await readyToAnnounce(60);
+  await queueSolutions();
+  const totals = [];
+  for (const [i, day] of [0, 6, 12].entries()) { // the runs are paused or fail in between: the 7-day rule of ordinary posts must not close it
+    env.MAIL_TEST_DAY = dayOf(day);
+    const r = await runAll({ now: Date.now() + day * DAY });
+    totals.push(solutionMails().length);
+    if (i < 2) { assert.equal(r.stopped, 'budget'); assert.equal(annRow().sent_at, null, `still open on day ${day}`); }
+  }
+  assert.deepEqual(totals, [25, 50, 60]);
+  assert.equal(new Set(solutionMails().map(to)).size, 60);
+  assert.ok(annRow().sent_at > 0);
+});
+
+test('solutions announcement: never again after it is finished, also after its send records were cleaned away', async () => {
+  await readyToAnnounce(2);
+  await queueSolutions();
+  await run();
+  assert.equal(solutionMails().length, 2);
+  for (const day of [31, 45, 90, 400]) {
+    env.MAIL_TEST_DAY = dayOf(day);
+    await run({ now: Date.now() + day * DAY });
+  }
+  assert.equal(count('newsletter_deliveries'), 0, 'the send records are gone');
+  assert.ok(annRow().sent_at > 0, 'the finished row stays');
+  assert.match((await queueSolutions()).json.error, /^Already finished on /);
+  await run({ mode: 'seed' });
+  await run();
+  assert.equal(solutionMails().length, 2);
+});
+
+test('solutions announcement: seed neither sends nor closes it, and a dry run only reports it', async () => {
+  await readyToAnnounce(2);
+  await queueSolutions();
+  const open = annRow();
+  searchList = [...OLD_LIST, entry('brand-new-post', dayOf(0))];
+  const s = await run({ mode: 'seed' });
+  assert.deepEqual(s.seeded, ['brand-new-post']);
+  assert.deepEqual(annRow(), open);
+  const before = everything();
+  const d = (await admin('/v1/admin/newsletter/run', { method: 'POST', body: { mode: 'dry' } })).json;
+  assert.deepEqual(d.posts, [{ slug: SOLUTIONS_KEY, recipients: 2, sent: 0, skipped: 0, failed: 0, solutions: 10 }]);
+  assert.equal(everything(), before);
+  assert.equal(sent.length, 0);
+  const c = (await admin('/v1/admin/newsletter/count')).json;
+  assert.deepEqual(c.queue, [{ slug: SOLUTIONS_KEY, sent: 0, left: 2 }]);
+  await run();
+  assert.equal(solutionMails().length, 2);
+});
+
+test('solutions announcement: paused sends nothing, asks for nothing and keeps it queued; switching on sends it', async () => {
+  await readyToAnnounce(2);
+  env.NEWSLETTER_SEND = 'false';
+  const p = (await previewSolutions()).json;
+  assert.equal(p.paused, true);
+  assert.equal((await queueSolutions()).status, 200);
+  solutionsReads = 0;
+  await run(); await run({ now: Date.now() + 20 * DAY });
+  assert.equal(sent.length, 0);
+  assert.equal(solutionsReads, 0);
+  assert.equal(annRow().sent_at, null);
+  env.NEWSLETTER_SEND = 'true';
+  await run();
+  assert.equal(solutionMails().length, 2);
+});
+
+test('solutions announcement: unsubscribed, pending and suppressed readers get nothing', async () => {
+  await readyToAnnounce(1);
+  addSub('gone@example.com', { status: 'unsubscribed', unsubscribed: Date.now() });
+  addSub('pending@example.com', { status: 'pending' });
+  addSub('bounced@example.com');
+  await queueSolutions();
+  env.DB.raw.exec("INSERT INTO suppressed(email, reason, created) VALUES('bounced@example.com', 'bounce', 1)");
+  const r = await run();
+  assert.deepEqual(sent.map(to), ['r1@example.com']);
+  assert.deepEqual([r.posts[0].sent, r.posts[0].skipped], [1, 1]);
+  assert.ok(annRow().sent_at > 0);
+});
+
+test('solutions announcement: a file that is missing or wrong at send time stops only this email, says why, and keeps it queued', async () => {
+  for (const name of ['missing (404)', 'site down', 'not JSON', 'nothing listed', 'a total that is not the sum', 'the address https://evil.example/post/necta-csee-past-papers-2025/', 'the address //evil.example/post/necta-csee-past-papers-2025/']) {
+    env.DB = makeD1(); sent = [];
+    await readyToAnnounce(1);
+    await queueSolutions();
+    searchList = [...OLD_LIST, entry('brand-new-post', dayOf(0))];
+    solutionsBody = BAD_FILES[name];
+    const origErr = console.error; const said = [];
+    console.error = (...a) => said.push(a.join(' '));
+    let r;
+    try { r = await run(); } finally { console.error = origErr; }
+    assert.equal(solutionMails().length, 0, name);
+    assert.equal(postMails().length, 1, `${name}: the ordinary article still goes out`);
+    assert.equal(r.announcement.slug, SOLUTIONS_KEY);
+    assert.ok(r.announcement.waiting.length > 5, name);
+    assert.ok(said.some((x) => x.includes('solutions announcement')), `${name}: logged`);
+    assert.equal(annRow().sent_at, null, `${name}: still queued`);
+    assert.equal(count('newsletter_deliveries'), 1, `${name}: nobody was claimed for it`);
+    solutionsBody = solutionsFile();
+    await run();
+    assert.equal(solutionMails().length, 1, `${name}: sent once the file is right again`);
+  }
+});
+
+test('solutions announcement: queued but without a readable list for 60 days it is closed, so an old email cannot surprise anybody', async () => {
+  await readyToAnnounce(2);
+  await queueSolutions();
+  solutionsBody = null;
+  await run({ now: Date.now() + 59 * DAY });
+  assert.equal(annRow().sent_at, null);
+  await run({ now: Date.now() + 61 * DAY });
+  assert.ok(annRow().sent_at > 0);
+  solutionsBody = solutionsFile();
+  await run({ now: Date.now() + 62 * DAY });
+  assert.equal(sent.length, 0);
+});
+
+test('solutions.json is never asked for while no announcement is open: before it is queued, and after it is finished', async () => {
+  await readyToAnnounce(1);
+  searchList = [...OLD_LIST, entry('news-a', dayOf(0))];
+  await run(); await run({ mode: 'dry' }); await run({ mode: 'seed' }); await admin('/v1/admin/newsletter/count');
+  assert.equal(solutionsReads, 0);
+  await queueSolutions();
+  await run();
+  assert.equal(solutionMails().length, 1);
+  solutionsReads = 0;
+  await run(); await run({ now: Date.now() + DAY }); await run({ mode: 'dry' });
+  assert.equal(solutionsReads, 0);
+});
+
+test('solutions announcement: a post or a list entry can never start it, and a seeded-looking slug on the site is ignored', async () => {
+  await readyToAnnounce(2);
+  searchList = [...OLD_LIST, entry(SOLUTIONS_KEY, dayOf(0)), entry('papers-digest-announcement', dayOf(0))];
+  await run(); await run({ mode: 'seed' });
+  assert.equal(sent.length, 0);
+  assert.equal(annRow(), null);
+  assert.equal(rows("SELECT 1 FROM newsletter_sent WHERE slug = 'papers-digest-announcement'").length, 0);
+});
+
+test('solutions announcement: queued on a database with no article record yet, the first run still seeds every article and mails none', async () => {
+  addSub('a@example.com');
+  solutionsBody = solutionsFile();
+  sendOn();
+  searchList = [...OLD_LIST, entry('brand-new-post', dayOf(0))];
+  assert.equal((await queueSolutions()).status, 200);
+  const r = await run();
+  assert.equal(r.seeded.length, 3);
+  assert.equal(sent.length, 0);
+  await run();
+  assert.equal(postMails().length, 0);
+  assert.equal(solutionMails().length, 1);
+});
+
+test('solutions announcement: with real limits (50 D1 calls and fetches a run) every run stays under its ceiling and all readers are served once, next to an article and a results email', async () => {
+  await readyToAnnounce(20);
+  env.MAIL_TEST_DAY = dayOf(0);
+  await queueSolutions();
+  let runs = 0, r;
+  const log = console.log;
+  for (const day of [0, 1, 2]) {
+    env.MAIL_TEST_DAY = dayOf(day);
+    if (day === 1) searchList = [...OLD_LIST, entry('news-a', dayOf(1)), RESULT_PAGES[0]];
+    do {
+      const { db, c, base } = limitedDB(50);
+      env.DB = db;
+      let counted = null;
+      console.log = (x) => { counted = Number(/"subrequests":(\d+)/.exec(String(x))?.[1]); };
+      try { r = await run({ now: Date.now() + day * DAY }); } finally { console.log = log; }
+      env.DB = base; onFetch = null;
+      runs++;
+      // every database call and every fetch is counted, the solutions file included (the Resend call is counted before the day's budget refuses it)
+      assert.equal(counted, c.n + (r.stopped === 'budget' ? 1 : 0));
+      assert.equal(c.over, false);
+      assert.ok(c.n <= 45, `run ${runs} used ${c.n}`);
+      noUnsentClaims();
+    } while (r.stopped === 'subrequests' && runs < 30);
+  }
+  assert.equal(solutionMails().length, 20);
+  assert.equal(new Set(solutionMails().map(to)).size, 20);
+  const keys = sent.map((m) => m.headers['Idempotency-Key']);
+  assert.equal(new Set(keys).size, keys.length);
 });

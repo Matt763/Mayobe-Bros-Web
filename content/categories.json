@@ -125,7 +125,7 @@
         "name": "Examination Past Papers",
         "short": "Past Papers",
         "slug": "examination-past-papers",
-        "description": "Past examination papers for Tanzanian students, with plain guidance on how to practise with them.",
+        "description": "NECTA past papers to read online, from PSLE to Form Six and Teachers Education, with solutions by Mayobe Bros for many papers from 2020 on.",
         "image": "assets/img/topics/examination-past-papers-2560.webp",
         "search": "papers",
         "sections": [
@@ -133,42 +133,42 @@
             "name": "NECTA CSEE Past Papers",
             "short": "CSEE",
             "slug": "csee",
-            "description": "Form Four (CSEE) past papers set by NECTA, from 1988 to 2025: one page for each year, every subject, with solutions where we have them.",
+            "description": "Form Four (CSEE) past papers set by NECTA, from 1988 to 2025: one page for each year, and solutions by Mayobe Bros for 2020 to 2025.",
             "image": "assets/img/heroes/papers-csee.webp"
           },
           {
             "name": "NECTA ACSEE Past Papers",
             "short": "ACSEE",
             "slug": "acsee",
-            "description": "Form Six (ACSEE) past papers set by NECTA, from 1990 to 2025: one page for each year, every subject, with solutions where we have them.",
+            "description": "Form Six (ACSEE) past papers set by NECTA, from 1990 to 2025: one page for each year, and solutions by Mayobe Bros for 2020 to 2025.",
             "image": "assets/img/heroes/papers-acsee.webp"
           },
           {
             "name": "NECTA PSLE Past Papers",
             "short": "PSLE",
             "slug": "psle",
-            "description": "Standard Seven (PSLE) past papers set by NECTA, from 2004 to 2024: one page for each year, every subject, with solutions where we have them.",
+            "description": "Standard Seven (PSLE) past papers set by NECTA, from 2004 to 2024: one page for each year, and solutions by Mayobe Bros for 2021 to 2024.",
             "image": "assets/img/heroes/papers-psle.webp"
           },
           {
             "name": "NECTA FTNA Past Papers",
             "short": "FTNA",
             "slug": "ftna",
-            "description": "Form Two (FTNA) past papers set by NECTA, from 1986 to 2025: one page for each year, every subject, with solutions where we have them.",
+            "description": "Form Two (FTNA) past papers set by NECTA, from 1986 to 2025: one page for each year, and solutions by Mayobe Bros for 2020 to 2025.",
             "image": "assets/img/heroes/papers-ftna.webp"
           },
           {
             "name": "NECTA QT Past Papers",
             "short": "QT",
             "slug": "qt",
-            "description": "Qualifying Test (QT) past papers set by NECTA for private candidates, from 2006 to 2020, with the worked solution for every year.",
+            "description": "Qualifying Test (QT) past papers set by NECTA for private candidates: the papers of 2006, 2011 and 2020. Questions only, no answers.",
             "image": "assets/img/heroes/papers-qt.webp"
           },
           {
             "name": "NECTA Teachers Education Past Papers",
             "short": "Teachers",
             "slug": "teachers-education",
-            "description": "Teachers Education past papers set by NECTA: GATCE and DSEE from 1999 to 2024, DTEE from 2000 to 2020, with solutions where we have them.",
+            "description": "Teachers Education past papers set by NECTA (GATCE, DSEE and DTEE), and solutions by Mayobe Bros for papers of 2020 to 2024.",
             "image": "assets/img/heroes/papers-teachers-education.webp"
           }
         ]

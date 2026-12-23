@@ -10,6 +10,9 @@ export function makeD1(dir = new URL('../../worker/migrations/', import.meta.url
 
 // The D1-shaped wrapper around an open DatabaseSync (cms-worker/dev.mjs uses it on a file-backed database).
 export function wrapD1(db) {
+  // Cloudflare D1 refuses a LIKE or GLOB pattern longer than 50 bytes ("LIKE or GLOB pattern too complex"); SQLite's own limit is 50,000, so
+  // without this a pattern that fails on the live database would pass here (it did: GET /v1/admin/newsletter/count, 2026-12-23)
+  if (db.limits) db.limits.likePatternLength = 50;
   const stmt = (sql, args = []) => ({
     bind: (...a) => stmt(sql, a),
     first: async () => db.prepare(sql).get(...args) ?? null,

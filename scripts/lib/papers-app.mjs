@@ -1,11 +1,17 @@
 // The body of an "Examination Past Papers" post (front matter `app: papers`): hero with the year's cover, three counts, a quick filter and one
-// card per subject with a View paper button for every paper (there are no solutions and no original scans: 2026-11-29, owner's request). Pure: no file or network access, everything inserted is escaped.
-// The page is plain HTML made from content/papers-manifest.json, so search engines and readers without script see every subject and paper;
+// card per subject with a View paper button for every paper and a View solution button for every solution (2026-12-23, owner's request: only his own
+// solutions; never original scans). Pure: no file or network access, everything inserted is escaped.
+// The page is plain HTML made from content/papers-manifest.json, so search engines and readers without script see every subject, paper and solution;
 // js/papers-app.js adds the filter, the entrance motion and the reader (js/papers-reader.js). No inline script and no style="" attribute (the page's CSP).
 //
 //   papersAppHtml(post, ctx) -> string for inside <main id="main">
-//   post: { slug, app: { cat, year, dataset: { subjects: [{ slug, name, papers: [...] }], nSubjects, papers, pages } }, title }
+//   post: { slug, app: { cat, year, dataset: papersDataset(...) from papers-count.mjs }, title }
 //   ctx:  { u, e, image, imageAlt, siblings: [{ year, href }], labelHref, pdfBase, viewBase, trust, subjectHref(slug) }
+//   paperRows(rows, subject, e, { lang }) -> the list of one subject and year; used by the year posts, the subject-year pages and the hubs (scripts/lib/papers-pages.mjs)
+//
+// A row of the manifest has `file` (the question paper), `sol` (its solution) or both. "Papers" are the rows with a file, "solutions" the rows with a sol.
+
+import { countRows, kindOf } from './papers-count.mjs';
 
 export const EXAMS = {
   csee: { abbr: 'CSEE', name: 'Certificate of Secondary Education Examination', who: 'Form Four', group: 'olevel' },
@@ -52,6 +58,8 @@ const I = {
   doc: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M8 13h8M8 17h5"/>',
 };
 export const SOURCE_LINE = 'Source: examination papers set by the National Examinations Council of Tanzania (NECTA), retyped by Mayobe Bros. Copyright NECTA.';
+// under every list that has a solution: who made it, and what it is not
+export const SOLUTIONS_LINE = "Solutions by Mayobe Bros. They are not NECTA's marking scheme; an open question can have other correct answers.";
 export const ic = (n, cls) => svg(I[n] || I.book, cls);
 
 // a subject name -> an icon (a few plain keywords; everything else gets the open book)
@@ -63,14 +71,44 @@ const SUBJECT_ICONS = [
 ];
 const iconFor = (name) => (SUBJECT_ICONS.find(([re]) => re.test(name)) || [0, 'book'])[1];
 const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
-const slugOf = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+/** "3 papers", "1 paper, 1 solution", "2 solutions" */
+export const countText = (c) => [c.papers ? plural(c.papers, 'paper', 'papers') : '', c.solutions ? plural(c.solutions, 'solution', 'solutions') : ''].filter(Boolean).join(', ');
+
+const button = (act, name, icon, look) => `<button type="button" class="pp-btn pp-btn--${look}" data-act="${act}">${ic(icon, 'pp-ico pp-ico--btn')}<span>${name}</span></button>`;
+/** One row of a list: the paper, its solution, or both (docs/superpowers/specs/2026-12-23-past-paper-solutions-design.md, "Row markup"). */
+function paperRow(p, title, e, { lang = false } = {}) {
+  const f = p.facts || {}, sol = p.sol;
+  const about = [f.time || '', lang && f.lang === 'sw' ? 'Kiswahili' : ''];
+  const solPages = sol && sol.pages ? `Solution: ${plural(sol.pages, 'page', 'pages')}` : '';
+  const meta = [[p.file && p.pages ? plural(p.pages, 'page', 'pages') : '', ...about], [solPages]]; // the paper's pages and time, then the solution's pages
+  const metaHtml = meta.map((m) => m.filter(Boolean).join(' · ')).filter(Boolean).map((m) => `<span class="pp-meta">${e(m)}</span>`).join('');
+  const data = `${p.file ? ` data-p="${e(p.file)}"${p.view ? ' data-v="1"' : ''}` : ''}${sol ? ` data-s="${e(sol.file)}"${sol.view ? ' data-sv="1"' : ''}` : ''}`;
+  const buttons = `${p.file ? button('open', 'View paper', 'eye', 'fill') : ''}${sol ? button('solution', 'View solution', 'check', p.file ? 'line' : 'fill') : ''}`;
+  return `<li class="pp-row" data-t="${e(title)}"${data} data-l="${e(p.chip)}"><div class="pp-row-name"><span class="pp-chip">${e(p.chip)}</span>${metaHtml}${p.file ? '' : '<p class="pp-only">The question paper is not on the site yet. The solution goes through it question by question.</p>'}</div><div class="pp-actions">${buttons}</div></li>`;
+}
+/** The rows of one subject and year (the reader takes its Paper 1 | Paper 1 solution | Paper 2 switch from the rows of the same list). */
+export const paperRows = (rows, name, e, opts) => `<ul class="pp-rows${rows.some((p) => p.file) && rows.some((p) => p.sol) ? ' pp-rows--two' : ''}">${rows.map((p) => paperRow(p, `${name}${p.chip && p.chip !== 'Paper' ? ` · ${p.chip}` : ''}`, e, opts)).join('')}</ul>`;
+
+/** The credit under a list: ours for the solutions (when there are any), NECTA's for the papers and the questions the solutions go through. */
+export const noteHtml = (c, source, e, first = '') => `${c.solutions ? `<p class="pp-note">${e(`${first}${SOLUTIONS_LINE}`)}</p>` : ''}<p class="pp-note">${e(source)}</p>`;
+
+/** The heading of an exam-year page: solutions are named only when there are some, and NECTA only as the author of the papers. */
+export function yearH1(exam, year, c) {
+  const abbr = EXAMS[exam].abbr, kind = kindOf(c);
+  if (kind === 'solutions') return `${abbr} Past Paper Solutions ${year}`;
+  return `NECTA ${abbr} Past Papers ${year}${kind === 'full' ? ' with Solutions' : kind === 'part' ? ` and ${plural(c.solutions, 'Solution', 'Solutions')}` : ''}`;
+}
 
 export function papersAppHtml(post, ctx) {
   const { u, e } = ctx;
   const a = post.app, ex = EXAMS[a.cat], ds = a.dataset;
-  const title = `NECTA ${ex.abbr} Past Papers ${a.year}`;
-  const lead = `${plural(ds.papers, 'question paper', 'question papers')} from the ${ex.name} (${ex.who}) set by NECTA in ${a.year}, across ${plural(ds.nSubjects, 'subject', 'subjects')}. Every paper opens in the reader on this page.`;
-  const stats = [['Subjects', ds.nSubjects], ['Papers', ds.papers], ['Pages', ds.pages]]
+  const kind = kindOf(ds);
+  const title = yearH1(a.cat, a.year, ds);
+  const papers = plural(ds.papers, 'question paper', 'question papers'), sols = plural(ds.solutions, 'solution', 'solutions'), across = `across ${plural(ds.nSubjects, 'subject', 'subjects')}`;
+  const lead = kind === 'papers' ? `${papers} from the ${ex.name} (${ex.who}) set by NECTA in ${a.year}, ${across}. Every paper opens in the reader on this page.`
+    : kind === 'solutions' ? `${sols} by Mayobe Bros to the ${a.year} papers of the ${ex.name} (${ex.who}), ${across}. Each one goes through its paper question by question. The question papers are not on the site yet.`
+      : `${papers} from the ${ex.name} (${ex.who}) set by NECTA in ${a.year}, and ${sols} by Mayobe Bros, ${across}. Each one opens in the reader on this page.`;
+  const stats = [['Subjects', ds.nSubjects], ...(kind === 'papers' ? [['Papers', ds.papers], ['Pages', ds.pages]] : kind === 'solutions' ? [['Solutions', ds.solutions], ['Pages', ds.solutionPages]] : [['Papers', ds.papers], ['Solutions', ds.solutions]])]
     .map(([l, v]) => `<div class="pp-stat"><dt>${l}</dt><dd>${v.toLocaleString('en-US')}</dd></div>`).join('');
 
   // the closest years of the same exam (like the owner's papers site): up to 8, newest first
@@ -93,34 +131,33 @@ ${years}
 </div>
 </section>`;
 
-  const btnPaper = `<button type="button" class="pp-btn pp-btn--fill" data-act="open">${ic('eye', 'pp-ico pp-ico--btn')}<span>View paper</span></button>`;
-
-  const cards = ds.subjects.map((s, si) => {
-    const name = s.name;
+  const cards = ds.subjects.map((s) => {
+    const name = s.name, c = countRows(s.papers);
     const href = ctx.subjectHref ? ctx.subjectHref(s.slug) : '';
-    const rows = s.papers.map((p) => {
-      const meta = [p.pages ? plural(p.pages, 'page', 'pages') : '', p.facts && p.facts.time ? p.facts.time : ''].filter(Boolean).join(' · ');
-      return `<li class="pp-row" data-t="${e(`${name}${p.chip && p.chip !== 'Paper' ? ` · ${p.chip}` : ''}`)}" data-p="${e(p.file)}"${p.view ? ' data-v="1"' : ''} data-l="${e(p.chip)}"><div class="pp-row-name"><span class="pp-chip">${e(p.chip)}</span>${meta ? `<span class="pp-meta">${e(meta)}</span>` : ''}</div><div class="pp-actions">${btnPaper}</div></li>`;
-    }).join('');
     const heading = href ? `<a class="pp-card-link" href="${e(href)}">${e(name)}</a>` : e(name);
-    return `<li class="pp-card" data-name="${e(name.toLowerCase())}" id="s-${e(s.slug)}"><div class="pp-card-head"><span class="pp-subject-ico">${ic(iconFor(name))}</span><h2 class="pp-card-title">${heading}</h2><span class="pp-count">${plural(s.papers.length, 'paper', 'papers')}</span></div><ul class="pp-rows">${rows}</ul></li>`;
+    return `<li class="pp-card" data-name="${e(name.toLowerCase())}"${c.solutions ? ' data-sol="1"' : ''} id="s-${e(s.slug)}"><div class="pp-card-head"><span class="pp-subject-ico">${ic(iconFor(name))}</span><h2 class="pp-card-title">${heading}</h2><span class="pp-count">${countText(c)}</span></div>${paperRows(s.papers, name, e)}</li>`;
   }).join('\n');
+  // the switch is there only when it can change something: some subjects have a solution and some have none
+  const solved = ds.subjects.filter((s) => s.papers.some((p) => p.sol)).length;
+  const seg = solved && solved < ds.nSubjects
+    ? `<div class="pp-seg" role="group" aria-label="Which subjects to show" data-pp-seg="all"><span class="pp-seg-pill" aria-hidden="true"></span><button type="button" class="pp-seg-btn" data-pp-filter="all" aria-pressed="true">All</button><button type="button" class="pp-seg-btn" data-pp-filter="sol" aria-pressed="false">With solutions</button></div>\n`
+    : '';
 
   const tools = `<div class="pp-tools" data-pp-tools hidden>
 <label class="pp-search"><span class="pp-sr">Find a subject</span>${ic('search', 'pp-ico pp-ico--lead')}<input type="search" data-pp-q placeholder="Find a subject, e.g. Physics" autocomplete="off" spellcheck="false" enterkeyhint="search"><button type="button" class="pp-clear" data-pp-clear aria-label="Clear" hidden>${ic('x')}</button></label>
-<p class="pp-status" role="status" aria-live="polite" data-pp-status></p>
+${seg}<p class="pp-status" role="status" aria-live="polite" data-pp-status></p>
 </div>`;
 
   return `<div class="pp" data-pp data-exam="${e(a.exam)}" data-pdf-base="${e(ctx.pdfBase)}" data-view-base="${e(ctx.viewBase)}" data-trust="${e((ctx.trust || []).join(' '))}" data-ctx="${e(`NECTA ${ex.abbr} ${a.year}`)}">
 ${hero}
 <section class="pp-body"><div class="pp-wrap">
-<noscript><p class="pp-noscript">Turn on JavaScript to read the papers on this page.</p></noscript>
+<noscript><p class="pp-noscript">Turn on JavaScript to read the ${kind === 'papers' ? 'papers' : kind === 'solutions' ? 'solutions' : 'papers and solutions'} on this page.</p></noscript>
 ${tools}
-<ul class="pp-grid" data-pp-grid>
+<ul class="pp-grid${kind === 'papers' ? '' : ' pp-grid--sol'}" data-pp-grid>
 ${cards}
 </ul>
 <p class="pp-empty" data-pp-empty hidden>No subject matches. Try a shorter word.</p>
-<p class="pp-note">${e(SOURCE_LINE)}</p>
+${noteHtml(ds, SOURCE_LINE, e)}
 <p class="pp-back"><a class="pp-back-link" href="${e(ctx.labelHref)}">${ic('arrow', 'pp-ico')}All examination past papers</a></p>
 </div></section>
 </div>`;

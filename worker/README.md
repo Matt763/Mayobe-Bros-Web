@@ -172,8 +172,10 @@ about 9 emails. Six runs reach the 25 article emails a day (see Known limits). I
 Rules the sender follows:
 - Variables in `wrangler.jsonc`: `NEWSLETTER_SEND` is `"false"` in git; article emails go out only when it is exactly `"true"`. `API_ORIGIN` is this Worker's own https address (used only in the `List-Unsubscribe` header); if it is missing or not https, nothing is sent.
 - NECTA results pages (`necta-<exam>-results-<year>`) are not emailed one by one: all the new ones are sent as ONE email per subscriber (`resultsDigestEmail`), listing every page by exam and linking `/category/educational/results/`. A page counts as new when it is not yet recorded and is dated within 60 days (older ones are recorded and not announced); the email is one delivery keyed `results-digest-<time>` in `newsletter_deliveries`, so each reader gets it once, over several days if the 25-a-day article budget needs them. `dry-run` and `count` show it as a single line.
-- Combination guides (`jobs-for-<code>-combination`, 2 to 6 letters) are a second batch kind with the same rules: ONE email per subscriber (`guidesDigestEmail`, a thumbnail, title and excerpt per guide, button to the combinations overview), key `guides-digest-<time>`, announced only when dated within 14 days. It never shares rows with the results email. `dry-run` and `count` show it as "one email listing N combination guides".
+- Combination guides (`jobs-for-<code>-combination`, 2 to 5 letters) are a second batch kind with the same rules: ONE email per subscriber (`guidesDigestEmail`, a thumbnail, title and excerpt per guide, button to the combinations overview), key `guides-digest-<time>`, announced only when dated within 14 days. It never shares rows with the results email. `dry-run` and `count` show it as "one email listing N combination guides".
 - Past papers (`necta-<exam>-past-papers-<year>`) are a third batch kind and a ONE-TIME announcement: ONE email per subscriber (`papersDigestEmail`, subject "Past papers are now on Mayobe Bros: CSEE, ACSEE, FTNA, PSLE and more"), fixed key `papers-digest-announcement`, no age window (the posts are dated Sep-Oct on purpose) and exempt from `seed`. When it has gone to everyone a sentinel row (`newsletter_sent`, slug = the key, `seeded = 1`) is written; after that every new papers post is recorded as already handled, so later years never trigger a second email. Order at deploy: Worker, push site, `node scripts/newsletter.mjs seed`, then the cron sends it (about 25 readers a day). Readers who confirm after the first run queued it do not get it. To announce again: delete the sentinel row and the `papers-digest-announcement` rows of `newsletter_deliveries`. `dry-run` and `count` say "one email announcing past papers".
+- Past paper solutions are announced by ONE email that only the owner can start: see "Announce the past paper solutions" below.
+- D1 refuses a `LIKE` or `GLOB` pattern of more than 50 bytes ("LIKE or GLOB pattern too complex"), which plain SQLite does not. The test database has the same limit, and `scripts/tests/newsletter.test.mjs` measures every pattern of the Worker.
 - First run seeding: when the table of handled articles is empty, every article in the live `data/search.json` is recorded as handled and nothing is sent, even if sending is on. `node scripts/newsletter.mjs seed` records every listed article that is not recorded yet, also those from the last 7 days and also while sending is off, so none of them is ever emailed; run it (then `dry-run`) right before switching sending on. If that list was incomplete on the first run, articles from the last 7 days that were missing are sent on the next good run.
 - Age guard: an article not seen before whose date is more than 7 days old is recorded and never emailed (a renamed old post cannot be mass-mailed). So do not rename a post in its first week after publishing, or subscribers get it twice (the new slug looks like a new article). Posts renamed later are safe.
 - At most once: each (article, subscriber) pair is claimed in the database before Resend is called, so overlapping runs, retries and crashes never send an article twice. A failed send is not retried. A subscriber who unsubscribes during a run gets nothing more.
@@ -187,8 +189,24 @@ node scripts/newsletter.mjs count      # totals, today's news units (articles st
 node scripts/newsletter.mjs dry-run    # what the next run would do; no writes, no mail
 node scripts/newsletter.mjs seed       # record every listed article not yet recorded (also this week's) as handled; sends nothing
 node scripts/newsletter.mjs remove <email> --yes   # deletes one address with its tokens and send record
+node scripts/newsletter.mjs announce solutions        # preview of the one-time solutions email; changes nothing
+node scripts/newsletter.mjs announce solutions --yes  # queues it, once ever (next section)
 ```
 Local preview: `node --no-warnings scripts/dev-api.mjs` and `node scripts/build.mjs --api http://127.0.0.1:8787 --newsletter` (the dev API prints mail headers and has `POST /__dev/cron`).
+
+### Announce the past paper solutions (one email, once)
+
+`solutionsDigestEmail` tells every active reader, once, that our own solutions of past papers are on the site. It lists each level with its years, and every number in it comes from `https://mayobebros.com/data/solutions.json`, which the site build writes. No deploy, push, new post or `seed` can start it: only step 4 does. Do the steps in this order.
+
+1. Publish the solutions (files on R2, then the site) and look at one solution on the live site. Open `https://mayobebros.com/data/solutions.json`: it must show the list.
+2. Deploy the Worker: `npx wrangler deploy` in `worker/`. There is no migration.
+3. Send yourself the email: `RESEND_API_KEY=... node scripts/mail-test.mjs solutions-digest you@example.com --yes --pages-live` (add `--dry` instead to print it without a key). Then look at what the readers would get: `node scripts/newsletter.mjs announce solutions`. This is a preview: it says the numbers, how many readers would get it and whether it was queued before, and changes nothing.
+4. Queue it: `node scripts/newsletter.mjs announce solutions --yes`. It is refused, with the reason, when the live list is missing or wrong, when no reader would get it, or when it was queued before.
+5. Check it: `node scripts/newsletter.mjs dry-run` shows it as one line. The next morning runs (07:00 to 07:50 in Tanzania) send it, at most 25 article emails a day, so a longer list takes several days. `node scripts/newsletter.mjs count` shows how many are sent and left; when the line is gone, it is finished.
+
+To pause it: set `NEWSLETTER_SEND` to `"false"` in `wrangler.jsonc` and deploy. All article emails stop; nothing is lost, and switching back on continues with the readers who are left.
+
+It can go out only once. Its row in `newsletter_sent` (slug `solutions-digest-announcement`) stays for good, each reader is claimed in `newsletter_deliveries` before the email is sent, and readers who confirm after step 4 do not get it. If the live list cannot be read during a run, nothing is sent in that run, the log and `dry-run` say why, and the email waits; after 60 days like that it is closed without being sent.
 
 ### Try the newsletter with real mail on your computer
 

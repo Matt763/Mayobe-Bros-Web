@@ -7,9 +7,12 @@
 //   POST /v1/newsletter/one-click?t=  body List-Unsubscribe=One-Click  -> 200 for any token (RFC 8058, no Origin check, no farewell) | 400 for a wrong body
 //   GET  /v1/newsletter/one-click?t=                                   -> 303 to the /newsletter/ page; changes nothing (link scanners GET)
 //   runNewsletter(env, ctx, opts)  the Cron Trigger job (six runs each morning): seed guard, one email per new article per subscriber, clean-up
+//   GET  /v1/admin/newsletter/announce?what=solutions   (admin) what the solutions announcement would say and who would get it; changes nothing
+//   POST /v1/admin/newsletter/announce  { what: "solutions" }  (admin) queues it, once ever -> 200 { queued: true, ... } | 409 with the reason
 
 import { sendMail, validEmail, CAPS } from './mail.js';
-import { confirmSubscriptionEmail, welcomeEmail, farewellEmail, newPostEmail, resultsDigestEmail, guidesDigestEmail, papersDigestEmail, oneLine } from './mail-templates.js';
+import { confirmSubscriptionEmail, welcomeEmail, farewellEmail, newPostEmail, resultsDigestEmail, guidesDigestEmail, papersDigestEmail, solutionsDigestEmail, SOLUTIONS_SUBJECT, oneLine } from './mail-templates.js';
+import { SOLUTIONS_KEY, liveSolutions, solutionsMailPosts } from './solutions.js';
 import { SLUG_RE, TOKEN_RE, now, reply, fail, sha, ipHash, newToken, hit, readJson, siteOrigin, siteOf, canonicalEmail, utcDay, DAY_TTL, later, humanCheck } from './util.js';
 
 // One neutral wording for every link problem (wrong, expired, already used, removed) and one for every limit, so an answer never says
@@ -236,7 +239,11 @@ export const RESULTS_SLUG_RE = /^necta-([a-z]{2,6})-results-(\d{4})$/;
 // The A-Level combination guides (jobs-for-<code>-combination) are the second kind of batch: the same rules, one email
 // (guidesDigestEmail) under guides-digest-<queued_at of the first open guide>, 14 days to be announced. The two kinds never share a row:
 // every query below names its own kind with inBatch() and the ordinary queue excludes all kinds with inNoBatch().
-export const GUIDES_SLUG_RE = /^jobs-for-[a-z]{2,6}-combination$/;
+// Letters in the code: 2 to 5 (every real code has 3). Cloudflare D1 refuses a LIKE or GLOB pattern of more than 50 bytes ("LIKE or GLOB pattern
+// too complex"), and the pattern for 6 letters has 51: it made `count` answer 500 and could stop a cron run (found live 2026-12-23). The rule and
+// the patterns are both built from this one pair, and newsletter.test.mjs fails on any longer pattern.
+const GUIDE_LETTERS = [2, 5];
+export const GUIDES_SLUG_RE = new RegExp(`^jobs-for-[a-z]{${GUIDE_LETTERS}}-combination$`);
 // The examination past papers (necta-<exam>-past-papers-<year>) are the third kind, and a ONE-TIME announcement: one email
 // (papersDigestEmail) under the fixed key papers-digest-announcement, never one per post and never repeated. They are dated Sep-Oct 2026
 // on purpose (so listings show the newest year first), so they have no freshness window (3650 days) and `seed` does NOT record them
@@ -249,14 +256,23 @@ export const PAPERS_KEY = 'papers-digest-announcement';
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 export const BATCHES = [
   { key: 'digest', re: RESULTS_SLUG_RE, globs: ['necta-*-results-[0-9][0-9][0-9][0-9]'], days: 60, prefix: 'results-digest-', title: 'New NECTA results', what: 'results pages' },
-  // GLOB has no repeat count, so one pattern per code length (2 to 6 letters): a slug with a hyphen in the code never matches
-  { key: 'guidesDigest', re: GUIDES_SLUG_RE, globs: range(2, 6).map((n) => `jobs-for-${'[a-z]'.repeat(n)}-combination`), days: 14, prefix: 'guides-digest-', title: 'New combination guides', what: 'combination guides' },
+  // GLOB has no repeat count, so one pattern per code length: a slug with a hyphen in the code never matches
+  { key: 'guidesDigest', re: GUIDES_SLUG_RE, globs: range(...GUIDE_LETTERS).map((n) => `jobs-for-${'[a-z]'.repeat(n)}-combination`), days: 14, prefix: 'guides-digest-', title: 'New combination guides', what: 'combination guides' },
   { key: 'papersDigest', re: PAPERS_SLUG_RE, globs: ['necta-*-past-papers-[0-9][0-9][0-9][0-9]'], days: 3650, prefix: 'papers-digest-', fixedKey: PAPERS_KEY, once: true, title: 'Past papers are now on Mayobe Bros', what: 'past papers pages' },
 ];
 const batchOf = (slug) => BATCHES.find((b) => b.re.test(slug));
 const batchKey = (b, from) => b.fixedKey || `${b.prefix}${from}`;
 const inBatch = (b, col = 'slug') => `(${b.globs.map((g) => `${col} GLOB '${g}'`).join(' OR ')})`;
 const inNoBatch = (col = 'slug') => BATCHES.map((b) => `NOT ${inBatch(b, col)}`).join(' AND ');
+
+// The solutions announcement (2026-12-23): ONE email, once, that says the owner's own solutions of past papers are on the site. It is not tied
+// to posts and nothing starts it by itself: only the owner's `announce solutions --yes` writes its row (slug SOLUTIONS_KEY), never a deploy,
+// a push, a new post or `seed`. The daily sender then treats the open row like one more email: a claim per reader, the day's budget, the
+// pause switch, the unsubscribe link. Its text comes from the live /data/solutions.json at send time; while that file cannot be read or is wrong,
+// nothing is sent and the row waits. When nobody is left the row gets its sent_at and stays for good, so a second `announce` is refused and no
+// clean-up can bring the email back. The file is asked for only while the row is open.
+const ANNOUNCE_DAYS = 60; // open that long and the file still cannot be read: closed, so an old email cannot surprise anybody
+const RESERVED = new Set([SOLUTIONS_KEY, PAPERS_KEY]); // rows of ours in newsletter_sent: a post with such a slug is ignored
 const WRITE_CHUNK = 40; // statements per D1 batch (a batch counts as one subrequest)
 
 // The site's own list of published posts, cleaned: null when it cannot be read or has no usable entry.
@@ -267,7 +283,7 @@ async function publishedPosts(env, today) {
     const list = await r.json();
     if (!Array.isArray(list)) return null;
     const seen = new Set();
-    const out = list.filter((p) => p && typeof p.s === 'string' && p.s.length <= 140 && SLUG_RE.test(p.s)
+    const out = list.filter((p) => p && typeof p.s === 'string' && p.s.length <= 140 && SLUG_RE.test(p.s) && !RESERVED.has(p.s)
       && typeof p.u === 'string' && p.u.length <= 300 && POST_PATH_RE.test(p.u) && !p.u.includes('//')
       && typeof p.d === 'string' && DATE_RE.test(p.d) && p.d <= today
       && !seen.has(p.s) && seen.add(p.s));
@@ -280,6 +296,7 @@ async function publishedPosts(env, today) {
 
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 function postMail(env, p, unsubscribeUrl) {
+  if (p.s === SOLUTIONS_KEY) return solutionsDigestEmail({ posts: solutionsMailPosts(p.solutions, siteOf(env).origin), unsubscribeUrl }, siteOf(env));
   if (p.digest && p.batch.key === 'papersDigest') {
     const { origin } = siteOf(env);
     const posts = p.digest.map((x) => { const m = PAPERS_SLUG_RE.exec(x.s); return { exam: m[1], year: Number(m[2]), url: `${origin}${x.u}` }; });
@@ -390,6 +407,9 @@ const insertSent = (DB, p, t, seeded) => DB.prepare('INSERT OR IGNORE INTO newsl
 async function sendRun(env, ctx, report, list, { t, dry, mode, sleep, meter }) {
   const DB = env.DB;
   const known = new Map((await DB.prepare('SELECT slug, queued_at, sent_at, seeded FROM newsletter_sent').all()).results.map((r) => [r.slug, r]));
+  // the solutions announcement is not a post: out of the list, so none of the rules for posts below can record, close or count it
+  const announcement = known.get(SOLUTIONS_KEY);
+  known.delete(SOLUTIONS_KEY);
   // (2) first run ever: record every listed post as already handled, send nothing. If that first list is valid but partial (a build
   // that wrote only some posts), the missing ones count as new on the next good run; the 7-day rule below limits that to last week's posts.
   if (!known.size) {
@@ -451,6 +471,21 @@ async function sendRun(env, ctx, report, list, { t, dry, mode, sleep, meter }) {
     queue.push({ slug: digest.s, queued_at: from });
     report[kind.key] = { slug: digest.s, posts: posts.length };
   }
+  if (announcement && announcement.sent_at === null) {
+    if (meter.n >= meter.limit) { report.stopped = 'subrequests'; return; }
+    meter.n++; // the file
+    const solutions = await liveSolutions(siteOrigin(env));
+    if (solutions.error) {
+      // not this email, but everything else goes on
+      report.announcement = { slug: SOLUTIONS_KEY, waiting: solutions.error };
+      console.error(`newsletter: the solutions announcement waits, /data/solutions.json cannot be used: ${solutions.error}`);
+      if (!dry && announcement.queued_at < t - ANNOUNCE_DAYS * D) await DB.prepare('UPDATE newsletter_sent SET sent_at = ? WHERE slug = ? AND sent_at IS NULL').bind(t, SOLUTIONS_KEY).run();
+    } else {
+      report.announcement = { slug: SOLUTIONS_KEY, solutions: solutions.total };
+      bySlug.set(SOLUTIONS_KEY, { s: SOLUTIONS_KEY, d: dayStr(announcement.queued_at), solutions });
+      queue.push({ slug: SOLUTIONS_KEY, queued_at: announcement.queued_at });
+    }
+  }
   const todo = queue.filter((r) => bySlug.has(r.slug)).sort((a, b) => {
     const x = bySlug.get(a.slug), y = bySlug.get(b.slug);
     return x.d < y.d ? -1 : x.d > y.d ? 1 : a.slug < b.slug ? -1 : 1;
@@ -463,6 +498,7 @@ async function sendRun(env, ctx, report, list, { t, dry, mode, sleep, meter }) {
     const p = bySlug.get(row.slug);
     const stat = { slug: p.s, recipients: 0, sent: 0, skipped: 0, failed: 0 };
     if (p.digest) stat.posts = p.digest.length;
+    if (p.s === SOLUTIONS_KEY) stat.solutions = p.solutions.total;
     report.posts.push(stat);
     if (dry) {
       if (!room(1)) { report.posts.pop(); report.stopped = 'subrequests'; return; } // a week of posts at most, but keep the run under the limit
@@ -532,6 +568,40 @@ async function sendRun(env, ctx, report, list, { t, dry, mode, sleep, meter }) {
 // ---- owner tools (behind isAdmin in index.js) ----
 // Few D1 calls each: the Free plan allows 50 per invocation, and a db.batch counts as one.
 const NL_STATUSES = ['active', 'pending', 'unsubscribed'];
+
+// The solutions announcement, as the owner sees it: GET is the preview (writes nothing), POST queues it. Both read the live file.
+const announcementRow = (DB) => DB.prepare('SELECT queued_at, sent_at FROM newsletter_sent WHERE slug = ?').bind(SOLUTIONS_KEY).first();
+// "finished", not "sent": it also closes unsent when the list stays unreadable for 60 days, and the send records are cleaned away later, so nobody can tell afterwards
+const already = (row) => (row.sent_at === null ? `Already queued on ${dayStr(row.queued_at)}. Nothing was changed.` : `Already finished on ${dayStr(row.sent_at)}. It goes out only once. Nothing was changed.`);
+async function announceSolutions(request, env, url, cors) {
+  const DB = env.DB;
+  const post = request.method === 'POST';
+  if ((post ? (await readJson(request))?.what : url.searchParams.get('what')) !== 'solutions') return fail('what must be "solutions".', 400, cors);
+  const row = await announcementRow(DB);
+  if (post && row) return fail(already(row), 409, cors);
+  const list = await liveSolutions(siteOrigin(env));
+  if (post && list.error) return fail(`/data/solutions.json on the live site cannot be used: ${list.error}. Nothing was queued.`, 409, cors);
+  const t = now();
+  // who would get it: the same rule as the sender, without the addresses on the do-not-email list
+  const who = await DB.prepare(`SELECT
+      (SELECT COUNT(*) FROM newsletter_subscribers s WHERE s.status = 'active' AND s.confirmed <= ?2 AND NOT EXISTS (SELECT 1 FROM suppressed x WHERE x.email = s.email) AND NOT EXISTS (SELECT 1 FROM newsletter_deliveries d WHERE d.slug = ?1 AND d.subscriber_id = s.id)) AS readers,
+      (SELECT COUNT(*) FROM newsletter_deliveries d WHERE d.slug = ?1 AND d.status IN ('claimed','sent')) AS sent`).bind(SOLUTIONS_KEY, row ? row.queued_at : t).first();
+  const readers = row && row.sent_at !== null ? 0 : who?.readers || 0;
+  const exams = [];
+  for (const y of list.years || []) {
+    let x = exams.find((e) => e.exam === y.exam);
+    if (!x) exams.push(x = { exam: y.exam, solutions: 0, years: {} });
+    x.solutions += y.solutions;
+    x.years[y.year] = y.solutions;
+  }
+  const facts = { slug: SOLUTIONS_KEY, subject: SOLUTIONS_SUBJECT, total: list.total || 0, updated: list.updated || null, exams, readers, paused: env.NEWSLETTER_SEND !== 'true', articleCap: ARTICLE_CAP };
+  if (!post) return reply({ ...facts, state: !row ? 'none' : row.sent_at === null ? 'queued' : 'sent', queuedAt: row?.queued_at ?? null, sentAt: row?.sent_at ?? null, sent: who?.sent || 0, problem: list.error || null }, 200, cors);
+  if (!readers) return fail('No reader would get it now, and it can be sent only once. Nothing was queued.', 409, cors);
+  // two calls at the same moment: only one of them inserts the row
+  const put = await DB.prepare('INSERT OR IGNORE INTO newsletter_sent(slug, title, queued_at, sent_at, seeded) VALUES(?, ?, ?, NULL, 0)').bind(SOLUTIONS_KEY, SOLUTIONS_SUBJECT, t).run();
+  if (put?.meta?.changes !== 1) { const other = await announcementRow(DB); return fail(other ? already(other) : 'It could not be queued. Nothing was changed.', 409, cors); }
+  return reply({ ...facts, queued: true, queuedAt: t }, 200, cors);
+}
 export async function newsletterAdmin(request, env, ctx, path, url, cors) {
   const method = request.method;
   if (!path.startsWith('/v1/admin/newsletter')) return null;
@@ -584,6 +654,7 @@ export async function newsletterAdmin(request, env, ctx, path, url, cors) {
     ]);
     return reply({ removed: (out[2].results || []).length ? 1 : 0 }, 200, cors);
   }
+  if ((method === 'GET' || method === 'POST') && path === '/v1/admin/newsletter/announce') return announceSolutions(request, env, url, cors);
   if (method === 'POST' && path === '/v1/admin/newsletter/run') {
     const b = await readJson(request);
     if (!b || (b.mode !== 'dry' && b.mode !== 'seed')) return fail('mode must be "dry" or "seed".', 400, cors);

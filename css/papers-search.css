@@ -8,6 +8,7 @@
   --pps-field-bg: #f4f7fc; --pps-field-bd: #a3b0c7; --pps-label: var(--text-2);
   --pps-panel-bg: #eef3fb; --pps-panel-bd: #c9d4e6; --pps-item-bd: #c3cee0; --pps-stripe: #1e3a9e;
   --pps-year-bg: #dfe9ff; --pps-year-text: #14296e; --pps-mark: #c9d9ff; --pps-btn-bd: #8d9fc6;
+  --pps-on-bg: #dfe9ff; --pps-on-bd: #1e3a9e; --pps-on-text: #14296e; /* "With solutions" while it is pressed */
   display: none; position: relative; width: 100%; max-width: 76rem; margin: 0 auto clamp(1.25rem, 3vw, 2rem); container: pps / inline-size; } /* as wide as the cards under it at 1280 px (2026-11-12: wider, so long subject names have room) */
 html.js .pps { display: block; }
 :root.dark .pps {
@@ -15,6 +16,7 @@ html.js .pps { display: block; }
   --pps-field-bg: var(--bg); --pps-field-bd: var(--line); --pps-label: var(--text-3);
   --pps-panel-bg: transparent; --pps-panel-bd: transparent; --pps-item-bd: var(--line-soft); --pps-stripe: transparent;
   --pps-year-bg: transparent; --pps-year-text: var(--link); --pps-mark: color-mix(in srgb, var(--link) 20%, transparent); --pps-btn-bd: var(--line);
+  --pps-on-bg: color-mix(in srgb, var(--link) 20%, transparent); --pps-on-bd: var(--link); --pps-on-text: var(--text);
 }
 @media (prefers-color-scheme: dark) {
   :root:not(.light) .pps {
@@ -22,6 +24,7 @@ html.js .pps { display: block; }
     --pps-field-bg: var(--bg); --pps-field-bd: var(--line); --pps-label: var(--text-3);
     --pps-panel-bg: transparent; --pps-panel-bd: transparent; --pps-item-bd: var(--line-soft); --pps-stripe: transparent;
     --pps-year-bg: transparent; --pps-year-text: var(--link); --pps-mark: color-mix(in srgb, var(--link) 20%, transparent); --pps-btn-bd: var(--line);
+  --pps-on-bg: color-mix(in srgb, var(--link) 20%, transparent); --pps-on-bd: var(--link); --pps-on-text: var(--text);
   }
 }
 .pps.is-intro { animation: pps-rise 0.75s var(--ease) both; }
@@ -125,7 +128,7 @@ html.js .pps { display: block; }
 }
 .pps { -webkit-tap-highlight-color: transparent; }
 .pps-control { touch-action: manipulation; }
-.pps-btn, .pps-more, .pps-clearall, .pps-chip { touch-action: manipulation; }
+.pps-btn, .pps-more, .pps-clearall, .pps-chip, .pps-toggle { touch-action: manipulation; }
 
 /* the subject list under the field */
 .pps-options {
@@ -169,7 +172,21 @@ html.js .pps { display: block; }
 .pps-out-in { container: ppsout / inline-size; padding: 0.9rem 0.9rem 0.95rem; background: var(--pps-panel-bg); border: 1px solid var(--pps-panel-bd); border-radius: var(--radius-lg); }
 :root.dark .pps-out-in { padding: 0 0 0.25rem; }
 @media (prefers-color-scheme: dark) { :root:not(.light) .pps-out-in { padding: 0 0 0.25rem; } }
-.pps-count { margin: 0 0.25rem 0.75rem; font-size: 0.95rem; font-weight: 700; color: var(--text-2); min-height: 1.4em; }
+.pps-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.35rem 1rem; margin: 0 0.25rem 0.75rem; }
+.pps-count { flex: 1 1 15rem; margin: 0; font-size: 0.95rem; font-weight: 700; color: var(--text-2); min-height: 1.4em; }
+/* "With solutions": pressed or not, beside the count; only there while the matches are mixed (js/papers-search.js). The ring is always drawn, the tick comes in when it is on. */
+.pps-toggle {
+  flex: none; display: inline-flex; align-items: center; gap: 0.45rem; min-height: 2.75rem; padding: 0 0.9rem 0 0.7rem; border: 1px solid var(--pps-btn-bd); border-radius: 999px;
+  background: var(--surface); color: var(--link); font: inherit; font-size: 0.9rem; font-weight: 700; cursor: pointer;
+  transition: background-color 0.2s var(--ease), color 0.2s var(--ease), border-color 0.2s var(--ease), transform 0.2s var(--ease);
+}
+.pps-toggle small { font-size: 0.8125rem; font-weight: 700; color: var(--text-3); }
+.pps-toggle:hover { border-color: var(--link); background: var(--soft); color: var(--soft-text); }
+.pps-toggle:active { transform: scale(0.97); }
+.pps-toggle[aria-pressed="true"] { border-color: var(--pps-on-bd); background: var(--pps-on-bg); color: var(--pps-on-text); }
+.pps-toggle[aria-pressed="true"] small { color: inherit; }
+.pps-tick path { opacity: 0; transform: scale(0.5); transform-origin: 50% 50%; transform-box: fill-box; transition: opacity 0.2s var(--ease), transform 0.25s var(--ease); }
+.pps-toggle[aria-pressed="true"] .pps-tick path { opacity: 1; transform: none; }
 .pps-results { display: grid; gap: 0.65rem; margin: 0; padding: 0; list-style: none; }
 .pps-item {
   display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.6rem 1rem; align-items: center; padding: 0.85rem 1rem;
@@ -194,10 +211,20 @@ html.js .pps { display: block; }
 .pps-btn--line:hover { background: var(--soft); border-color: var(--link); color: var(--soft-text); }
 .pps-btn:active { transform: scale(0.96); }
 .pps-btn.is-busy { opacity: 0.7; }
-.pps-btn--line .pps-ico--btn { transition: transform 0.25s var(--ease); }
-.pps-btn--line:hover .pps-ico--btn { transform: translateX(3px); }
+.pps-btn--page .pps-ico--btn { transition: transform 0.25s var(--ease); }
+.pps-btn--page:hover .pps-ico--btn { transform: translateX(3px); }
 .pps-ico--btn { width: 18px; height: 18px; }
-@container ppsout (min-width: 40rem) { /* with room for the title beside the two buttons (View paper and Open page take about 18rem, the title keeps at least 15rem) */
+@container ppsout (max-width: 29.99rem) { /* phones: View paper and View solution share a line (without their eye, there is no room for it) and Open page has the next; at 320 px they still stack */
+  .pps-item--both .pps-btn { padding-inline: 0.75rem; }
+  .pps-item--both .pps-btn:not(.pps-btn--page) .pps-ico--btn { display: none; }
+  .pps-item--both .pps-btn--page { flex-basis: 100%; }
+}
+@container ppsout (max-width: 20rem) { .pps-item--both .pps-btn:not(.pps-btn--page) { padding-inline: 0.55rem; font-size: 0.875rem; } } /* 360 px phones */
+@container ppsout (min-width: 40rem) { /* with room for the title beside two buttons (they take about 18rem, the title keeps at least 15rem); a list that holds a row with three waits for 56rem, so its rows stay alike */
+  :where(.pps-results:not(:has(.pps-item--both))) .pps-item { grid-template-columns: auto minmax(0, 1fr) auto; }
+  :where(.pps-results:not(:has(.pps-item--both))) .pps-actions { grid-column: auto; justify-content: flex-end; flex-wrap: nowrap; }
+}
+@container ppsout (min-width: 56rem) { /* with room for the title beside three (View paper, View solution and Open page take about 28rem) */
   .pps-item { grid-template-columns: auto minmax(0, 1fr) auto; }
   .pps-actions { grid-column: auto; justify-content: flex-end; flex-wrap: nowrap; }
 }

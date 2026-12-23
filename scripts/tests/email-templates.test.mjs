@@ -13,7 +13,7 @@ const SITE = { origin: 'https://mayobebros.com', assetOrigin: 'https://mayobebro
 const ASSET = 'https://mayobebros.com';
 const LOGO = `${ASSET}/assets/email/logo.png`;
 // Pictures allowed per email: the logo everywhere; welcome adds a lead picture and two thumbnails, new article a hero.
-const MAX_IMG = { welcomeEmail: 4, newPostEmail: 2, guidesDigestEmail: 41, papersDigestEmail: 1 };
+const MAX_IMG = { welcomeEmail: 4, newPostEmail: 2, guidesDigestEmail: 41, papersDigestEmail: 1, solutionsDigestEmail: 1 };
 // Classes that only carry layout (padding, width, stacking): everything else must be restyled by the dark block.
 // The card is 600 px with a 1 px border, so its inner width is 598; on phones (up to 620 px wide) it runs edge to edge.
 const MAX_CELL = 598, PHONE_MAX = 620;
@@ -39,6 +39,7 @@ const RESULT_POSTS = Object.entries(RESULT_YEARS).flatMap(([exam, [a, b]]) => Ar
 
 // A batch of combination guides that fits the size budget whole (the long batch is tested separately below).
 const PAPER_POSTS = ['psle', 'ftna', 'csee', 'acsee', 'qt', 'gatce', 'dsee', 'dtee'].flatMap((exam) => Array.from({ length: 10 }, (_, i) => ({ exam, year: 2025 - i, url: U(`post/educational/examination-past-papers/necta-${exam}-past-papers-${2025 - i}/`) })));
+const SOLUTION_POSTS = PAPER_POSTS.map((x, i) => ({ ...x, solutions: i + 1 }));
 const GUIDE_POSTS = Array.from({ length: 8 }, (_, i) => ({
   title: `${EVIL} guide ${i}`, excerpt: MSG.slice(0, 300), url: U(`post/educational/jobs-for-c${i}-combination/`),
   image: IMG('thumb', `jobs-for-c${i}-combination`), imageAlt: `${EVIL} alt ${i}`,
@@ -56,6 +57,7 @@ const LONG = {
   resultsDigestEmail: { posts: RESULT_POSTS.slice(0, 107), unsubscribeUrl: U('v1/newsletter/unsubscribe') },
   guidesDigestEmail: { posts: GUIDE_POSTS, unsubscribeUrl: U('v1/newsletter/unsubscribe') },
   papersDigestEmail: { posts: PAPER_POSTS, unsubscribeUrl: U('v1/newsletter/unsubscribe') },
+  solutionsDigestEmail: { posts: SOLUTION_POSTS, unsubscribeUrl: U('v1/newsletter/unsubscribe') },
   farewellEmail: { resubscribeUrl: U('newsletter/') },
 };
 const SHORT = {
@@ -70,6 +72,7 @@ const SHORT = {
   resultsDigestEmail: { posts: [resultsPost('csee', 2025)], unsubscribeUrl: 'https://mayobebros.com/u' },
   guidesDigestEmail: { posts: [{ title: 'Jobs for PCM', excerpt: '', url: 'https://mayobebros.com/post/a/', image: IMG('thumb', 'a') }], unsubscribeUrl: 'https://mayobebros.com/u' },
   papersDigestEmail: { posts: [{ exam: 'psle', year: 2024, url: 'https://mayobebros.com/post/a/' }], unsubscribeUrl: 'https://mayobebros.com/u' },
+  solutionsDigestEmail: { posts: [{ exam: 'psle', year: 2024, solutions: 1, url: 'https://mayobebros.com/post/a/' }], unsubscribeUrl: 'https://mayobebros.com/u' },
   farewellEmail: { resubscribeUrl: 'https://mayobebros.com/newsletter/' },
 };
 const BUILDERS = Object.keys(LONG);
@@ -199,6 +202,7 @@ function weirdData(name, w) {
   if (name === 'welcomeEmail' && typeof w === 'string') d.latestPosts = [{ title: w, url: w, excerpt: w }, w, null];
   if (name === 'guidesDigestEmail' && typeof w === 'string') d.posts = [{ title: w, excerpt: w, url: w, image: w, imageAlt: w }, w, null];
   if (name === 'papersDigestEmail' && typeof w === 'string') d.posts = [{ exam: w, year: w, url: w }, w, null];
+  if (name === 'solutionsDigestEmail' && typeof w === 'string') d.posts = [{ exam: w, year: w, solutions: w, url: w }, w, null, { exam: 'csee', year: 2025, solutions: w, url: U('post/a/') }];
   if (name === 'resultsDigestEmail' && typeof w === 'string') d.posts = [{ exam: w, year: w, url: w }, w, null];
   return d;
 }
@@ -871,11 +875,68 @@ test('papers digest: all exams listed newest first, long runs name the earlier y
   assert.equal(o.subject, 'Past papers are now on Mayobe Bros: CSEE, ACSEE, FTNA, PSLE and more');
   assert.ok(o.html.includes('28&nbsp;earlier&nbsp;years') && o.html.includes('/category/educational/examination-past-papers/csee/'));
   assert.ok(o.html.indexOf('csee-past-papers-2025') < o.html.indexOf('csee-past-papers-2024'), 'newest first');
-  for (const w of ['PSLE', 'FTNA', 'CSEE', 'QT', 'ACSEE', 'GATCE', 'DSEE', 'DTEE', 'Copyright NECTA.', 'Solutions are not published yet', '1986 to 2025']) assert.ok(o.html.includes(w) && o.text.includes(w), w);
+  for (const w of ['PSLE', 'FTNA', 'CSEE', 'QT', 'ACSEE', 'GATCE', 'DSEE', 'DTEE', 'Copyright NECTA.', '1986 to 2025']) assert.ok(o.html.includes(w) && o.text.includes(w), w);
   assert.ok(!/\d+ papers/.test(o.text), 'no invented paper counts');
+  // it must be true whenever it might be sent: some pages have solutions now, others do not
+  assert.ok(!/not published yet|no solutions|questions only/i.test(o.text + o.html), 'nothing says there are no solutions');
+  assert.ok(o.text.includes('These are the question papers. If we have written a solution for a paper, it is on the same page.'));
   assert.deepEqual(lint(o, {}, { checkUrls: false, name: 'papersDigestEmail' }), []);
   const x = T.papersDigestEmail({ posts: [{ exam: 'csee', year: 2025, url: 'https://evil.example/a/' }, { exam: 'zzz', year: 2025, url: U('post/a/') }, { exam: 'csee', year: 1500, url: U('post/b/') }, { exam: 'qt', year: 2020, url: U('post/c/') }, { exam: 'qt', year: 2020, url: U('post/c/') }], unsubscribeUrl: 'https://evil.example/u' }, SITE);
   assert.ok(!x.html.includes('evil.example') && !x.text.includes('evil.example'));
   assert.equal((x.html.match(/>2020</g) || []).length, 1);
   assert.ok(!x.html.includes('>CSEE<') && !x.html.includes('earlier'));
+});
+
+/* ------------------------------------------------------------------ the solutions announcement */
+
+const solPosts = (by) => Object.entries(by).flatMap(([exam, y]) => Object.entries(y).map(([year, n]) => ({ exam, year: Number(year), solutions: n, url: U(`post/educational/examination-past-papers/necta-${exam}-past-papers-${year}/`) })));
+const solMail = (by) => T.solutionsDigestEmail({ posts: solPosts(by), unsubscribeUrl: U('newsletter/') }, SITE);
+
+test('solutions email: every number comes from the data, levels in school order, years newest first with their count and link', () => {
+  const o = solMail({ csee: { 2024: 22, 2025: 21 }, psle: { 2023: 1, 2024: 10 }, acsee: { 2025: 39 }, gatce: { 2020: 12 }, dtee: { 2020: 8 } });
+  assert.equal(o.subject, 'Solutions to NECTA past papers are now on Mayobe Bros');
+  const total = 22 + 21 + 1 + 10 + 39 + 12 + 8;
+  assert.ok(o.text.includes(`There are ${total} so far, for Standard Seven, Form Four, Form Six and teacher training exams, from 2020 to 2025.`), o.text);
+  for (const part of ['11 solutions, 2023 to 2024', '43 solutions, 2024 to 2025', '39 solutions, 2025', '2023 (1 solution): ', '2025 (21 solutions): ']) assert.ok(o.text.includes(part), part);
+  assert.deepEqual([...o.text.matchAll(/^(PSLE|CSEE|ACSEE|GATCE|DTEE) \(/gm)].map((m) => m[1]), ['PSLE', 'CSEE', 'ACSEE', 'GATCE', 'DTEE']);
+  assert.ok(o.html.indexOf('csee-past-papers-2025') < o.html.indexOf('csee-past-papers-2024'), 'newest first');
+  assert.ok(o.html.includes('href="https://mayobebros.com/category/educational/examination-past-papers/"'));
+  const other = solMail({ csee: { 2025: 3 } });
+  assert.ok(other.text.includes('There are 3 so far, for Form Four exams, from 2025.'), other.text);
+  assert.ok(!/PSLE|ACSEE|FTNA/.test(other.text + other.html), 'an exam that has no solution is not named anywhere, the preview line included');
+});
+
+test('solutions email: singular and plural are right, and it still reads well with nothing usable in the data', () => {
+  const one = solMail({ csee: { 2025: 1 } });
+  assert.ok(one.text.includes('There is 1 so far, for Form Four exams, from 2025.'), one.text);
+  assert.ok(one.text.includes('1 solution, 2025') && !/\b1 solutions/.test(one.text + one.html));
+  const none = T.solutionsDigestEmail({ posts: [], unsubscribeUrl: U('newsletter/') }, SITE);
+  assert.ok(!/\b0\b|undefined|NaN|Infinity/.test(none.text), none.text);
+  assert.deepEqual(lint(none, {}, { checkUrls: false, name: 'solutionsDigestEmail' }), []);
+});
+
+test('solutions email: says whose solutions they are; never "official", never NECTA as the author, calm words, one Swahili sentence', () => {
+  const o = solMail({ psle: { 2024: 10 }, ftna: { 2024: 27 }, csee: { 2025: 21 }, acsee: { 2025: 39 }, dsee: { 2024: 17 } });
+  const html = decode(o.html.replace(/<style[\s\S]*?<\/style>/g, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<!DOCTYPE[^>]*>/i, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ')).replace(/\s+/g, ' ');
+  for (const t of [html, o.text.replace(/\s+/g, ' ')]) {
+    assert.ok(t.includes("Solutions by Mayobe Bros. They are not NECTA's marking scheme; an open question can have other correct answers."), t);
+    assert.ok(/Not every paper has a solution yet\./.test(t));
+    assert.ok(/\bmajibu\b/i.test(t));
+    assert.ok(!/official|TETEA|Maktaba|sorry|please|!|guarantee|NECTA(?:'s)? solutions|solutions (?:by|from) NECTA/i.test(t), t);
+    assert.equal(t.match(/marking scheme/gi).length, 1, 'only in the credit line');
+  }
+  assert.ok(o.text.includes('Unsubscribe'));
+  assert.ok(!/<img[^>]*assets\/share/.test(o.html));
+});
+
+test('solutions email: eight exams with 40 years each stay under 40,000 bytes; foreign links, unknown exams and bad counts are left out', () => {
+  const many = Object.fromEntries(['psle', 'ftna', 'csee', 'qt', 'acsee', 'gatce', 'dsee', 'dtee'].map((x) => [x, Object.fromEntries(Array.from({ length: 40 }, (_, i) => [1986 + i, 1000 + i]))]));
+  const o = solMail(many);
+  assert.ok(Buffer.byteLength(o.html) < 40000, `bytes ${Buffer.byteLength(o.html)}`);
+  assert.ok(o.html.includes('30&nbsp;earlier&nbsp;years') && o.html.includes('/category/educational/examination-past-papers/csee/'));
+  assert.ok(o.text.includes('There are 326,240 so far'), 'long numbers are readable');
+  assert.deepEqual(lint(o, {}, { checkUrls: false, name: 'solutionsDigestEmail' }), []);
+  const x = T.solutionsDigestEmail({ posts: [{ exam: 'csee', year: 2025, solutions: 4, url: 'https://evil.example/a/' }, { exam: 'zzz', year: 2025, solutions: 4, url: U('post/a/') }, { exam: 'csee', year: 2024, solutions: -4, url: U('post/b/') }, { exam: 'csee', year: 2023, solutions: '4', url: U('post/c/') }, { exam: 'csee', year: 2022, solutions: 5, url: U('post/d/') }, { exam: 'csee', year: 2022, solutions: 5, url: U('post/d/') }], unsubscribeUrl: 'https://evil.example/u' }, SITE);
+  assert.ok(!x.html.includes('evil.example') && !x.text.includes('evil.example'));
+  assert.ok(x.text.includes('There are 5 so far, for Form Four exams, from 2022.'), x.text);
 });

@@ -778,62 +778,125 @@ const PAPERS_GROUPS = [
 // newest years shown as links for each exam (about 180 bytes a link: eight exams at 10 stay far under the 40,000-byte limit)
 export const PAPERS_MAX_YEARS = 10;
 export const PAPERS_SUBJECT = 'Past papers are now on Mayobe Bros: CSEE, ACSEE, FTNA, PSLE and more';
+export const PAPERS_EXAMS = PAPERS_GROUPS.flatMap(([, exams]) => exams.map((x) => x[0]));
+
+// [{ exam, year, url, ... }] -> the levels above with their exams and years, newest year first. An unknown exam, an impossible year, a link that is
+// not ours and a link seen before are left out, and so is an entry `more` answers null for (it adds what the email shows beside a year).
+function yearsByLevel(posts, origin, more = () => ({})) {
+  const seen = new Set();
+  const byExam = new Map();
+  for (const raw of bigList(posts, 1000)) {
+    const x = pick(raw, ['exam', 'year', 'url', 'solutions']);
+    const exam = str(x.exam).toLowerCase();
+    const year = Number(x.year);
+    const url = ownUrl(x.url, origin, '');
+    const extra = more(x);
+    if (!PAPERS_EXAMS.includes(exam) || !Number.isInteger(year) || year < 1980 || year > 2100 || !url || seen.has(url) || !extra) continue;
+    seen.add(url);
+    if (!byExam.has(exam)) byExam.set(exam, []);
+    byExam.get(exam).push({ year, url, ...extra });
+  }
+  for (const list of byExam.values()) list.sort((a, b) => b.year - a.year);
+  return PAPERS_GROUPS
+    .map(([name, exams]) => ({ name, exams: exams.filter((x) => byExam.has(x[0])).map(([id, code, level, section]) => ({ id, code, level, items: byExam.get(id), sectionUrl: `${origin}${PAPERS_PAGE}${section}/` })) }))
+    .filter((g) => g.exams.length);
+}
+
+// The "Levels and years" list of both emails: one tinted panel per level; for each exam its name, one line about it and its years as links.
+//   about(x)      the line under the exam (html: a string that is escaped here; the text part has it only with textAbout)
+//   gap           what stands between two years (html). With counts the brackets already part them, so a plain gap is enough: a dot would
+//                 start the next line on a phone
+//   beside(y)     what stands after a year, already short and plain, e.g. "(21)"; textBeside(y) is the same in the text part
+function levelsAndYears(groups, { about, gap = ' &nbsp;·&nbsp; ', beside = () => '', textBeside = () => '', textAbout = false }) {
+  if (!groups.length) return { html: '', text: [] };
+  const cut = (x) => { const shown = x.items.slice(0, PAPERS_MAX_YEARS); return { shown, rest: x.items.length - shown.length }; };
+  const examHtml = (x, last) => {
+    const { shown, rest } = cut(x);
+    return `<p class="mb-heading" style="margin:0 0 2px;${SANS}font-size:17px;line-height:1.4;font-weight:800;color:${L.heading};">${esc(x.code)} <span class="mb-muted" style="font-weight:normal;font-size:15px;color:${L.muted};">· ${esc(x.level)}</span></p>`
+      + `<p class="mb-muted" style="margin:0 0 4px;${SANS}font-size:14px;line-height:1.5;color:${L.muted};">${esc(about(x))}</p>`
+      + `<p class="mb-body" style="margin:0 0 ${last ? 0 : 20}px;${SANS}font-size:16px;line-height:2;color:${L.body};">${shown.map((y) => link(y.url, esc(y.year)) + (beside(y) ? `&nbsp;${esc(beside(y))}` : '')).join(gap)}${rest > 0 ? `${gap}${link(x.sectionUrl, `${rest}&nbsp;earlier&nbsp;${rest === 1 ? 'year' : 'years'}`)}` : ''}</p>`;
+  };
+  const groupHtml = (g) => `<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="margin:0 0 20px;"><tr><td class="mb-quote mb-body" bgcolor="${L.quote}" style="background:${L.quote};border-left:4px solid ${L.quoteRule};border-radius:0 8px 8px 0;padding:18px 20px;${SANS}color:${L.body};">`
+    + `<p class="mb-kicker" style="margin:0 0 12px;${SANS}font-size:12px;line-height:1.5;font-weight:bold;letter-spacing:1.2px;color:${L.kicker};">${esc(g.name.toUpperCase())}</p>`
+    + g.exams.map((x, i) => examHtml(x, i === g.exams.length - 1)).join('') + '</td></tr></table>';
+  const examText = (x) => {
+    const { shown, rest } = cut(x);
+    return `${x.code} (${x.level})\n${textAbout ? `${about(x)}\n` : ''}${shown.map((y) => `${y.year}${textBeside(y)}: ${y.url}`).join('\n')}${rest > 0 ? `\n${rest} earlier ${rest === 1 ? 'year' : 'years'}: ${x.sectionUrl}` : ''}`;
+  };
+  return {
+    html: kicker('Levels and years') + groups.map(groupHtml).join(''),
+    text: ['Levels and years:\n\n' + groups.map((g) => `${g.name.toUpperCase()}\n\n` + g.exams.map(examText).join('\n\n')).join('\n\n')],
+  };
+}
+const yearSpan = (years) => { const a = Math.min(...years), b = Math.max(...years); return a === b ? String(b) : `${a} to ${b}`; };
 
 // data = { posts: [{ exam: 'csee', year: 2025, url }], unsubscribeUrl }
 export function papersDigestEmail(data, site) {
   const d = pick(data, ['posts', 'unsubscribeUrl']);
   const { origin } = resolveSite(site);
   const unsub = ownUrl(d.unsubscribeUrl, origin, `${origin}/contact/`);
-  const known = new Set(PAPERS_GROUPS.flatMap(([, list]) => list.map((x) => x[0])));
-  const seen = new Set();
-  const byExam = new Map();
-  for (const raw of bigList(d.posts, 1000)) {
-    const x = pick(raw, ['exam', 'year', 'url']);
-    const exam = str(x.exam).toLowerCase();
-    const year = Number(x.year);
-    const url = ownUrl(x.url, origin, '');
-    if (!known.has(exam) || !Number.isInteger(year) || year < 1980 || year > 2100 || !url || seen.has(url)) continue;
-    seen.add(url);
-    if (!byExam.has(exam)) byExam.set(exam, []);
-    byExam.get(exam).push({ year, url });
-  }
-  for (const list of byExam.values()) list.sort((a, b) => b.year - a.year);
-  const groups = PAPERS_GROUPS
-    .map(([name, exams]) => ({ name, exams: exams.filter((x) => byExam.has(x[0])).map(([id, code, level, section]) => ({ code, level, items: byExam.get(id), sectionUrl: `${origin}${PAPERS_PAGE}${section}/` })) }))
-    .filter((g) => g.exams.length);
-  const years = [...byExam.values()].flat().map((x) => x.year);
+  const groups = yearsByLevel(d.posts, origin);
+  const years = groups.flatMap((g) => g.exams).flatMap((x) => x.items).map((x) => x.year);
   const a = 'Past papers from NECTA, the National Examinations Council of Tanzania, are now on Mayobe Bros. They cover Standard Seven, Form Two, Form Four, Form Six and teacher training exams'
     + (years.length ? `, from ${Math.min(...years)} to ${Math.max(...years)}.` : '.');
-  const b = 'Each paper is retyped so it is clear to read on a phone, and you read it online with nothing to download. These are the question papers only. Solutions are not published yet.';
+  const b = 'Each paper is retyped so it is clear to read on a phone, and you read it online with nothing to download. These are the question papers. If we have written a solution for a paper, it is on the same page.';
   const sw = 'Mitihani ya zamani ya NECTA sasa ipo mtandaoni. Chagua ngazi na mwaka, kisha usome karatasi moja kwa moja.';
   const c = 'Not every exam has a paper for every year. We list only the years we have.';
   const src = 'Source: examination papers set by the National Examinations Council of Tanzania (NECTA), retyped by Mayobe Bros. Copyright NECTA.';
   const e = 'You can stop these emails at any time with the unsubscribe link below.';
-  const examHtml = (x, last) => {
-    const shown = x.items.slice(0, PAPERS_MAX_YEARS);
-    const rest = x.items.length - shown.length;
-    const range = x.items.length > 1 ? `${x.items.at(-1).year} to ${x.items[0].year} · ${x.items.length} years` : `${x.items[0].year} · 1 year`;
-    return `<p class="mb-heading" style="margin:0 0 2px;${SANS}font-size:17px;line-height:1.4;font-weight:800;color:${L.heading};">${esc(x.code)} <span class="mb-muted" style="font-weight:normal;font-size:15px;color:${L.muted};">· ${esc(x.level)}</span></p>`
-      + `<p class="mb-muted" style="margin:0 0 4px;${SANS}font-size:14px;line-height:1.5;color:${L.muted};">${esc(range)}</p>`
-      + `<p class="mb-body" style="margin:0 0 ${last ? 0 : 20}px;${SANS}font-size:16px;line-height:2;color:${L.body};">${shown.map((y) => link(y.url, esc(y.year))).join(' &nbsp;·&nbsp; ')}${rest > 0 ? ` &nbsp;·&nbsp; ${link(x.sectionUrl, `${rest}&nbsp;earlier&nbsp;${rest === 1 ? 'year' : 'years'}`)}` : ''}</p>`;
-  };
-  const groupHtml = (g) => `<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="margin:0 0 20px;"><tr><td class="mb-quote mb-body" bgcolor="${L.quote}" style="background:${L.quote};border-left:4px solid ${L.quoteRule};border-radius:0 8px 8px 0;padding:18px 20px;${SANS}color:${L.body};">`
-    + `<p class="mb-kicker" style="margin:0 0 12px;${SANS}font-size:12px;line-height:1.5;font-weight:bold;letter-spacing:1.2px;color:${L.kicker};">${esc(g.name.toUpperCase())}</p>`
-    + g.exams.map((x, i) => examHtml(x, i === g.exams.length - 1)).join('') + '</td></tr></table>';
-  const list = groups.length ? kicker('Levels and years') + groups.map(groupHtml).join('') : '';
-  const textList = groups.length
-    ? ['Levels and years:\n\n' + groups.map((g) => `${g.name.toUpperCase()}\n\n` + g.exams.map((x) => {
-      const shown = x.items.slice(0, PAPERS_MAX_YEARS);
-      const rest = x.items.length - shown.length;
-      return `${x.code} (${x.level})\n${shown.map((y) => `${y.year}: ${y.url}`).join('\n')}${rest > 0 ? `\n${rest} earlier ${rest === 1 ? 'year' : 'years'}: ${x.sectionUrl}` : ''}`;
-    }).join('\n\n')).join('\n\n')]
-    : [];
+  const list = levelsAndYears(groups, { about: (x) => (x.items.length > 1 ? `${x.items.at(-1).year} to ${x.items[0].year} · ${x.items.length} years` : `${x.items[0].year} · 1 year`) });
   return build({
     site, subject: PAPERS_SUBJECT,
     preheader: 'Mitihani ya zamani ya NECTA: PSLE, FTNA, CSEE, ACSEE and teacher exams, retyped and free to read online.',
     kickerText: 'Past papers', heading: H(esc('NECTA past papers are now on Mayobe Bros'), 'NECTA PAST PAPERS ARE NOW ON MAYOBE BROS'),
-    html: { before: p(esc(a)) + p(esc(b)) + p(esc(sw), { muted: true, mb: groups.length ? 28 : 16 }) + list, after: p(esc(c), { muted: true }) + p(esc(src), { muted: true }) + p(esc(e), { muted: true }) },
-    text: { before: [a, b, sw, ...textList], after: [c, src, e] },
+    html: { before: p(esc(a)) + p(esc(b)) + p(esc(sw), { muted: true, mb: groups.length ? 28 : 16 }) + list.html, after: p(esc(c), { muted: true }) + p(esc(src), { muted: true }) + p(esc(e), { muted: true }) },
+    text: { before: [a, b, sw, ...list.text], after: [c, src, e] },
+    buttonUrl: `${origin}${PAPERS_PAGE}`, buttonLabel: 'Open the past papers',
+    why: 'You got this email because you subscribed to new articles from mayobebros.com.',
+    links: [['Unsubscribe', unsub], ...commonLinks(origin)],
+  });
+}
+
+/* ------------------------------------------------------------------ solutions announcement (ONE email, sent once) */
+
+// The owner's own solutions of the past papers are on the site. One email, once, and only after the owner queued it (`announce solutions`
+// in scripts/newsletter.mjs; SOLUTIONS_KEY in newsletter.js). Every number, level and year in it comes from the live /data/solutions.json, so
+// it never says more than the site has. The solutions are ours: nothing here may read as if NECTA wrote or approved them.
+export const SOLUTIONS_SUBJECT = 'Solutions to NECTA past papers are now on Mayobe Bros';
+const figure = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ','); // 1234 -> 1,234
+const listed = (words) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0] || '');
+
+// data = { posts: [{ exam: 'csee', year: 2025, solutions: 21, url }], unsubscribeUrl }
+export function solutionsDigestEmail(data, site) {
+  const d = pick(data, ['posts', 'unsubscribeUrl']);
+  const { origin } = resolveSite(site);
+  const unsub = ownUrl(d.unsubscribeUrl, origin, `${origin}/contact/`);
+  const groups = yearsByLevel(d.posts, origin, (x) => (Number.isInteger(x.solutions) && x.solutions > 0 && x.solutions < 1e6 ? { solutions: x.solutions } : null));
+  const exams = groups.flatMap((g) => g.exams);
+  const sum = (items) => items.reduce((n, y) => n + y.solutions, 0);
+  const total = sum(exams.flatMap((x) => x.items));
+  const solutions = (n) => `${figure(n)} ${n === 1 ? 'solution' : 'solutions'}`;
+  const isTeachers = (g) => g.name === PAPERS_GROUPS.at(-1)[0];
+  const levels = groups.flatMap((g) => (isTeachers(g) ? ['teacher training'] : g.exams.map((x) => x.level.split(',')[0])));
+  const codes = groups.flatMap((g) => (isTeachers(g) ? ['teacher'] : g.exams.map((x) => x.code)));
+  const a = 'You can now read solutions to NECTA past papers on Mayobe Bros.'
+    + (total ? ` There ${total === 1 ? 'is' : 'are'} ${figure(total)} so far, for ${listed(levels)} exams, from ${yearSpan(exams.flatMap((x) => x.items).map((y) => y.year))}.` : '');
+  const b = 'These are our own worked solutions. Each one goes through the paper question by question and marks the answers. Read it online or download it. Where the paper is on the site too, you can switch between the two.';
+  const sw = 'Majibu ya mitihani ya zamani ya NECTA, yaliyoandaliwa na Mayobe Bros, sasa yapo mtandaoni: chagua ngazi na mwaka, kisha soma au pakua.';
+  const c = 'Not every paper has a solution yet. We list only the years that have some.';
+  const src = 'Solutions by Mayobe Bros. They are not NECTA\'s marking scheme; an open question can have other correct answers.';
+  const e = 'You can stop these emails at any time with the unsubscribe link below.';
+  const list = levelsAndYears(groups, {
+    about: (x) => `${solutions(sum(x.items))}, ${yearSpan(x.items.map((y) => y.year))}`, textAbout: true, gap: '&nbsp;&nbsp;&nbsp; ',
+    beside: (y) => `(${figure(y.solutions)})`, textBeside: (y) => ` (${solutions(y.solutions)})`,
+  });
+  const pre = `Majibu ya mitihani ya zamani: ${listed(codes)} exams, worked out by Mayobe Bros. Read online or download.`;
+  return build({
+    site, subject: SOLUTIONS_SUBJECT,
+    preheader: total && pre.length >= 90 && pre.length <= 130 ? pre : 'Majibu ya mitihani ya zamani: past paper solutions, worked out by Mayobe Bros. Read them online or download.',
+    kickerText: 'Past paper solutions', heading: H(esc('Solutions to NECTA past papers are now on Mayobe Bros'), 'SOLUTIONS TO NECTA PAST PAPERS ARE NOW ON MAYOBE BROS'),
+    html: { before: p(esc(a)) + p(esc(b)) + p(esc(sw), { muted: true, mb: total ? 28 : 16 }) + list.html, after: p(esc(src), { muted: true }) + p(esc(c), { muted: true }) + p(esc(e), { muted: true }) },
+    text: { before: [a, b, sw, ...list.text], after: [src, c, e] },
     buttonUrl: `${origin}${PAPERS_PAGE}`, buttonLabel: 'Open the past papers',
     why: 'You got this email because you subscribed to new articles from mayobebros.com.',
     links: [['Unsubscribe', unsub], ...commonLinks(origin)],

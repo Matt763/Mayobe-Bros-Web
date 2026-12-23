@@ -1,5 +1,5 @@
 // The search bar under the hero of Examination Past Papers: its logic (js/papers-core.js, shared with the build), the index the build writes from the v2 manifest
-// (retyped papers only: no solutions, no original scans), the markup of the bar, and the rules its script keeps.
+// (retyped papers and our own solutions to them; never a scan of the printed paper), the markup of the bar, and the rules its script keeps.
 //   node --no-warnings --test scripts/tests/papers-search.test.mjs
 // The logic and markup tests run on a manifest built inside this file and, when content/papers-manifest.json is already the v2 manifest, on that one too.
 // The tests of the built pages (label page, exam sections, the index file on disk) run only when `node scripts/build.mjs` has made them from a v2 manifest.
@@ -58,6 +58,19 @@ function fixture() {
   add('dtee', 2019, 'brickwork-and-blockwork', 'Brickwork and Blockwork', ['Paper']);
   return { v: 2, subjects: {}, years };
 }
+// the same set with our own solutions: some papers have one, one row is a solution whose paper is not published, and 2019 and earlier have none
+const sol = (p, view = 1) => ({ id: `${p.id}-solution`, file: sha(`${p.id}/solution`), pages: 9, bytes: 120000, view, date: '2026-12-01' });
+function solFixture() {
+  const m = fixture();
+  const at = (key, slug) => m.years[key].subjects.find((x) => x.slug === slug).papers;
+  for (const key of ['csee-2020', 'csee-2021']) for (const slug of ['physics', 'biology', 'basic-mathematics']) for (const p of at(key, slug)) p.sol = sol(p);
+  at('psle-2020', 'mathematics')[0].sol = sol(at('psle-2020', 'mathematics')[0], 0); // a solution without a view patch
+  at('acsee-2020', 'physics')[0].sol = sol(at('acsee-2020', 'physics')[0]);
+  const only = { id: 'acsee-2020-physics-9', chip: 'Practical 3B', pages: 0 }; // the solution is published, its paper is not: no `file` at all
+  only.sol = sol(only);
+  at('acsee-2020', 'physics').push(only);
+  return m;
+}
 // about the size of the real set (1,760 papers over 209 exam-years, 100 subjects), with random file names (the one part that does not compress)
 function bigFixture() {
   let seed = 7;
@@ -87,9 +100,9 @@ const onDisk = exists('content/papers-manifest.json') ? JSON.parse(read('content
 const real = onDisk && onDisk.v === 2 ? onDisk : null;
 // PAPERS_MANIFEST=/path/to/manifest.json tries another v2 manifest (for example one made with `node scripts/papers-manifest.mjs --out`) without touching content/
 const other = process.env.PAPERS_MANIFEST ? JSON.parse(fs.readFileSync(path.resolve(process.env.PAPERS_MANIFEST), 'utf8')) : null;
-const DATASETS = [{ name: 'fixture', manifest: fixture() }, ...(real ? [{ name: 'content/papers-manifest.json', manifest: real }] : []), ...(other && other.v === 2 ? [{ name: 'PAPERS_MANIFEST', manifest: other }] : [])];
+const DATASETS = [{ name: 'fixture', manifest: fixture() }, { name: 'fixture with solutions', manifest: solFixture() }, ...(real ? [{ name: 'content/papers-manifest.json', manifest: real }] : []), ...(other && other.v === 2 ? [{ name: 'PAPERS_MANIFEST', manifest: other }] : [])];
 for (const d of DATASETS) { d.index = makeIndex(d.manifest); d.decoded = C.decodeIndex(d.index); }
-const FIX = DATASETS[0];
+const FIX = DATASETS[0], SOL = DATASETS[1];
 const papersOf = (manifest) => Object.entries(manifest.years).flatMap(([key, e]) => e.subjects.flatMap((s) => s.papers.map((p) => ({ exam: key.split('-')[0], year: Number(key.split('-')[1]), slug: s.slug, name: s.name, ...p }))));
 
 const bar = (extra = {}) => papersSearchHtml({
@@ -98,24 +111,47 @@ const bar = (extra = {}) => papersSearchHtml({
 });
 
 /* ------------------------------------------------------------------ the index */
-test('the index decodes back to exactly the manifest\'s papers: one row per paper, newest year first, small', () => {
+test('the index decodes back to exactly the manifest\'s papers and solutions: one row per entry, newest year first, no empty columns', () => {
   for (const { name, manifest, index, decoded } of DATASETS) {
     const want = papersOf(manifest);
     assert.equal(index.v, 2, name);
     assert.equal(index.r.length, want.length, `${name}: one row per published paper`);
     assert.equal(decoded.records.length, want.length, `${name}: every row decodes`);
-    const key = (x) => [x.exam, x.year, x.slug, x.chip, x.file, x.pages || 0, x.view ? 1 : 0].join('|');
-    assert.deepEqual(decoded.records.map((r) => key({ exam: r.level, year: r.year, slug: r.slug, chip: r.chip, file: r.file, pages: r.pages, view: r.view })).sort(), want.map(key).sort(), `${name}: same papers, same files, same view flags`);
+    const key = (x) => [x.exam, x.year, x.slug, x.chip, x.file || '', (x.file && x.pages) || 0, x.file && x.view ? 1 : 0, x.sol?.file || '', x.sol?.pages || 0, x.sol?.view ? 1 : 0].join('|');
+    assert.deepEqual(decoded.records.map((r) => key({ exam: r.level, year: r.year, slug: r.slug, chip: r.chip, file: r.file, pages: r.pages, view: r.view, sol: r.solFile ? { file: r.solFile, pages: r.solPages, view: r.solView } : null })).sort(), want.map(key).sort(), `${name}: same papers and solutions, same files, same view flags`);
     assert.deepEqual(decoded.levels.map((l) => l.id), ORDER.filter((id) => want.some((w) => w.exam === id)), `${name}: school order, then Teachers Education`);
     for (let i = 1; i < decoded.records.length; i++) assert.ok(decoded.records[i - 1].year >= decoded.records[i].year, `${name}: newest year first`);
-    for (const r of decoded.records) assert.match(r.file, /^[0-9a-f]{16}$/, `${name}: file ids are 16 hex characters`);
-    for (const r of index.r) assert.equal(r.length, 7, 'a row is [exam, year, subject, chip, file, pages, view]');
+    for (const r of decoded.records) {
+      assert.ok(r.file || r.solFile, `${name}: a record always has something to open`);
+      for (const id of [r.file, r.solFile]) if (id) assert.match(id, /^[0-9a-f]{16}$/, `${name}: file ids are 16 hex characters`);
+    }
+    for (const r of index.r) assert.equal(r.length, r[7] ? 10 : 7, 'a row is [exam, year, subject, chip, file, pages, view], and [solFile, solPages, solView] only when there is a solution');
     assert.deepEqual(Object.keys(index).sort(), ['c', 'e', 'g', 'r', 's', 'v'].filter((k) => k !== 'g' || index.g).sort(), 'v, e, g (groups), s (subjects), c (chips), r (rows)');
   }
   assert.throws(() => C.decodeIndex({ v: 1, e: [], s: [], r: [] }), /Unsupported/, 'the earlier index (with solutions) is refused');
   assert.throws(() => C.buildIndex({ csee: {} }), /format v2/, 'a v1 manifest stops the build');
   const bad = fixture(); bad.years['csee-2019'].subjects[0].papers[0].file = 'not-a-hash';
   assert.throws(() => makeIndex(bad), /no valid file id/, 'a paper without a real file name stops the build');
+  const badSol = solFixture(); badSol.years['csee-2020'].subjects[0].papers[0].sol.file = 'nope';
+  assert.throws(() => makeIndex(badSol), /no valid file id for its solution/, 'a solution without a real file name stops the build');
+  const noSolFile = solFixture(); delete noSolFile.years['csee-2020'].subjects[0].papers[0].sol.file;
+  assert.throws(() => makeIndex(noSolFile), /no valid file id for its solution/, 'so does a solution with no file name');
+  const nothing = fixture(); delete nothing.years['csee-2019'].subjects[0].papers[0].file;
+  assert.throws(() => makeIndex(nothing), /neither a paper nor a solution/, 'and a row with nothing to open');
+  const badSlug = fixture(); badSlug.years['csee-2019'].subjects[0].slug = 'Bad Slug';
+  assert.throws(() => makeIndex(badSlug), /bad subject slug/);
+});
+
+test('old and new index rows: 7 columns still read, 10 columns bring the solution, a row is kept while either of its files is valid', () => {
+  const A = 'a'.repeat(16), B = 'b'.repeat(16);
+  const decode = (...r) => C.decodeIndex({ v: 2, e: [['csee', 'CSEE', 'Form Four']], s: [['Physics', 'physics']], c: ['Paper 1'], r }).records;
+  const pick = (r) => [r.file, r.pages, r.view, r.solFile, r.solPages, r.solView];
+  assert.deepEqual(pick(decode([0, 2023, 0, 0, A, 7, 1])[0]), [A, 7, true, '', 0, false], 'a row of before the solutions');
+  assert.deepEqual(pick(decode([0, 2023, 0, 0, A, 7, 1, B, 12, 1])[0]), [A, 7, true, B, 12, true], 'paper and solution');
+  assert.deepEqual(pick(decode([0, 2023, 0, 0, '', 0, 0, B, 12, 1])[0]), ['', 0, false, B, 12, true], 'only the solution is published');
+  assert.deepEqual(pick(decode([0, 2023, 0, 0, A, 7, 1, 'junk', 12, 1])[0]), [A, 7, true, '', 0, false], 'a bad solution name never hides the paper');
+  assert.deepEqual(pick(decode([0, 2023, 0, 0, 'junk', 7, 1, B, 12, 0])[0]), ['', 0, false, B, 12, false], 'nor the other way round');
+  assert.equal(decode([0, 2023, 0, 0, '', 0, 0], [0, 2023, 0, 0, 'junk', 7, 1, 'junk', 1, 1]).length, 0, 'nothing to open: no record');
 });
 
 test('every row has the page of its own subject and year: /past-papers/<exam>/<slug>/<year>/ (what the QR on the paper opens)', () => {
@@ -160,13 +196,11 @@ test('the index stays small: about 1,760 papers fit in well under 90 KB compress
   assert.ok(makeIndex(bigFixture()).r.length >= 1500, 'the synthetic set is about the size of the real one');
 });
 
-test('there is no solution and no original scan anywhere: not in the four files, not in the index', () => {
-  for (const f of ['js/papers-core.js', 'scripts/lib/papers-search.mjs', 'js/papers-search.js', 'css/papers-search.css']) assert.doesNotMatch(read(f), /solution|original|\bscan/i, f);
-  assert.doesNotMatch(bar(), /solution|original|\bscan|With solutions/i, 'the markup of the bar');
-  for (const { name, index, decoded } of DATASETS) {
-    assert.doesNotMatch(JSON.stringify(index), /solution|original|\bscan/i, `${name}: the index`);
-    for (const r of decoded.records) for (const k of Object.keys(r)) assert.doesNotMatch(k, /solution|solPages|original/i, `${name}: record field ${k}`);
-  }
+test('the solutions are ours and are only called solutions: no scan, no other source, nothing that says NECTA made them', () => {
+  const never = /original|\bscan|tetea|maktaba|marking scheme|official|necta(?:'s|’s)? solution/i;
+  for (const f of ['js/papers-core.js', 'scripts/lib/papers-search.mjs', 'js/papers-search.js', 'css/papers-search.css']) assert.doesNotMatch(read(f), never, f);
+  assert.doesNotMatch(bar(), never, 'the markup of the bar');
+  for (const { name, index } of DATASETS) assert.doesNotMatch(JSON.stringify(index), never, `${name}: the index`);
 });
 
 /* ------------------------------------------------------------------ matching */
@@ -186,6 +220,54 @@ test('matching: exact subject first, prefix next, then words; accents and punctu
     const found = C.search(decoded.records, { q: some.subjectName });
     assert.ok(found.length >= 1 && found[0].nameF === C.fold(some.subjectName), `${name}: the exact subject name comes first`);
   }
+});
+
+test('free text: "solution", "answers" and "majibu" find the rows that have a solution, and change nothing for any other search', () => {
+  const has = (r) => !!r.solFile;
+  for (const { name, decoded: { records } } of DATASETS) {
+    const all = records.filter(has).length;
+    for (const q of ['solution', 'solutions', 'answers', 'majibu', 'Majibu']) { const got = C.search(records, { q }); assert.equal(got.length, all, `${name}: "${q}" finds every row with a solution`); assert.ok(got.every(has), `${name}: and nothing else`); }
+  }
+  const { records } = SOL.decoded;
+  const ask = (q) => C.search(records, { q });
+  assert.deepEqual(ask('physics solution').map((r) => `${r.level} ${r.year} ${r.chip}`), ['csee 2021 Paper 1', 'csee 2021 Paper 2', 'csee 2020 Paper 1', 'csee 2020 Paper 2', 'acsee 2020 Paper 1', 'acsee 2020 Practical 3B']);
+  assert.ok(ask('physics solutions 2020').every((r) => has(r) && r.year === 2020 && r.subjectName === 'Physics') && ask('physics solutions 2020').length === 4);
+  assert.deepEqual(ask('majibu physics').map((r) => r.i), ask('physics solution').map((r) => r.i), 'Swahili, and in any order');
+  assert.deepEqual(ask('answers biology').map((r) => `${r.level} ${r.year}`), ['csee 2021', 'csee 2020']);
+  assert.deepEqual(ask('majibu ya physics').map((r) => r.i), ask('physics solution').map((r) => r.i), 'the small words people put between them do not get in the way');
+  assert.deepEqual(ask('solutions for biology').map((r) => r.i), ask('answers biology').map((r) => r.i));
+  assert.deepEqual(ask('physics sol').map((r) => r.i), ask('physics solution').map((r) => r.i), 'while it is being typed');
+  assert.ok(ask('csee physics solution').every((r) => r.level === 'csee'), 'an exam name still means that exam');
+  assert.equal(ask('chemistry solution').length, 0, 'a subject without one finds nothing');
+  // nothing else moves: every start of every subject name gives the same rows in the same order as on the same papers without solutions
+  const strip = (m) => { for (const e of Object.values(m.years)) for (const s of e.subjects) { s.papers = s.papers.filter((p) => p.file); for (const p of s.papers) delete p.sol; } return C.decodeIndex(makeIndex(m)).records; };
+  for (const { name, manifest, decoded } of DATASETS) {
+    const plain = strip(structuredClone(manifest)), names = new Set(plain.map((r) => r.nameF)), qs = new Set(['o level', 'form', 'necta', 'tion', 'ol', 'an', 's', 'so', 'm', 'ma', 'practical 3', '2020']);
+    for (const n of names) for (const len of [1, 2, 3, 4, 6, n.length]) qs.add(n.slice(0, len));
+    const id = (r) => `${r.path}|${r.chip}|${r.file}`;
+    for (const q of qs) assert.deepEqual(C.search(decoded.records, { q }).filter((r) => r.file).map(id), C.search(plain, { q }).map(id), `${name}: "${q}" is ranked as before`);
+  }
+});
+
+test('the "With solutions" filter: it narrows the results and the lists, counts both sides, and is the first thing to take off when nothing is left', () => {
+  const { records } = SOL.decoded;
+  const st = { level: '', subject: '', year: '', q: 'physics', sol: false };
+  assert.equal(C.search(records, { ...st, sol: true }).length, 6);
+  assert.ok(C.search(records, { ...st, sol: true }).every((r) => r.solFile));
+  assert.equal(C.search(records, st).length, C.search(records, { q: 'physics' }).length, 'off means everything');
+  const f = C.facets(records, st), on = C.facets(records, { ...st, sol: true });
+  assert.deepEqual(f.solutions, { with: 6, without: C.search(records, st).length - 6 }, 'rows with and without a solution among the current matches');
+  assert.deepEqual(on.solutions, f.solutions, 'the same numbers while the filter is on, so the button keeps its count');
+  assert.deepEqual(on.years.map((y) => y.year), [2021, 2020], 'the year list follows the filter');
+  assert.deepEqual([...on.level.keys()].sort(), ['acsee', 'csee'], 'so does the level list');
+  assert.deepEqual(C.facets(records, { level: 'dtee', subject: '', year: '', q: '' }).solutions, { with: 0, without: 1 });
+  const sug = C.suggestions(records, { level: '', subject: '', year: '2019', q: 'physics', sol: true });
+  assert.deepEqual(sug[0], { drop: 'sol', count: C.search(records, { q: 'physics', year: '2019' }).length }, 'nothing with a solution in 2019: the first offer is the same search without the filter');
+  assert.ok(sug.some((x) => x.set === 'year' && x.value === '2020'), 'then the nearest year that has some');
+  assert.ok(!C.suggestions(records, { level: '', subject: '', year: '1999', q: 'physics', sol: false }).some((x) => x.drop === 'sol'), 'not offered when it is off');
+  // the word typed instead of the button pressed
+  const typed = C.suggestions(records, { level: '', subject: '', year: '', q: 'physics solution 2019', sol: false });
+  assert.deepEqual(typed[0], { set: 'q', value: 'physics 2019', count: C.search(records, { q: 'physics 2019' }).length }, '"physics solution 2019": the same words without "solution"');
 });
 
 test('cascading counts: each list is counted with the other filters applied; subject suggestions start with what was typed', () => {
@@ -246,7 +328,40 @@ test('levelChoices: a heading is a choice, a single-exam group is one line, coun
 });
 
 /* ------------------------------------------------------------------ what View paper hands to the reader */
-test('View paper gives the reader every paper of the subject and year, starting at the one pressed; a patch only where one exists', () => {
+test('the reader gets every file of the subject and year: each paper, then its solution, starting at the one pressed', () => {
+  const by = C.papersByPage(SOL.decoded.records);
+  const at = (p, chip) => [by.get(p), by.get(p).find((r) => r.chip === chip)];
+  const labels = (d) => d.docs.map((x) => x.label);
+  // several rows: the chip, and the chip with "solution"
+  const [list, p2] = at('/past-papers/csee/physics/2020/', 'Paper 2');
+  const paper = C.readerDocs(p2, list, '/pdf', '/view'), solution = C.readerDocs(p2, list, '/pdf', '/view', 'solution');
+  assert.deepEqual(labels(paper), ['Paper 1', 'Paper 1 solution', 'Paper 2', 'Paper 2 solution']);
+  assert.equal(paper.index, 2); assert.equal(solution.index, 3);
+  assert.deepEqual(solution.docs, paper.docs, 'the same list whichever button was pressed');
+  assert.deepEqual(paper.docs[3], { label: 'Paper 2 solution', url: `/pdf/${p2.solFile}.pdf`, patchUrl: `/view/${p2.solFile}.mbv` });
+  // one row: Paper | Solution, whatever the chip
+  const [one, bio] = at('/past-papers/csee/biology/2021/', 'Paper 1');
+  assert.deepEqual(labels(C.readerDocs(bio, one, '/pdf', '/view')), ['Paper', 'Solution']);
+  assert.equal(C.readerDocs(bio, one, '/pdf', '/view', 'solution').index, 1);
+  // a patch address only where a patch exists, for the solution too
+  const [m, maths] = at('/past-papers/psle/mathematics/2020/', 'Paper');
+  const md = C.readerDocs(maths, m, '/pdf', '/view').docs;
+  assert.ok('patchUrl' in md[0] && !('patchUrl' in md[1]), 'this solution has no patch');
+  // a row whose paper is not published brings only its solution, and either button leads to it
+  const [ac, only] = at('/past-papers/acsee/physics/2020/', 'Practical 3B');
+  const od = C.readerDocs(only, ac, '/pdf', '/view', 'solution');
+  assert.deepEqual(labels(od), ['Paper 1', 'Paper 1 solution', 'Paper 2', 'Practical 3A', 'Practical 3B solution']);
+  assert.equal(od.index, 4); assert.equal(C.readerDocs(only, ac, '/pdf', '/view').index, 4);
+  assert.equal(C.readerDocs(ac[1], ac, '/pdf', '/view', 'solution').index, 2, 'a paper without a solution opens itself');
+  assert.deepEqual(labels(C.readerDocs(only, null, '/pdf', '/view')), ['Solution'], 'alone on its page');
+  for (const { name, decoded } of DATASETS) for (const [p, l] of C.papersByPage(decoded.records)) {
+    const { docs } = C.readerDocs(l[0], l, '/pdf', '/view');
+    assert.equal(docs.length, l.reduce((n, r) => n + (r.file ? 1 : 0) + (r.solFile ? 1 : 0), 0), `${name}: ${p} every file once`);
+    assert.equal(new Set(docs.map((d) => d.label)).size, docs.length, `${name}: ${p} no two buttons of the switch say the same`);
+  }
+});
+
+test('a page without a solution opens as before: every paper of the subject and year, starting at the one pressed; a patch only where one exists', () => {
   const { records } = FIX.decoded;
   const by = C.papersByPage(records);
   const list = by.get('/past-papers/acsee/physics/2020/');
@@ -266,6 +381,7 @@ test('View paper gives the reader every paper of the subject and year, starting 
   assert.ok(!('patchUrl' in one.docs[0]), 'no patch address when the paper has no view patch (the reader then shows the published file)');
   assert.equal(one.docs[0].url, `https://files.example/pdf/${qt.file}.pdf`);
   assert.equal(C.readerDocs(second, null, '/pdf', '/view').index, 0, 'a paper alone');
+  assert.equal(C.readerDocs(second, null, '/pdf', '/view').docs[0].label, 'Paper 2', 'with no solution beside it, it keeps its own label (and its file name)');
 });
 
 /* ------------------------------------------------------------------ the markup of the bar */
@@ -285,13 +401,18 @@ function checkBar(html, where) {
   assert.ok(!/data-post=/.test(html), `${where}: a result links to its own page, not to the year's post`);
 }
 
-test('the bar: Level | Year | Subject | Clear, the three addresses it needs, and nothing about solutions', () => {
+test('the bar: Level | Year | Subject | Clear and the three addresses it needs; "With solutions" is beside the count, not a field of the card', () => {
   checkBar(bar(), 'papersSearchHtml');
   assert.match(bar(), /data-pdf-base="\/pdf" data-view-base="\/view" data-page="\/past-papers\/\{exam\}\/\{slug\}\/\{year\}\/"/, 'the view patches are found next to the PDFs');
   assert.match(bar({ pdfBase: 'https://files.example/pdf' }), /data-view-base="https:\/\/files\.example\/view"/, 'also on a file host');
   assert.match(bar({ viewBase: 'https://v.example/p' }), /data-view-base="https:\/\/v\.example\/p"/, 'or told directly');
   assert.match(bar({ u: (p) => `/site${p}` }), /data-page="\/site\/past-papers\/\{exam\}\/\{slug\}\/\{year\}\/"/, 'under a base path');
   assert.match(bar({ postPath: '/post/x/' }), /<section class="pps"/, 'the earlier postPath option is simply ignored');
+  const html = bar(), btn = /<button[^>]*data-pps-sol\b[^>]*>[\s\S]*?<\/button>/.exec(html)?.[0] || '';
+  assert.match(btn, /^<button type="button" class="pps-toggle" data-pps-sol aria-pressed="false" hidden>/, 'a pressed / unpressed button, closed until the script has something to filter');
+  assert.match(btn, /<span>With solutions<\/span> <small class="num" data-pps-sol-n><\/small>/);
+  assert.ok(html.indexOf('data-pps-sol') > html.indexOf('data-pps-count') && html.indexOf('data-pps-sol') < html.indexOf('data-pps-results'), 'beside the count, before the results');
+  assert.ok(!/solution/i.test(html.slice(0, html.indexOf('data-pps-count'))), 'the card itself is unchanged');
 });
 
 const labelBuilt = exists(`${LABEL}/index.html`) ? read(`${LABEL}/index.html`) : '';
@@ -340,7 +461,7 @@ test('the exam sections: each with its own picture, listing only its own years n
 });
 
 /* ------------------------------------------------------------------ the script and the styles */
-test('the script: five results, one View paper button, an Open page link, nothing stored, no inline handlers, no native smooth scroll', () => {
+test('the script: five results, a View paper and a View solution button, an Open page link, nothing stored, no inline handlers, no native smooth scroll', () => {
   const js = read('js/papers-search.js'), css = read('css/papers-search.css'), pager = read('js/pager.js');
   assert.match(js, /LIMIT = 5/);
   assert.ok(!/localStorage|sessionStorage|document\.cookie|indexedDB/.test(js), 'nothing is stored');
@@ -349,11 +470,16 @@ test('the script: five results, one View paper button, an Open page link, nothin
   assert.ok(!/\.innerHTML\s*=/.test(js.replace(/t\.innerHTML = `<svg[^`]*`;/, '')), 'no HTML written except the fixed icons');
   assert.match(js, /addEventListener\(k\.replace\(\/\^on\/, ''\), v\)/, 'handlers are listeners, not on* attributes');
   assert.match(js, /import\('\.\/papers-reader\.js'\)/, 'rows open the in-site reader');
-  // one button and one link per result
-  assert.equal((js.match(/'View paper'/g) || []).length, 1, 'one View paper button');
-  assert.match(js, /h\('a', \{ class: 'pps-btn pps-btn--line', href: pageOf\(r\) \}[^\n]*'Open page'/, 'a plain link to the page of the paper\'s subject and year');
+  // a button for each file the row has, and one link per result
+  assert.match(js, /r\.file && viewBtn\('open', 'View paper', true\)/, 'View paper only when there is a paper, filled');
+  assert.match(js, /r\.solFile && viewBtn\('solution', 'View solution', !r\.file\)/, 'View solution only when there is one; filled when it is alone');
+  assert.match(js, /'Solution only'/, 'a row without a paper says so');
+  assert.match(js, /h\('a', \{ class: 'pps-btn pps-btn--line pps-btn--page', href: pageOf\(r\) \}[^\n]*'Open page'/, 'a plain link to the page of the paper\'s subject and year');
   assert.match(js, /pps-sr' \}, ` for \$\{r\.subjectName\}, \$\{r\.levelName\} \$\{r\.year\}`/, 'the link\'s name says which paper it is for');
-  assert.match(js, /C\.readerDocs\(r, siblings\.get\(r\.path\), base, viewBase\)/, 'the reader gets all the papers of the subject and year');
+  assert.match(js, /C\.readerDocs\(r, rows, base, viewBase, b\.dataset\.act === 'solution' \? 'solution' : 'paper'\)/, 'the reader gets every file of the subject and year, and starts at the one pressed');
+  assert.match(js, /const rows = siblings\.get\(r\.path\) \|\| \[r\];/);
+  assert.match(js, /title: rows\.length > 1 \? r\.subjectName : r\.title,/, 'a page with one paper and its solution keeps the full title of the row');
+  assert.ok(!/href[^\n]*\.pdf/.test(js), 'no link to a PDF');
   assert.match(js, /pps\.dataset\.viewBase/, 'the view patches address comes from data-view-base');
   assert.match(js, /pps\.dataset\.page/, 'the page address comes from data-page');
   assert.match(js, /openReader\(\{ docs, index, title:/);
@@ -408,7 +534,7 @@ test('no Search button: a Clear button takes its place, closed until the bar is 
   assert.ok(!/pps-go/.test(css + js), 'the old Search button is gone from the styles and the script');
   // the script: shown for typing, choosing or an open list; Clear resets all three; Enter sends; focus put back quietly (no list, no keyboard on a phone)
   assert.match(js, /classList\.toggle\('is-dirty', hasQuery\(\) \|\| anyOpen\(\)\)/);
-  assert.match(js, /function resetAll\(\) \{\s*state = \{ level: '', subject: '', year: '', q: '' \};/);
+  assert.match(js, /function resetAll\(\) \{\s*state = \{ level: '', subject: '', year: '', q: '', sol: false \};/, 'Clear and Start again take the "With solutions" filter off too');
   assert.match(js, /clearAllBtn\.addEventListener\('click', resetAll\)/);
   assert.match(js, /e\.key === 'Enter'\) \{ e\.preventDefault\(\); submitSearch\(\); \}/, 'Enter sends the search without a button');
   assert.match(js, /quiet = true; \(touchOnly\.matches \? \$\('#pps-level'\) : input\)\.focus/);
@@ -416,9 +542,25 @@ test('no Search button: a Clear button takes its place, closed until the bar is 
   assert.match(js, /onclick: resetAll/, '"Start again" in the empty state clears the same way');
 });
 
-test('a result is one row: the year, the title and paper, then View paper and Open page; they sit beside the title only when the panel is wide', () => {
-  const css = read('css/papers-search.css');
-  assert.match(css, /@container ppsout \(min-width: 40rem\) \{[^}]*\.pps-item \{ grid-template-columns: auto minmax\(0, 1fr\) auto; \}/, 'two buttons fit beside the title from 40rem');
+test('"With solutions": a toggle beside the count, there only while the matches are mixed (or it is on), off again with an empty search', () => {
+  const js = read('js/papers-search.js'), css = read('css/papers-search.css');
+  assert.match(js, /solBtn\.hidden = !\(state\.sol \|\| \(solutions\.with && solutions\.without\)\)/);
+  assert.match(js, /setAttribute\('aria-pressed', String\(state\.sol\)\)/);
+  assert.match(js, /solBtn\?\.addEventListener\('click', \(\) => \{ state\.sol = !state\.sol; update\(\{ follow: true \}\); \}\)/, 'focus stays on it; the page stays with the results');
+  assert.match(js, /if \(!hasQuery\(\)\) \{ state\.sol = false;/, 'a new search never starts narrowed');
+  assert.match(js, /s\.drop === 'sol' \? `With or without solutions \(/, 'the first way out when nothing is left');
+  assert.match(js, /state\[s\.drop\] = s\.drop === 'sol' \? false : ''/);
+  assert.match(css, /\.pps-toggle \{[^}]*min-height: 2\.75rem/, '44 px');
+  assert.match(css, /\.pps-toggle\[aria-pressed="true"\] \.pps-tick path \{ opacity: 1;/, 'pressed is shown by a tick, not by colour alone');
+  for (const v of ['--pps-on-bg', '--pps-on-bd', '--pps-on-text']) assert.equal(css.split(`${v}:`).length - 1, 3, `${v}: light, dark by choice and dark by device`);
+});
+
+test('a result is one row: the year, the title and paper, then its buttons; two sit beside the title from 40rem, three only from 56rem', () => {
+  const css = read('css/papers-search.css'), js = read('js/papers-search.js');
+  const at = (w) => { const i = css.indexOf(`@container ppsout (min-width: ${w}rem)`); assert.ok(i > 0, `${w}rem`); return css.slice(i, css.indexOf('\n}', i)); };
+  assert.match(at(40), /:not\(:has\(\.pps-item--both\)\)\) \.pps-item \{ grid-template-columns: auto minmax\(0, 1fr\) auto; \}/, 'only a list where no row has three controls');
+  assert.match(at(56), /^[^}]*\.pps-item \{ grid-template-columns: auto minmax\(0, 1fr\) auto; \}/, 'every list');
+  assert.match(js, /r\.file && r\.solFile \? 'pps-item pps-item--both' : 'pps-item'/);
   assert.match(css, /\.pps-btn \{[^}]*text-decoration: none;/, 'the Open page link is drawn like a button, with no underline');
   assert.match(css, /\.pps-btn--fill \{/); assert.match(css, /\.pps-btn--line \{/);
   assert.ok(!/\.pps-link|\.pps-none|pps-ico--tiny/.test(css), 'the styles of the old year-post link and of the missing-file words are gone');

@@ -70,10 +70,12 @@
 .pp-search input::-webkit-search-cancel-button { -webkit-appearance: none; }
 .pp-clear { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; color: var(--pp-ink-soft); transition: background-color 0.2s var(--pp-ease); }
 .pp-clear:hover { background: var(--pp-tint); }
-.pp-seg { position: relative; display: inline-flex; padding: 4px; border-radius: 999px; background: color-mix(in srgb, var(--pp-tint) 70%, var(--pp-card)); border: 1px solid var(--pp-line); justify-self: start; isolation: isolate; }
-.pp-seg-btn { position: relative; z-index: 1; min-height: 44px; padding: 0 1.1rem; border: 0; border-radius: 999px; background: transparent; font-size: 0.95rem; font-weight: 700; color: var(--pp-ink-soft); transition: color 0.3s var(--pp-ease); }
+/* All | With solutions: two equal halves, so the pill only has to slide (transform), never change its width */
+.pp-seg { position: relative; display: inline-grid; grid-template-columns: 1fr 1fr; padding: 4px; border-radius: 999px; background: color-mix(in srgb, var(--pp-tint) 70%, var(--pp-card)); border: 1px solid var(--pp-line); justify-self: start; isolation: isolate; }
+.pp-seg-btn { position: relative; z-index: 1; min-height: 44px; white-space: nowrap; padding: 0 1.1rem; border: 0; border-radius: 999px; background: transparent; font-size: 0.95rem; font-weight: 700; color: var(--pp-ink-soft); transition: color 0.3s var(--pp-ease); }
 .pp-seg-btn[aria-pressed="true"] { color: var(--pp-on-fill); }
-.pp-seg-pill { position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 0; width: var(--pill-w, 0); border-radius: 999px; background: var(--pp-fill); transform: translateX(var(--pill-x, 4px)); transition: transform 0.38s var(--pp-ease), width 0.38s var(--pp-ease); box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--pp-fill) 70%, transparent); }
+.pp-seg-pill { position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border-radius: 999px; background: var(--pp-fill); transition: transform 0.38s var(--pp-ease); box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--pp-fill) 70%, transparent); }
+.pp-seg[data-pp-seg="sol"] .pp-seg-pill { transform: translateX(100%); }
 .pp-status { font-size: 0.95rem; color: var(--pp-ink-soft); min-height: 1.4em; }
 @media (min-width: 52rem) { .pp-tools { grid-template-columns: minmax(0, 1fr) auto auto; } .pp-status { grid-column: 1 / -1; } }
 @media (min-width: 64rem) { .pp-tools { grid-template-columns: minmax(0, 28rem) auto 1fr; } .pp-status { grid-column: auto; text-align: right; } }
@@ -101,10 +103,17 @@
 .pp-btn::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.28) 50%, transparent 70%); transform: translateX(-120%); transition: transform 0.7s var(--pp-ease); pointer-events: none; }
 @media (hover: hover) { .pp-btn:hover { transform: translateY(-2px); } .pp-btn--fill:hover { background: var(--pp-fill-strong); box-shadow: 0 14px 22px -12px color-mix(in srgb, var(--pp-fill) 90%, transparent); } .pp-btn--line:hover { background: var(--pp-tint); } .pp-btn:hover::after { transform: translateX(120%); } }
 .pp-btn:active { transform: scale(0.97); }
+.pp-btn.is-busy { opacity: 0.7; cursor: progress; }
 .pp-ico--btn { width: 18px; height: 18px; }
-.pp-none { flex: 1 1 9rem; font-size: 0.9375rem; color: var(--pp-ink-soft); padding-inline: 0.4rem; }
 /* the row sits beside its buttons only when the CARD is wide enough (three cards fit across a laptop, so the viewport width says nothing) */
-@container ppcard (min-width: 31rem) { .pp-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.9rem; } .pp-actions { flex-wrap: nowrap; } .pp-btn, .pp-none { flex: 0 0 auto; } .pp-none { text-align: right; } }
+@container ppcard (min-width: 31rem) { .pp-rows:not(.pp-rows--two) .pp-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.9rem; } .pp-rows:not(.pp-rows--two) .pp-actions { flex-wrap: nowrap; } .pp-rows:not(.pp-rows--two) .pp-btn { flex: 0 0 auto; } }
+/* a list with papers and solutions has two buttons in a row: it needs a wider card, and then the solutions stand in their own column */
+@container ppcard (min-width: 42rem) { .pp-rows--two .pp-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.9rem; } .pp-rows--two .pp-actions { display: grid; grid-template-columns: repeat(2, minmax(max-content, 11.75rem)); } .pp-rows--two [data-act="solution"] { grid-column: 2; } }
+.pp-only { flex: 1 1 100%; margin: 0; font-size: 0.9375rem; line-height: 1.45; color: var(--pp-ink-soft); }
+/* a year with solutions: "3 papers, 3 solutions" is too long to stand beside the subject, so it goes under it (on every card of the page) */
+.pp-grid--sol .pp-card-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.05rem 0.75rem; }
+.pp-grid--sol .pp-subject-ico { grid-row: span 2; }
+.pp-grid--sol .pp-count { justify-self: start; padding: 0; background: none; font-weight: 600; }
 .pp-empty { padding: 2rem 1rem; text-align: center; color: var(--pp-ink-soft); border: 1px dashed var(--pp-line-strong); border-radius: 18px; animation: pp-rise 0.4s var(--pp-ease) both; }
 
 .pp-back { margin-top: clamp(2rem, 4vw, 3rem); }
@@ -123,6 +132,7 @@
   .pp-lead { margin-top: 0.7rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
   .pp-stats { gap: 0.5rem; margin-top: 1.1rem; }
   .pp-stat { padding: 0.55rem 0.7rem 0.6rem; border-radius: 14px; }
+  .pp-rows--two .pp-btn { flex-basis: 8.5rem; padding-inline: 0.75rem; } /* both buttons on one line at 390 px, one above the other below that */
   /* the years are one swipeable row, not four wrapped rows */
   .pp-years { display: block; margin-top: 1.1rem; }
   .pp-years-l { display: block; margin-bottom: 0.4rem; }
@@ -135,9 +145,9 @@
   /* compact bar (audit 2026-11-12: it took 202 px of an 800 px screen): a 44 px search row and a 40 px switch, tight gaps */
   .pp-tools { gap: 0.4rem; padding-block: 0.4rem; }
   .pp-search { height: 44px; border-radius: 14px; }
-  .pp-seg { justify-self: stretch; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 3px; }
-  .pp-seg-btn { padding-inline: 0.5rem; min-height: 40px; }
-  .pp-seg-pill { top: 3px; bottom: 3px; }
+  .pp-seg { justify-self: stretch; display: grid; padding: 0; } /* the whole height is the touch target, the pill is drawn 3 px inside it */
+  .pp-seg-btn { padding-inline: 0.5rem; }
+  .pp-seg-pill { top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); }
   /* the dark overlay is stronger on phones, where the text sits over the picture's brightest part */
   .pp-hero::before { background: linear-gradient(180deg, rgb(8 14 30 / 0.55) 0, rgb(8 14 30 / 0.9) 38%, rgb(8 14 30 / 0.94) 100%); }
   .pp-hero-bg { display: none; } /* decorative copy of the cover: not drawn, and (loading=lazy) not downloaded on phones */
@@ -220,3 +230,6 @@
 :root.dark .pp-error { color: #ffb4a8; }
 @media (prefers-color-scheme: dark) { :root:not(.light) .pp-error { color: #ffb4a8; } }
 .pp-note { margin-top: 0.9rem; font-size: 0.9375rem; color: var(--pp-ink-soft); }
+.pp-note + .pp-note { margin-top: 0.5rem; }
+.pp-fact-p { margin-top: 0.9rem; font-size: 1rem; line-height: 1.55; } .pp-fact-p + .pp-fact-p { margin-top: 0.5rem; }
+@media (max-width: 22.5rem) { .pp-stat { padding-inline: 0.55rem; } .pp-stat dt { font-size: 0.8125rem; overflow-wrap: normal; } .pp-stat dd { font-size: 1.3rem; } } /* "Solutions" and a year on one line at 320 px */

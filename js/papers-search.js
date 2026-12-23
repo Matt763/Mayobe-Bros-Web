@@ -1,10 +1,11 @@
 /* Mayobe Bros: the past-papers search bar under the hero of "Examination Past Papers" (the label page and its exam sections).
    scripts/lib/papers-search.mjs writes the form; this script makes it live: Level | Subject | Year narrow each other (counts beside every option),
-   the best five matches appear just below the bar as you type. Every match is one retyped paper with ONE button, View paper, which opens the paper in the
-   in-site reader (js/papers-reader.js, fetched on the first touch of a button, so the first press opens at once) together with the other papers of the same
-   subject and year (Paper 1 | Paper 2), and an "Open page" link to the page of that subject and year (/past-papers/<exam>/<subject>/<year>/, the page the QR code
-   on the paper opens). Only retyped papers are published, so a match never has more than that one button. Nothing reloads: the list morphs in place.
-   The search data (data/papers-index.json, about 25 KB compressed) is fetched the first time the bar is touched; nothing is stored in the browser
+   the best five matches appear just below the bar as you type. Every match is one retyped paper, our own solution to it, or both, with a View paper and a
+   View solution button for what it has; they open the in-site reader (js/papers-reader.js, fetched on the first touch of a button, so the first press opens at once)
+   with every file of the same subject and year (Paper 1 | Paper 1 solution | Paper 2), and an "Open page" link leads to the page of that subject and year
+   (/past-papers/<exam>/<subject>/<year>/, the page the QR code on the paper and on its solution opens). Nothing reloads: the list morphs in place.
+   "With solutions" beside the count (state.sol) keeps only the rows that have one; it is offered when the matches are mixed and is off again whenever the search is empty.
+   The search data (data/papers-index.json, about 37 KB compressed) is fetched the first time the bar is touched; nothing is stored in the browser
    and no cookie is written. Logic shared with the build and the tests: js/papers-core.js. Motion: opacity and transform, and the height of the results
    panel (Web Animations); all of it is skipped when the reader of the page asks for reduced motion.
    Focus (2026-11-12): while a list of the bar is open the bar steps forward: the page dims behind it (a scrim in <body>), the bar rises above the scrim, the results under the
@@ -47,6 +48,7 @@ function start(pps) {
   const input = $('[data-pps-subject]'), clearBtn = $('[data-pps-clear]'), listbox = $('[data-pps-options]');
   const out = $('[data-pps-out]'), countEl = $('[data-pps-count]'), listEl = $('[data-pps-results]');
   const emptyEl = $('[data-pps-empty]'), errorEl = $('[data-pps-error]'), moreBtn = $('[data-pps-more]');
+  const solBtn = $('[data-pps-sol]'), solN = $('[data-pps-sol-n]');
   const clearAllBtn = $('[data-pps-clearall]'), liveEl = $('[data-pps-live]');
   const LIMIT = 5, EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -161,9 +163,10 @@ function start(pps) {
   const yearDd = dropdown($('[data-pps-select="year"]'), (v) => { state.year = v; syncControls(); update({ follow: true }); });
 
   let recs = [], levels = [], groups = {}, ready = false, loading = null;
-  let state = { level: '', subject: '', year: '', q: '' };
+  let state = { level: '', subject: '', year: '', q: '', sol: false }; // sol: only the rows that have a solution
+  let solutions = { with: 0, without: 0 }; // the current matches, before that filter
   let results = [], shown = LIMIT, seq = 0, active = -1, options = [];
-  const byId = new Map(), siblings = new Map(); // siblings: page address -> every paper of that subject and year
+  const byId = new Map(), siblings = new Map(); // siblings: page address -> every row of that subject and year
 
   pps.classList.add('is-intro', 'is-ready');
   setTimeout(() => pps.classList.remove('is-intro'), 1100);
@@ -182,7 +185,7 @@ function start(pps) {
   pps.addEventListener('pointerenter', warm(false), { passive: true });
   pps.addEventListener('touchstart', warm(false), { passive: true });
   pps.addEventListener('focusin', warm(true));
-  // on a phone the 60 KB index arrives while the page is idle, so the first tap finds the counts already there (not with Save-Data or a 2G link)
+  // on a phone the index arrives while the page is idle, so the first tap finds the counts already there (not with Save-Data or a 2G link)
   const slow = navigator.connection && (navigator.connection.saveData || /(^|-)2g$/.test(navigator.connection.effectiveType || ''));
   if (!slow) (window.requestIdleCallback || ((f) => setTimeout(f, 1500)))(() => warm(false)(), { timeout: 4000 });
 
@@ -197,6 +200,7 @@ function start(pps) {
   function refreshFacets() {
     if (!ready) return;
     const f = C.facets(recs, state);
+    solutions = f.solutions;
     levelDd.setItems(C.levelChoices(levels, groups, f, state.level), state.level);
     yearDd.setItems(yearChoices(f, state.year), state.year);
   }
@@ -288,7 +292,7 @@ function start(pps) {
   form.addEventListener('submit', (e) => { e.preventDefault(); submitSearch(); });
   // Clear: Level, Year and Subject back to "all"; the results close; focus stays in the bar (the field on a computer, Level on a phone, so no keyboard pops up)
   function resetAll() {
-    state = { level: '', subject: '', year: '', q: '' };
+    state = { level: '', subject: '', year: '', q: '', sol: false };
     typed.cancel(); closeList(); dropdowns.forEach((d) => d.close());
     syncControls();
     update({});
@@ -296,6 +300,7 @@ function start(pps) {
     quiet = true; (touchOnly.matches ? $('#pps-level') : input).focus({ preventScroll: true }); quiet = false;
   }
   clearAllBtn.addEventListener('click', resetAll);
+  solBtn?.addEventListener('click', () => { state.sol = !state.sol; update({ follow: true }); });
 
   /* ----------------------------------------------------------- results */
   function hl(text, tokens) {
@@ -312,18 +317,22 @@ function start(pps) {
     return nodes;
   }
   const plural = (n, a, b) => (n === 1 ? a : b);
-  const metaOf = (r) => [r.levelName, r.pages ? `${r.pages} ${plural(r.pages, 'page', 'pages')}` : ''].filter(Boolean).join(' · ');
-  // one button per paper (View paper) and a plain link to the page of that paper's subject and year; the link's name carries the subject and exam for a screen reader
+  const pagesOf = (n) => (n ? `${n} ${plural(n, 'page', 'pages')}` : '');
+  const metaOf = (r) => (r.file ? [r.levelName, pagesOf(r.pages)] : [r.levelName, 'Solution only', pagesOf(r.solPages)]).filter(Boolean).join(' · ');
+  // one button per file (View paper, View solution; the first one is the filled one) and a plain link to the page of that subject and year; the link's name carries the
+  // subject and exam for a screen reader
+  const viewBtn = (act, label, fill) => h('button', { type: 'button', class: `pps-btn ${fill ? 'pps-btn--fill' : 'pps-btn--line'}`, 'data-act': act }, icon('eye', 'pps-ico pps-ico--btn'), h('span', null, label));
   function makeRow(r) {
-    const li = h('li', { class: 'pps-item', 'data-id': r.i });
+    const li = h('li', { class: r.file && r.solFile ? 'pps-item pps-item--both' : 'pps-item', 'data-id': r.i });
     li.append(
       h('span', { class: 'pps-year num' }, String(r.year)),
       h('div', { class: 'pps-main' },
         h('p', { class: 'pps-title' }, hl(r.title, toks())),
         h('p', { class: 'pps-meta' }, metaOf(r))),
       h('div', { class: 'pps-actions' },
-        h('button', { type: 'button', class: 'pps-btn pps-btn--fill', 'data-act': 'open' }, icon('eye', 'pps-ico pps-ico--btn'), h('span', null, 'View paper')),
-        h('a', { class: 'pps-btn pps-btn--line', href: pageOf(r) }, h('span', null, 'Open page', h('span', { class: 'pps-sr' }, ` for ${r.subjectName}, ${r.levelName} ${r.year}`)), icon('arrow', 'pps-ico pps-ico--btn'))));
+        r.file && viewBtn('open', 'View paper', true),
+        r.solFile && viewBtn('solution', 'View solution', !r.file),
+        h('a', { class: 'pps-btn pps-btn--line pps-btn--page', href: pageOf(r) }, h('span', null, 'Open page', h('span', { class: 'pps-sr' }, ` for ${r.subjectName}, ${r.levelName} ${r.year}`)), icon('arrow', 'pps-ico pps-ico--btn'))));
     return li;
   }
   function describe() {
@@ -334,11 +343,23 @@ function start(pps) {
     if (state.q) p.push(`“${state.q}”`);
     return p.join(' · ');
   }
+  // what the matches are, said truthfully: a row can hold a paper, a solution or both ("20 past papers and 15 solutions")
+  function countOf(rows) {
+    const p = rows.filter((r) => r.file).length, s = rows.filter((r) => r.solFile).length;
+    return [p || !s ? `${fmt(p)} ${plural(p, 'past paper', 'past papers')}` : '', s ? `${fmt(s)} ${plural(s, 'solution', 'solutions')}` : ''].filter(Boolean).join(' and ');
+  }
+  function syncSol() {
+    if (!solBtn) return; // a page of before the button, still in a reader's cache
+    solBtn.hidden = !(state.sol || (solutions.with && solutions.without));
+    solBtn.setAttribute('aria-pressed', String(state.sol));
+    solN.textContent = fmt(solutions.with);
+  }
+  const nothing = () => (state.sol ? 'No solutions match' : 'No past papers match');
   function renderEmpty() {
     const sug = C.suggestions(recs, state);
-    const label = (s) => (s.drop === 'year' ? `Any year (${fmt(s.count)})` : s.drop === 'subject' ? `Any subject (${fmt(s.count)})` : s.drop === 'level' ? `Any level (${fmt(s.count)})` : s.drop === 'q' ? `Without “${state.q}” (${fmt(s.count)})` : `${s.value} (${fmt(s.count)})`);
-    const apply = (s) => () => { if (s.drop) { state[s.drop] = ''; } else state[s.set] = s.value; syncControls(); update({}); };
-    emptyEl.replaceChildren(icon('empty', 'pps-ico pps-ico--big'), h('h3', null, 'No past papers match'), h('p', null, `Nothing for ${describe() || 'these choices'} yet. Try one of these:`),
+    const label = (s) => (s.drop === 'year' ? `Any year (${fmt(s.count)})` : s.drop === 'subject' ? `Any subject (${fmt(s.count)})` : s.drop === 'level' ? `Any level (${fmt(s.count)})` : s.drop === 'sol' ? `With or without solutions (${fmt(s.count)})` : s.drop === 'q' ? `Without “${state.q}” (${fmt(s.count)})` : `${s.value} (${fmt(s.count)})`);
+    const apply = (s) => () => { if (s.drop) { state[s.drop] = s.drop === 'sol' ? false : ''; } else state[s.set] = s.value; syncControls(); update({}); };
+    emptyEl.replaceChildren(icon('empty', 'pps-ico pps-ico--big'), h('h3', null, nothing()), h('p', null, `Nothing for ${describe() || 'these choices'}${state.sol ? ' with solutions' : ''} yet. Try one of these:`),
       h('div', { class: 'pps-suggest' }, ...sug.map((s) => h('button', { type: 'button', class: 'pps-chip', onclick: apply(s) }, label(s))),
         h('button', { type: 'button', class: 'pps-chip', onclick: resetAll }, 'Start again')));
   }
@@ -370,13 +391,14 @@ function start(pps) {
     errorEl.hidden = !errorNow;
     emptyEl.hidden = true;
     listEl.hidden = errorNow;
+    if (!loadingNow && !errorNow) syncSol(); else if (solBtn) solBtn.hidden = true;
     const nodes = [];
     if (loadingNow) { countEl.textContent = 'Loading past papers…'; nodes.push(...skeleton()); listEl.setAttribute('aria-busy', 'true'); moreBtn.hidden = true; }
     else if (errorNow) { countEl.textContent = 'The past papers could not be loaded.'; moreBtn.hidden = true; }
     else {
       listEl.removeAttribute('aria-busy');
       const n = results.length;
-      if (!n) { renderEmpty(); emptyEl.hidden = false; listEl.hidden = true; countEl.textContent = 'No past papers match.'; moreBtn.hidden = true; }
+      if (!n) { renderEmpty(); emptyEl.hidden = false; listEl.hidden = true; countEl.textContent = `${nothing()}.`; moreBtn.hidden = true; }
       else {
         const keep = new Map([...listEl.children].map((li) => [li.dataset.id, li]));
         for (const r of items) {
@@ -385,7 +407,7 @@ function start(pps) {
           nodes.push(li);
         }
         const d = describe();
-        countEl.textContent = `${fmt(n)} ${plural(n, 'past paper', 'past papers')}${d ? ` for ${d}` : ''}${n > shown ? `, showing ${shown}` : ''}`;
+        countEl.textContent = `${countOf(results)}${d ? ` for ${d}` : ''}${n > shown ? `, showing ${shown} ${solutions.with ? 'results' : ''}`.trimEnd() : ''}`;
         moreBtn.hidden = n <= shown;
         moreBtn.textContent = `Show ${Math.min(LIMIT, n - shown)} more`;
       }
@@ -434,7 +456,7 @@ function start(pps) {
 
   async function update({ follow = false, focusFirst = false } = {}) {
     const my = ++seq;
-    if (!hasQuery()) { results = []; closePanel(my); refreshFacets(); return; }
+    if (!hasQuery()) { state.sol = false; results = []; closePanel(my); refreshFacets(); return; } // nothing typed or chosen: the filter goes too, so a new search never starts narrowed
     if (!ready) {
       commit({ items: [], loadingNow: true });
       try { await loadData(); } catch (err) { console.warn('[papers-search]', err?.message); if (my === seq) commit({ items: [], errorNow: true }); return; }
@@ -466,21 +488,24 @@ function start(pps) {
   /* -------------------------------------------------------- the reader */
   let readerModule = null;
   const loadReader = () => (readerModule ||= import('./papers-reader.js').catch((e) => { readerModule = null; throw e; }));
-  pps.addEventListener('pointerover', (e) => { if (e.target.closest?.('[data-act="open"]') && !navigator.connection?.saveData) loadReader().catch(() => {}); }, { passive: true });
-  pps.addEventListener('focusin', (e) => { if (e.target.closest?.('[data-act="open"]')) loadReader().catch(() => {}); });
-  // the reader gets every paper of the subject and year (Paper 1 | Paper 2) and starts at the one pressed; a paper whose view patch exists opens without the watermark
+  const VIEW = '[data-act="open"], [data-act="solution"]';
+  pps.addEventListener('pointerover', (e) => { if (e.target.closest?.(VIEW) && !navigator.connection?.saveData) loadReader().catch(() => {}); }, { passive: true });
+  pps.addEventListener('focusin', (e) => { if (e.target.closest?.(VIEW)) loadReader().catch(() => {}); });
+  // the reader gets every file of the subject and year (Paper 1 | Paper 1 solution | Paper 2) and starts at the one pressed; a file whose view patch exists opens without the
+  // watermark. The title is the subject when the page has several rows (the labels say which paper), and the row's own title when it has one.
   pps.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-act="open"]'); if (!b) return;
+    const b = e.target.closest(VIEW); if (!b) return;
     const row = b.closest('.pps-item'), r = byId.get(row?.dataset.id || ''); if (!r) return;
-    const { docs, index } = C.readerDocs(r, siblings.get(r.path), base, viewBase);
+    const rows = siblings.get(r.path) || [r];
+    const { docs, index } = C.readerDocs(r, rows, base, viewBase, b.dataset.act === 'solution' ? 'solution' : 'paper');
     row.querySelector('.pps-fail')?.remove();
     b.classList.add('is-busy');
     try {
       const { openReader } = await loadReader();
-      openReader({ docs, index, title: docs.length > 1 ? r.subjectName : r.title, subtitle: `NECTA ${r.levelName} ${r.year}`, trust });
+      openReader({ docs, index, title: rows.length > 1 ? r.subjectName : r.title, subtitle: `NECTA ${r.levelName} ${r.year}`, trust });
     } catch {
-      // the reader could not start: say so under the row; the "Open page" link beside the button still leads to the paper
-      row.querySelector('.pps-main').append(h('p', { class: 'pps-fail', role: 'status' }, 'The reader could not start. Open the page to see the paper.'));
+      // the reader could not start: say so under the row; the "Open page" link beside the button still leads to its page
+      row.querySelector('.pps-main').append(h('p', { class: 'pps-fail', role: 'status' }, 'The reader could not start. Open the page to see it there.'));
     } finally { b.classList.remove('is-busy'); }
   });
 

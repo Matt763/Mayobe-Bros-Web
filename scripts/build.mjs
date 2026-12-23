@@ -27,7 +27,7 @@ import { decodeList } from '../js/results-codec.js';
 import { letterOf } from '../js/results-app.js';
 import { buildIndex as buildPapersIndex } from '../js/papers-core.js';
 import { EXAMS as PAPER_EXAMS, GROUPS as PAPER_GROUPS, SEARCH_ORDER as PAPER_ORDER } from './lib/papers-app.mjs';
-import { buildPaperPages, yearPostMeta, SECTION_OF as PAPER_SECTION } from './lib/papers-pages.mjs';
+import { buildPaperPages, solutionsIndex, yearPostMeta, SECTION_OF as PAPER_SECTION } from './lib/papers-pages.mjs';
 import { makeShareCards } from './lib/share.mjs';
 import { makeEmailImages, emailSpec } from './lib/email-images.mjs';
 import { licenseXml } from './lib/ai-policy.mjs';
@@ -183,7 +183,7 @@ function resultsDataset(id) {
    repository: config.pastPapers.pdfBase says where the reader fetches them from. */
 let papersManifest = {};
 try { papersManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'content/papers-manifest.json'), 'utf8')); } catch { papersManifest = {}; }
-// format v2 (docs/past-papers-publishing.md): only the owner's retyped papers; an exam year with none has no page yet (its post is skipped, see below)
+// format v2 (docs/past-papers-publishing.md): only the owner's retyped papers and his own solutions; an exam year with neither has no page yet (its post is skipped, see below)
 const papersYears = papersManifest.v === 2 ? papersManifest.years || {} : {};
 if (papersManifest.v !== undefined && papersManifest.v !== 2) fail('content/papers-manifest.json', 'unsupported format: run node scripts/papers-manifest.mjs');
 {
@@ -292,7 +292,7 @@ for (const file of postFiles) {
     skippedSamples++;
     continue;
   }
-  // a past papers post whose exam year has no retyped paper yet is left out (no empty page); it appears by itself when the papers are published
+  // a past papers post whose exam year has neither a retyped paper nor a solution yet is left out (no empty page); it appears by itself when one is published
   if (String(data.app) === 'papers') {
     const k = /^necta-([a-z]+)-past-papers-(\d{4})/.exec(file);
     if (k && !papersYears[`${k[1]}-${k[2]}`]) { noPapers++; continue; }
@@ -308,9 +308,9 @@ for (const file of postFiles) {
   if (!cat || !date) continue;
   const tags = tagsOf(data.tags);
   const size = imageSize(data.image ? String(data.image) : '');
-  // the title, description and excerpt of a past papers post come from its papers (never stale, nothing about solutions): see yearPostMeta()
+  // the title, description and excerpt of a past papers post come from its papers and solutions (never stale): see yearPostMeta()
   let paperMeta = null;
-  if (app && app.type === 'papers') { paperMeta = yearPostMeta(app.cat, app.year, { subjects: app.dataset.subjects, papers: app.dataset.papers, nSubjects: app.dataset.nSubjects }); excerpt = paperMeta.excerpt; }
+  if (app && app.type === 'papers') { paperMeta = yearPostMeta(app.cat, app.year, app.dataset); excerpt = paperMeta.excerpt; }
   const post = {
     slug, file, app,
     title: String(data.title || ''),
@@ -569,6 +569,8 @@ emit('data/tags.json', JSON.stringify(R.tagsJson()));
 // what js/stats.js reads before counting: the sample rate (0 = off) and the consent mode; tiny, so a browser may cache it (Pages: 10 minutes)
 emit('data/stats.json', JSON.stringify({ rate: STATS.rate, consent: STATS.consent }));
 if (Object.keys(papersYears).length) emit('data/papers-index.json', JSON.stringify(buildPapersIndex(papersManifest, PAPER_ORDER, Object.fromEntries(Object.entries(PAPER_EXAMS).map(([id, x]) => [id, x.who])), Object.fromEntries(Object.entries(PAPER_EXAMS).filter(([, x]) => x.group).map(([id, x]) => [id, x.group])), PAPER_GROUPS)));
+// how many solutions each exam year has and where they are listed: the newsletter Worker builds the one solutions email from the live file
+if (Object.keys(papersYears).length) emit('data/solutions.json', JSON.stringify(solutionsIndex({ years: papersYears }, (exam, year) => posts.find((x) => x.app?.type === 'papers' && x.app.exam === `${exam}-${year}`)?.path || '')));
 
 // Under construction: the last pass over everything built (scripts/lib/maintenance.mjs). Every public page, or only the pages named, is replaced
 // by the under-construction page at the same address; legal pages, /manage/, /newsletter/, redirect stubs and every non-HTML file stay as built.
@@ -630,7 +632,7 @@ function report(w, r) {
   console.log(
     `\n✔ ${posts.length} post${posts.length === 1 ? '' : 's'}${sampleCount ? ` (${sampleCount} sample)` : ''}, ${categories.length} categories shown, ${pages.length} pages → ${out.size} files` +
       `${CHECK_ONLY ? '' : ` (${w} written, ${r} removed)`}` +
-      `${drafts ? ` · ${drafts} draft${drafts > 1 ? 's' : ''} skipped${noticesWritten ? ` (${noticesWritten} with a notice page)` : ''}` : ''}${noPapers ? ` · ${noPapers} past-papers post${noPapers > 1 ? 's' : ''} left out (no retyped paper yet)` : ''}${skippedSamples ? ` · ${skippedSamples} sample${skippedSamples > 1 ? 's' : ''} left out` : ''}` +
+      `${drafts ? ` · ${drafts} draft${drafts > 1 ? 's' : ''} skipped${noticesWritten ? ` (${noticesWritten} with a notice page)` : ''}` : ''}${noPapers ? ` · ${noPapers} past-papers post${noPapers > 1 ? 's' : ''} left out (no paper or solution yet)` : ''}${skippedSamples ? ` · ${skippedSamples} sample${skippedSamples > 1 ? 's' : ''} left out` : ''}` +
       `${maintenance.enabled ? `\n  ⚠ UNDER CONSTRUCTION is ON (${maintenance.scope === 'site' ? 'every page' : `${maintenance.pages.length} entr${maintenance.pages.length === 1 ? 'y' : 'ies'}`}): ${cover.covered} page${cover.covered === 1 ? '' : 's'} show the under-construction page, ${cover.kept} left as built (legal pages, /manage/, /newsletter/, redirects)${MAINT_FLAG ? ` [--maintenance=${MAINT_FLAG}]` : ''}` : MAINT_FLAG === 'off' ? '\n  (--maintenance=off: the site is shown as normal)' : ''}` +
       `${OUT_DIR ? `\n  (--out: written to ${OUT_DIR}; the project was not touched)` : ''}` +
       `${config.commentsApi ? '' : '\n  (comments and reactions are OFF: set "commentsApi" in site.config.json once the Worker is deployed)'}`,

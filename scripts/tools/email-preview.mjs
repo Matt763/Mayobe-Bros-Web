@@ -22,6 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findChrome } from '../lib/share.mjs';
 import { contrast, PAIRS } from '../../worker/src/mail-tokens.js';
 import * as T from '../../worker/src/mail-templates.js';
+import { solutionsSample } from '../lib/solutions-sample.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = path.join(os.homedir(), '.cache', 'mayobe-email-preview');
@@ -100,6 +101,7 @@ const SAMPLES = [
   ['results-digest', 'resultsDigestEmail', { posts: DIGEST_POSTS, unsubscribeUrl: 'https://mayobebros.com/v1/newsletter/unsubscribe?t=91aa' }],
   ['guides-digest', 'guidesDigestEmail', { posts: GUIDE_POSTS, unsubscribeUrl: 'https://mayobebros.com/v1/newsletter/unsubscribe?t=91aa' }],
   ['papers-digest', 'papersDigestEmail', { posts: PAPER_POSTS, unsubscribeUrl: 'https://mayobebros.com/v1/newsletter/unsubscribe?t=91aa' }],
+  ['solutions-digest', 'solutionsDigestEmail', { posts: solutionsSample('https://mayobebros.com').posts, unsubscribeUrl: 'https://mayobebros.com/v1/newsletter/unsubscribe?t=91aa' }],
   ['farewell', 'farewellEmail', { resubscribeUrl: 'https://mayobebros.com/newsletter/' }],
 ].filter(([name]) => !only.length || only.includes(name));
 

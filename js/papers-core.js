@@ -4,10 +4,11 @@
 // Index (data/papers-index.json, written by scripts/build.mjs from content/papers-manifest.json, format v2, see docs/past-papers-publishing.md):
 //   { v: 2, e: [[examId, ABBR, "Form Four", groupId?], ...], g: { groupId: "Group name" }?,
 //     s: [[subjectName, subjectSlug], ...], c: [chip, ...],
-//     r: [[examIndex, year, subjectIndex, chipIndex, fileId, pages, view], ...] }
-// One row is one published (retyped) paper. `fileId` is the 16-character name of its PDF (/pdf/<id>.pdf); `view` is 1 when a view patch
-// (/view/<id>.mbv) exists. A missing page count is 0. The page of a paper's
-// subject and year is /past-papers/<exam>/<slug>/<year>/ (it is what the QR code on the paper opens); every paper of that subject and year shares it.
+//     r: [[examIndex, year, subjectIndex, chipIndex, fileId, pages, view, solFileId, solPages, solView], ...] }
+// One row is one published (retyped) paper, our own solution to it, or both. `fileId` is the 16-character name of the paper's PDF (/pdf/<id>.pdf); `view` is 1
+// when a view patch (/view/<id>.mbv) exists. A missing page count is 0. The last three columns are the same facts of the solution and are left out when there is
+// none (7 columns, as before the solutions); `fileId` is '' when only the solution is published. The page of a subject and year is
+// /past-papers/<exam>/<slug>/<year>/ (it is what the QR code on the paper and on its solution opens); every file of that subject and year shares it.
 
 export const fold = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
@@ -53,7 +54,10 @@ const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 /** The page of one exam + subject + year: every paper of it is listed there, and it is what the QR code printed on each paper opens. Root-absolute, never changes once a QR is printed. */
 export const pagePath = (exam, slug, year) => `/past-papers/${exam}/${slug}/${year}/`;
 
-/** index.json -> { levels, groups, records }. One record per published paper; rows with a bad file name or subject slug are left out (nothing could be opened). */
+/**
+ * index.json -> { levels, groups, records }. One record per row: `file` (the paper) and `solFile` (its solution) are file names or ''; at least one of them is real.
+ * A row with no valid file at all, or with a bad subject slug, is left out (nothing could be opened).
+ */
 export function decodeIndex(ix) {
   if (!ix || ix.v !== 2 || !Array.isArray(ix.r) || !Array.isArray(ix.s) || !Array.isArray(ix.c)) throw new Error('Unsupported past-papers index');
   const levels = ix.e.map(([id, name, who, group], order) => ({ id, name, who, group: group || '', order }));
@@ -63,19 +67,20 @@ export function decodeIndex(ix) {
   const subjectOf = ix.s.map(([name, slug]) => { if (!nameId.has(name)) nameId.set(name, nameId.size); return { name, slug, id: nameId.get(name) }; });
   const records = [];
   ix.r.forEach((row, i) => {
-    const [L, year, Si, Ci, file, pages, view] = row;
+    const [L, year, Si, Ci, fileId, pages, view, solId, solPages, solView] = row;
     const lv = levels[L], sub = subjectOf[Si], chip = ix.c[Ci];
-    if (!lv || !sub || !FILE_ID.test(file || '') || !SLUG.test(sub.slug || '')) return; // nothing could be opened from this row
+    const file = FILE_ID.test(fileId || '') ? fileId : '', solFile = FILE_ID.test(solId || '') ? solId : '';
+    if (!lv || !sub || !(file || solFile) || !SLUG.test(sub.slug || '')) return; // nothing could be opened from this row
     records.push({
       i, level: lv.id, group: lv.group, levelName: lv.name, levelOrder: lv.order, year, subject: sub.id, subjectName: sub.name, slug: sub.slug, chip, title: titleOf(sub.name, chip),
-      file, pages: pages || 0, view: view === 1, path: pagePath(lv.id, sub.slug, year),
+      file, pages: (file && pages) || 0, view: !!file && view === 1, solFile, solPages: (solFile && solPages) || 0, solView: !!solFile && solView === 1, path: pagePath(lv.id, sub.slug, year),
       hay: fold(`necta ${lv.name} ${lv.who} ${year} ${sub.name} ${chip}`), nameF: fold(sub.name),
     });
   });
   return { levels, groups, records };
 }
 
-/** Every paper of one subject and year, in list order, by page address: what the reader gets to switch between (Paper 1 | Paper 2). */
+/** Every row of one subject and year, in list order, by page address: what the reader gets to switch between (Paper 1 | Paper 1 solution | Paper 2). */
 export function papersByPage(records) {
   const out = new Map();
   for (const r of records) { const l = out.get(r.path); if (l) l.push(r); else out.set(r.path, [r]); }
@@ -83,13 +88,35 @@ export function papersByPage(records) {
 }
 
 /**
- * What View paper hands to the reader (js/papers-reader.js, openReader): every paper of the same exam, subject and year (`list`, the entries of papersByPage), so the reader can
- * switch Paper 1 | Paper 2, and the place of the one pressed. A paper has a view patch address only when a patch exists (the reader then shows it without the watermark;
+ * What View paper and View solution hand to the reader (js/papers-reader.js, openReader): every file of the same exam, subject and year (`list`, the entries of
+ * papersByPage), each paper followed by its solution, and the place of the one pressed (`want`: 'paper' or 'solution'; a row that has only the other one opens that).
+ * Labels: `Paper` and `Solution` when the page has one row, `<chip>` and `<chip> solution` when it has several. A lone paper with no solution keeps its own chip, so
+ * nothing changes on a page that has no solution. A file has a view patch address only when a patch exists (the reader then shows it without the watermark;
  * without one it shows the published file as it is).
  */
-export function readerDocs(r, list, base, viewBase) {
-  const l = list && list.includes(r) ? list : [r];
-  return { docs: l.map((x) => ({ label: x.chip, url: `${base}/${x.file}.pdf`, ...(x.view ? { patchUrl: `${viewBase}/${x.file}.mbv` } : {}) })), index: l.indexOf(r) };
+export function readerDocs(r, list, base, viewBase, want = 'paper') {
+  const rows = list && list.includes(r) ? list : [r], one = rows.length === 1;
+  const docs = [];
+  let index = 0;
+  const add = (label, file, view) => docs.push({ label, url: `${base}/${file}.pdf`, ...(view ? { patchUrl: `${viewBase}/${file}.mbv` } : {}) });
+  for (const x of rows) {
+    if (x === r) index = docs.length + (x.file && x.solFile && want === 'solution' ? 1 : 0);
+    if (x.file) add(one && x.solFile ? 'Paper' : x.chip, x.file, x.view);
+    if (x.solFile) add(one ? 'Solution' : `${x.chip} solution`, x.solFile, x.solView);
+  }
+  return { docs, index };
+}
+
+/* "physics solution", "majibu ya physics", "answers biology 2023": these words mean "a row that has a solution". They count from the third letter on (so the list does
+   not empty while the word is being typed) and only for rows with a solution; shorter beginnings never do, or "ma" (Mathematics) would bring every row with "majibu".
+   The small words people put between them are skipped, but only next to one of these words. */
+const SOLUTION_WORDS = ['solutions', 'answers', 'majibu'];
+const LINK_WORDS = new Set(['ya', 'za', 'to', 'for', 'of', 'and', 'the', 'with']);
+const asksSolution = (t) => t.length >= 3 && SOLUTION_WORDS.some((w) => w.startsWith(t));
+/** The search text without the words that ask for a solution; '' when nothing else is left, null when it does not ask for one. */
+export function withoutSolutionWords(q) {
+  const toks = fold(q).split(' ');
+  return toks.some(asksSolution) ? toks.filter((t) => !asksSolution(t) && !LINK_WORDS.has(t)).join(' ') : null;
 }
 
 /** 0 exact subject, 1 subject prefix, 2 every word starts a word, 3 every word is somewhere in the text; Infinity = no match. */
@@ -99,19 +126,22 @@ export function score(r, q) {
   if (!f) return 0;
   if (r.nameF === f) return 0;
   if (r.nameF.startsWith(f)) return 1;
-  const toks = f.split(' ');
+  let toks = f.split(' ');
+  if (toks.some(asksSolution)) toks = toks.filter((t) => !LINK_WORDS.has(t));
+  const sol = (t) => !!r.solFile && asksSolution(t);
   // an exam's own name in the text means that exam ("csee" must not bring ACSEE papers because the letters are inside the word)
   if (toks.some((t) => LEVEL_WORDS.has(t) && t !== r.level)) return Infinity;
   const words = r.hay.split(' ');
-  if (toks.every((t) => words.some((w) => w.startsWith(t)))) return 2;
-  if (toks.every((t) => r.hay.includes(t))) return 3;
+  if (toks.every((t) => words.some((w) => w.startsWith(t)) || sol(t))) return 2;
+  if (toks.every((t) => r.hay.includes(t) || sol(t))) return 3;
   return Infinity;
 }
 
-// st.level is an exam id ("csee") or a group id ("teachers" = every Teachers Education exam)
+// st.level is an exam id ("csee") or a group id ("teachers" = every Teachers Education exam); st.sol is true when only rows with a solution are wanted
 const keep = (r, st, skip) => (skip === 'level' || !st.level || r.level === st.level || r.group === st.level)
   && (skip === 'subject' || st.subject === '' || st.subject == null || r.subject === Number(st.subject))
-  && (skip === 'year' || !st.year || String(r.year) === String(st.year));
+  && (skip === 'year' || !st.year || String(r.year) === String(st.year))
+  && (skip === 'sol' || !st.sol || !!r.solFile);
 
 export const byDefault = (a, b) => b.year - a.year || a.levelOrder - b.levelOrder || cmp(a.subjectName, b.subjectName) || cmp(a.chip, b.chip);
 
@@ -129,10 +159,11 @@ export function search(recs, st) {
 
 /**
  * Cascading options: each list is counted with every OTHER filter applied, so the level, subject and year lists only offer values that still
- * have results, with their counts.
+ * have results, with their counts. `solutions` says how many of the current matches have a solution and how many do not (the "With solutions" button shows when both are there).
  */
 export function facets(recs, st) {
   const level = new Map(), group = new Map(), subject = new Map(), year = new Map();
+  const solutions = { with: 0, without: 0 };
   const qs = st.q ? new Map() : null;
   const okQ = (r) => { if (!qs) return true; if (!qs.has(r)) qs.set(r, score(r, st.q) !== Infinity); return qs.get(r); };
   for (const r of recs) {
@@ -140,10 +171,12 @@ export function facets(recs, st) {
     if (keep(r, st, 'level')) { level.set(r.level, (level.get(r.level) || 0) + 1); if (r.group) group.set(r.group, (group.get(r.group) || 0) + 1); }
     if (keep(r, st, 'subject')) { const e = subject.get(r.subject) || { id: r.subject, name: r.subjectName, count: 0 }; e.count++; subject.set(r.subject, e); }
     if (keep(r, st, 'year')) year.set(r.year, (year.get(r.year) || 0) + 1);
+    if (keep(r, st, 'sol')) solutions[r.solFile ? 'with' : 'without']++;
   }
   return {
     level,
     group,
+    solutions,
     subjects: [...subject.values()].sort((a, b) => cmp(a.name, b.name)),
     years: [...year].map(([y, count]) => ({ year: y, count })).sort((a, b) => b.year - a.year),
   };
@@ -166,6 +199,10 @@ export function filterSubjects(subjects, text) {
 export function suggestions(recs, st) {
   const out = [];
   const count = (s) => search(recs, s).length;
+  if (st.sol) { const n = count({ ...st, sol: false }); if (n) out.push({ drop: 'sol', count: n }); }
+  // "physics solution 1999": the same words without "solution"
+  const rest = st.q ? withoutSolutionWords(st.q) : null;
+  if (rest) { const n = count({ ...st, q: rest }); if (n) out.push({ set: 'q', value: rest, count: n }); }
   for (const key of ['year', 'subject', 'level', 'q']) {
     if (st[key] === '' || st[key] == null) continue;
     const n = count({ ...st, [key]: '' });
@@ -179,9 +216,9 @@ export function suggestions(recs, st) {
 }
 
 /**
- * Build side: the whole manifest of format v2 (content/papers-manifest.json: { v: 2, years: { "csee-2019": { subjects: [{ slug, name, papers: [{ chip, file, pages, view }] }] } } })
- * -> the compact index above. Newest year first, so a plain read of the file is already in list order. Throws on a manifest that is not v2 or on a bad file id or slug,
- * so a broken manifest stops the build instead of making a search that opens nothing.
+ * Build side: the whole manifest of format v2 (content/papers-manifest.json: { v: 2, years: { "csee-2019": { subjects: [{ slug, name, papers: [{ chip, file?, pages, view, sol?: { file, pages, view } }] }] } } })
+ * -> the compact index above. Newest year first, so a plain read of the file is already in list order. Throws on a manifest that is not v2, on a bad file id or slug and
+ * on a row with neither a paper nor a solution, so a broken manifest stops the build instead of making a search that opens nothing.
  */
 export function buildIndex(manifest, order = ['csee', 'acsee', 'psle', 'ftna'], whoOf = {}, groupOf = {}, groupNames = {}) {
   if (!manifest || manifest.v !== 2 || !manifest.years || typeof manifest.years !== 'object') throw new Error('buildIndex needs a past-papers manifest of format v2 (run node scripts/papers-manifest.mjs)');
@@ -198,10 +235,13 @@ export function buildIndex(manifest, order = ['csee', 'acsee', 'psle', 'ftna'], 
       const sk = `${s.name}\u0000${s.slug}`;
       if (!subjectIx.has(sk)) { subjectIx.set(sk, subjects.length); subjects.push([s.name, s.slug]); }
       for (const p of s.papers || []) {
-        if (!FILE_ID.test(String(p.file || ''))) throw new Error(`${key}/${s.slug}: "${p.id}" has no valid file id`);
+        const has = p.file != null && p.file !== '', sol = p.sol || null;
+        if (!has && !sol) throw new Error(`${key}/${s.slug}: "${p.id}" has neither a paper nor a solution`);
+        if (has && !FILE_ID.test(String(p.file))) throw new Error(`${key}/${s.slug}: "${p.id}" has no valid file id`);
+        if (sol && !FILE_ID.test(String(sol.file || ''))) throw new Error(`${key}/${s.slug}: "${sol.id || p.id}" has no valid file id for its solution`);
         const chip = String(p.chip || 'Paper');
         if (!chipIx.has(chip)) { chipIx.set(chip, chips.length); chips.push(chip); }
-        rows.push([L, Number(y), subjectIx.get(sk), chipIx.get(chip), p.file, p.pages || 0, p.view ? 1 : 0]);
+        rows.push([L, Number(y), subjectIx.get(sk), chipIx.get(chip), ...(has ? [p.file, p.pages || 0, p.view ? 1 : 0] : ['', 0, 0]), ...(sol ? [sol.file, sol.pages || 0, sol.view ? 1 : 0] : [])]);
       }
     }
   }

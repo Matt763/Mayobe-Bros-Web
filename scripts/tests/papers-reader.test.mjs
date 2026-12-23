@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MAGIC, HEADER, VIEW_DIR, VIEW_EXT, patchUrl, stemOf, mask, crc32, pack, applyPatch } from '../../js/pdf-view.js';
-import { downloadName } from '../../js/papers-reader.js';
+import { downloadName, docFileName } from '../../js/papers-reader.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
@@ -151,25 +151,84 @@ test('downloadName: plain ASCII from the subtitle and the title, a label only wh
 });
 
 /* ---------------- the three files: wording and structure ---------------- */
-test('no "solution", "original" or "scan" anywhere in the three files (text, classes, labels, comments)', () => {
+test('docFileName: a solution says so at the end of its name, a paper keeps the name it always had', () => {
+  const name = (label, labels) => docFileName('NECTA CSEE 2023', 'Physics', label, labels);
+  // one paper and its solution
+  assert.equal(name('Paper', ['Paper', 'Solution']), 'NECTA CSEE 2023 Physics.pdf', 'no pointless "- Paper"');
+  assert.equal(name('Solution', ['Paper', 'Solution']), 'NECTA CSEE 2023 Physics-solution.pdf');
+  assert.equal(name('Solution', ['Solution']), 'NECTA CSEE 2023 Physics-solution.pdf', 'a solution alone');
+  // several papers, some with a solution
+  const many = ['Paper 1', 'Paper 1 solution', 'Paper 2', 'Practical 2A: 3hr Advanced Instructions solution'];
+  assert.equal(name('Paper 1', many), 'NECTA CSEE 2023 Physics - Paper 1.pdf');
+  assert.equal(name('Paper 1 solution', many), 'NECTA CSEE 2023 Physics-paper-1-solution.pdf');
+  assert.equal(name(many[3], many), 'NECTA CSEE 2023 Physics-practical-2a-3hr-advanced-instructions-solution.pdf');
+  // pages without a solution: exactly as before
+  assert.equal(name('Paper', ['Paper']), 'NECTA CSEE 2023 Physics.pdf');
+  assert.equal(name('Paper 2', ['Paper 1', 'Paper 2']), downloadName('NECTA CSEE 2023', 'Physics', 'Paper 2'));
+  assert.equal(name('Paper', ['Paper', 'Paper 2']), downloadName('NECTA CSEE 2023', 'Physics', 'Paper'));
+  assert.equal(name('', ['']), 'NECTA CSEE 2023 Physics.pdf');
+  // the end is never cut off, and a label can never make a path
+  for (const [title, label] of [['x'.repeat(300), 'Solution'], ['x'.repeat(300), `${'Practical '.repeat(30)}solution`], ['Physics', '../../etc solution']]) {
+    const n = docFileName('NECTA', title, label, [label]);
+    assert.match(n, /-solution\.pdf$/); assert.ok(n.length <= 124, n); assert.doesNotMatch(n, /[\\/]|\.\./);
+  }
+});
+
+test('solutions are ours and are only called solutions: no other word for them, and no other source named, in the three files', () => {
   for (const [name, text] of [['js/papers-reader.js', JS], ['css/papers-reader.css', CSS], ['js/pdf-view.js', VIEW]]) {
-    assert.doesNotMatch(text, /solution|original|scan/i, name);
+    assert.doesNotMatch(text, /original|\bscan|tetea|maktaba|marking scheme|official|necta(?:'s|’s)? solution/i, name);
   }
   assert.doesNotMatch(CSS, /ppr__kind|ppr__chip--/, 'the old switch and chip variants are gone');
 });
 
-test('the switch is a plain list of labels, shown only when there is more than one paper; one paper shows its label as a chip', () => {
+test('the switch is a plain list of labels, shown only when there is more than one document; a single one shows its label as a chip', () => {
   const build = method('build');
   assert.match(build, /this\.docs\.length > 1\s*\? this\.docSwitch = h\('div', \{ class: 'ppr__docs'/);
   assert.match(build, /'data-act': 'doc'/);
-  assert.match(build, /d\.label \|\| `Paper \$\{i \+ 1\}`/, 'a button is named by the paper\'s label');
+  assert.match(build, /d\.label \|\| `Document \$\{i \+ 1\}`/, 'a button is named by the document\'s label');
   assert.match(build, /this\.label \? h\('span', \{ class: 'ppr__chip' \}, this\.label\)/, 'one paper: its label in the title bar');
   assert.match(code, /case 'doc': return this\.switchTo\(\+t\.dataset\.i\)/);
   assert.match(method('switchTo'), /this\.patchHref = d\.patchHref/, 'the next paper brings its own patch');
   assert.match(method('resetDoc'), /this\.publishedBytes = null/, 'the published bytes of the paper just left are dropped');
   for (const sel of ['.ppr__docs', '.ppr__doc ', '.ppr__doc[aria-pressed="true"]', '.ppr__chip']) assert.ok(CSS.includes(sel), sel);
-  assert.match(CSS, /\.ppr__docs \{[^}]*overflow-x: auto/, 'up to five labels slide sideways instead of pushing the tools');
+  assert.match(CSS, /\.ppr__docs \{[^}]*overflow-x: auto/, 'labels that do not fit slide sideways instead of pushing the tools');
   assert.match(CSS, /\.ppr__doc::after \{ content: ""; position: absolute; inset: -9px -2px; \}/, 'a tap area of 44 px or more');
+  // up to ten labels: a row of its own on a wide screen when they do not fit beside the title, and an end that holds more fades out
+  assert.match(method('fitDocs'), /toggle\('has-docrow', !this\.chromeNarrow\(\) &&/);
+  assert.match(method('measureChrome'), /this\.fitDocs\(\)/, 'measured again on every resize');
+  assert.match(CSS, /@media \(min-width: 1024px\) \{\s*\.ppr\.has-docrow/);
+  assert.match(CSS, /\.ppr__docs\.more-left\.more-right \{[^}]*mask-image/);
+});
+
+test('the words fit a solution as well as a paper', () => {
+  const said = code.replace(/^\s*\/\/.*$/gm, '').match(/'[^'\n]*'|`[^`\n]*`/g).join('\n');
+  assert.doesNotMatch(said, /\b(the|this|which|next|previous) papers?\b/i);
+  assert.match(code, /'aria-label': 'Which document'/);
+  assert.match(method('load'), /this\.docs\.length > 1 && this\.label \? `\$\{this\.title\}, \$\{this\.label\}`/, 'after a switch the announcement says which one opened');
+});
+
+test('a switch goes back to the place each document was left at, in memory only', () => {
+  assert.match(method('resetDoc'), /^\s*resetDoc\(\) \{\s*this\.keepPlace\(\);/, 'kept before the pages go');
+  assert.match(method('keepPlace'), /this\.places\.set\(this\.shown,/, 'under the document on screen, not the one just pressed');
+  const load = method('load');
+  assert.match(load, /const place = this\.places\.get\(at\)/);
+  assert.ok(load.indexOf('this.fit(true)') < load.indexOf('this.toPlace(place)'), 'after the pages have their size');
+  assert.match(load, /this\.mode === 'custom'\) this\.setZoom\(this\.zoom,/, 'a zoom the reader chose is applied to the next document, or its pages would have no size');
+  assert.match(load, /const first = this\.pages\[this\.current - 1\];/, 'the fade ends when the page that is on screen is drawn');
+  assert.doesNotMatch(method('toPlace'), /behavior|scrollIntoView/);
+  assert.match(method('toPlace'), /this\.jumpUntil = /, 'the bars stay');
+});
+
+test('a document chosen while another is still opening wins: the one before never builds its pages, never shows an error', () => {
+  const load = method('load');
+  assert.match(load, /if \(stale\(\)\) return;[^\n]*\n\s*this\.pages = all\.map/);
+  assert.match(load, /catch \(err\) \{ if \(!stale\(\)\) this\.fail\(err\); return; \}/);
+  assert.match(method('switchTo'), /this\.loadAc\?\.abort\(\);[\s\S]*this\.docIndex = i;/, 'stale from the press on, before the reader points at the next file');
+  assert.match(load, /if \(stale\(\)\) \{ task\.destroy\(\)/, 'the document that is not wanted any more is freed');
+  assert.doesNotMatch(code, /\bdoc\.destroy\(/, 'pdf.js documents have no destroy(): it threw');
+  assert.match(load, /this\.doc = doc; this\.shown = at;/);
+  assert.match(method('fileName'), /this\.docs\[this\.shown\]\.label/, 'the name goes with the bytes that are here, never with the button just pressed');
+  assert.match(method('download'), /const name = this\.fileName\(\);\s*let bytes/, 'decided before anything is waited for');
 });
 
 test('the patch: only /view/<the pdf\'s own name>.mbv on this origin; fetched with the pdf, 8 s at most; applied in memory', () => {
@@ -183,7 +242,7 @@ test('the patch: only /view/<the pdf\'s own name>.mbv on this origin; fetched wi
   assert.match(load, /applyPatch\(base, patch, this\.stem\)/);
   assert.match(load, /if \(data\) published = base;/, 'the published bytes are kept apart from what pdf.js is given');
   assert.match(load, /source = \{ data: data \|\| base \}/, 'no usable patch: the published bytes are what is shown');
-  assert.match(load, /pdf\.js could not open the patched paper; showing it as published/, 'pdf.js refusing the patched bytes falls back');
+  assert.match(load, /pdf\.js could not open the patched file; showing it as published/, 'pdf.js refusing the patched bytes falls back');
   assert.match(load, /this\.publishedBytes = published/);
   assert.equal((code.match(/\bfetch\(/g) || []).length, 1, 'one network read in the file (fetchBytes), used for the pdf and for the patch');
   assert.equal((code.match(/console\.warn\('\[papers-reader\] (no usable view patch|pdf\.js could not open)/g) || []).length, 2, 'a console warning, no card, for both fall-backs');
@@ -195,8 +254,9 @@ test('Download and Print use the PUBLISHED bytes, never the copy the reader show
   assert.match(dl, /this\.publishedBytes \|\| await this\.doc\.getData\(\)/, 'kept bytes, or (no patch) the open document\'s own copy of the file');
   assert.doesNotMatch(dl, /this\.href|\bfetch\(|applyPatch/, 'nothing is fetched or patched for a download');
   assert.match(dl, /new Blob\(\[bytes\], \{ type: 'application\/pdf' \}\)/);
-  assert.match(dl, /download: this\.fileName\(\)/);
-  assert.match(method('fileName'), /downloadName\(this\.subtitle, this\.title,/);
+  assert.match(dl, /const name = this\.fileName\(\);/);
+  assert.match(dl, /download: name\b/);
+  assert.match(method('fileName'), /docFileName\(this\.subtitle, this\.title,/);
   assert.match(code, /k === 's'\) \{[^}]*this\.download\(\)/, 'Ctrl/Cmd+S');
   assert.match(code, /case 'download': return this\.download\(\)/);
   const pr = method('startPrint');

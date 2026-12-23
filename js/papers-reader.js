@@ -1,9 +1,10 @@
 // In-site PDF reader (pdf.js 6.x, vendored).
 //   import { openReader, closeReader } from '/js/papers-reader.js';
-//   const r = openReader({ docs: [{ label: 'Paper 1', url: '/pdf/<hash>.pdf', patchUrl: '/view/<hash>.mbv' }, { label: 'Paper 2', url: '/pdf/<hash>.pdf', patchUrl: '/view/<hash>.mbv' }], index: 0, title: 'Physics', subtitle: 'NECTA CSEE 2016', trust: ['https://files.example'] });
+//   const r = openReader({ docs: [{ label: 'Paper 1', url: '/pdf/<hash>.pdf', patchUrl: '/view/<hash>.mbv' }, { label: 'Paper 1 solution', url: '/pdf/<hash>.pdf', patchUrl: '/view/<hash>.mbv' }], index: 0, title: 'Physics', subtitle: 'NECTA CSEE 2016', trust: ['https://files.example'] });
 //   await r.ready; r.close();
-// Only .pdf URLs on this site (or on an origin listed in `trust`) are accepted. `docs` are the papers of one subject and year: the switch in the title bar
-// (one button per label) swaps the document in place and exists only when there is more than one. The old shape `{ kind, url }` is still understood (`kind` becomes the label).
+// Only .pdf URLs on this site (or on an origin listed in `trust`) are accepted. `docs` are the files of one subject and year, papers and our own
+// solutions to them: the switch in the title bar (one button per label) swaps the document in place and exists only when there is more than one; each document is shown again
+// at the place where the reader left it (kept in memory only). A label that is or ends in "solution" is a solution: that decides the name of the downloaded file. The old shape `{ kind, url }` is still understood (`kind` becomes the label).
 // A doc may carry `patchUrl`, a same-origin /view/<same name as the pdf>.mbv (js/pdf-view.js): the reader downloads the published (watermarked) PDF, appends the patch
 // in memory and shows the result without the watermark. Any problem with the patch means the published file is shown as it is, never an error.
 // Download (Ctrl/Cmd+S) hands over the PUBLISHED bytes, and Print (Ctrl/Cmd+P) draws the chosen pages from the PUBLISHED file at 150 dpi into a hidden sheet before
@@ -78,7 +79,7 @@ function safeUrl(url) {
     return u.href;
   } catch { return null; }
 }
-/** The view patch of a paper: only /view/<the same 16-hex name as the pdf>.mbv on THIS origin, else ''. */
+/** The view patch of a document: only /view/<the same 16-hex name as the pdf>.mbv on THIS origin, else ''. */
 function safePatch(url, stem) {
   try {
     if (!url || !stem) return '';
@@ -125,6 +126,22 @@ export function downloadName(subtitle, title, label) {
   const raw = [subtitle, title].filter(Boolean).join(' ') + (label ? ` - ${label}` : '');
   const ascii = String(raw).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 ._()&,'+-]+/g, ' ').replace(/\.{2,}/g, '.').replace(/\s+/g, ' ').replace(/^[\s.-]+|[\s.-]+$/g, '').slice(0, 120).trim();
   return `${ascii || 'document'}.pdf`;
+}
+
+const isSolution = (label) => /(^|\s)solution$/i.test(String(label || ''));
+/**
+ * What Download calls the open document. `labels` are the labels of every document in the switch. A solution's name ends in -solution.pdf ("NECTA CSEE 2023 Physics-paper-1-solution.pdf"),
+ * whatever has to be cut, so it is never taken for the paper. A paper keeps the name it always had, its label added when it says something ("... Physics - Paper 2.pdf"); a plain
+ * "Paper" is left out when it is alone or only told apart from a solution.
+ */
+export function docFileName(subtitle, title, label, labels = [label]) {
+  if (isSolution(label)) {
+    const which = String(label).slice(0, -'solution'.length).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 60).replace(/-+$/, '');
+    const tail = `${which ? `-${which}` : ''}-solution`;
+    return `${downloadName(subtitle, title, '').slice(0, -4).slice(0, 120 - tail.length).replace(/[\s.-]+$/, '')}${tail}.pdf`;
+  }
+  const plain = /^paper$/i.test(label) && (labels.length < 2 || labels.some(isSolution));
+  return downloadName(subtitle, title, plain ? '' : label);
 }
 
 /* ---------------- icons (static SVG markup, no inline styles) ---------------- */
@@ -239,6 +256,8 @@ class Reader {
     this.pages = [];
     this.zoom = 1; this.mode = 'width';
     this.current = 1;
+    this.shown = this.docIndex; // which of docs the pages on screen belong to
+    this.places = new Map();    // docs index -> where the reader was in it (memory only)
     this.closed = false;
     this.renderQueue = new Set();
     this.search = { q: '', matches: [], cur: -1, token: 0 };
@@ -292,7 +311,7 @@ class Reader {
       h('div', { class: 'ppr__titlerow' },
         h('h2', { class: 'ppr__title', id: this.ids.title }, this.title),
         this.docs.length > 1
-          ? this.docSwitch = h('div', { class: 'ppr__docs', role: 'group', 'aria-label': 'Which paper' }, this.docs.map((d, i) => h('button', { type: 'button', class: 'ppr__doc', 'data-act': 'doc', 'data-i': i, 'aria-pressed': String(i === this.docIndex) }, d.label || `Paper ${i + 1}`)))
+          ? this.docSwitch = h('div', { class: 'ppr__docs', role: 'group', 'aria-label': 'Which document' }, this.docs.map((d, i) => h('button', { type: 'button', class: 'ppr__doc', 'data-act': 'doc', 'data-i': i, 'aria-pressed': String(i === this.docIndex) }, d.label || `Document ${i + 1}`)))
           : (this.label ? h('span', { class: 'ppr__chip' }, this.label) : null)),
       this.subtitle ? h('p', { class: 'ppr__sub' }, this.subtitle) : null);
 
@@ -390,6 +409,14 @@ class Reader {
     this.view.addEventListener('click', (e) => this.chromeOnTap(e), sig);
     this.view.addEventListener('wheel', (e) => this.onWheel(e), { ...sig, passive: false });
     this.setupPointers(sig);
+    if (this.docSwitch) {
+      this.docSwitch.addEventListener('scroll', () => this.syncDocs(), { ...sig, passive: true });
+      this.docSwitch.addEventListener('wheel', (e) => { // a mouse has no sideways wheel: up and down slides the labels when they do not fit
+        const box = this.docSwitch;
+        if (e.ctrlKey || e.metaKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY) || box.scrollWidth <= box.clientWidth + 1) return;
+        e.preventDefault(); box.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      }, { ...sig, passive: false });
+    }
     // phones: the on-screen keyboard shrinks only the visual viewport, so the reader is fitted to it (the page box and the find bar stay above the keys)
     const vv = window.visualViewport;
     if (vv) {
@@ -437,21 +464,23 @@ class Reader {
     const lac = this.loadAc = new AbortController();
     this.ac.signal.addEventListener('abort', () => lac.abort(), { once: true });
     const stale = () => this.closed || lac.signal.aborted;
+    const at = this.docIndex;
     this.password = password;
     this.publishedBytes = null;
     let lib;
     try { lib = this.lib = await loadLib(); } catch (err) { return this.fail(err); }
     if (stale()) return;
     this.CSS_UNITS = lib.PixelsPerInch?.PDF_TO_CSS_UNITS || 96 / 72;
-    // A stamped paper: the public PDF carries the watermark and the QR, and its view patch removes the watermark. The patch is applied in memory and
+    // A stamped file: the public PDF carries the watermark and the QR, and its view patch removes the watermark. The patch is applied in memory and
     // pdf.js gets the result; the published bytes stay in publishedBytes for Download and Print. Without a patch the document is opened from its address.
     let source = { url: this.href }, published = null;
     if (this.patchHref) {
       try {
         const onProgress = (loaded, total) => { if (total > 0 && loaded <= total) { this.progress.classList.remove('is-indeterminate'); this.setProgress(loaded / total * 0.9); } };
         const [base, patch] = await Promise.all([fetchBytes(this.href, lac.signal, onProgress), fetchPatch(this.patchHref, lac.signal)]);
+        if (stale()) return; // its patch was given up, not missing
         const data = patch && applyPatch(base, patch, this.stem);
-        if (!data) console.warn('[papers-reader] no usable view patch; showing the paper as published');
+        if (!data) console.warn('[papers-reader] no usable view patch; showing the file as published');
         source = { data: data || base };
         if (data) published = base; // pdf.js takes the patched copy: this one is what Download and Print use
       } catch (err) { if (stale() || err?.name === 'AbortError') return; return this.fail(err); }
@@ -468,38 +497,46 @@ class Reader {
       if (stale()) return;
       if (!published || err?.name === 'PasswordException') return this.fail(err);
       // pdf.js refused the patched bytes: show the published file instead (never an error card); pdf.js now owns that copy and Download asks it for the bytes
-      console.warn('[papers-reader] pdf.js could not open the patched paper; showing it as published', err?.message);
+      console.warn('[papers-reader] pdf.js could not open the patched file; showing it as published', err?.message);
       try { task.destroy(); } catch {}
       task = open({ data: published }); published = null;
       try { doc = await task.promise; } catch (err2) { if (!stale()) this.fail(err2); return; }
     }
-    if (stale()) { doc.destroy(); return; }
+    if (stale()) { task.destroy().catch(() => {}); return; } // the loading task owns the document (pdf.js has no destroy() on the document itself)
     this.publishedBytes = published;
-    this.doc = doc;
+    this.doc = doc; this.shown = at;
     try {
       const all = await Promise.all(Array.from({ length: doc.numPages }, (_, i) => doc.getPage(i + 1)));
-      if (this.closed) return;
+      if (stale()) return; // another document was chosen meanwhile
       this.pages = all.map((pg, i) => { const v = pg.getViewport({ scale: 1 }); return { num: i + 1, pg, w: v.width, h: v.height }; });
-    } catch (err) { return this.fail(err); }
+    } catch (err) { if (!stale()) this.fail(err); return; }
+    const place = this.places.get(at); // seen before: back to the page it was left on
+    if (place) this.current = Math.min(place.current, this.pages.length);
     this.setProgress(1);
     this.progress.classList.add('is-done');
     this.buildPages();
     this.setState(null);
     this.pageCount.textContent = this.pageCount2.textContent = `/ ${doc.numPages}`;
-    this.fit(true);
+    if (this.mode === 'custom') this.setZoom(this.zoom, { keepMode: true, initial: true }); // the zoom the reader chose goes with him to the next document
+    else this.fit(true);
+    if (place) this.toPlace(place);
+    if (!this.thumbs.hidden) this.watchThumbs();
     this.sync();
-    this.announce(`${this.title} opened, ${doc.numPages} ${doc.numPages === 1 ? 'page' : 'pages'}`);
-    const first = this.pages[0];
+    const what = this.docs.length > 1 && this.label ? `${this.title}, ${this.label}` : this.title;
+    this.announce(`${what} opened, ${doc.numPages} ${doc.numPages === 1 ? 'page' : 'pages'}${this.current > 1 ? `, at page ${this.current}` : ''}`);
+    const first = this.pages[this.current - 1];
     first.firstPaint = defer();
     this.schedule();
     await Promise.race([first.firstPaint.promise, new Promise((r) => setTimeout(r, 8000))]);
     if (!this.closed) this._ready.resolve({ numPages: doc.numPages });
   }
 
-  /* the switch between the papers of one subject and year: the same reader, another document (pages, thumbnails and search start again) */
+  /* the switch between the files of one subject and year (a paper, its solution, the next paper): the same reader, another document; thumbnails and search start again,
+     and a document seen before opens where it was left */
   switchTo(i) {
     const d = this.docs[i];
     if (!d || i === this.docIndex || this.closed) return;
+    this.loadAc?.abort(); // a document still on its way is stale from this moment, not only when the next load starts
     this.docIndex = i; this.href = d.href; this.stem = d.stem; this.patchHref = d.patchHref; this.label = d.label;
     this.view.classList.add('is-swapping');
     setTimeout(() => {
@@ -509,9 +546,20 @@ class Reader {
       this.centreActiveDoc();
       this.load().finally(() => requestAnimationFrame(() => this.view.classList.remove('is-swapping')));
     }, this.reduced ? 0 : 140);
-    this.announce(`Showing ${d.label || 'the paper'}`);
+    this.announce(`Showing ${d.label || 'the document'}`);
   }
-  /* the switch slides sideways when its labels do not fit: bring the open paper's button to the middle of it */
+  /* where the reader is in the document on screen: the page, and how far down it the top of the view is (a fraction, so another zoom does not matter) */
+  keepPlace() {
+    const top = this.view.scrollTop, p = this.pageAtY(top);
+    if (p?.el.offsetHeight) this.places.set(this.shown, { current: this.current, num: p.num, f: (top - p.el.offsetTop) / p.el.offsetHeight, x: this.view.scrollLeft / this.view.scrollWidth });
+  }
+  toPlace({ num, f, x }) {
+    const el = this.pages[num - 1]?.el; if (!el) return;
+    this.jumpUntil = Date.now() + 800; this.chromeShow(true); // a jump, not a scroll: the bars stay
+    this.view.scrollTop = el.offsetTop + f * el.offsetHeight;
+    this.view.scrollLeft = x * this.view.scrollWidth;
+  }
+  /* the switch slides sideways when its labels do not fit: bring the open document's button to the middle of it */
   centreActiveDoc() {
     const box = this.docSwitch, on = box?.querySelector('[aria-pressed="true"]');
     if (!on || box.scrollWidth <= box.clientWidth) return;
@@ -519,6 +567,7 @@ class Reader {
     box.scrollLeft += (r.left + r.width / 2) - (b.left + b.width / 2);
   }
   resetDoc() {
+    this.keepPlace();
     this.search = { q: '', matches: [], cur: -1, token: (this.search?.token || 0) + 1 };
     this.searchInput.value = ''; this.searchCount.textContent = '';
     for (const p of this.pages) { p.task?.cancel(); p.textLayer?.cancel?.(); if (p.canvas) p.canvas.width = p.canvas.height = 0; }
@@ -648,11 +697,26 @@ class Reader {
   }
   // the floating bars on phones are measured, not guessed: the page padding, the find panel and the drawer all follow their real height
   measureChrome() {
+    this.fitDocs();
     const set = (n, v) => { if (this.root.style.getPropertyValue(n) !== v) this.root.style.setProperty(n, v); };
     if (!this.chromeNarrow()) { this.root.style.removeProperty('--r-bar-h'); this.root.style.removeProperty('--r-pb-h'); return; }
     const bh = this.bar.offsetHeight, ph = this.pagebar.offsetHeight;
     if (bh) set('--r-bar-h', bh + 'px');
     if (ph) set('--r-pb-h', ph + 'px');
+  }
+  /* wide screens: the switch sits beside the title while every label and the title fit; otherwise it gets a row of its own under them (phones always have that row) */
+  fitDocs() {
+    const box = this.docSwitch; if (!box) return;
+    const cut = (el) => el.scrollWidth > el.clientWidth + 1;
+    this.root.classList.remove('has-docrow');
+    this.root.classList.toggle('has-docrow', !this.chromeNarrow() && (cut(box) || cut(this.titleEl.querySelector('.ppr__title'))));
+    this.syncDocs();
+  }
+  // which ends of the switch hold more labels than are in view: that end fades out (css/papers-reader.css)
+  syncDocs() {
+    const box = this.docSwitch, more = box.scrollWidth - box.clientWidth - box.scrollLeft;
+    box.classList.toggle('more-left', box.scrollLeft > 2);
+    box.classList.toggle('more-right', more > 2);
   }
   onResize() {
     cancelAnimationFrame(this.resizeRaf);
@@ -830,14 +894,7 @@ class Reader {
     this.scrim.hidden = !open;
     this.root.classList.toggle('has-thumbs', open);
     if (open) {
-      if (!this.tio) {
-        this.tio = new IntersectionObserver((es) => {
-          for (const e of es) if (e.isIntersecting) { this.thumbQueue.add(this.pages[+e.target.dataset.page - 1]); }
-          this.pumpThumbs();
-        }, { root: this.thumbs, rootMargin: '200px 0px' });
-        this.thumbQueue = new Set();
-        for (const p of this.pages) this.tio.observe(p.thumb);
-      }
+      this.watchThumbs();
       requestAnimationFrame(() => {
         this.pages[this.current - 1]?.thumb.scrollIntoView({ block: 'nearest' });
         if (this.isNarrow()) this.pages[this.current - 1]?.thumb.focus({ preventScroll: true });
@@ -845,11 +902,22 @@ class Reader {
     }
     this.sync();
   }
+  // thumbnails are drawn when they come near the panel; also called when another document arrives while the panel is open
+  watchThumbs() {
+    if (this.tio || !this.pages.length) return;
+    this.tio = new IntersectionObserver((es) => {
+      for (const e of es) if (e.isIntersecting) { this.thumbQueue.add(this.pages[+e.target.dataset.page - 1]); }
+      this.pumpThumbs();
+    }, { root: this.thumbs, rootMargin: '200px 0px' });
+    this.thumbQueue = new Set();
+    for (const p of this.pages) this.tio.observe(p.thumb);
+  }
   async pumpThumbs() {
     if (this.thumbBusy || this.closed) return;
     this.thumbBusy = true;
-    while (this.thumbQueue.size && !this.closed) {
-      const p = this.thumbQueue.values().next().value; this.thumbQueue.delete(p);
+    const q = this.thumbQueue; // another document brings its own queue: this one stops
+    while (q?.size && q === this.thumbQueue && !this.closed) {
+      const p = q.values().next().value; q.delete(p);
       if (p.thumbDone) continue;
       p.thumbDone = true;
       const box = p.thumbBox.getBoundingClientRect();
@@ -861,7 +929,7 @@ class Reader {
       if (this.closed) break;
       p.thumbBox.append(c); p.thumbBox.classList.remove('is-empty');
     }
-    this.thumbBusy = false;
+    if (q === this.thumbQueue) this.thumbBusy = false;
   }
 
   /* ----- search ----- */
@@ -1220,19 +1288,18 @@ class Reader {
   /* ----- download and print ----- */
   // Both use the PUBLISHED bytes (watermark and QR), never the copy the reader shows. With a view patch those bytes are kept in publishedBytes;
   // without one the open document's own copy is the published file (doc.getData()).
-  fileName() {
-    const generic = this.docs.length < 2 && /^paper$/i.test(this.label);
-    return downloadName(this.subtitle, this.title, generic ? '' : this.label);
-  }
+  // named after the document whose bytes are here, not the one just pressed in the switch (they differ for a moment)
+  fileName() { return docFileName(this.subtitle, this.title, this.docs[this.shown].label, this.docs.map((d) => d.label)); }
   async download() {
     if (!this.doc) { this.say('The document is still loading.'); return; }
     this.say('Preparing the download…');
+    const name = this.fileName();
     let bytes = null;
     try { bytes = this.publishedBytes || await this.doc.getData(); } catch { /* the document is gone (the reader was closed) */ }
     if (this.closed) return;
     if (!bytes) { this.say('The download did not work. Close the reader and try again.'); return; }
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-    const a = h('a', { href: url, download: this.fileName(), class: 'ppr__sr', tabindex: '-1' });
+    const a = h('a', { href: url, download: name, class: 'ppr__sr', tabindex: '-1' });
     this.root.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
     this.say('Download started');
