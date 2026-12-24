@@ -20,10 +20,18 @@ export const CHANNELS = Object.freeze({
   passkey: 'cms:passkey',
   /** What the comment notifier in main knows: the counts of what waits (commentWatch.ts). With `true` it asks the server again first. */
   commentCounts: 'cms:comment-counts',
+  /** What the subscriber notifier in main knows (subscriberWatch.ts): how many are new and the total. With 'refresh' it asks
+   * the server again first; with 'seen' the person has looked at the list and nothing is new any more. */
+  subscriberCounts: 'cms:subscriber-counts',
   /** Video made by ffmpeg in main (video.ts): ops tools | pick | start | status | take | cancel | discard. */
   video: 'cms:video',
   /** App updates (updater.ts): ops state | check | download | install | later. Answers the whole UpdateState. */
   update: 'cms:update',
+  /** The website the person works on (sitePaths.ts): ops current | load | choose (arg: a site id the server listed). Answers SiteState. */
+  site: 'cms:site',
+  /** The editor's AI tools, run as one job in main (ai.ts): ops status | start | cancel | take | clear, each with the turn of the
+   * website the asking screen was made on. Answers text, a checked object or a picture as a data: address; never a provider's body. */
+  ai: 'cms:ai',
 } as const);
 
 /** Events main sends to every window; the only ones the renderer may listen to. A sign-out sends exactly one of
@@ -51,12 +59,26 @@ export const COMMENT_EVENTS = Object.freeze({
   open: 'app:open-comments',
 } as const);
 
+/** Events of the subscriber notifier, of the same kind as the comment notifier's. `changed`: ask subscriberCounts(); `open`:
+ * the person pressed the operating system's notice, show the Subscribers screen. */
+export const SUBSCRIBER_EVENTS = Object.freeze({
+  changed: 'app:subscribers-changed',
+  open: 'app:open-subscribers',
+} as const);
+
 /** The updater's event: the state moved, ask update.state(). It carries no data. */
 export const UPDATE_EVENTS = Object.freeze({ changed: 'app:update-state' } as const);
 
-export const APP_EVENTS: readonly string[] = Object.freeze([...Object.values(EVENTS), ...Object.values(COMMENT_EVENTS), ...Object.values(UPDATE_EVENTS)]);
+/** The AI job's event: its state moved (more text arrived, it ended), ask ai('status'). It carries no data. */
+export const AI_EVENTS = Object.freeze({ changed: 'app:ai-state' } as const);
+
+export const APP_EVENTS: readonly string[] = Object.freeze([...Object.values(EVENTS), ...Object.values(COMMENT_EVENTS), ...Object.values(SUBSCRIBER_EVENTS), ...Object.values(UPDATE_EVENTS), ...Object.values(AI_EVENTS)]);
 
 /** The operations of the update channel. */
+/** The operations of the site channel. */
+export const SITE_OPS = Object.freeze(['current', 'load', 'choose'] as const);
+export type SiteOp = (typeof SITE_OPS)[number];
+
 export const UPDATE_OPS = Object.freeze(['state', 'check', 'download', 'install', 'later'] as const);
 export type UpdateOp = (typeof UPDATE_OPS)[number];
 
@@ -81,6 +103,14 @@ export type UpdateState = { current: string; lastChecked: number | null } & (
 /** The notifier's counts (never a name, an address or comment text). `state`: none (signed out, locked, or a role without comments),
  * ok, not_connected (the server has no comments address or key yet), unavailable (the last asks failed). */
 export type CommentCounts = { state: 'none' | 'ok' | 'not_connected' | 'unavailable'; pending: number; needsReply: number };
+
+/** The subscriber notifier's counts (never an address). `fresh`: people who subscribed on the website since the list was last
+ * looked at; `total`: everyone subscribed now; `arrived` and `seq`: how many came in the latest arrival and its number, which
+ * goes up by one each time, so the page shows each arrival once. `state` as for comments (none: signed out, locked, not the
+ * owner, or a website without subscribers). */
+export type SubscriberCounts = { state: 'none' | 'ok' | 'not_connected' | 'unavailable'; fresh: number; total: number; arrived: number; seq: number };
+export const SUBSCRIBER_OPS = Object.freeze(['refresh', 'seen'] as const);
+export type SubscriberOp = (typeof SUBSCRIBER_OPS)[number];
 
 /** What every server call answers. `data` is parsed JSON, a Uint8Array for pictures, or null for 204. */
 export type CallResult =

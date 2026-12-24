@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { PICTURE_SPECS, BANNER_RATIO, VIDEO_MAX_BYTES, CAPTIONS_MAX_BYTES, QUALITY_LADDER, QUALITY_FLOOR, SSIM_GATE } from '../src/shared/media';
 import { ssim, lumaOf } from '../src/renderer/lib/ssim';
 
-const server = readFileSync(fileURLToPath(new URL('../../cms-worker/src/media-spec.js', import.meta.url)), 'utf8');
+const server = readFileSync(fileURLToPath(new URL('../site/cms-worker/src/media-spec.js', import.meta.url)), 'utf8');
 
 describe('the numbers match the server', () => {
   it('hero and page: 250,000 bytes, 1920 px, at least 1280 px wide', () => {

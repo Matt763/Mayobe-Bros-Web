@@ -56,7 +56,7 @@
   .title { margin: 0; display: flex; align-items: center; gap: 0.4rem; min-width: 0; font-size: 0.9375rem; font-weight: 500; color: var(--t-text); }
   .note { grid-column: 1 / -1; margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); }
   .toggle {
-    min-height: 1.75rem; padding: 0.15rem 0.6rem; font: inherit; font-size: 0.8125rem; font-weight: 400; border-radius: 8px;
+    min-height: 1.75rem; padding: 0.15rem 0.6rem; font: inherit; font-size: 0.8125rem; font-weight: 400; border-radius: var(--radius-sm);
     color: var(--t-text-muted); background: none; border: 1px solid var(--t-hairline); cursor: pointer;
     transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
   }

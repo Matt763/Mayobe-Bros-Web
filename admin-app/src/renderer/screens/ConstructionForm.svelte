@@ -148,7 +148,7 @@
 <style>
   .status {
     display: flex; align-items: center; gap: 1rem; padding: 1rem 1rem; margin-bottom: 1.25rem; border: 1px solid var(--t-border);
-    border-radius: 12px; background: var(--t-surface-strong);
+    border-radius: var(--radius); background: var(--t-surface-strong);
   }
   .status.on { border-color: var(--t-accent-fill); background: var(--t-accent-soft); }
   .bulb { flex: none; width: 0.85rem; height: 0.85rem; border-radius: 50%; background: var(--t-text-muted); opacity: 0.55; transition: opacity 0.2s, transform 0.2s; }
@@ -168,7 +168,7 @@
 
   .scope, .group { border: 0; margin: 0 0 1rem; padding: 0; min-width: 0; display: grid; gap: 0.5rem; }
   .scope legend, .group legend { padding: 0; margin-bottom: 0.5rem; font-size: 0.875rem; font-weight: 500; color: var(--t-text); }
-  .opt { display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.75rem 0.75rem; border: 1px solid var(--t-border); border-radius: 8px; cursor: pointer; transition: background-color 0.18s, border-color 0.18s; }
+  .opt { display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.75rem 0.75rem; border: 1px solid var(--t-border); border-radius: var(--radius-sm); cursor: pointer; transition: background-color 0.18s, border-color 0.18s; }
   .opt:hover { background: var(--t-accent-soft); }
   .opt.on { border-color: var(--t-accent-fill); background: var(--t-accent-soft); }
   .opt:has(input:focus-visible) { outline: 2px solid var(--t-focus); outline-offset: 2px; }
@@ -187,7 +187,7 @@
   .boxes.list { max-height: 15rem; overflow: auto; padding-right: 0.25rem; grid-template-columns: 1fr; }
   .check { display: flex; gap: 0.5rem; align-items: center; min-height: 2rem; font-weight: 500; overflow-wrap: anywhere; }
 
-  .preview { margin: 0.5rem 0 0; padding: 1rem 1rem; border: 1px dashed var(--t-border); border-radius: 12px; display: grid; gap: 0.25rem; }
+  .preview { margin: 0.5rem 0 0; padding: 1rem 1rem; border: 1px dashed var(--t-border); border-radius: var(--radius); display: grid; gap: 0.25rem; }
   .preview-eyebrow { margin: 0; font-size: 0.8125rem; font-weight: 500; color: var(--t-text-muted); }
   .preview-title { margin: 0; font-size: 1.125rem; font-weight: 500; color: var(--t-text); overflow-wrap: anywhere; }
   .preview-msg, .preview-eta { margin: 0; color: var(--t-text); overflow-wrap: anywhere; }

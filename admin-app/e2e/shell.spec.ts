@@ -101,6 +101,8 @@ test('owner: the CEO tag whole, a 60-character name inside a 256 px sidebar', as
   // signInApp opens Posts after landing (the Dashboard as the first page is checked in dashboard.spec)
   await expect(nav(win, 'Posts')).toHaveAttribute('aria-current', 'page');
   await expect(win.getByRole('link', { name: 'Visit site' })).toHaveAttribute('href', 'https://mayobebros.com/');
+  // one website behind this sign-in: no switcher (e2e/sites.spec.ts has two)
+  await expect(win.getByTestId('site-switcher')).toHaveCount(0);
   await shoot(win, 'owner-1440');
 });
 
@@ -142,7 +144,7 @@ test('owner: a theme choice survives a reload (main is the one source of truth):
     await expect(radio(pref === 'light' ? 'Light' : 'Dark')).toBeChecked();
     expect(await win.evaluate(() => [localStorage.getItem('mb-admin-theme'), (window as unknown as { mayobe: { theme: string } }).mayobe.theme])).toEqual([pref, pref]);
     expect(readFileSync(file, 'utf8')).toBe(JSON.stringify({ pref }));
-    expect(await native()).toEqual({ source: pref, bg: pref === 'dark' ? '#070d2b' : '#f4f7fc' });
+    expect(await native()).toEqual({ source: pref, bg: pref === 'dark' ? '#11100e' : '#f6f3ed' });
   }
   // the default menu (Reload, the developer tools) is gone on Windows and Linux
   expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu() === null)).toBe(process.platform !== 'darwin');

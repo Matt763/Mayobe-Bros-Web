@@ -6,8 +6,10 @@
   import Button from '../ui/Button.svelte';
   import { PUBLISH_TEXT, noteLength, type UnpublishMode } from '../lib/publish';
 
-  let { title, onConfirm, onCancel }: {
+  let { title, text = PUBLISH_TEXT.unpublishText, onConfirm, onCancel }: {
     title: string;
+    /** What happens, in one sentence (the posts list says it for several posts at once). */
+    text?: string;
     onConfirm: (mode: UnpublishMode, note: string) => void;
     onCancel: () => void;
   } = $props();
@@ -32,7 +34,7 @@
 </script>
 
 <Dialog bind:this={dlg} {title} describedBy="{uid}-text" {onCancel} initial={() => cancelBtn} class="unpublish-dialog">
-  <p class="text" id="{uid}-text">{PUBLISH_TEXT.unpublishText}</p>
+  <p class="text" id="{uid}-text">{text}</p>
   <fieldset class="modes">
     <legend>{PUBLISH_TEXT.unpublishChoose}</legend>
     {#each MODES as m (m)}
@@ -68,7 +70,7 @@
   .modes legend { padding: 0; margin-bottom: 0.5rem; font-size: 0.875rem; font-weight: 500; color: var(--t-text); }
   .mode {
     display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.75rem 0.75rem; border: 1px solid var(--t-border);
-    border-radius: 8px; cursor: pointer; transition: background-color 0.18s, border-color 0.18s;
+    border-radius: var(--radius-sm); cursor: pointer; transition: background-color 0.18s, border-color 0.18s;
   }
   .mode:hover { background: var(--t-accent-soft); }
   .mode.on { border-color: var(--t-accent-fill); background: var(--t-accent-soft); }

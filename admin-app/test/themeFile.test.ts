@@ -65,8 +65,8 @@ describe('writeThemeFile', () => {
 
 describe('the first paint', () => {
   it('uses the splash colours for the window background', () => {
-    expect(windowBackground(false)).toBe('#f4f7fc');
-    expect(windowBackground(true)).toBe('#070d2b');
+    expect(windowBackground(false)).toBe('#f6f3ed');
+    expect(windowBackground(true)).toBe('#11100e');
   });
   it('knows exactly the three choices', () => {
     expect(['light', 'dark', 'system'].every(isThemePref)).toBe(true);

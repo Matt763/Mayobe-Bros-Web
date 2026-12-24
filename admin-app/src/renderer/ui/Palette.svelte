@@ -178,7 +178,7 @@
   }
   .opt {
     position: relative; display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 0.75rem 0.5rem 0.75rem; min-width: 0;
-    font-size: 0.9375rem; color: var(--t-text); border-radius: 8px; cursor: pointer;
+    font-size: 0.9375rem; color: var(--t-text); border-radius: var(--radius-sm); cursor: pointer;
   }
   .opt[aria-selected='true'] { color: var(--t-nav-active); background: var(--t-nav-active-bg); font-weight: 500; }
   .opt[aria-selected='true']::before {

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
-  runQuality, targetsFor, createQualityCache, liveTotals, coverIssues, QUALITY_KEY, type QualityRow, type QualityTarget, type Fetched,
+  runQuality, targetsFor, createQualityCache, clearQualityStore, liveTotals, coverIssues, QUALITY_KEY, type QualityRow, type QualityTarget, type Fetched,
 } from '../src/renderer/lib/quality';
 import type { PostRow } from '../src/renderer/lib/posts';
 import type { Me } from '../src/renderer/lib/forms';
@@ -257,5 +257,47 @@ describe('liveTotals', () => {
       { slug: 'd', kind: 'live', warnings: 0, errors: 0, failed: 'network' },
     ] as QualityRow[];
     expect(liveTotals(rows)).toEqual({ posts: 2, warnings: 3, errors: 2, withErrors: 1, failed: 1 });
+  });
+});
+
+// Two websites, never mixed: the report of one website is kept apart from another's for the session, and a run that is still
+// going when the person changes website asks nothing more (main answers site_changed, and that is never asked again).
+describe('the quality report and two websites', () => {
+  it('each website has its own kept report; the first one keeps the key it had', () => {
+    const store = new MemStore();
+    const first = createQualityCache(store, 1);
+    first.set('live:a', { blob: 'b1', sig: 's', row: { slug: 'a', title: 'First site A', kind: 'live', errors: 0, warnings: 0, byKind: {}, words: 1, updated: null } } as never);
+    first.setMeta({ at: 5, complete: true, rows: [{ slug: 'a', title: 'First site A', kind: 'live', errors: 0, warnings: 0, byKind: {}, words: 1, updated: null }] });
+    expect([...store.m.keys()]).toEqual([QUALITY_KEY]);
+
+    const second = createQualityCache(store, 1, 'wildlife');
+    expect(second.meta()).toBe(null);
+    expect(second.get('live:a')).toBeUndefined(); // the same address on the other website: nothing of the first's
+    second.setMeta({ at: 9, complete: true, rows: [] });
+    expect([...store.m.keys()].sort()).toEqual([QUALITY_KEY, `${QUALITY_KEY}@wildlife`]);
+
+    expect(createQualityCache(store, 1).meta()?.rows[0].title).toBe('First site A');
+    second.clear();
+    expect([...store.m.keys()]).toEqual([QUALITY_KEY]);
+    // and a kept report that says another website than its key is not taken
+    store.setItem(`${QUALITY_KEY}@wildlife`, store.getItem(QUALITY_KEY)!);
+    expect(createQualityCache(store, 1, 'wildlife').meta()).toBe(null);
+  });
+
+  it('sign-out: the kept report of every website goes, and nothing else on this computer', () => {
+    const m = new Map<string, string>([[QUALITY_KEY, '{}'], [`${QUALITY_KEY}@wildlife`, '{}'], ['mb-admin-theme', 'dark'], [`${QUALITY_KEY}x`, 'not ours']]);
+    clearQualityStore({ get length() { return m.size; }, key: (i) => [...m.keys()][i] ?? null, removeItem: (k) => void m.delete(k) });
+    expect([...m.keys()]).toEqual(['mb-admin-theme', `${QUALITY_KEY}x`]);
+    expect(() => clearQualityStore(undefined)).not.toThrow();
+  });
+
+  it('a post the app may not ask about any more (the website changed) is not asked a second time, and nothing of it is kept', async () => {
+    const fetchOne = vi.fn(async (): Promise<Fetched> => {
+      throw new Error('site_changed');
+    });
+    const r = await run([row({ slug: 'a' }), row({ slug: 'b' })], me('owner', 'O'), fetchOne);
+    expect(fetchOne).toHaveBeenCalledTimes(2); // once each: never "once more after a short wait"
+    expect(r.got.map((x) => x.failed)).toEqual(['site_changed', 'site_changed']);
+    expect(r.cache.get('live:a')).toBeUndefined();
   });
 });

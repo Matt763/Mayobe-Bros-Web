@@ -33,7 +33,9 @@
     // (85,000) protects the Free plan's 100,000 a day. This account logged 245,243 and 193,725 on 14 and 15 December, which the
     // Free plan cannot serve, so it is on a paid plan and the guard was switching the counter off every afternoon. 1,000,000 is
     // a safety net for a runaway, not a quota. Lower it (never below 85,000) if the plan ever goes back to Free.
-    "STATS_ACCOUNT_OFF": "1000000"
+    "STATS_ACCOUNT_OFF": "1000000",
+    // The other websites this CMS writes for (src/sites.js). A plain list, never a secret.
+    "SITES": "[{\"id\":\"wildlife\",\"name\":\"Wildlife Universe\",\"origin\":\"https://www.wildlifeuniverse.org\",\"kind\":\"wildlife\",\"ghOwner\":\"Matt763\",\"ghRepo\":\"Wildlife-Universe-Static\",\"ghBranch\":\"main\",\"engageOrigin\":\"https://api-engage.wildlifeuniverse.org\",\"newsOrigin\":\"https://api-news.wildlifeuniverse.org\"}]"
   },
   // Every 15 minutes: the stats cron (src/stats/cron.js: budget guard, rollup, engagement, outside sources). One of the
   // 5 cron triggers a Workers Free account may have (the engage Worker uses 1). Phase 2 scheduling shares this trigger.
@@ -52,7 +54,13 @@
   // the cron's `engage` job logging "engage_failed (status 404)" while the engage Worker's own log shows no such request).
   // src/stats/cf.js engageFetchText uses env.ENGAGE first and falls back to ENGAGE_ORIGIN; src/comments.js does the same.
   // The Worker named here must exist in this account (worker/wrangler.jsonc "name").
-  "services": [{ "binding": "ENGAGE", "service": "mayobe-engage" }],
+  // SITE_WILDLIFE_ENGAGE and SITE_WILDLIFE_NEWS: Wildlife Universe's own readers' Workers (comments; newsletter), called by name like
+  // ENGAGE (src/upstream.js). Their tokens are the secrets SITE_WILDLIFE_ENGAGE_TOKEN and SITE_WILDLIFE_NEWS_TOKEN.
+  "services": [
+    { "binding": "ENGAGE", "service": "mayobe-engage" },
+    { "binding": "SITE_WILDLIFE_ENGAGE", "service": "wildlife-engage" },
+    { "binding": "SITE_WILDLIFE_NEWS", "service": "wildlife-news" }
+  ],
   "r2_buckets": [
     {
       "binding": "MEDIA",

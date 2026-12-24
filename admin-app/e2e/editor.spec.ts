@@ -102,11 +102,11 @@ test('Posts lists the live posts with filters; results and past-papers rows are 
   await signIn();
   const list = win.getByRole('table', { name: 'Posts' });
   await expect(list.getByRole('row').nth(1)).toBeVisible({ timeout: 20_000 });
-  // newest first, and a live post's author (not in the site's data files) is a dash read as "Not listed"
-  const dates = await list.locator('tbody tr td:nth-child(5)').allTextContents();
+  // newest first, and a live post's author (not in the site's data files) is a dash read as "Not listed" The first column is the row's checkbox (owner and admin).
+  const dates = await list.locator('tbody tr td:nth-child(6)').allTextContents();
   expect(dates.length).toBeGreaterThan(5);
   expect([...dates].sort().reverse()).toEqual(dates);
-  await expect(list.locator('tbody tr').first().locator('td').nth(3)).toHaveText(/^—\s*Not listed$/);
+  await expect(list.locator('tbody tr').first().locator('td').nth(4)).toHaveText(/^—\s*Not listed$/);
   await win.getByLabel('Search posts').fill('internship');
   await expect(list.getByRole('button', { name: /internship/i }).first()).toBeVisible();
   await win.getByLabel('Search posts').fill('necta-csee-results-2025');
@@ -132,7 +132,7 @@ test('opening a published post and leaving it untouched makes no draft; the firs
   test.setTimeout(180_000);
   type Row = { title: string; slug: string; status: string; draftId?: string };
   const rowOf = async (word: string): Promise<Row | undefined> => {
-    const r = (await win.evaluate(() => (window as any).cms.call('posts.list'))) as { ok: boolean; data: Row[] };
+    const r = (await win.evaluate(() => (window as any).e2eCall('posts.list'))) as { ok: boolean; data: Row[] };
     expect(r.ok).toBe(true);
     return r.data.find((x) => x.title.toLowerCase().includes(word));
   };
@@ -154,7 +154,7 @@ test('opening a published post and leaving it untouched makes no draft; the firs
   const afterOpen = await rowOf('internship');
   expect(afterOpen!.status, 'opening a post must not make it a draft').toBe('live');
   expect(afterOpen!.draftId).toBeUndefined();
-  const view = (await win.evaluate((s) => (window as any).cms.call('posts.get', { slug: s }), before!.slug)) as { ok: boolean; data: { draft: unknown } };
+  const view = (await win.evaluate((s) => (window as any).e2eCall('posts.get', { slug: s }), before!.slug)) as { ok: boolean; data: { draft: unknown } };
   expect(view.data.draft).toBeNull();
 
   // open it again and type: now there is a draft

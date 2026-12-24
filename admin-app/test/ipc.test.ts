@@ -146,7 +146,13 @@ describe('registerIpc', () => {
 
   it('passes checked arguments on', async () => {
     await handlers.get(CHANNELS.call)!(own, 'team.patch', { userId: '3' }, { role: 'admin' });
-    expect(api.call).toHaveBeenCalledWith('team.patch', { userId: '3' }, { role: 'admin' });
+    // no turn given: -1 is passed, which is never the turn, so a call for a website's own address would be refused (api.ts)
+    expect(api.call).toHaveBeenCalledWith('team.patch', { userId: '3' }, { role: 'admin' }, -1);
+    await handlers.get(CHANNELS.call)!(own, 'posts.list', {}, undefined, 7);
+    expect(api.call).toHaveBeenLastCalledWith('posts.list', {}, undefined, 7);
+    for (const bad of [-1, 1.5, '7', null, Number.MAX_SAFE_INTEGER + 2]) {
+      await expect(Promise.resolve().then(() => handlers.get(CHANNELS.call)!(own, 'posts.list', {}, undefined, bad)), String(bad)).rejects.toThrow();
+    }
     await handlers.get(CHANNELS.login)!(own, 'a@b.co', 'pw');
     expect(api.login).toHaveBeenCalledWith('a@b.co', 'pw');
     await handlers.get(CHANNELS.accept)!(own, 'a@b.co', 'ABCDE23456', 'pw');

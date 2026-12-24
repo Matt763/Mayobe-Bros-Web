@@ -3,13 +3,15 @@
   // makes it a WebP at the hero budget (lib/picture.ts, 1920 px, 250 KB) and shows the size before and after and how close it is to
   // the original; "Publish this picture" sends it in ONE commit with the one changed picture path, and the build is followed here.
   import { onMount, onDestroy } from 'svelte';
-  import { cms, safe } from '../lib/cms';
+  import { siteCms, safe } from '../lib/cms';
   import { SITE_ORIGIN } from '../lib/publish';
   import { toWebp, convertErrorOf, dataUrlOf, kb, ssimWords, PICTURE_TEXT, type Converted } from '../lib/picture';
   import { PICTURES_TEXT as T, asPictureView, groupSlots, toBase64, isBanner, pictureFailure, type PictureView } from '../lib/sitePictures';
   import Button from '../ui/Button.svelte';
   import Loader from '../ui/Loader.svelte';
   import BuildStatus from '../components/BuildStatus.svelte';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let view = $state<PictureView | null>(null);
   let loading = $state(true);
@@ -177,15 +179,15 @@
   .muted { color: var(--t-text-muted); font-size: 0.875rem; margin: 0; }
   .path { word-break: break-all; }
   .slots { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
-  .slot { display: flex; gap: 1rem; align-items: flex-start; border: 1px solid var(--t-border); border-radius: 12px; padding: 0.75rem; }
-  .thumb { width: 10rem; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: var(--t-surface-strong); flex: none; }
+  .slot { display: flex; gap: 1rem; align-items: flex-start; border: 1px solid var(--t-border); border-radius: var(--radius); padding: 0.75rem; }
+  .thumb { width: 10rem; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--radius-sm); background: var(--t-surface-strong); flex: none; }
   .body { display: grid; gap: 0.25rem; min-width: 0; flex: 1; }
   .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.25rem; }
   .line { margin: 0; display: flex; align-items: center; gap: 0.5rem; font-weight: 500; }
   .line.err { color: var(--err); }
   .status { margin: 0.25rem 0 0; }
   .result { display: grid; gap: 0.5rem; margin-top: 0.5rem; }
-  .after { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--t-border); }
+  .after { max-width: 100%; height: auto; border-radius: var(--radius-sm); border: 1px solid var(--t-border); }
   dl { margin: 0; display: grid; gap: 0.25rem; }
   dl div { display: flex; gap: 0.5rem; flex-wrap: wrap; }
   dt { font-weight: 500; min-width: 4rem; }

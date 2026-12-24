@@ -270,8 +270,8 @@
   .cov .cnt { font-weight: 500; }
   .muted-word { color: var(--t-text-muted); }
   .slow { display: inline-flex; align-items: center; gap: 0.5rem; margin: 0; font-weight: 500; color: var(--t-warn); }
-  .view { display: inline-flex; gap: 0.25rem; margin: 1rem 1.25rem 0.25rem; padding: 0.25rem; border: 1px solid var(--t-border); border-radius: 8px; }
-  .seg { padding: 0.25rem 0.75rem; font: inherit; font-size: 0.875rem; font-weight: 500; color: var(--t-text-muted); background: none; border: 0; border-radius: 8px; cursor: pointer; }
+  .view { display: inline-flex; gap: 0.25rem; margin: 1rem 1.25rem 0.25rem; padding: 0.25rem; border: 1px solid var(--t-border); border-radius: var(--radius-sm); }
+  .seg { padding: 0.25rem 0.75rem; font: inherit; font-size: 0.875rem; font-weight: 500; color: var(--t-text-muted); background: none; border: 0; border-radius: var(--radius-sm); cursor: pointer; }
   .seg[aria-pressed='true'] { color: var(--t-text); background: var(--t-surface-strong); }
   .seg:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .empty { margin: 0.5rem 1.25rem 1rem; color: var(--t-text-muted); }

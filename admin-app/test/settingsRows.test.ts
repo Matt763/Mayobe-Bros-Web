@@ -15,14 +15,19 @@ describe('a connection row', () => {
     for (const row of rows) {
       const outside = row.replace(/<Menu[\s\S]*?<\/Menu>/g, '');
       expect(outside).toMatch(/'Change' : 'Set'\}<span class="visually-hidden"> \{LABEL\[n\]\}<\/span>/);
-      for (const word of ['Test', 'Restore previous', 'Remove']) expect(outside).not.toMatch(new RegExp(`>${word}<span class="visually-hidden">`));
+      for (const word of ['Restore previous', 'Remove']) expect(outside).not.toMatch(new RegExp(`>${word}<span class="visually-hidden">`));
     }
+    // Test is outside the menu in one place only: next to the key of an AI service (its card shows it), and then it is not in the menu too
+    const tests = rows.map((row) => row.replace(/<Menu[\s\S]*?<\/Menu>/g, '').match(/>Test<span class="visually-hidden">/g)?.length ?? 0);
+    expect(tests).toEqual([1, 0]);
+    expect(rows[0]).toMatch(/\{#if g\.provider && r\.set\}\s*<Button size="sm" variant="ghost"[^\n]{0,80}>Test</);
+    expect(rows[0]).toMatch(/\{#if r\.set && !g\.provider\}\s*<button type="button" role="menuitem"[^\n]{0,90}>Test</);
     const menus = [...settings.matchAll(/<Menu[\s\S]*?<\/Menu>/g)].map((m) => m[0]).join('\n');
     for (const word of ['Test', 'Restore previous', 'Remove']) expect(menus).toContain(`${word}<span class="visually-hidden"> {LABEL[n]}</span></button>`);
     expect(menus).toContain('role="menuitem"');
     // the menu button says whose menu it is, and is only drawn when the menu holds something
     expect(settings).toContain('label="More actions for {LABEL[n]}"');
-    expect(settings).toMatch(/\{#if r\.set \|\| r\.canRestore\}\s*<Menu/);
+    expect(settings).toMatch(/\{#if g\.provider \? r\.canRestore \|\| r\.source === 'vault' : r\.set \|\| r\.canRestore\}\s*<Menu/);
     expect(settings).toMatch(/\{#if r\.source === 'vault'\}\s*<Menu/);
   });
   it('says the status in one word and the source in a quiet line', () => {
@@ -30,7 +35,8 @@ describe('a connection row', () => {
     expect(settings).toMatch(/class="meta">\{joined\(sourceText\(r\), hintText\(r\.hint\), changedText\(r\)\)\}/);
   });
   it('keeps the keys that stay on the server as one quiet note, not a card', () => {
-    const kept = settings.slice(settings.indexOf('<section class="kept"'));
+    const from = settings.indexOf('<section class="kept"');
+    const kept = settings.slice(from, settings.indexOf('</section>', from));
     expect(kept).toContain('data-testid="kept"');
     expect(kept).not.toContain('flat');
     expect(kept).not.toContain('class="card');
@@ -51,6 +57,31 @@ describe('the row menu follows the menu button pattern', () => {
     expect(menu).toMatch(/\.more \{[^}]*width: 2\.75rem; height: 2\.75rem/);
     expect(menu).toMatch(/min-height: 2\.5rem/);
     expect(menu).toMatch(/@media \(prefers-reduced-motion: no-preference\) \{\s*\.list \{ animation/);
+  });
+});
+
+describe('the sections', () => {
+  it('are tabs: one is open, the arrows move between them, and the open one is remembered in memory only', () => {
+    expect(settings).toContain('role="tablist"');
+    expect(settings).toMatch(/role="tab"[^>]*aria-selected=\{section === s\.id\}/);
+    expect(settings).toMatch(/tabindex=\{section === s\.id \? 0 : -1\}/);
+    expect(settings).toContain('role="tabpanel"');
+    for (const key of ['ArrowRight', 'ArrowLeft', 'Home', 'End']) expect(settings).toContain(`'${key}'`);
+    expect(settings).toMatch(/<script module lang="ts">[\s\S]*let lastSection: SectionId = 'ai';/);
+    for (const bad of ['localStorage', 'sessionStorage']) expect(settings).not.toContain(bad);
+  });
+  it('a tab that holds a key needing a look says so in words as well as with a mark', () => {
+    expect(settings).toMatch(/needsLook\(s\)\}<span class="flag"[^>]*><Icon name="circle-alert"[^>]*\/><span class="visually-hidden">\(needs attention\)<\/span>/);
+  });
+  it('the card of an AI service says On or Not set up with a mark and a word', () => {
+    expect(settings).toMatch(/providerState\(secretOf\(g\.provider\)\)/);
+    expect(settings).toMatch(/class="pstate \{ps\.tone\}"[\s\S]{0,260}\{ps\.text\}/);
+  });
+  it('the movement is the tab line alone, and only when motion is welcome', () => {
+    const css = settings.slice(settings.indexOf('<style'));
+    expect(css.match(/transition:/g)).toHaveLength(1);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: no-preference\) \{\s*\.tab::after \{ transition: transform var\(--dur-small\) var\(--spring-soft\), opacity var\(--dur-fast\) var\(--ease-move\); \}/);
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/);
   });
 });
 

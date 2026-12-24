@@ -1,9 +1,10 @@
-// Settings > Connections, the pure parts (no DOM, so the unit tests run in Node): reading the server's answer, the groups on the
-// screen, the status words, the step-up clock and the sentence for each refusal. A key's value is never in any of these: the
+// Settings, the pure parts (no DOM, so the unit tests run in Node): reading the server's answer, the sections and groups on the
+// screen (AI tools, Email, Statistics, Readers, Kept on the server), the status words, the step-up clock and the sentence for each
+// refusal. A key's value is never in any of these: the
 // server sends only the name, whether it is set, where it comes from, the last 4 characters of a token, who changed it and when,
 // and the parser here copies only those fields (a stray one is dropped).
 import type { CallResult } from '../../shared/ipc';
-import { VAULT_SECRETS, VAULT_PLAIN, type SecretName, type PlainName } from '../../shared/vault';
+import { VAULT_SECRETS, VAULT_PLAIN, plainChoices, type SecretName, type PlainName } from '../../shared/vault';
 import { CAPS } from '../../shared/caps';
 import { MESSAGES, generalMessage, waitText } from './forms';
 import { OTP_TEXT } from './otp';
@@ -36,6 +37,8 @@ export interface PlainRow {
   set: boolean;
   source: Source;
   value: string;
+  /** What the server uses when nothing is saved (the AI settings have one); empty for a setting without a default. */
+  default: string;
   updatedBy: string | null;
   updatedAt: number | null;
 }
@@ -73,50 +76,83 @@ export const CONN_TEXT = {
   valueLong: 'That is too long.',
   notKeyFile: 'That is not a Google service account key file.',
   badSetting: 'That is not a valid value for this setting.',
+  badModel: 'A model name has only small letters, digits, dots and hyphens.',
+  aiLead: 'A saved key switches its tools on. Keys are made in the Claude Console, on the OpenAI platform and in Google AI Studio.',
+  keptLead: 'These cannot be seen or changed from the app. Change them in Cloudflare, with the steps in the server’s README.',
   fileType: 'Choose a .json file.',
   fileSize: 'That file is too large to be a key file.',
   fileEmpty: 'That file is empty.',
   fileRead: 'The file could not be read.',
 } as const;
 
-/** The groups the screen shows: what the connections are for, and which names belong together. */
+/** One card of a section: what its rows are for, and which names belong together. */
 export interface Group {
   id: string;
   title: string;
   text: string;
   secrets: SecretName[];
   settings: PlainName[];
+  /** An AI service: the key that switches it on. Its card says On or Not set up, and shows Test next to the key. */
+  provider?: SecretName;
+  /** One more short line under the card's words. */
+  tip?: string;
 }
-export const GROUPS: readonly Group[] = Object.freeze([
+/** One section of Settings (a tab). The last one, "Kept on the server", has no groups: it is the read-only list. */
+export interface Section {
+  id: 'ai' | 'email' | 'stats' | 'readers' | 'kept';
+  title: string;
+  /** One line under the tabs; empty for most. */
+  lead: string;
+  groups: Group[];
+}
+export const SECTIONS: readonly Section[] = Object.freeze([
+  {
+    id: 'ai',
+    title: 'AI tools',
+    lead: CONN_TEXT.aiLead,
+    groups: [
+      { id: 'claude', title: 'Claude', text: 'Main writer', secrets: ['ANTHROPIC_API_KEY'], settings: ['AI_CLAUDE_MODEL'], provider: 'ANTHROPIC_API_KEY', tip: 'A Max, Ultra or Team plan includes API credits you can claim on claude.ai.' },
+      { id: 'openai', title: 'OpenAI', text: 'Second writer, used when Claude cannot answer', secrets: ['OPENAI_API_KEY'], settings: ['AI_OPENAI_MODEL'], provider: 'OPENAI_API_KEY' },
+      { id: 'gemini', title: 'Gemini', text: 'Pictures', secrets: ['GEMINI_API_KEY'], settings: ['AI_IMAGE_MODEL'], provider: 'GEMINI_API_KEY' },
+      { id: 'access', title: 'Access', text: '', secrets: [], settings: ['AI_ACCESS'] },
+    ],
+  },
   {
     id: 'email',
     title: 'Email',
-    text: 'Sign-in one-time passwords (OTPs), alerts and notices',
-    secrets: ['RESEND_API_KEY'],
-    settings: ['MAIL_FROM'],
+    lead: '',
+    groups: [{ id: 'email', title: 'Email', text: 'Sign-in one-time passwords (OTPs), alerts and notices', secrets: ['RESEND_API_KEY'], settings: ['MAIL_FROM'] }],
   },
   {
-    id: 'cloudflare',
-    title: 'Cloudflare',
-    text: 'Visit and page speed numbers for the Stats screens',
-    secrets: ['CF_API_TOKEN'],
-    settings: ['CF_ACCOUNT_ID', 'CWA_SITE_TAG'],
+    id: 'stats',
+    title: 'Statistics',
+    lead: '',
+    groups: [
+      { id: 'cloudflare', title: 'Cloudflare', text: 'Visit and page speed numbers for the Stats screens', secrets: ['CF_API_TOKEN'], settings: ['CF_ACCOUNT_ID', 'CWA_SITE_TAG'] },
+      {
+        id: 'google',
+        title: 'Google Search Console',
+        text: 'Search results data. Use the key file, or all three sign-in values',
+        secrets: ['GOOGLE_SA_KEY', 'GOOGLE_GSC_CLIENT', 'GOOGLE_GSC_SECRET', 'GOOGLE_GSC_REFRESH'],
+        settings: ['GSC_PROPERTY'],
+      },
+    ],
   },
   {
-    id: 'comments',
-    title: 'Comments and reads server',
-    text: 'Comment and read counts for the Stats screens',
-    secrets: ['ENGAGE_ADMIN_TOKEN'],
-    settings: [],
+    id: 'readers',
+    title: 'Readers',
+    lead: '',
+    groups: [
+      { id: 'comments', title: 'Comments and reads server', text: 'Comment and read counts for the Stats screens', secrets: ['ENGAGE_ADMIN_TOKEN'], settings: [] },
+      { id: 'redlist', title: 'IUCN Red List', text: 'Wildlife Universe: the Red List check in the editor', secrets: ['IUCN_API_TOKEN'], settings: [] },
+    ],
   },
-  {
-    id: 'google',
-    title: 'Google Search Console',
-    text: 'Search results data. Use the key file, or all three sign-in values',
-    secrets: ['GOOGLE_SA_KEY', 'GOOGLE_GSC_CLIENT', 'GOOGLE_GSC_SECRET', 'GOOGLE_GSC_REFRESH'],
-    settings: ['GSC_PROPERTY'],
-  },
+  { id: 'kept', title: 'Kept on the server', lead: CONN_TEXT.keptLead, groups: [] },
 ]);
+export type SectionId = Section['id'];
+/** Every card, in the order of the sections. */
+export const GROUPS: readonly Group[] = Object.freeze(SECTIONS.flatMap((s) => s.groups));
+export const sectionOf = (id: unknown): Section => SECTIONS.find((s) => s.id === id) ?? SECTIONS[0];
 
 export const LABEL: Readonly<Record<SecretName | PlainName, string>> = Object.freeze({
   RESEND_API_KEY: 'Resend key',
@@ -126,11 +162,21 @@ export const LABEL: Readonly<Record<SecretName | PlainName, string>> = Object.fr
   GOOGLE_GSC_CLIENT: 'Google client',
   GOOGLE_GSC_SECRET: 'Google secret',
   GOOGLE_GSC_REFRESH: 'Google refresh token',
+  ANTHROPIC_API_KEY: 'Claude key (Anthropic)',
+  OPENAI_API_KEY: 'OpenAI key',
+  GEMINI_API_KEY: 'Gemini key (Google)',
+  IUCN_API_TOKEN: 'IUCN Red List key',
   CF_ACCOUNT_ID: 'Cloudflare account',
   CWA_SITE_TAG: 'Web Analytics site tag',
   GSC_PROPERTY: 'Search Console property',
   MAIL_FROM: 'Email sender',
+  AI_CLAUDE_MODEL: 'Claude model',
+  AI_OPENAI_MODEL: 'OpenAI model',
+  AI_IMAGE_MODEL: 'Gemini picture model',
+  AI_ACCESS: 'Who can use the AI tools',
 });
+/** The name inside a sentence ("Change who can use the AI tools"); the label itself for the others. */
+export const labelIn = (n: SecretName | PlainName): string => (n === 'AI_ACCESS' ? 'who can use the AI tools' : LABEL[n]);
 
 /** One short line under a name: what it is. */
 export const HELP: Readonly<Record<SecretName | PlainName, string>> = Object.freeze({
@@ -141,11 +187,39 @@ export const HELP: Readonly<Record<SecretName | PlainName, string>> = Object.fre
   GOOGLE_GSC_CLIENT: 'The client of the Google sign-in.',
   GOOGLE_GSC_SECRET: 'The secret of the Google sign-in.',
   GOOGLE_GSC_REFRESH: 'The refresh token of the Google sign-in.',
+  ANTHROPIC_API_KEY: 'Made in the Claude Console.',
+  OPENAI_API_KEY: 'Made on the OpenAI platform.',
+  GEMINI_API_KEY: 'Made in Google AI Studio.',
+  IUCN_API_TOKEN: 'The key of the IUCN Red List API.',
   CF_ACCOUNT_ID: 'The account the statistics are read from.',
   CWA_SITE_TAG: 'The site tag of Cloudflare Web Analytics.',
   GSC_PROPERTY: 'The site as Search Console names it.',
   MAIL_FROM: 'Who the emails come from, for example Name <address>.',
+  AI_CLAUDE_MODEL: 'The model Claude writes with.',
+  AI_OPENAI_MODEL: 'The model name as OpenAI writes it.',
+  AI_IMAGE_MODEL: 'The model name as Google writes it.',
+  AI_ACCESS: 'The server refuses everyone else.',
 });
+
+/** The plain name of each answer of a setting that is a choice. */
+export const CHOICE_LABEL: Readonly<Record<string, string>> = Object.freeze({
+  'claude-opus-5-6': 'Opus 5.6 (best writing)',
+  'claude-sonnet-5-6': 'Sonnet 5.6 (faster, cheaper)',
+  'claude-haiku-5-5': 'Haiku 5.5 (fastest, cheapest)',
+  'claude-fable-5-2': 'Fable 5.2 (most capable, costs most)',
+  owner: 'Only me',
+  admins: 'Me and admins',
+  team: 'Everyone who writes',
+});
+/** The answers of a setting that is a choice (value and plain name), or null for free text. */
+export function choicesOf(name: PlainName): { value: string; label: string }[] | null {
+  const c = plainChoices(name);
+  return c ? c.map((value) => ({ value, label: CHOICE_LABEL[value] ?? value })) : null;
+}
+/** The value a plain setting is using: the saved one or the server's own, else its default; empty when there is none. */
+export const inUse = (r: { set: boolean; value: string; default: string }): string => (r.set ? r.value : r.default);
+/** A value as the screen writes it: the plain name of a choice, the value itself otherwise. */
+export const valueText = (name: PlainName, value: string): string => (plainChoices(name) && CHOICE_LABEL[value]) || value;
 
 export const KEPT_LABEL: Readonly<Record<string, string>> = Object.freeze({
   PEPPER: 'Sign-in secret',
@@ -187,6 +261,7 @@ function plainRow(name: PlainName, o: Record<string, unknown>): PlainRow {
     set,
     source: set ? src : 'none',
     value: set && typeof o.value === 'string' ? plainText(o.value).slice(0, CAPS.plainValue) : '',
+    default: typeof o.default === 'string' ? plainText(o.default).slice(0, CAPS.plainValue) : '',
     updatedBy: nameOrNull(o.updatedBy),
     updatedAt: stamp(o.updatedAt),
   };
@@ -228,6 +303,12 @@ export function statusOf(r: { source: Source; set: boolean; unreadable?: boolean
   return { text: 'Not set', tone: 'none' };
 }
 
+/** An AI service at a glance: On (its key is saved), Not set up, or Needs attention. Its tools work only when it is On. */
+export function providerState(r: { source: Source; set: boolean; unreadable?: boolean; forced?: boolean }): { text: string; tone: Tone } {
+  const st = statusOf(r);
+  return { tone: st.tone, text: st.tone === 'ok' ? 'On' : st.tone === 'attention' ? st.text : 'Not set up' };
+}
+
 /** Where the value in use comes from, in words; empty when nothing is set. */
 export function sourceText(r: { source: Source; set: boolean }): string {
   if (r.set && r.source === 'vault') return 'Set in the app';
@@ -236,6 +317,8 @@ export function sourceText(r: { source: Source; set: boolean }): string {
 }
 
 export const hintText = (hint: string): string => (hint ? `Ends in ${hint}` : '');
+/** The same for a plain setting, where a setting with a default that nobody changed says so. */
+export const plainSource = (r: { source: Source; set: boolean; default: string }): string => sourceText(r) || (r.default ? 'Default' : '');
 
 const whenText = (t: number) => new Date(t).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 /** "Changed by Name on Dec 9, 2026, 09:30"; empty for a value that comes from the server's own settings. */

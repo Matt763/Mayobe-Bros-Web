@@ -18,7 +18,7 @@
   import { markdown as mdLang, markdownLanguage } from '@codemirror/lang-markdown';
   import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
   import { tags as t } from '@lezer/highlight';
-  import { cms, safe } from '../lib/cms';
+  import { siteCms, safe } from '../lib/cms';
   import { me, editorFlush, locked, paletteOpen } from '../lib/stores';
   import { matchShortcut, editorShortcutKeymap, repeatedToggle, type ShortcutId } from '../lib/shortcuts';
   import { toast } from '../ui/toast';
@@ -33,6 +33,8 @@
   import { frontMatterProblems } from '../lib/rules';
   import { SERVER_TEXT } from '../lib/serverErrors';
   import EditorTop from '../components/editor/EditorTop.svelte';
+  import Assistant, { type Range, type SeoKey } from '../components/editor/Assistant.svelte';
+  import { asAiInfo, headingAbove, tagsFrom, applyCorrection, type AiInfo } from '../lib/ai';
   import StatusBar from '../components/editor/StatusBar.svelte';
   import LiveOverlays from '../components/editor/LiveOverlays.svelte';
   import EditBlockDialog from '../components/editor/EditBlockDialog.svelte';
@@ -49,7 +51,7 @@
   import Preview from '../components/Preview.svelte';
   import PicturePicker from '../components/PicturePicker.svelte';
   import VideoPicker from '../components/VideoPicker.svelte';
-  import { insertAt, picturesInBody, removePicture, PICTURE_TEXT } from '../lib/picture';
+  import { insertAt, picturesInBody, removePicture, PICTURE_TEXT, toWebp, convertErrorOf, pictureName, putFreeName, pictureBlock, dataUrlOf } from '../lib/picture';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import PublishDialog from '../components/PublishDialog.svelte';
   import BuildStatus from '../components/BuildStatus.svelte';
@@ -60,6 +62,8 @@
   import {
     PUBLISH_TEXT, REASON_MIN, reasonLength, asPublished, asConflict, publishProblem, clearLocalCopies, postUrl, EARLIER_TEXT, keepEarlierText, readEarlierText, dropEarlierText, type Conflict,
   } from '../lib/publish';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let {
     draftId,
@@ -325,6 +329,99 @@
   ]));
   // this draft's own pictures shown in the text (they can be removed here)
   const inlinePictures = $derived(picturesInBody(body).filter((n) => media.has(n)));
+
+  // ---------- the assistant (components/editor/Assistant.svelte) ----------
+  // The server says whether the AI tools are open to this person on this website (GET ai); until it has, and when it says
+  // no, there is no entry. The panel never changes the article by itself: each function below runs on a button of the panel.
+  let aiInfo = $state<AiInfo | null>(null);
+  let assistantOpen = $state(false);
+  let assistantButton: HTMLButtonElement | undefined = $state();
+  async function loadAi() {
+    const r = await safe(() => cms.call('ai.get'));
+    const got = r.ok ? asAiInfo(r.data) : null;
+    aiInfo = got?.allowed ? got : null;
+  }
+  async function closeAssistant() {
+    assistantOpen = false;
+    await tick();
+    assistantButton?.focus();
+  }
+  const aiRead = () => ({
+    title: typeof data.title === 'string' ? data.title : '',
+    body: view ? view.state.doc.toString() : body,
+    selected: '',
+    category: typeof data.category === 'string' ? data.category : '',
+    label: typeof data.label === 'string' ? data.label : '',
+  });
+  function aiSelection(): Range {
+    if (!view) return { from: body.length, to: body.length, text: '' };
+    const m = view.state.selection.main;
+    return { from: m.from, to: m.to, text: view.state.sliceDoc(m.from, m.to) };
+  }
+  const aiHeading = () => (view ? headingAbove(view.state.doc.toString(), view.state.selection.main.head, 'markdown') : '');
+  /** One change of the assistant, as one step of the text's own Undo. */
+  function aiChange(from: number, to: number, insert: string) {
+    if (!view) return;
+    view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: 'input.assistant' });
+  }
+  function aiInsert(text: string, how: 'cursor' | 'range' | 'all', range?: Range): boolean {
+    if (!view) return false;
+    const doc = view.state.doc.toString();
+    if (how === 'all') {
+      aiChange(0, doc.length, text.trim() + '\n');
+      return true;
+    }
+    if (how === 'range' && range && doc.slice(range.from, range.to) === range.text) {
+      aiChange(range.from, range.to, text.trim());
+      return true;
+    }
+    const e = insertAt(doc, view.state.selection.main.head, text.trim());
+    aiChange(e.from, e.to, e.insert);
+    return how === 'cursor';
+  }
+  function aiCorrection(original: string, suggestion: string): boolean {
+    if (!view) return false;
+    const c = applyCorrection(view.state.doc.toString(), original, suggestion);
+    if (!c) return false;
+    aiChange(c.from, c.to, suggestion);
+    return true;
+  }
+  function aiSeo(key: SeoKey, value: string | string[]) {
+    if (key === 'keywords') data.tags = tagsFrom(Array.isArray(value) ? value : [], site.tags, Array.isArray(data.tags) ? (data.tags as unknown[]).filter((x): x is string => typeof x === 'string') : []);
+    else data[key === 'seoTitle' ? 'metaTitle' : key] = String(value).replace(/\s+/g, ' ').trim();
+    changed();
+  }
+  /** A picture the assistant made: converted and uploaded as any other picture of the post (lib/picture.ts), then used. */
+  async function aiPicture(picture: Blob, alt: string, credit: string, as: 'cover' | 'inline'): Promise<string> {
+    let out;
+    try {
+      out = await toWebp(picture, { kind: as === 'cover' ? 'cover' : 'inline' });
+    } catch (e) {
+      return convertErrorOf(e);
+    }
+    const kind = as === 'cover' ? 'cover' : 'inline';
+    // a cover that is this draft's own file is replaced under its name, as the cover's own form does (PicturePicker): a new
+    // file for every try would fill the draft's ten pictures with covers nobody can see or remove
+    const now = as === 'cover' ? fieldPicture(data.image) : undefined;
+    const own = now && media.has(now) ? now : null;
+    if (!pictureName(kind, slug, taken, own)) return PICTURE_TEXT.slugFirst;
+    const id = await ensureDraft();
+    if (!id) return PICTURE_TEXT.noDraft;
+    const bytes = new Uint8Array(await out.blob.arrayBuffer());
+    const sent = await putFreeName(kind, slug, taken, own, (name) => safe(() => cms.call('media.put', { draftId: id, name }, bytes)));
+    if (!sent.ok) return sent.error;
+    onMedia(sent.name, await dataUrlOf(out.blob));
+    if (as === 'cover') {
+      data.image = `assets/posts/${sent.name}`;
+      data.imageAlt = alt;
+      data.imageCredit = credit;
+      changed();
+    } else if (view) {
+      const e = insertAt(view.state.doc.toString(), view.state.selection.main.head, pictureBlock(alt, sent.name, credit));
+      aiChange(e.from, e.to, e.insert);
+    }
+    return '';
+  }
 
   /** The server draft's id; a new post is saved first (that makes its draft). */
   async function ensureDraft(): Promise<string | null> {
@@ -1078,6 +1175,7 @@
 
   onMount(() => {
     void load();
+    void loadAi();
     editorFlush.set(flushAll);
     // a save refused while the app was locked is sent once it is unlocked
     const offLock = locked.subscribe((v) => {
@@ -1105,12 +1203,18 @@
   <ConfirmDialog title="Leave?" text={AUTOSAVE_TEXT.leave} confirmLabel="Leave" onConfirm={() => { askLeave = false; onClose(); }} onCancel={() => (askLeave = false)} />
 {/if}
 
-<div class="editor" class:focus={focusMode}>
+<div class="editor" class:focus={focusMode} class:ai-open={assistantOpen && !!aiInfo && !published}>
   <EditorTop heading={openedNew ? 'New post' : 'Edit post'} words={stats.words} minutes={stats.minutes} showActions={!published}
     {panelOpen} onTogglePanel={togglePanel} {previewOpen} onPreview={togglePreview} bind:previewButton
     saveDisabled={!saver || saveStatus === 'conflict' || (isNew && !touched)} saveTitle={isNew && !touched ? 'Nothing to save yet.' : undefined} onSave={save}
     {canPublish} {publishLabel} {publishDisabled} publishTitle={isNew && !touched ? PUBLISH_TEXT.nothing : undefined} onPublish={openPublish}
-    reviewLabel={PUBLISH_TEXT.review} reviewNote={PUBLISH_TEXT.reviewNote} onBack={back} />
+    reviewLabel={PUBLISH_TEXT.review} reviewNote={PUBLISH_TEXT.reviewNote} onBack={back}
+    assistant={!!aiInfo && !!draft} {assistantOpen} onAssistant={() => (assistantOpen ? void closeAssistant() : (assistantOpen = true))} bind:assistantButton />
+  {#if aiInfo && draft && !published}
+    <Assistant open={assistantOpen} info={aiInfo} read={aiRead} selection={aiSelection} heading={aiHeading} credit
+      seoLabels={{ seoTitle: 'Search title', metaDescription: 'Search description', keywords: 'Tags', excerpt: 'Excerpt' }}
+      onClose={closeAssistant} onInsert={aiInsert} onTitle={setTitle} onSeo={aiSeo} onCorrection={aiCorrection} onPicture={aiPicture} />
+  {/if}
 
   {#if loadError}
     <p class="form-error" role="alert">{loadError}</p>
@@ -1258,7 +1362,9 @@
 
 <style>
   .editor { container: editor / inline-size; max-width: 110rem; }
-  .notice { margin: 0 0 1rem; padding: 0.5rem 0.75rem; font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 8px; }
+  /* the assistant is a sheet at the right edge: the editor moves over, so the text and the top bar's actions stay in sight */
+  .editor.ai-open:not(.focus) { padding-right: calc(var(--assistant-w) - 1rem); }
+  .notice { margin: 0 0 1rem; padding: 0.5rem 0.75rem; font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: var(--radius-sm); }
   /* opaque while it floats over the text: the tint over the strong surface */
   .notice.pinned {
     position: sticky; top: calc(var(--topbar-h) + 0.5rem); z-index: 30;
@@ -1267,7 +1373,7 @@
   .editor.focus .notice.pinned { top: 0; }
   .banner {
     display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin: 0 0 1rem; padding: 0.75rem 1rem;
-    background: var(--t-surface-strong); border: 1px solid var(--t-danger); border-radius: 8px;
+    background: var(--t-surface-strong); border: 1px solid var(--t-danger); border-radius: var(--radius-sm);
   }
   .banner p { margin: 0; font-weight: 500; color: var(--t-text); }
   .banner .row { display: flex; gap: 0.5rem; }

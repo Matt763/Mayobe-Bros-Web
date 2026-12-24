@@ -54,7 +54,7 @@
 /* cards for ::video, ::youtube and ::pdf */
 .cm-live-card {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 0.5rem 0.75rem; margin: 0.25rem 0; padding: 0.5rem 0.75rem;
-  color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 8px; font-size: 0.9375rem; line-height: 1.4;
+  color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: var(--radius-sm); font-size: 0.9375rem; line-height: 1.4;
 }
 .cm-live-card-kind { padding: 0.0625rem 0.5rem; font-size: 0.75rem; font-weight: 500; color: var(--t-text-muted); border: 1px solid var(--t-hairline); border-radius: 999px; }
 .cm-live-card-body { display: grid; min-width: 0; }
@@ -65,15 +65,15 @@
 .cm-live-chip.on { color: var(--t-text); border-style: solid; }
 .cm-live-edit {
   min-height: 2rem; padding: 0 0.75rem; font: inherit; font-size: 0.875rem; color: var(--t-text); background: var(--t-surface-strong);
-  border: 1px solid var(--t-border); border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--t-border); border-radius: var(--radius-sm); cursor: pointer;
 }
 .cm-live-edit:hover { background: var(--t-hover); }
 .cm-live-edit:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 1px; }
 
 /* the picture with its credit */
 .cm-live-figure { margin: 0.25rem 0; }
-.cm-live-img { display: block; max-width: 100%; max-height: 24rem; border-radius: 8px; border: 1px solid var(--t-hairline); }
-.cm-live-img-none { display: block; padding: 1.5rem; color: var(--t-text-muted); background: var(--t-hover); border-radius: 8px; }
+.cm-live-img { display: block; max-width: 100%; max-height: 24rem; border-radius: var(--radius-sm); border: 1px solid var(--t-hairline); }
+.cm-live-img-none { display: block; padding: 1.5rem; color: var(--t-text-muted); background: var(--t-hover); border-radius: var(--radius-sm); }
 .cm-live-alt { margin: 0.25rem 0 0; font-size: 0.8125rem; color: var(--t-text-muted); }
 .cm-live-alt.missing { color: var(--t-danger); font-weight: 500; }
 .cm-live-credit { margin: 0.125rem 0 0; font-size: 0.875rem; font-style: italic; color: var(--t-text-muted); }

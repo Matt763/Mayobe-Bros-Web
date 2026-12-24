@@ -103,6 +103,12 @@ typing time catch bots · limits per hashed IP (5 comments an hour, 60 reactions
 5 unreviewed comments per visitor · only real posts (checked against `/data/search.json`) can receive
 comments · requests are accepted only from `mayobebros.com`. Raw IP addresses are never stored.
 
+Admin routes (`/v1/admin/*`, the `ADMIN_TOKEN`) have two limits per caller (hashed IP) and 10-minute window, changed 2026-12-23: 20 wrong
+tokens and every admin call from that caller answers 429 until the window ends, also with the right token (this is what limits guessing); and
+600 calls with the right token, then 429. Before, one counter of 60 with no window covered both and never reset, so a busy tool locked itself
+out. A call that arrives with no client address (a service binding) is one caller of its own, so everything the CMS Worker sends shares one
+600 and one lock. Each admin request costs two D1 calls for these counters.
+
 Optional: add Cloudflare Turnstile (free). Create a widget in the Cloudflare dashboard, run
 `npx wrangler secret put TURNSTILE_SECRET`, and put the site key in `site.config.json` as `turnstileSiteKey`.
 If you do, mention Cloudflare Turnstile in the Privacy Policy. The contact form (`/v1/contact`) does not check Turnstile yet, because `js/contact.js` does not load the widget; add both together.
@@ -192,6 +198,24 @@ node scripts/newsletter.mjs remove <email> --yes   # deletes one address with it
 node scripts/newsletter.mjs announce solutions        # preview of the one-time solutions email; changes nothing
 node scripts/newsletter.mjs announce solutions --yes  # queues it, once ever (next section)
 ```
+Routes for the admin app (added 2026-12-23; the same admin token; the routes the commands above use are unchanged). Apply migration
+`0012_newsletter_source.sql` BEFORE deploying: `npx wrangler d1 migrations apply mayobe-engage --remote`. It adds the column `source`
+(`site` = the public form, `manual` and `import` = added by the team); every existing row is `site`.
+```
+GET  /v1/admin/newsletter/people?view=active|pending|unsubscribed|all&q=&before=<id>&limit=<1..100>
+     -> { view, rows: [{ id, email, status, source, at, confirmedAt, unsubscribedAt }], next, counts: { active, pending, unsubscribed } }
+GET  /v1/admin/newsletter/feed?since=<ms>
+     -> { latest, fresh, total, counts }
+POST /v1/admin/newsletter/add          { emails: [1..50], welcome: true|false, source: "manual"|"import", again?: true|false }
+     -> { results: [{ email, outcome, mail }], mailed, notMailed }
+POST /v1/admin/newsletter/people/:id   { action: "unsubscribe" | "remove" }   -> { ok: true }, 404 for an unknown id, 400 for another action
+```
+- `people`: newest first, 50 a page unless `limit` says otherwise; `next` is the id to give as `before`, or null. `q` is a part of the address in any letter case, every character taken as itself, at most 100 characters (longer: 400). An unknown view answers as `active`.
+- `feed`: for a watcher. `latest` is the time 10 seconds ago; `fresh` counts the readers who confirmed on the site (`source` = `site`, still active) after `since` and up to `latest`. Call it once with no `since` for a baseline (`fresh` 0), then give each answer's `latest` as the next `since`. A `since` that is not a whole number in digits (also an empty one) is a 400.
+- `add`: no confirm step. One result per address, in the order given. `outcome` is `added` (active at once), `confirmed` (was waiting), `already` (active, or the same inbox twice in the request), `invalid`, `suppressed` (on the do-not-email list: nothing stored or changed), `unsubscribed` (left alone) or, only with `again: true`, `resubscribed`. With `welcome: true` each added, confirmed or resubscribed address gets one "You are subscribed to Mayobe Bros" email (`subscribedEmail`, fixed text, its own unsubscribe link) from the news slice, at most 5 addresses a request (more: 400); `mail` is `sent`, `skipped` (budget full, mail off, Resend refused: the address is still added and the mail is not retried) or `none`. The body may be up to 20,000 characters (other admin bodies: 4,000). An added address never gets an article announced before it was added (its `confirmed` time is the time of the request), only later ones. An import with `welcome: false` sends the person nothing at all: use it only for people who asked.
+- `people/:id` `unsubscribe`: no goodbye email, now or later; the 30 days to deletion count from the first unsubscribe. `remove`: the row, its links and its send record are erased.
+- The sign-up exception under Known limits (a second confirmation on the day an unsubscribed address signs up again) now also covers a row the team unsubscribed.
+
 Local preview: `node --no-warnings scripts/dev-api.mjs` and `node scripts/build.mjs --api http://127.0.0.1:8787 --newsletter` (the dev API prints mail headers and has `POST /__dev/cron`).
 
 ### Announce the past paper solutions (one email, once)
@@ -250,7 +274,7 @@ Nothing below has been run. Order matters; the newsletter sends nothing until th
 
 ### Known limits
 
-- The daily budget is 80 of Resend's free 100 a day (3,000 a month): owner 10, commenter 25, contact 10, news 35 (the news slice is used by the newsletter: confirmations, welcomes, goodbyes and article emails). A full slice never borrows from another, so some emails are skipped on a busy day.
+- The daily budget is 80 of Resend's free 100 a day (3,000 a month): owner 10, commenter 25, contact 10, news 35 (the news slice is used by the newsletter: confirmations, welcomes, goodbyes, the "you are subscribed" emails of the admin app and article emails). A full slice never borrows from another, so some emails are skipped on a busy day.
 - Contact notices to you are capped at 7 a day inside the owner slice; the 8th visitor sees the "please email us" message. Each address gets one contact confirmation a day.
 - Per-address limits (1 manage-link email a day, 1 reply notice a day per comment) treat Gmail dots and `+tags` as the same address. Other providers' aliases are not modelled; the 5 a day per IP limit is the backstop.
 - Many Tanzanian readers share one mobile-network IP, so the per-IP limits can occasionally stop a genuine reader for the day.

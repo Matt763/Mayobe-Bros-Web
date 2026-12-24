@@ -101,7 +101,7 @@ describe('pasting an address on selected words', () => {
 });
 
 // ---- every real post, seeded ----
-const dir = fileURLToPath(new URL('../../content/posts/', import.meta.url));
+const dir = fileURLToPath(new URL('../site/content/posts/', import.meta.url));
 const posts = readdirSync(dir).filter((f) => f.endsWith('.md')).sort();
 const bodyOf = (raw: string) => (/^---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(raw) ? raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '') : raw);
 function rng(seed: number) {

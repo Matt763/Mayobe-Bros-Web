@@ -11,6 +11,7 @@
 // the site has (the app cannot remove a picture, so nothing here removes one either).
 // Answers: { state: 'published', commit } | { state: 'unchanged' } | { state: 'waits', why }.
 // 409 no_profile, 409 try_again (the head moved twice), 422 blocked, 503 catalog_unavailable.
+import { DEFAULT_SITE, maySite } from './sites.js';
 import { json, error } from './http.js';
 import { limit } from './limits.js';
 import { requireSession } from './session.js';
@@ -67,6 +68,8 @@ export async function siteSyncRoute(request, _m, env) {
   const profile = parseProfile(user.profile_json);
   if (!profile?.slug || typeof profile.name !== 'string') return error(409, 'no_profile');
   if (!PRIVILEGED.includes(user.role)) return json({ state: 'waits', why: 'publisher' });
+  // the author page is the first website's: nothing is written there for someone who does not work on it
+  if (!maySite(user, DEFAULT_SITE)) return json({ state: 'waits', why: 'no_page_yet' });
   await limit(env, user, 'publish');
   const out = await withRetry(() => attempt(env, user, profile));
   if (out.state === 'published') await audit(env, user.id, 'profile.published', `user:${user.id}`, { commit: out.commit });

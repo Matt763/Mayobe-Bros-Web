@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { RULES, CHECK_TOTAL, ruleOf, runChecks, type CheckSite } from '../src/renderer/lib/checks';
 import { checksPassed } from '../src/renderer/lib/textstats';
 
-const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const ROOT = fileURLToPath(new URL('../site/', import.meta.url));
 const categories = JSON.parse(readFileSync(`${ROOT}content/categories.json`, 'utf8'));
 const site = (slug: string, extra: Partial<CheckSite> = {}): CheckSite => ({ slug, categories, assetNames: [], media: [], otherSlugs: [], ...extra });
 

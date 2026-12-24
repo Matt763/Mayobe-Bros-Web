@@ -49,7 +49,7 @@
   .tip-text {
     position: absolute; z-index: 8; top: calc(100% + 0.4rem); left: -0.6rem; width: max-content; max-width: min(21rem, 78vw); padding: 0.55rem 0.7rem;
     display: none; gap: 0.3rem; font-size: 0.8125rem; font-weight: 400; font-style: normal; line-height: 1.4; text-align: left; color: var(--t-text);
-    background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: 8px; box-shadow: var(--t-shadow-lg);
+    background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: var(--radius-sm); box-shadow: var(--t-shadow-lg);
     pointer-events: none; translate: var(--tip-dx, 0px) 0;
   }
   .info[data-align='end'] .tip-text { left: auto; right: -0.6rem; }

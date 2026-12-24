@@ -187,6 +187,22 @@ export function gh(env) {
       if (!o?.oid) return null;
       return { text: o.isBinary ? null : (o.text ?? null), oid: o.oid };
     },
+    // A file's text read whole over REST (the raw media type): for a file too large for GraphQL, whose Blob.text stops at 512,000
+    // bytes. null when the file is not there. One request (plus the token); the text is not parsed here.
+    async raw(path, ref = env.GH_BRANCH) {
+      const token = await installationToken(env);
+      const where = path.split('/').map(encodeURIComponent).join('/');
+      const res = await ghFetch(env, `${API}${repoPath}/contents/${where}?ref=${encodeURIComponent(ref)}`, {
+        method: 'GET',
+        headers: headers(token, { Accept: 'application/vnd.github.raw+json' }),
+      });
+      if (res.status === 404) return null;
+      if (!res.ok) {
+        dropTokenOn401(env, res);
+        throw new Error(`GitHub answered ${res.status}.`);
+      }
+      return res.text();
+    },
     async commit({ headline, body = '', additions = [], deletions = [], expectedHeadOid }) {
       if (!expectedHeadOid) throw new Error('expectedHeadOid is required.');
       const input = {

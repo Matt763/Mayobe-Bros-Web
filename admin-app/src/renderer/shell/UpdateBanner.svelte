@@ -20,17 +20,17 @@
 <style>
   .upd-banner {
     position: fixed; right: 1rem; bottom: 1rem; z-index: 50; display: flex; align-items: center; gap: 0.5rem; max-width: min(30rem, calc(100vw - 2rem));
-    padding: 0.5rem 0.5rem 0.5rem 1rem; border-radius: 12px; background: var(--t-surface-strong); color: var(--t-text);
+    padding: 0.5rem 0.5rem 0.5rem 1rem; border-radius: var(--radius); background: var(--t-surface-strong); color: var(--t-text);
     border: 1px solid var(--t-border); border-left: 4px solid var(--t-accent); box-shadow: var(--t-shadow-lg);
   }
   .upd-banner > :global(.icon) { color: var(--t-accent); }
   .text { flex: 1; min-width: 0; margin: 0; font-weight: 500; overflow-wrap: anywhere; }
   .act {
-    min-height: 2.75rem; padding: 0.5rem 1rem; border-radius: 8px; border: 1px solid transparent; font: inherit; font-weight: 500; cursor: pointer;
+    min-height: 2.75rem; padding: 0.5rem 1rem; border-radius: var(--radius-sm); border: 1px solid transparent; font: inherit; font-weight: 500; cursor: pointer;
     background: var(--t-accent-fill); color: var(--t-accent-text); white-space: nowrap;
   }
   .act:hover { background: var(--t-accent-hover); }
-  .x { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border: 0; border-radius: 8px; background: none; color: var(--t-text); cursor: pointer; }
+  .x { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border: 0; border-radius: var(--radius-sm); background: none; color: var(--t-text); cursor: pointer; }
   .x:hover { background: var(--t-accent-soft); }
   .act:focus-visible, .x:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   @media (prefers-reduced-motion: no-preference) {

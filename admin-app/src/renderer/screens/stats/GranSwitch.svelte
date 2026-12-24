@@ -17,7 +17,7 @@
   .gran { display: inline-flex; gap: 2px; padding: 2px; border-radius: 10px; border: 1px solid var(--t-hairline); }
   .gran-btn {
     min-height: 1.75rem; min-width: 2.5rem; padding: 0.15rem 0.7rem; font: inherit; font-size: 0.8125rem; font-weight: 400;
-    color: var(--t-text-muted); background: transparent; border: 0; border-radius: 8px; cursor: pointer;
+    color: var(--t-text-muted); background: transparent; border: 0; border-radius: var(--radius-sm); cursor: pointer;
     transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
   }
   .gran-btn:hover { color: var(--t-text); background: var(--t-hover); }

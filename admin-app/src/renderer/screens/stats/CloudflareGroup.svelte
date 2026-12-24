@@ -9,7 +9,7 @@
   import { untrack } from 'svelte';
   import { get } from 'svelte/store';
   import { me } from '../../lib/stores';
-  import { cms, safe } from '../../lib/cms';
+  import { siteCms, safe } from '../../lib/cms';
   import {
     createCfDimController, cfDimView, cfGroupTip, CF_TITLES, CF_SOURCE, CF_DAYS_FOOTER, type CfDim, type CfLoad, type CfDimView,
   } from '../../lib/statsCloudflare';
@@ -20,6 +20,8 @@
   import Button from '../../ui/Button.svelte';
   import Loader from '../../ui/Loader.svelte';
   import Info from './Info.svelte';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let { range, dims, testid = 'cloudflare-group' }: { range: StatsRange; dims: CfDim[]; testid?: string } = $props();
 

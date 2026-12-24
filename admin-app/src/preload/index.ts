@@ -7,7 +7,9 @@ declare const __APP_VERSION__: string; // set from package.json by electron.vite
 const VERSION: string = __APP_VERSION__;
 
 const cms = Object.freeze({
-  call: (name: string, params?: unknown, body?: unknown) => ipcRenderer.invoke(CHANNELS.call, name, params, body),
+  /** `turn`: the number main gave with the website being worked on (site.current/load/choose); main refuses a call for a
+   * website's own address made for another turn, so a screen of one website can never reach the other. */
+  call: (name: string, params?: unknown, body?: unknown, turn?: number) => ipcRenderer.invoke(CHANNELS.call, name, params, body, turn),
   /** Sign-in step 1. Answers {step:'totp'|'email', ...}, {me}, or a failure. Main keeps the key. */
   deriveAndLogin: (email: string, password: string) => ipcRenderer.invoke(CHANNELS.login, email, password),
   acceptInvite: (email: string, code: string, password: string) => ipcRenderer.invoke(CHANNELS.accept, email, code, password),
@@ -33,6 +35,8 @@ const cms = Object.freeze({
   passkey: (op: string, arg?: string) => (arg === undefined ? ipcRenderer.invoke(CHANNELS.passkey, op) : ipcRenderer.invoke(CHANNELS.passkey, op, arg)),
   /** The comment notifier's counts { state, pending, needsReply } (never a name or text). `true` asks the server again first. */
   commentCounts: (refresh?: boolean) => (refresh === true ? ipcRenderer.invoke(CHANNELS.commentCounts, true) : ipcRenderer.invoke(CHANNELS.commentCounts)),
+  /** The subscriber notifier's numbers { state, fresh, total, arrived, seq } (never an address). 'refresh' asks the server again first; 'seen' says the list was looked at. */
+  subscriberCounts: (op?: 'refresh' | 'seen') => (op === 'refresh' || op === 'seen' ? ipcRenderer.invoke(CHANNELS.subscriberCounts, op) : ipcRenderer.invoke(CHANNELS.subscriberCounts)),
   /** Video for a post, made in main with ffmpeg: 'tools' | 'pick' | 'start' (arg: { height: 720 | 480, keepSound }) | 'status' | 'take' | 'cancel' | 'discard'. */
   video: (op: string, arg?: unknown) => (arg === undefined ? ipcRenderer.invoke(CHANNELS.video, op) : ipcRenderer.invoke(CHANNELS.video, op, arg)),
   /** App updates: each answers the whole state (idle, checking, none, available, downloading, verifying, ready, error, unsupported). The state moving is the event 'app:update-state'. */
@@ -43,6 +47,17 @@ const cms = Object.freeze({
     install: () => ipcRenderer.invoke(CHANNELS.update, 'install'),
     later: () => ipcRenderer.invoke(CHANNELS.update, 'later'),
   }),
+  /** The website the person works on. Each answers { site, sites }: the chosen site's id (null while the server gives no list) and
+   * the sites this sign-in may work on. `choose` takes an id from that list; main then sends every post, draft, comment and stats
+   * call to that site. */
+  site: Object.freeze({
+    current: () => ipcRenderer.invoke(CHANNELS.site, 'current'),
+    load: () => ipcRenderer.invoke(CHANNELS.site, 'load'),
+    choose: (id: string) => ipcRenderer.invoke(CHANNELS.site, 'choose', id),
+  }),
+  /** The editor's AI tools, one job at a time in main: 'status' | 'start' (arg: { kind: 'text', tool, input } or { kind: 'image',
+   * subject, shape, use, ... }) | 'cancel' | 'take' | 'clear'. `turn`: as for call(); a job of another website answers "idle". */
+  ai: (op: string, arg?: unknown, turn?: number) => ipcRenderer.invoke(CHANNELS.ai, op, arg ?? null, turn ?? -1),
   state: () => ipcRenderer.invoke(CHANNELS.state),
   /** Listens to one of APP_EVENTS (signed out, account off, device removed, the daily end, the unlock end, locked, comments changed, open comments); the callback gets no arguments. Returns an unsubscribe function. */
   on: (event: string, cb: () => void): (() => void) => {

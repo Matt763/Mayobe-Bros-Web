@@ -10,6 +10,7 @@ import { openChallenge, openRow, issueEmail, takeTry, codeMatches, claim, isDevi
 import { rememberDevice, forgetNewDevice, newDeviceAlerts } from './devices.js';
 import { deviceOf } from './login.js';
 import { normUsername } from './username.js';
+import { DEFAULT_SITE, maySite } from './sites.js';
 
 const JSON_LIMIT = 64 * 1024; // same as JSON_LIMIT in index.js (not imported: index.js imports this file)
 export const KDF = { alg: 'argon2id', m: 65536, t: 3, p: 4, len: 32 };
@@ -112,6 +113,9 @@ export function meOf(u) {
       profile: profileDone(profile),
     },
     profile,
+    // only for someone who does not work on the first website: they have no author page there (the app words the profile
+    // screen without it). Nothing is said about any website.
+    ...(maySite(u, DEFAULT_SITE) ? {} : { authorPage: false }),
   };
 }
 
@@ -128,7 +132,7 @@ function userExists() {
 // Options: nameKey is stored on a new user (UNIQUE: a taken key makes the INSERT throw); onlyNew refuses any existing
 // email, pending or not (the team route: re-inviting is done with a reset); username (already checked, see
 // username.js) is stored on a new user (UNIQUE: a taken one makes the INSERT throw); a pending person keeps theirs.
-export async function createInvite(env, { email, name, role }, { nameKey = null, onlyNew = false, username = null } = {}) {
+export async function createInvite(env, { email, name, role }, { nameKey = null, onlyNew = false, username = null, sites = null } = {}) {
   if (!ROLES.includes(role)) throw new Error('bad role');
   if (typeof email !== 'string' || typeof name !== 'string') throw new Error('bad invite');
   const e = normEmail(email);
@@ -137,8 +141,9 @@ export async function createInvite(env, { email, name, role }, { nameKey = null,
   const old = await env.DB.prepare('SELECT id, name, role, pw_hash FROM users WHERE email = ?').bind(e).first();
   if (old && (onlyNew || old.pw_hash != null || old.role !== role || old.name !== n)) throw userExists();
   if (!old) {
-    await env.DB.prepare('INSERT INTO users (email, name, name_key, username, role, salt, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(e, n, nameKey, username, role, newSalt(), now)
+    // sites: the websites the owner chose (a JSON list, src/sites.js storedSites), null for every website
+    await env.DB.prepare('INSERT INTO users (email, name, name_key, username, role, salt, created_at, sites) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(e, n, nameKey, username, role, newSalt(), now, sites)
       .run();
   }
   const u = await env.DB.prepare('SELECT id FROM users WHERE email = ? AND pw_hash IS NULL').bind(e).first();

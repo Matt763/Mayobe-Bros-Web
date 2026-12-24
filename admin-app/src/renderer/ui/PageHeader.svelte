@@ -15,9 +15,9 @@
 </header>
 
 <style>
-  .ph { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem 1.5rem; margin-bottom: 1.5rem; }
+  .ph { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem 1.5rem; margin-bottom: 1.75rem; }
   .words { min-width: 0; flex: 1 1 20rem; }
-  h1 { margin: 0; font-size: 1.625rem; font-weight: 500; line-height: 1.2; overflow-wrap: anywhere; }
+  h1 { margin: 0; font-family: var(--font-display); font-size: var(--fs-title); font-weight: 500; line-height: var(--lh-tight); letter-spacing: -0.015em; overflow-wrap: anywhere; }
   h1:focus { outline: none; }
   .sub { margin: 0.25rem 0 0; font-size: 0.9375rem; color: var(--t-text-muted); overflow-wrap: anywhere; }
   .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }

@@ -224,7 +224,7 @@
   .grid { width: 100%; min-width: 44rem; border-collapse: separate; border-spacing: 4px; table-layout: fixed; }
   .grid th { padding: 0.25rem; font-size: 0.8125rem; font-weight: 400; color: var(--t-text-muted); text-align: left; }
   .grid td {
-    height: 7.25rem; padding: 0.25rem; vertical-align: top; border-radius: 8px; background: var(--t-surface-strong);
+    height: 7.25rem; padding: 0.25rem; vertical-align: top; border-radius: var(--radius-sm); background: var(--t-surface-strong);
     border: 1px solid var(--t-hairline); cursor: default; overflow: hidden;
   }
   .grid td.out { background: transparent; }

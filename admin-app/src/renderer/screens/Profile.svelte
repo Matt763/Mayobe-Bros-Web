@@ -6,7 +6,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
   import { me, reloadMe } from '../lib/stores';
-  import { cms, safe } from '../lib/cms';
+  import { siteCms, safe } from '../lib/cms';
   import { toast } from '../ui/toast';
   import { SITE_ORIGIN } from '../lib/publish';
   import { asSiteSync, siteLine, siteFailure, SITE_TEXT, type SiteSync } from '../lib/siteSync';
@@ -18,6 +18,11 @@
   import Button from '../ui/Button.svelte';
   import Loader from '../ui/Loader.svelte';
   import BuildStatus from '../components/BuildStatus.svelte';
+  import { siteNow, siteKey } from '../lib/sites';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
+  /** Whether this screen was made on the first website (where the author pages are). */
+  const onFirstSite = siteKey(siteNow()?.id) === '';
 
   let sending = $state(false);
   let sync = $state<SiteSync | null>(null);
@@ -88,12 +93,13 @@
   async function saved() {
     await reloadMe();
     toast(SITE_TEXT.saved);
-    await send();
+    // someone with no author page on a website (they work elsewhere only) is not told one is on its way
+    if ($me?.authorPage !== false) await send();
   }
 </script>
 
 <div class="profile-page">
-  <PageHeader title="Author profile" subtitle="Shown on your articles and your author page" />
+  <PageHeader title="Author profile" subtitle={$me?.authorPage === false ? 'Your name and a few words about you' : 'Shown on your articles and your author page'} />
   {#if $me?.role === 'owner' && (pages || pageError)}
     <section class="card pages" aria-labelledby="pages-title" data-testid="author-page">
       <h2 id="pages-title">{PAGE_TEXT.title}</h2>
@@ -129,6 +135,10 @@
         <p class="line">{SITE_TEXT.failed} {failure}</p>
         <div><Button variant="secondary" icon="refresh-cw" onclick={send}>{SITE_TEXT.retry}</Button></div>
       </div>
+    {:else if sync?.state === 'published' && !onFirstSite}
+      <!-- the author page is on the first website. Working on another one, its build is not followed here: "how is this
+           commit doing" is asked of the website being worked on, and that is another repository -->
+      <p class="line" role="status" data-testid="profile-sent">{SITE_TEXT.sentElsewhere}</p>
     {:else if sync?.state === 'published'}
       {#key sync.commit}
         <BuildStatus kind="profile" commit={sync.commit} title={SITE_TEXT.title} url={`${SITE_ORIGIN}/author/${sync.slug}/`} />

@@ -439,7 +439,7 @@ test('stats routes: each request uses at most two D1 batches after the session a
     const q0 = ae.queries.length;
     const r = await get(env, t.owner, path);
     assert.equal(r.status, 200, path);
-    assert.ok(calls <= 5, `${path}: ${calls} D1 calls`); // session (2, or 3 when it refreshes seen_at) + 2 batches (light, then heavy)
+    assert.ok(calls <= 6, `${path}: ${calls} D1 calls`); // whose website it is (1, src/sites.js guardFirstSite) + session (2, or 3 when it refreshes seen_at) + 2 batches (light, then heavy)
     // the real-time answer asks 4 (its window, its visitors, today's hours and today's visitors); the dim routes 2 (today's keys and
     // hours); the others 2 or fewer. Production shares these for 10 to 30 s (LIVE_CACHE_MS is 0 in these tests).
     assert.ok(ae.queries.length - q0 <= (path.includes('/realtime') ? 4 : 2), `${path}: ${ae.queries.length - q0} AE questions`);

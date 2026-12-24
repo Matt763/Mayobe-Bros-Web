@@ -49,7 +49,7 @@
   .end { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
   .checks {
     display: inline-flex; align-items: center; gap: 0.25rem; min-height: 1.9rem; padding: 0.125rem 0.5rem; font: inherit; font-weight: 500;
-    color: var(--t-warn); background: var(--t-warn-bg); border: 0; border-radius: 8px; cursor: pointer; white-space: nowrap;
+    color: var(--t-warn); background: var(--t-warn-bg); border: 0; border-radius: var(--radius-sm); cursor: pointer; white-space: nowrap;
   }
   .checks.ok { color: var(--t-ok); background: var(--t-ok-bg); }
   .checks:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }

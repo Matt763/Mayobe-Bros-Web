@@ -63,6 +63,62 @@ test('admin: a wrong token of any length is refused, the right one works, and gu
   assert.equal((await get(env.ADMIN_TOKEN, '8.8.8.8')).status, 200, 'another visitor is not affected');
 });
 
+// The admin limits since 2026-12-23: wrong tokens and good calls are counted apart, each per caller and 10-minute window (the window
+// number is part of the key in `hits`). The clock is pinned inside one window so a test never straddles two.
+const ADMIN_WINDOW = 600000;
+const NOON = Date.UTC(2026, 11, 23, 12, 5); // five minutes into a window
+const adminGet = (token, ip = '9.9.9.9') => call('GET', '/v1/admin/comments?status=pending', { headers: token ? { Authorization: `Bearer ${token}` } : {}, origin: null, ip });
+const adminHits = () => Object.fromEntries(env.DB.raw.prepare("SELECT k, n FROM hits WHERE k LIKE 'adm%'").all().map((r) => [r.k.replace(/:[0-9a-f]{24}:/, ':<caller>:'), r.n]));
+
+test('admin: 70 calls with the right token in one window all pass (the old limit of 60 with no window is gone)', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON });
+  for (let i = 0; i < 70; i++) assert.equal((await adminGet(env.ADMIN_TOKEN)).status, 200, `call ${i + 1}`);
+  assert.deepEqual(adminHits(), { [`adm:<caller>:${Math.floor(NOON / ADMIN_WINDOW)}`]: 70 }, 'good calls are counted under the window, and never as failures');
+});
+
+test('admin: 20 wrong tokens lock that caller out for the window, also with the right token; another caller and the next window are free', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON });
+  const win = Math.floor(NOON / ADMIN_WINDOW);
+  for (let i = 0; i < 19; i++) assert.equal((await adminGet(`guess-${i}-aaaaaaaaaaaaaaaaaaaa`)).status, 401, `guess ${i + 1}`);
+  assert.equal((await adminGet(null)).status, 401, 'no token at all is a failed attempt too (the 20th)');
+  assert.deepEqual(adminHits(), { [`admx:<caller>:${win}`]: 20 });
+  assert.equal((await adminGet(env.ADMIN_TOKEN)).status, 429, 'the right token is refused once 20 attempts failed');
+  assert.equal((await adminGet('guess-again-aaaaaaaaaaaaaaaaaaaa')).status, 429);
+  assert.deepEqual(adminHits(), { [`admx:<caller>:${win}`]: 20 }, 'a refused call is not counted again');
+  assert.equal((await adminGet(env.ADMIN_TOKEN, '8.8.8.8')).status, 200, 'another caller is not affected');
+  t.mock.timers.setTime(NOON + ADMIN_WINDOW); // the next window
+  assert.equal((await adminGet(env.ADMIN_TOKEN)).status, 200, 'a new window lets the right token in again');
+  assert.equal((await adminGet('guess-new-window-aaaaaaaaaaaaaa')).status, 401, 'and counts failures from zero');
+  assert.equal(adminHits()[`admx:<caller>:${win + 1}`], 1);
+});
+
+test('admin: 19 wrong tokens do not stop the right one, and good calls never count as failures', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON });
+  for (let i = 0; i < 19; i++) assert.equal((await adminGet(`guess-${i}-aaaaaaaaaaaaaaaaaaaa`)).status, 401);
+  for (let i = 0; i < 30; i++) assert.equal((await adminGet(env.ADMIN_TOKEN)).status, 200);
+  const win = Math.floor(NOON / ADMIN_WINDOW);
+  assert.deepEqual(adminHits(), { [`admx:<caller>:${win}`]: 19, [`adm:<caller>:${win}`]: 30 });
+});
+
+test('admin: the right token is capped at 600 calls per caller and window; failures are counted apart; the next window starts again', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON });
+  for (let i = 0; i < 600; i++) assert.equal((await adminGet(env.ADMIN_TOKEN)).status, 200, `call ${i + 1}`);
+  assert.equal((await adminGet(env.ADMIN_TOKEN)).status, 429, 'the 601st');
+  assert.equal((await adminGet('a-wrong-token-aaaaaaaaaaaaaaaa')).status, 401, 'a wrong token is still answered 401, not 429');
+  assert.equal((await adminGet(env.ADMIN_TOKEN, '8.8.8.8')).status, 200, 'another caller is not affected');
+  t.mock.timers.setTime(NOON + ADMIN_WINDOW);
+  assert.equal((await adminGet(env.ADMIN_TOKEN)).status, 200, 'the next window starts at zero');
+});
+
+test('admin: a call with no client address (a service binding) is one caller of its own and is limited the same way', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON });
+  const bare = (token) => worker.fetch(new Request('https://api.test/v1/admin/comments?status=pending', { headers: token ? { Authorization: `Bearer ${token}` } : {} }), env, { waitUntil: (p) => { pending.push(p); } }).then((r) => r.status);
+  for (let i = 0; i < 70; i++) assert.equal(await bare(env.ADMIN_TOKEN), 200);
+  for (let i = 0; i < 20; i++) assert.equal(await bare('guess-from-a-binding-aaaaaaaaaa'), 401);
+  assert.equal(await bare(env.ADMIN_TOKEN), 429, 'every call without an address shares one count');
+  assert.equal((await adminGet(env.ADMIN_TOKEN, '8.8.8.8')).status, 200, 'a caller with an address has its own');
+});
+
 test('a body that announces itself as huge is refused before it is read', async () => {
   const r = await call('POST', '/v1/review', { body: { r: 'x' }, headers: { 'Content-Length': '5000000' } });
   assert.equal(r.status, 413);

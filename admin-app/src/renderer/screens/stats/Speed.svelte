@@ -3,13 +3,15 @@
   // chosen range (lib/statsSpeed.ts createSpeedController drops an answer that comes late), shows the loader until it has
   // arrived, and hands everything to SpeedView. Nothing is requested on a timer: Cloudflare's days are saved once a day.
   import { me } from '../../lib/stores';
-  import { cms, safe } from '../../lib/cms';
+  import { siteCms, safe } from '../../lib/cms';
   import { waitFlag } from '../../lib/loading';
   import { reveal } from '../../lib/reveal';
   import { createSpeedController, type SpeedLoad } from '../../lib/statsSpeed';
   import type { StatsRange } from '../../lib/statsView';
   import Loader from '../../ui/Loader.svelte';
   import SpeedView from './SpeedView.svelte';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let { range }: { range: StatsRange } = $props();
 

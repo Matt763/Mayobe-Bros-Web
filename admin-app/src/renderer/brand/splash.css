@@ -38,7 +38,7 @@
   user-select: none;
   isolation: isolate;
   contain: layout paint style;
-  background: #f6f6f7; /* the page colour of the light theme: flat, no wash */
+  background: #f6f3ed; /* the page colour of the light theme (theme/tokens.ts NEUTRAL): flat, no wash */
   color: #070d2b;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
   line-height: 1.2;
@@ -46,7 +46,7 @@
 }
 @media (prefers-color-scheme: dark) {
   #splash {
-    background: #0f0f11;
+    background: #11100e;
     color: #ececee;
     --mbs-muted: #b8bcd0;
   }

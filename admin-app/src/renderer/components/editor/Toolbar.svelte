@@ -171,7 +171,7 @@
   .style { flex: none; }
   .toolbar > button {
     flex: none; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; color: var(--t-text);
-    background: transparent; border: 1px solid transparent; border-radius: 8px; cursor: pointer;
+    background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer;
   }
   .toolbar > button:hover { background: var(--t-hover); }
   .toolbar > button[aria-pressed='true'], .toolbar > button[aria-expanded='true'] { background: var(--t-selected); border-color: var(--t-border); }

@@ -91,7 +91,7 @@ describe('cards and figures', () => {
 });
 
 // ---- every real post, seeded cursors ----
-const dir = fileURLToPath(new URL('../../content/posts/', import.meta.url));
+const dir = fileURLToPath(new URL('../site/content/posts/', import.meta.url));
 function rng(seed: number) {
   let a = seed >>> 0;
   return () => {

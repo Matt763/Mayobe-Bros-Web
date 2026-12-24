@@ -13,7 +13,7 @@
   // none on a timer (Cloudflare's days are saved once a day).
   import { get } from 'svelte/store';
   import { me } from '../../lib/stores';
-  import { cms, safe } from '../../lib/cms';
+  import { siteCms, safe } from '../../lib/cms';
   import { createSpeedController, cloudflareCard, SPEED_SOURCE, CF_GROUP_TITLE, CF_COUNTER_NEW, type SpeedLoad } from '../../lib/statsSpeed';
   import type { StatsRange } from '../../lib/statsView';
   import ChartFrame from '../../charts/ChartFrame.svelte';
@@ -23,6 +23,8 @@
   import Figure from './Figure.svelte';
   import StatStrip from './StatStrip.svelte';
   import Info from './Info.svelte';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let { range, counterEmpty = false }: { range: StatsRange; /** The site's own counter has no day with views in this range yet. */ counterEmpty?: boolean } = $props();
 

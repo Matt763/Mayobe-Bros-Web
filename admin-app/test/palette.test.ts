@@ -88,6 +88,24 @@ describe('commandsFor: who sees what', () => {
     expect(log).toEqual(['new', 'theme:light', 'theme:dark', 'theme:system', 'visit', 'shortcuts', 'signout']);
   });
 
+  // Two websites: the palette is of the website being worked on. A screen that website does not have is not offered, and
+  // nothing in it (not even a search word) names another website.
+  it('on a website that only has posts and its audience: no Calendar, Quality, Comments or Pages, and no word of the other website', () => {
+    const wild = { id: 'wildlife', name: 'Wildlife Universe', origin: 'https://www.wildlifeuniverse.org', kind: 'wildlife', role: 'admin' as const, features: ['posts', 'audience'] };
+    const { act } = spy();
+    const cmds = commandsFor(person('admin', 'A'), [], act, ALL, wild);
+    const go = cmds.filter((c) => c.group === 'Go to').map((c) => c.id);
+    for (const gone of ['go-calendar', 'go-quality', 'go-comments', 'go-pages', 'go-site', 'go-readiness']) expect(go, gone).not.toContain(gone);
+    expect(go).toContain('go-posts');
+    expect(go).toContain('go-stats');
+    expect(JSON.stringify(cmds.map((c) => [c.label, c.keywords]))).not.toMatch(/mayobe/i);
+    expect(cmds.find((c) => c.id === 'act-site')?.keywords).toContain('wildlifeuniverse.org');
+    // with no website given (a server with one website): everything, as before
+    const one = commandsFor(person('admin', 'A'), [], act, ALL);
+    expect(one.filter((c) => c.group === 'Go to').map((c) => c.id)).toContain('go-calendar');
+    expect(one.find((c) => c.id === 'act-site')?.keywords).toContain('mayobebros.com');
+  });
+
   it('nobody signed in: no commands', () => {
     expect(commandsFor(null, ROWS, spy().act)).toEqual([]);
   });

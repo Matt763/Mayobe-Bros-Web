@@ -14,6 +14,9 @@ export const SITE_TEXT = Object.freeze({
   retry: 'Send to the website',
   retrying: 'Sending…',
   title: 'Your author page',
+  /** Said instead of following the build when the person is working on ANOTHER website: the author page is on the first one,
+   * and the build of one website is never asked of another. */
+  sentElsewhere: 'Profile saved. Your author page is being updated; it shows the change in a few minutes.',
 });
 
 export type SiteSync =

@@ -3,12 +3,15 @@
 // GET /v1/drafts/:id for a draft. The report lives here, not in the screen, so it keeps running while the person opens
 // another page, and the Dashboard and AdSense readiness read the finished one. Kept for the session per person
 // (sessionStorage, lib/quality.ts); sign-out ends a run and forgets it (the subscription to `me` at the end).
+// The report is of ONE website: a change of website ends a run at once and empties what is shown (ofOneSite, at the end); each
+// website's finished report is kept under its own key, and a run asks only through the bridge of the website it started on.
 import { writable, get } from 'svelte/store';
-import { cms, safe } from './cms';
+import { safe, siteCms, type CmsBridge } from './cms';
 import { me } from './stores';
+import { ofOneSite, siteNow, siteKey } from './sites';
 import { posts, postRows } from './postsStore';
 import { asSite, asDraft } from './posts';
-import { runQuality, targetsFor, createQualityCache, type QualityRow, type QualityTarget, type Fetched, type QualityCache } from './quality';
+import { runQuality, targetsFor, createQualityCache, clearQualityStore, type QualityRow, type QualityTarget, type Fetched, type QualityCache } from './quality';
 
 export type QualityStatus = 'idle' | 'running' | 'done' | 'stopped' | 'error';
 
@@ -35,7 +38,7 @@ export const qualityView = writable<'all' | 'covers'>('all');
 
 let ctl: AbortController | null = null;
 let gen = 0;
-let cacheFor: { user: number; cache: QualityCache } | null = null;
+let cacheFor: { user: number; site: string; cache: QualityCache } | null = null;
 
 function store(): Storage | undefined {
   try {
@@ -48,7 +51,8 @@ function store(): Storage | undefined {
 function cache(): QualityCache | null {
   const id = get(me)?.id;
   if (id == null) return null;
-  if (!cacheFor || cacheFor.user !== id) cacheFor = { user: id, cache: createQualityCache(store(), id) };
+  const site = siteKey(siteNow()?.id);
+  if (!cacheFor || cacheFor.user !== id || cacheFor.site !== site) cacheFor = { user: id, site, cache: createQualityCache(store(), id, site) };
   return cacheFor.cache;
 }
 
@@ -59,7 +63,7 @@ export function hydrateQuality(): void {
   if (m) quality.set({ status: m.complete ? 'done' : 'stopped', done: m.rows.length, total: m.rows.length, rows: m.rows, at: m.at, error: '', slow: false });
 }
 
-async function fetchOne(t: QualityTarget): Promise<Fetched> {
+async function fetchOne(cms: CmsBridge, t: QualityTarget): Promise<Fetched> {
   if (t.kind === 'live') {
     const r = await safe(() => cms.call('posts.get', { slug: t.slug }));
     if (!r.ok) throw new Error(r.error || 'failed');
@@ -81,6 +85,7 @@ export async function startQuality(only?: ReadonlySet<string>): Promise<void> {
   const c = cache();
   const m = get(me);
   if (!c || !m) return;
+  const cms = siteCms(); // this run asks the website it starts on, and no other, to its end
   const my = ++gen;
   const ctrl = new AbortController();
   ctl = ctrl;
@@ -113,7 +118,7 @@ export async function startQuality(only?: ReadonlySet<string>): Promise<void> {
     if (my === gen && get(quality).slow !== slow) quality.update((q) => ({ ...q, slow }));
   }, 1000);
   try {
-    await runQuality(rows, m, fetchOne, c, { categories: site.categories, assetNames: site.assetNames }, (r) => {
+    await runQuality(rows, m, (t) => fetchOne(cms, t), c, { categories: site.categories, assetNames: site.assetNames }, (r) => {
       if (my !== gen) return;
       lastRow = Date.now();
       got.set(keyOf(r), r);
@@ -150,9 +155,23 @@ export function resetQuality(): void {
   ctl = null;
   cacheFor?.cache.clear();
   cacheFor = null;
+  clearQualityStore(store()); // the kept report of every website, not only the one that was open
   quality.set(EMPTY);
   qualityView.set('all');
 }
+
+/** Another website: the run ends at once and nothing of this report stays on screen. What was finished stays kept for the
+ * session under this website's own key, and shows again when the person comes back to it (hydrateQuality). */
+function leaveQualitySite(): void {
+  gen++;
+  ctl?.abort();
+  ctl = null;
+  cacheFor?.cache.flush();
+  cacheFor = null;
+  quality.set(EMPTY);
+  qualityView.set('all');
+}
+ofOneSite(leaveQualitySite);
 
 // sign-out empties `me`; another person signing in in the same window never sees this report
 me.subscribe((m) => {

@@ -9,9 +9,12 @@
   import type { NavSection } from './nav';
   import type { Page } from '../lib/pages';
   import type { Pref } from '../theme/tokens';
+  import SiteSwitcher from './SiteSwitcher.svelte';
+  import type { SiteInfo } from '../lib/sites';
 
   let {
     id, sections, current, mode, drawerOpen, badges, role, name, avatar, pref, leaving, version = '',
+    sites = [], site = null, siteBusy = false, siteHome = 'https://mayobebros.com/', onSite = () => {},
     onGo, onClose, onPref, onSignOut,
   }: {
     id: string;
@@ -27,6 +30,13 @@
     leaving: boolean;
     /** The app's version, shown small at the foot of the menu. */
     version?: string;
+    /** The websites of this sign-in and the chosen one (the switcher shows only when there is more than one). */
+    sites?: SiteInfo[];
+    site?: string | null;
+    siteBusy?: boolean;
+    /** The chosen website's front page ("Visit site"). */
+    siteHome?: string;
+    onSite?: (siteId: string) => void;
     onGo: (p: Page) => void;
     onClose: () => void;
     onPref: (p: Pref) => void;
@@ -48,6 +58,39 @@
 
   let aside: HTMLElement | undefined = $state();
   const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled])';
+
+  // The open page's mark is ONE shape that glides from the item it was on to the item now open (transform only), so a
+  // change of page reads as a move, not as one row going off and another coming on. It is placed from the open item's
+  // own box and put right again whenever the menu's layout changes (a count appears, the menu becomes a rail, a resize).
+  let navEl: HTMLElement | undefined = $state();
+  let glide = $state<{ y: number; h: number } | null>(null);
+  let glideMoves = $state(false); // the first placement (and every one after a layout change) is not animated
+  function placeGlide(move: boolean) {
+    const el = navEl?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!el || el.offsetParent === null) {
+      glide = null;
+      return;
+    }
+    const next = { y: el.offsetTop, h: el.offsetHeight };
+    glideMoves = move && glide !== null;
+    if (!glide || glide.y !== next.y || glide.h !== next.h) glide = next;
+  }
+  let lastOpen = '';
+  $effect(() => {
+    const open = current;
+    void sections;
+    void mode;
+    void drawerOpen;
+    const moved = open !== lastOpen && lastOpen !== '';
+    lastOpen = open;
+    void tick().then(() => placeGlide(moved));
+  });
+  $effect(() => {
+    if (!navEl) return;
+    const ro = new ResizeObserver(() => placeGlide(false));
+    ro.observe(navEl);
+    return () => ro.disconnect();
+  });
 
   // the drawer opens: focus goes to the open page's item (or the first one)
   $effect(() => {
@@ -94,7 +137,9 @@
       <button type="button" class="close" aria-label="Close menu" title="Close menu" onclick={onClose}><Icon name="x" size={18} /></button>
     </div>
   {/if}
-  <nav aria-label="Main" class="nav">
+  <SiteSwitcher id="{id}-site" {sites} current={site} {rail} busy={siteBusy} onChoose={onSite} />
+  <nav aria-label="Main" class="nav" bind:this={navEl}>
+    {#if glide}<span class="glide" class:moves={glideMoves} aria-hidden="true" style="transform: translateY({glide.y}px); height: {glide.h}px"></span>{/if}
     {#each sections as s (s.label)}
       <p class="sec" aria-hidden="true"><span>{s.label}</span></p>
       <ul aria-label={s.label}>
@@ -139,7 +184,7 @@
       </fieldset>
     {/if}
     <div class="tools">
-      <a class="tool" href="https://mayobebros.com/" target="_blank" rel="noopener noreferrer" aria-label={rail ? 'Visit site' : undefined}
+      <a class="tool" href={siteHome} target="_blank" rel="noopener noreferrer" aria-label={rail ? 'Visit site' : undefined}
         title={rail ? 'Visit site' : undefined}><Icon name="house" size={16} /><span class="label">Visit site</span></a>
       <button type="button" class="tool out" onclick={onSignOut} disabled={leaving} aria-label={rail ? 'Sign out' : undefined}
         title={rail ? 'Sign out' : undefined}><Icon name="log-out" size={16} /><span class="label">Sign out</span></button>
@@ -163,7 +208,7 @@
   .drawer-head { display: flex; align-items: center; justify-content: space-between; flex: none; padding-left: 0.75rem; }
   .drawer-title { font-size: 0.8125rem; font-weight: 500; color: var(--t-text-muted); }
   .close {
-    display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border: 0; border-radius: 8px; background: none;
+    display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border: 0; border-radius: var(--radius-sm); background: none;
     color: var(--t-text); cursor: pointer;
   }
   .close:hover { background: var(--t-hover); }
@@ -176,7 +221,13 @@
   }
   @keyframes sb-label-in { from { opacity: 0; } }
 
-  .nav { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+  .nav { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+  /* the open page's mark: one neutral step with the 2 px accent bar, behind the items; it glides between them */
+  .glide { position: absolute; left: 0; right: 0; top: 0; border-radius: var(--radius-sm); background: var(--t-selected); pointer-events: none; }
+  .glide::before { content: ''; position: absolute; left: 0; top: 0.5rem; bottom: 0.5rem; width: 2px; border-radius: 2px; background: var(--t-accent); }
+  @media (prefers-reduced-motion: no-preference) {
+    .glide.moves { transition: transform var(--dur-enter) var(--spring-soft); }
+  }
   /* a section label: sentence case, muted, closer to its own items (4 below) than to the section above (20 above) */
   .sec { display: block; margin: 1.25rem 0 0.25rem; padding: 0 0.75rem; font-size: 0.75rem; font-weight: 500; line-height: 1rem; color: var(--t-text-muted); white-space: nowrap; }
   .sec:first-child { margin-top: 0; }
@@ -185,14 +236,13 @@
   ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
   .item {
     position: relative; width: 100%; display: flex; align-items: center; gap: 0.5rem; min-height: 2.25rem; padding: 0.375rem 0.75rem;
-    font: inherit; font-size: 0.875rem; font-weight: 400; color: var(--t-text-muted); background: none; border: 0; border-radius: 8px;
-    cursor: pointer; text-align: left; /* no colour transition: motion is transform and opacity only */
+    font: inherit; font-size: 0.875rem; font-weight: 400; color: var(--t-text-muted); background: none; border: 0; border-radius: var(--radius-sm);
+    cursor: pointer; text-align: left;
   }
   .item:hover { color: var(--t-text); background: var(--t-hover); }
-  .item[aria-current='page'] { color: var(--t-text); background: var(--t-selected); font-weight: 500; }
-  .item[aria-current='page']::before {
-    content: ''; position: absolute; left: 0; top: 0.5rem; bottom: 0.5rem; width: 2px; border-radius: 2px; background: var(--t-accent);
-  }
+  /* the open page: its mark is .glide (behind); the item only changes its words */
+  .item[aria-current='page'] { color: var(--t-text); font-weight: 500; }
+  .item[aria-current='page']:hover { background: none; }
   .item:focus-visible, .tool:focus-visible, .seg label:focus-within { outline: 2px solid var(--t-focus); outline-offset: 1px; }
   .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .count { flex: none; min-width: 1rem; font-size: 0.75rem; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; color: var(--t-danger); }
@@ -210,7 +260,7 @@
   .rail .foot { padding-top: 0.5rem; justify-items: center; }
   .rail .who { padding: 0; }
   .rail .who-text { display: none; }
-  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; margin: 0; padding: 2px; border: 1px solid var(--t-hairline); border-radius: 8px; min-width: 0; }
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; margin: 0; padding: 2px; border: 1px solid var(--t-hairline); border-radius: var(--radius-sm); min-width: 0; }
   .seg label {
     display: flex; align-items: center; justify-content: center; gap: 0.25rem; padding: 0.25rem 0.25rem; border-radius: 6px;
     font-size: 0.75rem; font-weight: 500; color: var(--t-text-muted); cursor: pointer; min-width: 0;
@@ -223,7 +273,7 @@
   .tool {
     display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; flex: 1; min-width: 0; min-height: 2rem; padding: 0.25rem 0.5rem;
     font: inherit; font-size: 0.8125rem; font-weight: 500; color: var(--t-text-muted); text-decoration: none; background: none;
-    border: 1px solid var(--t-hairline); border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--t-hairline); border-radius: var(--radius-sm); cursor: pointer;
   }
   .tool:hover { color: var(--t-text); background: var(--t-hover); }
   .tool.out:hover:not(:disabled) { color: var(--t-danger); background: var(--t-danger-bg); }
@@ -231,6 +281,6 @@
   .rail .tool { padding: 0.5rem; }
   .rail .tool .label { display: none; }
   @media (prefers-reduced-motion: reduce) {
-    .side, .side.drawer, .side.drawer.shut, .item { transition: none; }
+    .side, .side.drawer, .side.drawer.shut, .item, .glide { transition: none; }
   }
 </style>

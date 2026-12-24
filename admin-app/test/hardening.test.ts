@@ -359,6 +359,6 @@ describe('M11: temporary files get a random name and never follow a link', () =>
 describe('M12: the sign-in password cap is deliberate', () => {
   it('is 128 and documented as impossible-by-design to exceed', () => {
     expect(read('../src/shared/caps.ts')).toMatch(/password: 128/);
-    expect(read('../../CLAUDE.md')).toMatch(/longer than 128/);
+    expect(read('../site/CLAUDE.md')).toMatch(/longer than 128/);
   });
 });

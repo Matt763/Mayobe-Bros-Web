@@ -1,6 +1,7 @@
 <script module lang="ts">
-  // The last answer of each person's range, kept for this run of the app: opening the Overview again shows these figures
-  // at once (marked with the time they are from) while the fresh ones are fetched. Memory only; nothing is stored.
+  // The last answer of each person's range ON EACH WEBSITE, kept for this run of the app: opening the Overview again shows
+  // these figures at once (marked with the time they are from) while the fresh ones are fetched. Memory only; nothing is
+  // stored. The website is part of the key, so one website's figures are never the first thing shown on another.
   type Cached = { data: Record<string, any>; at: string };
   const LAST = new Map<string, Cached>();
 </script>
@@ -22,7 +23,8 @@
   import { onMount, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
   import { me, locked } from '../../lib/stores';
-  import { cms, safe } from '../../lib/cms';
+  import { siteCms, safe } from '../../lib/cms';
+  import { siteNow } from '../../lib/sites';
   import type { CallResult } from '../../../shared/ipc';
   import { posts, postRows } from '../../lib/postsStore';
   import { createAnswerGuard } from '../../lib/freshAnswer';
@@ -50,6 +52,8 @@
   import LineChart from '../../charts/LineChart.svelte';
   import Loader from '../../ui/Loader.svelte';
   import Button from '../../ui/Button.svelte';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let { range, onsince }: { range: StatsRange; onsince?: (since: string | null) => void } = $props();
 
@@ -63,7 +67,8 @@
   let liveFailed = $state(false);
   const ovGuard = createAnswerGuard(() => get(me)?.id);
   const evGuard = createAnswerGuard(() => get(me)?.id);
-  const cacheKey = (r: StatsRange) => `${get(me)?.id ?? 0}:${r}`;
+  const onSite = siteNow()?.id ?? ''; // the website this screen was made on
+  const cacheKey = (r: StatsRange) => `${onSite}|${get(me)?.id ?? 0}:${r}`;
 
   async function loadOverview(r: StatsRange) {
     const isCurrent = ovGuard.begin();

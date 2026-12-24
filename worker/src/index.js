@@ -18,6 +18,8 @@
 //   GET  /v1/admin/comments/inbox?view=pending|needs_reply|all&before=<id>  (Bearer ADMIN_TOKEN)  the same rows, newest first, for the admin app's Comments screen
 //   POST /v1/admin/comments/:id             { action: "approve" | "spam" | "delete" }
 //   POST /v1/admin/reply                    { parent, body, name? }  a published reply from the team (shows a Team badge)
+//   GET, POST /v1/admin/newsletter*         (Bearer ADMIN_TOKEN)  the subscriber list for the command line and the admin app (people, feed, add, people/:id); listed in src/newsletter.js above newsletterAdmin
+//   Every /v1/admin/ route, per caller and 10-minute window: 20 wrong tokens lock that caller out (429, also with the right token); 600 calls with the right token, then 429
 //   POST /v1/review                         { r }                 the approve / ignore button of the held-comment email (r = signed token from a /manage/#r= link) -> { ok, result: approved|already|kept, id, path }
 //   POST /v1/manage/exchange                { link }              swap the token from an emailed manage link (kept in the page's #l= fragment) for a device token -> { ok, id, slug, path?, token }
 //   POST /v1/notify/unsubscribe             { token }             stop reply emails for the comment that owns this (#u=) token
@@ -57,6 +59,11 @@ const CHECK = 'Complete the security check.';
 const TRY_LATER = 'Too many attempts. Try again later.'; // the one answer for every limit, so no limit is named
 const NOT_SENT = 'Could not send. Try again.';
 const NO_EDIT = 'Comment can no longer be edited.'; // pending, has a reply, or past the edit window: one answer for all three
+// Admin routes, per caller and 10-minute window (see the admin block in handle()).
+const ADMIN_WINDOW_MS = 600000;
+const ADMIN_FAILS = 20; // wrong tokens before every admin call from that caller is refused for the rest of the window
+const ADMIN_CALLS = 600; // calls with the right token
+const ADMIN_TTL = 700; // seconds a counter row is kept: a little over its window
 
 
 function origins(env) {
@@ -706,9 +713,21 @@ async function handle(request, env, ctx) {
 
   /* ------------------------------------------------------------- moderation */
   if (path.startsWith('/v1/admin/')) {
-    // 60 admin requests per 10 minutes per visitor: enough for the command line, too few to guess a token
-    if (!(await hit(env, ctx, `adm:${await ipHash(request, env)}`, 60, 600))) return fail(TRY_LATER, 429, cors);
-    if (!(await isAdmin(request, env))) return fail('Unauthorized.', 401, cors);
+    // Two limits per caller and 10-minute window. The window number is part of each key, so every window starts at zero (hit() never
+    // resets a counter that has run out). Guessing: the count of wrong tokens is read before the token is looked at; from 20 on, every
+    // admin call from that caller answers 429 until the window ends, also with the right token. Only a wrong token raises it. Use: 600
+    // calls with the right token, enough for the command line and for the admin app (lists, an import, two watchers), which reaches
+    // this Worker through the CMS Worker. A call with no client address (a service binding) is the one caller "unknown".
+    const ih = await ipHash(request, env);
+    const win = Math.floor(now() / ADMIN_WINDOW_MS);
+    const failKey = `admx:${ih}:${win}`;
+    const failed = (await env.DB.prepare('SELECT n FROM hits WHERE k = ?').bind(failKey).first())?.n || 0;
+    if (failed >= ADMIN_FAILS) return fail(TRY_LATER, 429, cors);
+    if (!(await isAdmin(request, env))) {
+      await hit(env, ctx, failKey, ADMIN_FAILS, ADMIN_TTL);
+      return fail('Unauthorized.', 401, cors);
+    }
+    if (!(await hit(env, ctx, `adm:${ih}:${win}`, ADMIN_CALLS, ADMIN_TTL))) return fail(TRY_LATER, 429, cors);
     const nla = await newsletterAdmin(request, env, ctx, path, url, cors);
     if (nla) return nla;
     if (method === 'GET' && path === '/v1/admin/popular') return reply(await popularNow(env), 200, cors);

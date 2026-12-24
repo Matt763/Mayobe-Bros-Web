@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { rememberPublish, readLastPublish, clearLastPublish, readLastLive, failedAlert, LAST_PUBLISH_KEY } from '../src/renderer/lib/lastPublish';
+import { rememberPublish, readLastPublish, clearLastPublish, readLastLive, failedAlert, publishOwner, LAST_PUBLISH_KEY } from '../src/renderer/lib/lastPublish';
 
 class Mem {
   m = new Map<string, string>();
@@ -72,5 +72,42 @@ describe('failedAlert', () => {
   });
   it('an untitled post still reads well', () => {
     expect(failedAlert({ stage: 'failed', etaSeconds: null }, { ...last, title: '' })?.text).toBe('Publishing “Untitled post” failed. The site still shows the previous version.');
+  });
+});
+
+// Two websites, never mixed: each website has its own "last publish" for a person. The Dashboard of one website must never ask
+// about, show, or raise an alert for a post that was published on the other.
+describe('the last publish of each website', () => {
+  const OTHER = 'b'.repeat(40);
+
+  it('the first website keeps the key it had (the person\'s id); every other website has its own', () => {
+    expect(publishOwner(5, '')).toBe('5');
+    expect(publishOwner(5, 'wildlife')).toBe('5@wildlife');
+    expect(publishOwner(5, 'wildlife')).not.toBe(publishOwner(51, 'wildlife'));
+  });
+
+  it('one website never reads, clears or overwrites the other\'s', () => {
+    const first = publishOwner(5, '');
+    const second = publishOwner(5, 'wildlife');
+    rememberPublish(first, { oid: OID, title: 'A post of the first website', slug: 'first', at: 1000 }, s);
+    expect(readLastPublish(second, s)).toBe(null);
+    expect(readLastLive(second, s)).toBe(null);
+
+    rememberPublish(second, { oid: OTHER, title: 'Lions', slug: 'lions', at: 2000 }, s);
+    expect(readLastPublish(first, s)?.title).toBe('A post of the first website');
+    expect(readLastPublish(second, s)?.title).toBe('Lions');
+
+    clearLastPublish(second, 3000, s); // the second website's publish went live
+    expect(readLastPublish(second, s)).toBe(null);
+    expect(readLastLive(second, s)).toEqual({ title: 'Lions', slug: 'lions', at: 3000 });
+    // the first website's is untouched: still waiting for its own build
+    expect(readLastPublish(first, s)?.oid).toBe(OID);
+    expect(readLastLive(first, s)).toBe(null);
+  });
+
+  it('what was kept before there were several websites still belongs to the first one', () => {
+    s.setItem(LAST_PUBLISH_KEY, JSON.stringify({ 5: { last: { oid: OID, title: 'Old', slug: 'old', at: 1 } } }));
+    expect(readLastPublish(publishOwner(5, ''), s)?.title).toBe('Old');
+    expect(readLastPublish(publishOwner(5, 'wildlife'), s)).toBe(null);
   });
 });

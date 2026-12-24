@@ -65,7 +65,7 @@
   .t:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; border-radius: 4px; }
   .tip {
     display: none; position: absolute; left: 0; top: calc(100% + 0.2rem); z-index: 40; width: max-content;
-    max-width: min(30rem, 85vw); padding: 0.5rem 0.75rem; border-radius: 8px; white-space: normal; overflow-wrap: anywhere;
+    max-width: min(30rem, 85vw); padding: 0.5rem 0.75rem; border-radius: var(--radius-sm); white-space: normal; overflow-wrap: anywhere;
     background: var(--t-surface-strong); color: var(--t-text); border: 1px solid var(--t-border);
     font-size: 0.8125rem; font-weight: 400; line-height: 1.4; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
   }

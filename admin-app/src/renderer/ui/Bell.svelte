@@ -8,12 +8,15 @@
   import type { PublishAlert } from '../lib/lastPublish';
   import { waiting, waitingLine } from '../lib/comments';
 
-  let { items, onOpen, comments = null, onComments }: {
+  let { items, onOpen, comments = null, onComments, subscribers = 0, onSubscribers }: {
     items: PublishAlert[];
     onOpen: (slug: string) => void;
     /** Held comments and unanswered questions (owner and admin); null when there is nothing to show. */
     comments?: { pending: number; needsReply: number } | null;
     onComments?: () => void;
+    /** People who subscribed since the list was last looked at (the owner only). */
+    subscribers?: number;
+    onSubscribers?: () => void;
   } = $props();
 
   const uid = `bell-${Math.random().toString(36).slice(2, 8)}`;
@@ -21,7 +24,7 @@
   let button: HTMLButtonElement | undefined = $state();
   let panel: HTMLElement | undefined = $state();
   const cn = $derived(comments ? waiting(comments) : 0);
-  const n = $derived(items.length + cn); // the red count: alerts plus every waiting comment
+  const n = $derived(items.length + cn + (subscribers > 0 ? 1 : 0)); // the red count: alerts plus every waiting comment
 
   async function toggle() {
     open = !open;
@@ -86,6 +89,13 @@
               <button type="button" class="go" onclick={() => { close(); onComments?.(); }}>Open comments</button>
             </li>
           {/if}
+          {#if subscribers > 0}
+            <li class="cm" data-testid="bell-subscribers">
+              <span class="ico"><Icon name="mail" size={16} /></span>
+              <span class="txt">{subscribers === 1 ? '1 new subscriber' : `${subscribers.toLocaleString('en-US')} new subscribers`}</span>
+              <button type="button" class="go" onclick={() => { close(); onSubscribers?.(); }}>Open subscribers</button>
+            </li>
+          {/if}
           {#each items as a (a.slug + a.text)}
             <li>
               <span class="ico"><Icon name="circle-alert" size={16} /></span>
@@ -102,7 +112,7 @@
 <style>
   .bell { position: relative; flex: none; }
   .icon-btn {
-    position: relative; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border: 0; border-radius: 8px; background: none;
+    position: relative; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border: 0; border-radius: var(--radius-sm); background: none;
     color: var(--t-text); cursor: pointer;
   }
   .icon-btn:hover, .icon-btn[aria-expanded='true'] { background: var(--t-accent-soft); }
@@ -113,13 +123,13 @@
   }
   .panel {
     position: absolute; right: 0; top: calc(100% + 0.4rem); z-index: 70; width: min(22rem, calc(100vw - 2rem)); padding: 0.5rem;
-    border-radius: 12px; background: var(--t-surface-strong); border: 1px solid var(--t-border); box-shadow: var(--t-shadow-lg); color: var(--t-text);
+    border-radius: var(--radius); background: var(--t-surface-strong); border: 1px solid var(--t-border); box-shadow: var(--t-shadow-lg); color: var(--t-text);
   }
   .head { margin: 0; padding: 0.25rem 0.5rem 0.5rem; font-size: 0.8125rem; font-weight: 500; color: var(--t-text-muted); }
   .none { margin: 0; padding: 0.5rem; color: var(--t-text-muted); font-size: 0.875rem; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; }
   li {
-    display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.25rem 0.5rem; padding: 0.5rem; border-radius: 8px;
+    display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.25rem 0.5rem; padding: 0.5rem; border-radius: var(--radius-sm);
     background: var(--t-danger-bg);
   }
   .ico { color: var(--t-danger); padding-top: 0.125rem; }
@@ -128,11 +138,11 @@
   .txt { font-size: 0.875rem; overflow-wrap: anywhere; }
   .go {
     grid-column: 2; justify-self: start; padding: 0.25rem 0.75rem; font: inherit; font-size: 0.875rem; font-weight: 500; color: var(--t-text);
-    background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: 8px; cursor: pointer;
+    background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: var(--radius-sm); cursor: pointer;
   }
   .go:hover { background: var(--t-accent-soft); }
   @media (prefers-reduced-motion: no-preference) {
-    .panel { animation: bell-in 0.2s ease-out; }
+    .panel { animation: bell-in var(--dur-small) var(--spring-soft); transform-origin: top right; }
   }
-  @keyframes bell-in { from { opacity: 0; transform: translateY(-4px); } }
+  @keyframes bell-in { from { opacity: 0; transform: translateY(-6px) scale(0.96); } }
 </style>

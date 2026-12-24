@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const pkg = JSON.parse(readFileSync(here('./package.json'), 'utf8'));
-const siteLib = here('../scripts/lib');
-const siteCss = here('../css'); // the preview inlines css/style.css?raw
-const siteImg = here('../assets/img');
-const cmsSrc = here('../cms-worker/src'); // pages-schema.js only: the page rules, one copy for the server and the app // the top bar's logo (bundled into the app, served from 'self')
+const siteLib = here('site/scripts/lib');
+const siteCss = here('site/css'); // the preview inlines css/style.css?raw
+const siteImg = here('site/assets/img');
+const cmsSrc = here('site/cms-worker/src'); // pages-schema.js only: the page rules, one copy for the server and the app // the top bar's logo (bundled into the app, served from 'self')
 
 export default defineConfig({
   main: {

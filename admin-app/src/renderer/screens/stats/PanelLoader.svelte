@@ -6,7 +6,7 @@
   // refusal shows the refusal sentence and no figure. The parts themselves are drawn by the panel through `children`.
   import type { Snippet } from 'svelte';
   import { me } from '../../lib/stores';
-  import { cms, safe } from '../../lib/cms';
+  import { siteCms, safe } from '../../lib/cms';
   import { waitFlag } from '../../lib/loading';
   import { reveal } from '../../lib/reveal';
   import type { StatsRange } from '../../lib/statsView';
@@ -14,6 +14,8 @@
   import Loader from '../../ui/Loader.svelte';
   import Button from '../../ui/Button.svelte';
   import Info from './Info.svelte';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let { panel, title, range, children }: { panel: PanelId; title: string; range: StatsRange; children: Snippet<[PanelState]> } = $props();
 

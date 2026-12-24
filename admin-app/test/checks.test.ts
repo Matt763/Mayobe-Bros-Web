@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseFrontMatter } from '@site/frontmatter.mjs';
 import { runChecks, locate, REQUIRED_SECTIONS, type CheckSite } from '../src/renderer/lib/checks';
 
-const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const ROOT = fileURLToPath(new URL('../site/', import.meta.url));
 const categories = JSON.parse(readFileSync(`${ROOT}content/categories.json`, 'utf8'));
 const assetNames = readdirSync(`${ROOT}assets/posts`);
 const post = (slug: string) => parseFrontMatter(readFileSync(`${ROOT}content/posts/${slug}.md`, 'utf8')) as { data: Record<string, unknown>; body: string };

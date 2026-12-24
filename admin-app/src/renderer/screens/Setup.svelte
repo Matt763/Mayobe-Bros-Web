@@ -128,7 +128,7 @@
   .intro .lead { font-size: 0.9375rem; }
   .progress { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.25rem; }
   .progress li {
-    position: relative; display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; border-radius: 8px;
+    position: relative; display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; border-radius: var(--radius-sm);
     color: var(--t-text-muted); font-weight: 500;
   }
   .progress li.now { background: var(--t-nav-active-bg); color: var(--t-nav-active); font-weight: 500; }

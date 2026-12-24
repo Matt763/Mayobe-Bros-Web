@@ -64,7 +64,7 @@
 <style>
   .columns { min-width: 0; }
   .empty { margin: 0; padding: 1.5rem 0; color: var(--t-text-muted); font-size: 0.875rem; }
-  .plot { border-radius: 8px; }
+  .plot { border-radius: var(--radius-sm); }
   .svg { display: block; overflow: hidden; animation: mbc-in 0.32s ease-out both; }
   .grid { stroke: var(--t-grid); stroke-width: 1; }
   .axis { stroke: var(--t-axis); stroke-width: 1; }

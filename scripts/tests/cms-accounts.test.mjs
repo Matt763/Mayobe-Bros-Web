@@ -837,7 +837,7 @@ test('accounts team list: lastSeen and deviceCount, counts only', async () => {
   const one = await api(env, 'PATCH', `/v1/team/${p.pub.id}`, { token: p.owner.token, body: { role: 'admin' } });
   assert.equal(one.status, 200);
   assert.equal(one.json.deviceCount, 3, 'one person: the same count');
-  for (const u of list.json) assert.deepEqual(Object.keys(u).sort(), ['active', 'deviceCount', 'email', 'id', 'lastSeen', 'locked', 'name', 'role', 'setupDone', 'username']);
+  for (const u of list.json) assert.deepEqual(Object.keys(u).sort(), ['active', 'deviceCount', 'email', 'id', 'lastSeen', 'locked', 'name', 'role', 'setupDone', 'sites', 'username']);
 });
 
 // ---------- the migration, the rate limits, the secrets, the wording ----------

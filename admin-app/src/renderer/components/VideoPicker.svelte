@@ -3,11 +3,13 @@
   // in main, see the progress, then upload it with its poster picture to this draft and put the site's own ::video line at the cursor.
   // The path of the file never reaches this screen; the poster goes through the same picture module as every picture.
   import { onMount, onDestroy } from 'svelte';
-  import { cms, safe } from '../lib/cms';
+  import { siteCms, safe } from '../lib/cms';
   import { toWebp, kb, PICTURE_TEXT } from '../lib/picture';
   import { VIDEO_TEXT as T, videoNames, videosInBody, videoLine, captionProblem, videoFailure, type VideoToolsView, type VideoStateView } from '../lib/video';
   import Button from '../ui/Button.svelte';
   import Loader from '../ui/Loader.svelte';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let {
     slug, taken, body, ensureDraft, onMedia, onInsert,
@@ -220,7 +222,7 @@
 </section>
 
 <style>
-  .video { display: grid; gap: 0.5rem; border: 1px solid var(--t-border); border-radius: 12px; padding: 1rem; margin-bottom: 0.75rem; }
+  .video { display: grid; gap: 0.5rem; border: 1px solid var(--t-border); border-radius: var(--radius); padding: 1rem; margin-bottom: 0.75rem; }
   h3 { margin: 0; font-size: 1rem; }
   .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
   .opts { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }

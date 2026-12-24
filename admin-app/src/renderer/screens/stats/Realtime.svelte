@@ -13,7 +13,7 @@
   import { get } from 'svelte/store';
   import { flip } from 'svelte/animate';
   import { me, locked } from '../../lib/stores';
-  import { cms, safe } from '../../lib/cms';
+  import { siteCms, safe } from '../../lib/cms';
   import type { CallResult } from '../../../shared/ipc';
   import { createAnswerGuard } from '../../lib/freshAnswer';
   import { createPoller } from '../../lib/realtimePoller';
@@ -36,6 +36,8 @@
   import Figure from './Figure.svelte';
   import StatStrip from './StatStrip.svelte';
   import Info from './Info.svelte';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   type Answer = Record<string, any>;
   let answer = $state<Answer | null>(null);

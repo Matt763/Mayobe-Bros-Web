@@ -25,7 +25,7 @@ const secret = (name: string, over: Partial<SecretRow> = {}): SecretRow => ({
   name: name as SecretRow['name'], set: true, source: 'vault', hint: 'zX9Q', updatedBy: 'Dev Owner', updatedAt: 1_800_000_000_000, canRestore: false, forced: false, unreadable: false, ...over,
 });
 const plain = (name: string, over: Partial<PlainRow> = {}): PlainRow => ({
-  name: name as PlainRow['name'], set: true, source: 'vault', value: 'Mayobe Bros Admin <admin@dev.local>', updatedBy: 'Dev Owner', updatedAt: 1_800_000_000_000, ...over,
+  name: name as PlainRow['name'], set: true, source: 'vault', value: 'Mayobe Bros Admin <admin@dev.local>', default: '', updatedBy: 'Dev Owner', updatedAt: 1_800_000_000_000, ...over,
 });
 const dialog = (props: Record<string, unknown>) =>
   ssr(Dialog, {
@@ -77,6 +77,32 @@ describe('the dialog, step by step', () => {
     expect(out).not.toContain('Test and save');
     expect(out).toMatch(/maxlength="200"/);
   });
+  it('a setting that is a choice shows its answers by their plain names, the one in use chosen and the default marked', () => {
+    const cur = plain('AI_CLAUDE_MODEL', { set: false, source: 'none', value: '', default: 'claude-opus-5-6', updatedBy: null, updatedAt: null });
+    const out = dialog({ target: { kind: 'plain', name: 'AI_CLAUDE_MODEL' }, current: cur, maxLen: 0 });
+    expect(out).toContain('Change Claude model');
+    for (const t of ['Opus 5.6 (best writing)', 'Sonnet 5.6 (faster, cheaper)', 'Haiku 5.5 (fastest, cheapest)', 'Fable 5.2 (most capable, costs most)']) expect(out).toContain(t);
+    expect(out.match(/type="radio"/g)).toHaveLength(4);
+    expect(out).toMatch(/<input[^>]*value="claude-opus-5-6"[^>]*checked/);
+    expect(out.match(/ checked/g)).toHaveLength(1);
+    expect(out).toContain('Default');
+    expect(out).not.toMatch(/type="text"|type="password"/);
+    const who = dialog({ target: { kind: 'plain', name: 'AI_ACCESS' }, current: plain('AI_ACCESS', { value: 'admins', default: 'team' }), maxLen: 0 });
+    expect(who).toContain('Change who can use the AI tools');
+    for (const t of ['Only me', 'Me and admins', 'Everyone who writes']) expect(who).toContain(t);
+    expect(who).toMatch(/<input[^>]*value="admins"[^>]*checked/);
+  });
+  it('a model that is free text starts on the name in use; going back to the default is not a red button', () => {
+    const cur = plain('AI_OPENAI_MODEL', { set: false, source: 'none', value: '', default: 'gpt-6.2-sol', updatedBy: null, updatedAt: null });
+    const out = dialog({ target: { kind: 'plain', name: 'AI_OPENAI_MODEL' }, current: cur, maxLen: 0 });
+    expect(out).toContain('Change OpenAI model');
+    expect(out).toMatch(/<input[^>]*type="text"[^>]*value="gpt-6\.2-sol"|<input[^>]*value="gpt-6\.2-sol"[^>]*type="text"/);
+    const back = dialog({ action: 'remove', target: { kind: 'plain', name: 'AI_CLAUDE_MODEL' }, current: plain('AI_CLAUDE_MODEL', { value: 'claude-haiku-5-5', default: 'claude-opus-5-6' }), maxLen: 0 });
+    expect(back).toContain('Use the default for Claude model');
+    expect(back).toContain('The default is used again: Opus 5.6 (best writing).');
+    expect(back).not.toMatch(/ui-btn danger/);
+    expect(back).toContain('Haiku 5.5 (fastest, cheapest)'); // what is in use now
+  });
   it('Remove names the key, says what happens and is a danger button; Put back says the swap', () => {
     const rm = dialog({ action: 'remove' });
     expect(rm).toContain('Remove Resend key from the app');
@@ -97,7 +123,10 @@ describe('the screen', () => {
   it('starts on the loader under its heading, with no key and no value anywhere', () => {
     const out = ssr(Settings, { props: {} }).body;
     expect(out).toContain('Settings');
-    expect(out).toContain('Loading connections');
+    expect(out).toContain('Loading settings');
+    // the sections are there from the start, the first one open
+    for (const t of ['AI tools', 'Email', 'Statistics', 'Readers', 'Kept on the server']) expect(out).toContain(t);
+    expect(out).toMatch(/id="tab-ai"[^>]*aria-selected="true"/);
     expect(out).not.toMatch(/RESEND_API_KEY|PEPPER|TOTP_KEY/);
   });
 });

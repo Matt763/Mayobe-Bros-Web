@@ -3,7 +3,7 @@
 // copies to clear after a publish. Pure (no bridge calls), so it is unit tested.
 import type { CallResult } from '../../shared/ipc';
 import { serverErrorText } from './serverErrors';
-import { KEY_PREFIX, storageKey, NEW_DRAFT, readStored, type KeyValueStore } from './autosave';
+import { storageKey, NEW_DRAFT, readStored, type KeyValueStore } from './autosave';
 
 type Fail = Extract<CallResult, { ok: false }>;
 
@@ -68,6 +68,9 @@ export const PUBLISH_TEXT = Object.freeze({
   unpublishConfirm: 'Unpublish',
   deleteTitle: (t: string) => `Delete “${t}”?`,
   // deleteRoute removes the post file and only the pictures named after the post that no other post or draft shows
+  // a website whose posts are plain files (Wildlife Universe): no notice page, no pictures of its own
+  wildUnpublishText: 'It leaves the site and stays here as a draft. Publishing the draft puts it back at the same address.',
+  wildDeleteText: 'This removes the post from the site. Its text is not kept as a draft.',
   deleteText: 'This removes the post file from the site. Its own pictures go too, unless another post or draft shows them.',
 });
 
@@ -107,7 +110,15 @@ export function etaText(etaSeconds: number | null, elapsedMs: number): string {
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const STAGES = new Set<Stage>(['queued', 'building', 'deploying', 'live', 'failed']);
-const siteUrl = (v: unknown) => (typeof v === 'string' && v.startsWith(`${SITE_ORIGIN}/`) && !/\s/.test(v) ? v : undefined);
+// the website being worked on (lib/stores.ts sets it when the site changes): an address the server answers is kept only when
+// it is on that website
+let liveOrigin = SITE_ORIGIN;
+/** The address of the website the app is working on now (https://host, no path); anything else falls back to the first website. */
+export function setLiveOrigin(origin: string | null | undefined): void {
+  liveOrigin = typeof origin === 'string' && /^https:\/\/[a-z0-9.-]+$/.test(origin) ? origin : SITE_ORIGIN;
+}
+export const getLiveOrigin = () => liveOrigin;
+const siteUrl = (v: unknown) => (typeof v === 'string' && v.startsWith(`${liveOrigin}/`) && !/\s/.test(v) ? v : undefined);
 
 export interface Status {
   stage: Stage;
@@ -320,7 +331,7 @@ export function clearLocalCopies(storage: KeyValueStore | null, draftId: string,
       storage.removeItem(storageKey(earlierId(draftId)));
     }
     if (!clientKey) return;
-    const raw = storage.getItem(`${KEY_PREFIX}${NEW_DRAFT}`);
+    const raw = storage.getItem(storageKey(NEW_DRAFT));
     if (!raw) return;
     let key: unknown = null;
     try {
@@ -409,6 +420,7 @@ export function removeProblem(error: string): string {
   switch (error) {
     case 'not_found': return 'The post is no longer on the site.';
     case 'not_live': return 'The post is already a draft.';
+    case 'draft_differs': return 'This post has an open draft with other text. Publish or discard that draft first, or delete the post.';
     case 'read_only': return 'Results and past papers pages are made by the site.';
     case 'try_again': return 'The site changed meanwhile. Try again.';
     case 'catalog_unavailable': return 'GitHub could not be reached. Try again.';

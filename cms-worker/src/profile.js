@@ -1,6 +1,7 @@
 // First-login setup that is not the password: the authenticator (TOTP) with its backup OTPs (stored as recovery_codes),
 // the author profile and
 // the profile photo. Also authorEntry(), the user's entry for site.config.json "authors".
+import { DEFAULT_SITE, maySite } from './sites.js';
 import { passkeysRemainCheck, passkeysRemainNotice } from './passkey-guard.js';
 import { json, error, readJson, readBytes, noContent } from './http.js';
 import { newTotpSecret, totpCode, safeEqual, seal, unseal, normOtp, backupHash } from './crypto.js';
@@ -368,17 +369,21 @@ export async function profileRoute(request, _m, env) {
   const { profile, fields } = checkProfile(body, user.photo_key != null, user.role, user.name, user.slug ?? '');
   if (Object.keys(fields).length) return json({ error: 'invalid', fields }, 422);
 
-  let authors;
+  let authors = [];
   let siteAuthor;
   let cat;
-  try {
-    cat = await catalog(env);
-    authors = cat.authors.filter(isPlain);
-    siteAuthor = cat.config.author;
-  } catch {
-    return error(503, 'catalog_unavailable');
+  // The author list is the first website's. Someone who does not work there is checked against the other accounts only:
+  // nothing of that website is read for them, and they are linked to no author page.
+  if (maySite(user, DEFAULT_SITE)) {
+    try {
+      cat = await catalog(env);
+      authors = cat.authors.filter(isPlain);
+      siteAuthor = cat.config.author;
+    } catch {
+      return error(503, 'catalog_unavailable');
+    }
   }
-  const linked = await linkedAuthor(env, user, authors);
+  const linked = cat ? await linkedAuthor(env, user, authors) : null;
   const others = authors.filter((a) => !linked || a.slug !== linked.slug);
   const takenNames = new Set(others.map((a) => nameKey(a.name)));
   if (typeof siteAuthor === 'string' && !(linked && nameKey(linked.name) === nameKey(siteAuthor))) takenNames.add(nameKey(siteAuthor));

@@ -48,7 +48,7 @@
 </section>
 
 <style>
-  .upd .now { margin: 0 0 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--t-surface-strong); }
+  .upd .now { margin: 0 0 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--t-surface-strong); }
   .upd .now.good { border-left: 4px solid var(--t-ok); }
   .upd .now.warn { border-left: 4px solid var(--t-warn); }
   .head { margin: 0; font-weight: 500; color: var(--text); }

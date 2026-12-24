@@ -148,7 +148,7 @@ describe('account wording and rules', () => {
     }
   });
   it('every audit action the server writes has a label', () => {
-    const src = read('../../cms-worker/src/account.js');
+    const src = read('../site/cms-worker/src/account.js');
     for (const m of src.matchAll(/audit\(env, [\w.]+, '([a-z_.]+)'/g)) {
       if (m[1] === 'mail.fail') continue;
       expect(actionLabel(m[1]), m[1]).not.toBe(m[1]);

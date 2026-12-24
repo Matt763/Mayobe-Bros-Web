@@ -2,10 +2,10 @@
   // The app's screens: sign-in, first-login setup, then the menu's pages (Shell: top bar, role sidebar, the open page). The lock is an overlay above the open screen, which
   // stays mounted (inert) underneath so nothing typed is lost.
   import { onMount, tick } from 'svelte';
-  import { cms } from './lib/cms';
+  import { cms, safe } from './lib/cms';
   import { MESSAGES } from './lib/forms';
   import { isSetUp } from './lib/forms';
-  import { locked, screen, me, reloadMe, route, signedOut, PAGES, type Page } from './lib/stores';
+  import { locked, screen, me, reloadMe, route, signedOut, sitesWaiting, sitesNone, retrySites, PAGES, type Page } from './lib/stores';
   import { applyTheme, effectiveMode, themePref, themeRoleFor } from './theme/apply';
   import { watchSplash } from './lib/splash';
   import SignIn from './screens/SignIn.svelte';
@@ -14,10 +14,18 @@
   import Unlock from './screens/Unlock.svelte';
   import Toast from './ui/Toast.svelte';
   import Loader from './ui/Loader.svelte';
+  import Button from './ui/Button.svelte';
 
   // Where the reader was when the app locked: the focused element and, in a text field, the caret or selection.
   type Spot = { el: HTMLElement; start: number | null; end: number | null; dir: 'forward' | 'backward' | 'none' | null };
   let spot: Spot | null = null;
+
+  /** "Sign out" on the loading screen, when the server gives no answer: main forgets the session whatever the server says.
+   * Text kept on this computer stays (it belongs to its writer and is offered again only to them). */
+  async function leaveWaiting(): Promise<void> {
+    await safe(() => cms.call('auth.logout'));
+    signedOut();
+  }
 
   function remember(): void {
     const el = document.activeElement;
@@ -88,7 +96,8 @@
 
   onMount(() => {
     // the splash at launch (index.html) leaves once the first screen is there: sign-in, setup, a page, or the lock
-    watchSplash(() => $screen !== 'loading' || $locked);
+    // ...or the line that says the server cannot be reached (the list of websites is asked before any page shows)
+    watchSplash(() => $screen !== 'loading' || $locked || $sitesWaiting || $sitesNone);
     const out = (message: string) => () => {
       spot = null;
       signedOut(message);
@@ -135,10 +144,39 @@
   {:else if !$locked}
     <!-- under the splash; the line shows only if the splash had to leave first (its 8 s watchdog). Not under the lock
          (a remembered session starts locked): the opaque lock covers it, and its swirl would turn unseen until unlock -->
-    <main class="screen boot" aria-busy="true"><Loader class="boot-wait" label="Loading…" size="lg" /></main>
+    <main class="screen boot" aria-busy={!$sitesWaiting && !$sitesNone}>
+      {#if $sitesNone}
+        <!-- the server answered: this account works on no website (none was given, or the one it had is gone). Not asked
+             again by itself: the Administrator has to give a website first -->
+        <div class="boot-stuck" data-testid="sites-none">
+          <p role="status">This account has no website to work on. Ask the Administrator to give it one.</p>
+          <div class="boot-actions">
+            <Button size="sm" onclick={retrySites}>Try again</Button>
+            <Button size="sm" variant="ghost" onclick={leaveWaiting}>Sign out</Button>
+          </div>
+        </div>
+      {:else if $sitesWaiting}
+        <!-- after a sign-in the websites are asked before any page shows (lib/stores.ts); the server gave no answer -->
+        <div class="boot-stuck" data-testid="sites-waiting">
+          <p role="status">The server cannot be reached. Trying again.</p>
+          <div class="boot-actions">
+            <Button size="sm" onclick={retrySites}>Try again now</Button>
+            <Button size="sm" variant="ghost" onclick={leaveWaiting}>Sign out</Button>
+          </div>
+        </div>
+      {:else}
+        <Loader class="boot-wait" label="Loading…" size="lg" />
+      {/if}
+    </main>
   {/if}
 </div>
 {#if $locked}
   <Unlock />
 {/if}
 <Toast />
+
+<style>
+  .boot-stuck { display: grid; justify-items: center; gap: 12px; max-width: 28rem; text-align: center; }
+  .boot-stuck p { margin: 0; color: var(--t-text-muted); }
+  .boot-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+</style>

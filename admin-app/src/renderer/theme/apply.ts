@@ -27,6 +27,8 @@ export function themeFor(role: Role | null, mode: Mode): Theme {
 export function applyTheme(role: Role | null, mode: Mode): void {
   const root = document.documentElement;
   const t = themeFor(role, mode);
+  // every colour changes in the same frame: nothing cross-fades (theme.css: :root[data-switching])
+  root.dataset.switching = '';
   for (const [k, v] of Object.entries(t)) {
     root.style.setProperty(`--t-${kebab(k)}`, v as string);
   }
@@ -35,6 +37,9 @@ export function applyTheme(role: Role | null, mode: Mode): void {
   root.dataset.mode = mode;
   root.classList.toggle('dark', mode === 'dark'); // older code (preview) still reads the class
   root.style.colorScheme = mode;
+  const done = () => delete root.dataset.switching;
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(done));
+  else done();
 }
 
 function storage(): Storage | null {

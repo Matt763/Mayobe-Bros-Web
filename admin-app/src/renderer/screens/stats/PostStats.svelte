@@ -4,7 +4,7 @@
   // numbers are for its author and the editors." and no figure (a stale screen or an old address cannot get around it).
   // 404 says the post was not found; any other failure says so with Retry.
   import { me } from '../../lib/stores';
-  import { cms, safe } from '../../lib/cms';
+  import { siteCms, safe } from '../../lib/cms';
     import { waitFlag } from '../../lib/loading';
   import { reveal } from '../../lib/reveal';
   import { eatDay } from '../../lib/stats';
@@ -12,6 +12,8 @@
   import PostStatsView from './PostStatsView.svelte';
   import Loader from '../../ui/Loader.svelte';
   import Button from '../../ui/Button.svelte';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let { slug, onback }: { slug: string; onback: () => void } = $props();
 

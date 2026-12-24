@@ -56,7 +56,7 @@
   .end { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
   .checks {
     display: inline-flex; align-items: center; gap: 0.25rem; min-height: 1.75rem; padding: 0.125rem 0.5rem; font: inherit; font-weight: 500;
-    color: var(--t-text-muted); background: transparent; border: 0; border-radius: 8px; cursor: pointer; white-space: nowrap;
+    color: var(--t-text-muted); background: transparent; border: 0; border-radius: var(--radius-sm); cursor: pointer; white-space: nowrap;
   }
   .checks:hover { background: var(--t-hover); }
   .checks .ic { display: grid; color: var(--t-warn); }
@@ -64,6 +64,6 @@
   .checks:focus-visible, .focus:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .state { font-weight: 500; color: var(--t-ok); min-width: 3.5rem; }
   .state.warn { color: var(--t-danger); }
-  .focus { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; padding: 0; color: var(--t-text); background: transparent; border: 1px solid transparent; border-radius: 8px; cursor: pointer; }
+  .focus { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; padding: 0; color: var(--t-text); background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer; }
   .focus:hover, .focus[aria-pressed='true'] { background: var(--t-hover); }
 </style>

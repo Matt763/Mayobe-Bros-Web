@@ -29,7 +29,7 @@ test.describe.configure({ mode: 'serial' });
 const EMAIL = 'owner@dev.local';
 const MASKED = 'o•••@d•••.local';
 const PASSWORD = 'River-Lantern-Quiet-471';
-const PHOTO = fileURLToPath(new URL('../../assets/img/icon-512.png', import.meta.url));
+const PHOTO = fileURLToPath(new URL('../site/assets/img/icon-512.png', import.meta.url));
 const BIO =
   'Writes and checks guides on study, careers and small business for readers in Tanzania. Every fact is compared with an official source before it goes out.';
 let backupOtps: string[] = [];
@@ -406,7 +406,7 @@ test('a lost phone: a backup OTP and the email OTP sign in; Account & Security s
     backupOtps = (await win.getByTestId('recovery-codes').locator('li').allInnerTexts()).map((s) => s.trim());
     await win.getByLabel('I saved them').check();
     await win.getByRole('button', { name: 'Continue' }).click();
-    await expect(win.getByText('The new authenticator is on. The old one no longer works.')).toBeVisible({ timeout: 20_000 });
+    await expect(win.getByText('The new authenticator is on. The old one no longer works', { exact: false })).toBeVisible({ timeout: 20_000 });
     await expect(win.getByTestId('backup-left')).toHaveText(/Backup OTPs left: 10/);
     await expect(win.getByText('You signed in with a backup OTP.', { exact: false })).toHaveCount(0);
   } finally {

@@ -1,6 +1,7 @@
 // Pure rules and wording for the Team, Activity and Account screens (no DOM, so the unit tests run in Node).
 import type { CallResult } from '../../shared/ipc';
 import { MESSAGES, generalMessage } from './forms';
+import { siteKey } from './sites';
 
 type Fail = Extract<CallResult, { ok: false }>;
 
@@ -18,6 +19,8 @@ export type Member = {
   deviceCount?: number;
   /** The account is locked (wrong tries by others, or 100 wrong OTPs in a row): only the owner can clear it. */
   locked?: boolean;
+  /** The websites the person works on: 'all' or a list of site ids (a server from before this has none: every website). */
+  sites?: 'all' | string[];
 };
 export type AuditItem = {
   id: number;
@@ -46,6 +49,7 @@ export const TEAM_TEXT = {
   nameRequired: 'Name needs 2 to 60 characters.',
   invited: 'Invite made.',
   roleSaved: 'Role saved. Their sessions ended.',
+  profileConflict: 'Their name or author address is already used by an author of that website. They change it in Author profile first.',
   switchedOff: 'Account switched off. Their sessions ended.',
   switchedOn: 'Account switched on.',
   resetDone: 'Account reset. Give them the temporary password.',
@@ -78,6 +82,7 @@ const ACTIONS: Record<string, string> = {
   'invite.accepted': 'Accepted an invite',
   'team.invite': 'Invited a person',
   'team.role': 'Changed a role',
+  'team.sites': 'Changed a person’s websites',
   'team.active': 'Switched an account on or off',
   'team.reset': 'Reset an account',
   'team.sessions_end': 'Ended every session of a person',
@@ -103,6 +108,13 @@ const ACTIONS: Record<string, string> = {
   'post.published': 'Published a post',
   'post.unpublished': 'Unpublished a post',
   'post.deleted': 'Deleted a post',
+  'comment.approved': 'Approved a comment',
+  'comment.spam': 'Marked a comment as spam',
+  'comment.deleted': 'Deleted a comment',
+  'comment.replied': 'Replied to a comment',
+  'subscriber.added': 'Added subscribers',
+  'subscriber.unsubscribed': 'Unsubscribed a person',
+  'subscriber.removed': 'Removed a subscriber',
   'account.username': 'Changed their sign-in name',
   'account.email_change_started': 'Asked to change their email',
   'account.email_change_taken': 'Asked to change their email to an address already in use',
@@ -154,6 +166,45 @@ export function auditFacets(items: AuditItem[]): { people: Option[]; actions: Op
     people: [...[...people].map(([value, label]) => ({ value, label })).sort(byLabel), ...(none ? [{ value: 'none', label: 'No one signed in' }] : [])],
     actions: [...actions].sort().map((value) => ({ value, label: actionLabel(value) })),
   };
+}
+
+// ---------- the activity log and several websites ----------
+// The log is the owner's, for the whole account: it holds what happened on every website. An entry about a website's
+// content must never read as if it happened on the website being worked on, so each such entry knows its website.
+
+/** What a website's own entries start with: posts, drafts and their pictures, pages, comments, subscribers, the website's settings and
+ * pictures (and the author page, which is on the first website). Every other entry is about an account, the team or a
+ * connection, and is about no website. */
+const OF_A_SITE = /^(?:post|draft|media|page|comment|subscriber|site)\.|^profile\.(?:published|linked)$/;
+const SITE_NAME = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+
+/** The website an entry is about, named as lib/sites.ts siteKey names it: '' for the first website, the id of another one,
+ * and null for an entry about no website. The server writes another website's entries with `site` in the detail and the
+ * website in front of the target ("wildlife:post:<slug>"); the first website's are written as they always were. */
+export function auditSite(i: Pick<AuditItem, 'action' | 'target' | 'detail'>): string | null {
+  if (!OF_A_SITE.test(i.action)) return null;
+  const said = typeof i.detail?.site === 'string' && SITE_NAME.test(i.detail.site) ? i.detail.site : null;
+  const front = /^([a-z0-9-]{1,40}):(?:(?:post|draft|page|comment|subscriber):|subscribers$)/.exec(i.target ?? '')?.[1] ?? null;
+  const named = said ?? (front && SITE_NAME.test(front) ? front : null);
+  return siteKey(named);
+}
+
+/** For the Dashboard of one website (`site`: its siteKey): its own entries and the ones about no website, in their order.
+ * Another website's entries are left out: they are on that website's Dashboard, and all of them are on Activity. */
+export function auditForSite(items: AuditItem[], site: string): AuditItem[] {
+  return items.filter((i) => {
+    const s = auditSite(i);
+    return s === null || s === site;
+  });
+}
+
+/** The name of an entry's website, for the Activity list. '' when the entry is about no website, and when this person has
+ * one website only (nothing to tell apart). A website no longer in the list is named by its id. */
+export function auditSiteName(i: Pick<AuditItem, 'action' | 'target' | 'detail'>, sites: ReadonlyArray<{ id: string; name: string }>): string {
+  if (sites.length < 2) return '';
+  const s = auditSite(i);
+  if (s === null) return '';
+  return sites.find((x) => siteKey(x.id) === s)?.name ?? s;
 }
 
 /** "user:5" as the person's name when the team list knows them; anything else as it is. */
@@ -222,6 +273,7 @@ export function teamMessage(r: Fail): string {
   if (r.status === 409 && r.error === 'inactive') return TEAM_TEXT.inactive;
   if (r.status === 404) return TEAM_TEXT.gone;
   if (r.status === 403 && r.error === 'forbidden') return TEAM_TEXT.forbidden;
+  if (r.status === 409 && r.error === 'profile_conflict') return TEAM_TEXT.profileConflict;
   return generalMessage(r);
 }
 

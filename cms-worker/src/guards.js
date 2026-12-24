@@ -6,6 +6,7 @@ import { pathReserved } from './reserved.js';
 import { SETTING_KEYS, settingShapeOk } from './settings-schema.js';
 import { kindOfPath, checkMedia, HERO_PATH_RE } from './media-spec.js';
 import { pageSlugOfPath, editableSlug, splitPage, checkPageBody } from './pages-schema.js';
+import { categoryDiff } from './categories-schema.js';
 
 const SLUG = '[a-z0-9]+(?:-[a-z0-9]+)*';
 const ADD_OK = [
@@ -340,6 +341,78 @@ function categoriesOk(before, after, added) {
   }
 }
 
+// ---------- content/categories.json: descriptions, short names and new labels (the "categories" settings group) ----------
+
+// Every entry of the file by its address, as a node of the text: Map address -> object node. THROWS like categoryImages.
+function categoryNodes(text) {
+  const root = scanJson(text);
+  if (root.t !== 'a') throw new Error('categories');
+  const out = new Map();
+  const walk = (arr, prefix) => {
+    for (const node of arr.items) {
+      if (node.t !== 'o') throw new Error('categories');
+      const slugNode = node.props.find((p) => p.key === 'slug')?.node;
+      if (!slugNode || slugNode.t !== 's') throw new Error('categories');
+      const addr = (prefix ? `${prefix}/` : '') + JSON.parse(text.slice(slugNode.start, slugNode.end));
+      if (out.has(addr)) throw new Error('categories');
+      out.set(addr, node);
+      for (const k of ['labels', 'sections']) {
+        const child = node.props.find((p) => p.key === k)?.node;
+        if (child && child.t === 'a') walk(child, addr);
+      }
+    }
+  };
+  walk(root, '');
+  return out;
+}
+
+// The text with the given edits made, every other byte as it was (the file is hand-formatted):
+//   texts:  [{ addr, key, value }]  the string `key` ("description", "short") of the entry at `addr` becomes `value`;
+//   labels: [{ category, entry }]   `entry` is written as the last label of that category, in the file's own layout (two more
+//                                   spaces than the line that opens the list, one key a line).
+// THROWS when an entry, its string or a category's "labels" list is not there.
+export function applyCategoryEdits(text, { texts = [], labels = [] } = {}) {
+  let out = text;
+  if (texts.length) {
+    const nodes = categoryNodes(out);
+    const spans = texts.map((t) => {
+      const str = nodes.get(t.addr)?.props.find((p) => p.key === t.key)?.node;
+      if (!str || str.t !== 's') throw new Error(`categories.json has no "${t.key}" at "${t.addr}".`);
+      return { start: str.start, end: str.end, to: JSON.stringify(t.value) };
+    }).sort((x, y) => y.start - x.start);
+    for (let i = 1; i < spans.length; i++) if (spans[i].start === spans[i - 1].start) throw new Error('categories.json: one text changed twice.');
+    for (const sp of spans) out = out.slice(0, sp.start) + sp.to + out.slice(sp.end);
+  }
+  const nl = out.includes('\r\n') ? '\r\n' : '\n';
+  for (const { category, entry } of labels) {
+    const arr = categoryNodes(out).get(category)?.props.find((p) => p.key === 'labels')?.node;
+    if (!arr || arr.t !== 'a' || category.includes('/')) throw new Error(`categories.json has no "labels" list at "${category}".`);
+    const lineStart = out.lastIndexOf('\n', arr.start) + 1;
+    const indent = /^[ \t]*/.exec(out.slice(lineStart, arr.start))[0];
+    const body = JSON.stringify(entry, null, 2).split('\n').map((l) => `${indent}  ${l}`).join(nl);
+    if (arr.items.length) {
+      const last = arr.items[arr.items.length - 1];
+      out = `${out.slice(0, last.end)},${nl}${body}${out.slice(last.end)}`;
+    } else {
+      out = `${out.slice(0, arr.start)}[${nl}${body}${nl}${indent}]${out.slice(arr.end)}`;
+    }
+  }
+  return out;
+}
+
+// The "categories" settings group: the new file is the old one with ONLY descriptions and short names of existing entries
+// changed and labels added at the end of a category (categoryDiff: no slug, name, picture, order or key moves, nothing is
+// removed), and it is byte for byte what applyCategoryEdits writes for exactly those changes (so no other byte moved).
+function categoriesEditOk(before, after) {
+  if (typeof before !== 'string' || typeof after !== 'string') return false;
+  try {
+    const diff = categoryDiff(JSON.parse(before), JSON.parse(after));
+    return Boolean(diff) && applyCategoryEdits(before, diff) === after;
+  } catch {
+    return false;
+  }
+}
+
 // pageHeroes: the same keys as before, and each value that changed is a hero or page WebP added in this same commit.
 function heroesOk(was, now, added) {
   if (!was || typeof was !== 'object' || Array.isArray(was) || !now || typeof now !== 'object' || Array.isArray(now)) return false;
@@ -394,6 +467,8 @@ const hasApp = (text) => typeof text === 'string' && parseFrontMatter(text).data
 // matter has app: (as written, or as it is now: before.files maps a path to its current text), a post file deleted
 // without its current text in before.files, or a site.config.json that differs from before.siteConfig outside
 // "authors" (or renames, drops or repeats an author slug).
+// content/categories.json: only the pictures of its entries (with their bytes in the same commit), or, with
+// before.categoriesEdit === true, only its texts and new labels, alone in the commit (see categoriesEditOk).
 export function guardChange(additions, deletions, before = {}) {
   const pre = (p) => (before.files instanceof Map ? before.files.get(p) : before.files?.[p]);
   const added = new Set(additions.map((a) => a?.path).filter((p) => typeof p === 'string'));
@@ -408,7 +483,12 @@ export function guardChange(additions, deletions, before = {}) {
     } else if (path === CONFIG) {
       if (!configOk(before.siteConfig, decode(a.contents), added)) throw blocked(path);
     } else if (path === CATEGORIES) {
-      if (!categoriesOk(before.categoriesText, decode(a.contents), added)) throw blocked(path);
+      // before.categoriesEdit: set only by the categories settings route (site-categories.js). Then the file is alone in its commit
+      // and may change its texts and gain labels; from every other route it may change nothing but an entry's picture.
+      const ok = before.categoriesEdit === true
+        ? additions.length === 1 && deletions.length === 0 && categoriesEditOk(before.categoriesText, decode(a.contents))
+        : categoriesOk(before.categoriesText, decode(a.contents), added);
+      if (!ok) throw blocked(path);
     } else if (pageSlugOfPath(path)) {
       if (!pageOk(pageSlugOfPath(path), pre(path), decode(a.contents))) throw blocked(path);
     } else if (path.endsWith('.md')) {

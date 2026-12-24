@@ -98,7 +98,7 @@
 <style>
   .tools { display: flex; justify-content: flex-end; margin-bottom: 0; }
   .csv {
-    min-height: 2.75rem; min-width: 2.75rem; padding: 0 0.75rem; font: inherit; font-size: 0.8125rem; font-weight: 400; border-radius: 8px;
+    min-height: 2.75rem; min-width: 2.75rem; padding: 0 0.75rem; font: inherit; font-size: 0.8125rem; font-weight: 400; border-radius: var(--radius-sm);
     color: var(--t-text-muted); background: none; border: 1px solid transparent; cursor: pointer;
   }
   .csv:hover { color: var(--t-text); background: var(--t-hover); border-color: var(--t-hairline); }

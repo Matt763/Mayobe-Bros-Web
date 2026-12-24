@@ -14,6 +14,10 @@ export interface Site {
   authors: Author[];
   tags: string[];
   assetNames: string[];
+  /** The kind of website (lib/sites.ts); absent from an older server, which has one website of the first kind. */
+  kind?: string;
+  /** Red List statuses a "wildlife" website offers. */
+  iucn?: string[];
 }
 
 /** One row of GET /v1/posts. */
@@ -66,6 +70,8 @@ export function asSite(v: unknown): Site | null {
     authors: Array.isArray(v.authors) ? (v.authors.filter((a) => isObj(a) && typeof a.name === 'string') as unknown as Author[]) : [],
     tags: Array.isArray(v.tags) ? v.tags.filter((t): t is string => typeof t === 'string') : [],
     assetNames: Array.isArray(v.assetNames) ? v.assetNames.filter((t): t is string => typeof t === 'string') : [],
+    ...(typeof v.kind === 'string' ? { kind: v.kind } : {}),
+    ...(Array.isArray(v.iucn) ? { iucn: v.iucn.filter((t): t is string => typeof t === 'string') } : {}),
   };
 }
 

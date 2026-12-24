@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const DEV = fileURLToPath(new URL('../../../cms-worker/dev.mjs', import.meta.url));
+const DEV = fileURLToPath(new URL('../../site/cms-worker/dev.mjs', import.meta.url));
 
 /** E2E_FIXED_PORT=<port>: the packaged app has its server address baked in (CMS_URL at build time, no override), so a
  * test of the packaged binary needs the dev server on exactly that port. Used when the port is free; else null. */

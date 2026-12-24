@@ -148,7 +148,7 @@
 
 <style>
   .pair { display: grid; grid-template-columns: auto 1fr; gap: 1.5rem; align-items: start; margin-bottom: 1.5rem; }
-  .qr img, .qr-wait { display: block; width: 200px; height: 200px; border-radius: 8px; background: #ffffff; }
+  .qr img, .qr-wait { display: block; width: 200px; height: 200px; border-radius: var(--radius-sm); background: #ffffff; }
   .qr-wait { background: var(--bg-alt); }
   .how { margin: 0 0 0.75rem; color: var(--text-2); }
   .secret-row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin: 0 0 0.5rem; }

@@ -259,15 +259,15 @@ test('Light and Dark are remembered for the first frame: the window colour and t
       await win.waitForLoadState('domcontentloaded');
       const first = await win.evaluate(() => ({
         dark: matchMedia('(prefers-color-scheme: dark)').matches,
-        splash: document.getElementById('splash') ? getComputedStyle(document.getElementById('splash')!).backgroundImage : null,
+        splash: document.getElementById('splash') ? getComputedStyle(document.getElementById('splash')!).backgroundColor : null,
       }));
       const dark = pref === 'system' ? native.dark : pref === 'dark';
       expect(native.source).toBe(pref);
       expect(native.dark).toBe(dark);
-      expect(native.bg).toBe(dark ? '#070d2b' : '#f4f7fc');
+      expect(native.bg).toBe(dark ? '#11100e' : '#f6f3ed');
       expect(first.dark).toBe(dark);
       // the very first frame: the splash's own background for that mode (it is still up at this point)
-      expect(first.splash).toContain(dark ? 'rgb(13, 27, 77)' : 'rgb(238, 243, 251)');
+      expect(first.splash).toBe(dark ? 'rgb(17, 16, 14)' : 'rgb(246, 243, 237)');
       await expect(win.locator('html')).toHaveAttribute('data-mode', dark ? 'dark' : 'light');
       console.log(`${pref}: themeSource ${native.source}, window ${native.bg}, computer dark ${native.dark}`);
     } finally {
@@ -295,7 +295,7 @@ test("main's saved choice wins when this computer's copy differs: no switch of m
     await expect(win.locator('html')).toHaveAttribute('data-mode', pref);
     const native = await app.evaluate(({ nativeTheme, BrowserWindow }) => ({ source: nativeTheme.themeSource, bg: BrowserWindow.getAllWindows()[0].getBackgroundColor().toLowerCase() }));
     expect(native.source).toBe(pref);
-    expect(native.bg).toBe(pref === 'dark' ? '#070d2b' : '#f4f7fc');
+    expect(native.bg).toBe(pref === 'dark' ? '#11100e' : '#f6f3ed');
     expect(await win.evaluate(() => [localStorage.getItem('mb-admin-theme'), (window as unknown as { mayobe: { theme: string } }).mayobe.theme, new URLSearchParams(location.search).get('theme')])).toEqual([pref, pref, null]);
     expect(JSON.parse(readFileSync(join(dir, 'theme.json'), 'utf8'))).toEqual({ pref });
     console.log(`computer dark ${osDark}; saved ${pref}: the app stayed ${pref}`);

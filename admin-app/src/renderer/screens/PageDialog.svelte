@@ -69,7 +69,7 @@
 <style>
   :global(dialog.ui-dialog.page-dlg) { width: min(56rem, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); overflow: auto; }
   .sum { margin: 0 0 0.75rem; color: var(--t-text); }
-  .scroll { overflow: auto; max-height: 20rem; border: 1px solid var(--t-hairline); border-radius: 8px; }
+  .scroll { overflow: auto; max-height: 20rem; border: 1px solid var(--t-hairline); border-radius: var(--radius-sm); }
   .diff { width: 100%; border-collapse: collapse; table-layout: fixed; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 0.8125rem; }
   .diff th { position: sticky; top: 0; padding: 0.5rem 0.5rem; text-align: left; font-family: system-ui, sans-serif; background: var(--t-surface-strong); color: var(--t-text); border-bottom: 1px solid var(--t-border); }
   .diff td { padding: 0.125rem 0.5rem; vertical-align: top; color: var(--t-text-muted); white-space: pre-wrap; overflow-wrap: anywhere; }

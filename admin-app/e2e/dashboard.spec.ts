@@ -313,7 +313,7 @@ test("publisher: the Dashboard, no Recent activity of others, never the owner's 
   // her own draft saved under the name she had before (a renamed person): still hers everywhere, because the server's
   // author-id filter decides, not the name written in the draft
   const OWN = 'Neema draft under her former name';
-  const made = await w.evaluate((t) => (window as any).cms.call('drafts.create', {}, { slug: '', data: { title: t, author: 'Neema Former Name' }, body: 'Text.' }), OWN);
+  const made = await w.evaluate((t) => (window as any).e2eCall('drafts.create', {}, { slug: '', data: { title: t, author: 'Neema Former Name' }, body: 'Text.' }), OWN);
   expect(made.ok, JSON.stringify(made)).toBe(true);
   await nav(w, 'Calendar').click();
   await nav(w, 'Posts').click(); // Posts asks the server again when it opens

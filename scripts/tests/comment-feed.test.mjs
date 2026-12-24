@@ -35,8 +35,10 @@ test('no token or a wrong token: the same 401 as every admin route', async () =>
   }
 });
 
-test('the feed counts toward the admin limit of 60 per 10 minutes', async () => {
-  for (let i = 0; i < 60; i++) assert.equal((await call('/v1/admin/comments/feed?since=0', { ip: '9.9.9.9' })).status, 200);
+test('the feed counts toward the admin ceiling of 600 calls per 10 minutes (70 in a row pass: the old limit of 60 is gone)', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 23, 12, 5) }); // inside one 10-minute window
+  for (let i = 0; i < 70; i++) assert.equal((await call('/v1/admin/comments/feed?since=0', { ip: '9.9.9.9' })).status, 200);
+  assert.equal(run("UPDATE hits SET n = 600 WHERE k LIKE 'adm:%' AND n = 70").changes, 1, 'the 70 calls are one counter; now as if 600 were made in this window');
   assert.equal((await call('/v1/admin/comments/feed?since=0', { ip: '9.9.9.9' })).status, 429);
   assert.equal((await call('/v1/admin/comments/inbox', { ip: '9.9.9.9' })).status, 429, 'the inbox shares the limit');
   assert.equal((await call('/v1/admin/comments/feed?since=0', { ip: '8.8.8.8' })).status, 200, 'another network is not affected');

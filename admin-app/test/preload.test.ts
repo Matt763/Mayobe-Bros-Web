@@ -24,7 +24,7 @@ describe('preload', () => {
   it('exposes only window.cms (and the app version) and nothing else', () => {
     expect([...exposed.keys()].sort()).toEqual(['cms', 'mayobe']);
     const cms = exposed.get('cms');
-    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'cancelSignIn', 'changePassword', 'commentCounts', 'copyText', 'createPassword', 'deriveAndLogin', 'on', 'passkey', 'pickPhoto', 'resendCode', 'saveText', 'setThemePref', 'state', 'submitCodes', 'unlock', 'update', 'video']);
+    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'ai', 'call', 'cancelSignIn', 'changePassword', 'commentCounts', 'copyText', 'createPassword', 'deriveAndLogin', 'on', 'passkey', 'pickPhoto', 'resendCode', 'saveText', 'setThemePref', 'site', 'state', 'submitCodes', 'subscriberCounts', 'unlock', 'update', 'video']);
     expect(Object.isFrozen(cms)).toBe(true);
     expect(Object.keys(exposed.get('mayobe'))).toEqual(['version', 'theme']);
     expect(Object.isFrozen(exposed.get('mayobe'))).toBe(true);
@@ -33,16 +33,30 @@ describe('preload', () => {
     // the update group is the one frozen object: five functions and nothing else
     expect(Object.isFrozen(cms.update)).toBe(true);
     expect(Object.keys(cms.update).sort()).toEqual(['check', 'download', 'install', 'later', 'state']);
+    // the site group, frozen too: three functions and nothing else
+    expect(Object.isFrozen(cms.site)).toBe(true);
+    expect(Object.keys(cms.site).sort()).toEqual(['choose', 'current', 'load']);
     for (const [k, v] of Object.entries(cms)) {
-      if (k === 'update') for (const f of Object.values(cms.update)) expect(typeof f).toBe('function');
+      if (k === 'update' || k === 'site') for (const f of Object.values(cms[k])) expect(typeof f).toBe('function');
       else expect(typeof v).toBe('function');
     }
   });
 
   it('forwards to the fixed channels', async () => {
     const cms = exposed.get('cms');
+    await cms.site.load();
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.site, 'load');
+    // the AI job: always the op, what to start (or null) and the turn (-1 when the page does not know it: never a turn)
+    await cms.ai('status');
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.ai, 'status', null, -1);
+    await cms.ai('start', { kind: 'text', tool: 'outline', input: { title: 'T' } }, 4);
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.ai, 'start', { kind: 'text', tool: 'outline', input: { title: 'T' } }, 4);
+    await cms.site.choose('wildlife');
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.site, 'choose', 'wildlife');
     expect(await cms.call('me.get')).toBe('answer');
-    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.call, 'me.get', undefined, undefined);
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.call, 'me.get', undefined, undefined, undefined);
+    await cms.call('posts.list', {}, undefined, 4); // the turn: which choice of website the page made this call for
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.call, 'posts.list', {}, undefined, 4);
     await cms.deriveAndLogin('a@b.co', 'pw');
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.login, 'a@b.co', 'pw');
     await cms.submitCodes({ totp: '123456' });

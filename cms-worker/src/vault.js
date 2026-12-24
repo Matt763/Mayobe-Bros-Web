@@ -17,10 +17,20 @@
 //     is the same as an empty vault: the Worker's own values are used and nothing breaks.
 //   - A value is NEVER returned by any function that reaches a route, written to an audit row, an error or a log. The only
 //     place a value leaves is getSecret / withVault, for the jobs that need it.
+//   - The AI tools (2026-12-24): the keys of Claude (Anthropic), OpenAI and Gemini (Google) and the Red List key are secrets
+//     like the others; which model each writer uses and who may use the tools are plain settings that have a DEFAULT
+//     (AI_DEFAULTS), read with aiSetting(env, name): the saved one, else the Worker's own when it is a valid one, else the default.
+//   - The database has a closed CHECK of its own behind these lists (migrations 0019 and 0025): a new name here needs a new
+//     migration, and a test keeps the two equal.
 import { seal, unseal, hkdfKey, hmacHex } from './crypto.js';
 
-export const SECRET_NAMES = Object.freeze(['RESEND_API_KEY', 'CF_API_TOKEN', 'ENGAGE_ADMIN_TOKEN', 'GOOGLE_SA_KEY', 'GOOGLE_GSC_CLIENT', 'GOOGLE_GSC_SECRET', 'GOOGLE_GSC_REFRESH']);
-export const PLAIN_NAMES = Object.freeze(['CF_ACCOUNT_ID', 'CWA_SITE_TAG', 'GSC_PROPERTY', 'MAIL_FROM']);
+// The app keeps a copy of these three lists (src/shared/vault.ts) and a test of the app reads them from this file: keep each
+// one a single Object.freeze([...]) of quoted names.
+export const SECRET_NAMES = Object.freeze([
+  'RESEND_API_KEY', 'CF_API_TOKEN', 'ENGAGE_ADMIN_TOKEN', 'GOOGLE_SA_KEY', 'GOOGLE_GSC_CLIENT', 'GOOGLE_GSC_SECRET', 'GOOGLE_GSC_REFRESH',
+  'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'IUCN_API_TOKEN',
+]);
+export const PLAIN_NAMES = Object.freeze(['CF_ACCOUNT_ID', 'CWA_SITE_TAG', 'GSC_PROPERTY', 'MAIL_FROM', 'AI_CLAUDE_MODEL', 'AI_OPENAI_MODEL', 'AI_IMAGE_MODEL', 'AI_ACCESS']);
 // The root of trust: never managed here, never changeable from the app (a stolen session could otherwise take the server over).
 export const NEVER = Object.freeze(['PEPPER', 'TOTP_KEY', 'GH_APP_ID', 'GH_APP_KEY', 'GH_INSTALLATION_ID']);
 
@@ -37,7 +47,23 @@ export const LABELS = Object.freeze({
   CWA_SITE_TAG: 'Web Analytics site tag',
   GSC_PROPERTY: 'Search Console property',
   MAIL_FROM: 'Email sender',
+  ANTHROPIC_API_KEY: 'Claude key (Anthropic)',
+  OPENAI_API_KEY: 'OpenAI key',
+  GEMINI_API_KEY: 'Gemini key (Google)',
+  IUCN_API_TOKEN: 'IUCN Red List key',
+  AI_CLAUDE_MODEL: 'Claude model',
+  AI_OPENAI_MODEL: 'OpenAI model',
+  AI_IMAGE_MODEL: 'Gemini picture model',
+  AI_ACCESS: 'Who can use the AI tools',
 });
+
+// The AI tools. Claude writes with one of these models and no other (a closed list, so a typing mistake is refused at once);
+// the OpenAI and Gemini model names are only checked for their shape, because those lists change without this Worker knowing.
+export const AI_CLAUDE_MODELS = Object.freeze(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-2']);
+/** Who may use the AI tools: the owner alone, the owner and the admins, or everyone on the team. */
+export const AI_ACCESS_VALUES = Object.freeze(['owner', 'admins', 'team']);
+/** What each AI setting is when nothing is saved in the app and the Worker has no valid value of its own. */
+export const AI_DEFAULTS = Object.freeze({ AI_CLAUDE_MODEL: 'claude-opus-5-6', AI_OPENAI_MODEL: 'gpt-6.2-sol', AI_IMAGE_MODEL: 'gemini-nano-banana-3', AI_ACCESS: 'team' });
 
 export const CACHE_MS = 30_000;
 export const HINT_MIN = 24;
@@ -64,6 +90,10 @@ const RULES = {
   GOOGLE_GSC_SECRET: { kind: 'line', min: 16, max: 512 },
   GOOGLE_GSC_REFRESH: { kind: 'line', min: 16, max: 2048 },
   GOOGLE_SA_KEY: { kind: 'json', min: 100, max: 8192 },
+  ANTHROPIC_API_KEY: { kind: 'line', min: 16, max: 512 },
+  OPENAI_API_KEY: { kind: 'line', min: 16, max: 512 },
+  GEMINI_API_KEY: { kind: 'line', min: 16, max: 512 },
+  IUCN_API_TOKEN: { kind: 'line', min: 16, max: 512 },
 };
 /** The longest value each secret may hold. */
 export const MAX_LEN = Object.freeze(Object.fromEntries(Object.entries(RULES).map(([n, r]) => [n, r.max])));
@@ -148,6 +178,10 @@ const PLAIN = {
     if (/^[^\s@<>]+@[^\s@<>]+$/.test(v)) return v;
     return /^[^<>@]{1,80}<[^<>\s]+@[^<>\s]+>$/.test(v) ? v : null;
   },
+  AI_CLAUDE_MODEL: (v) => (AI_CLAUDE_MODELS.includes(v) ? v : null),
+  AI_OPENAI_MODEL: (v) => (/^[a-z0-9][a-z0-9.-]{1,60}$/.test(v) ? v : null),
+  AI_IMAGE_MODEL: (v) => (/^[a-z0-9][a-z0-9.-]{1,80}$/.test(v) ? v : null),
+  AI_ACCESS: (v) => (AI_ACCESS_VALUES.includes(v) ? v : null),
 };
 
 /** A plain setting as typed, checked: { ok: true, value } or { ok: false, error, message }. */
@@ -295,6 +329,18 @@ export async function getSetting(env, name) {
   return typeof own === 'string' ? own : '';
 }
 
+/**
+ * An AI setting in use (a name of AI_DEFAULTS): the one saved in the app, else the Worker's own value when it passes the
+ * setting's check (a placeholder or a mistyped variable does not), else the default. Never empty.
+ */
+export async function aiSetting(env, name) {
+  if (!Object.hasOwn(AI_DEFAULTS, name)) throw new Error('unknown_setting');
+  const saved = (await view(env))?.plain.get(name);
+  if (typeof saved === 'string' && saved) return saved;
+  const own = env?.[name];
+  return plainOk(name, own) ? own.trim() : AI_DEFAULTS[name];
+}
+
 /** env with every managed name resolved (vault value over the Worker's own). The same object when the vault holds nothing. */
 export async function withVault(env) {
   const v = await view(env);
@@ -398,6 +444,9 @@ const present = (v) => typeof v === 'string' && v.trim() !== '';
  * The metadata of every managed name for GET /v1/settings/connections. NEVER a value of a secret. A secret: set, source
  * 'vault' | 'cloudflare' | 'none', hint (last 4 of a single-line token), who and when, canRestore, forced (saved after a failed
  * test), unreadable (the saved value cannot be opened: the Worker's own value is used). A plain setting also carries its value.
+ * A plain setting that has a default (the AI settings, AI_DEFAULTS) carries one more field, `default`, whatever its state: when
+ * nothing is saved and the Worker has no valid value it is reported as not set (set false, source 'none', value '') and the
+ * value in use is that default. The settings without a default have no such field.
  */
 export async function listConnections(env) {
   invalidate(env);
@@ -429,9 +478,10 @@ export async function listConnections(env) {
   });
   const settings = PLAIN_NAMES.map((name) => {
     const r = plain.get(name);
-    if (r) return { name, kind: 'plain', set: true, source: 'vault', value: r.value, updatedBy: r.by_name ?? null, updatedAt: r.updated_at };
+    const fallback = Object.hasOwn(AI_DEFAULTS, name) ? { default: AI_DEFAULTS[name] } : {};
+    if (r) return { name, kind: 'plain', set: true, source: 'vault', value: r.value, updatedBy: r.by_name ?? null, updatedAt: r.updated_at, ...fallback };
     const own = plainOk(name, env?.[name]);
-    return { name, kind: 'plain', set: own, source: own ? 'cloudflare' : 'none', value: own ? String(env[name]).trim() : '', updatedBy: null, updatedAt: null };
+    return { name, kind: 'plain', set: own, source: own ? 'cloudflare' : 'none', value: own ? String(env[name]).trim() : '', updatedBy: null, updatedAt: null, ...fallback };
   });
   return { secrets, settings, kept: [...NEVER], vaultReadable: readable };
 }

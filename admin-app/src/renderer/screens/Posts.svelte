@@ -6,8 +6,10 @@
   // Owner and admin also get Unpublish and Delete on published rows, in the row's More menu (a question naming the post
   // first), then the site's build (BuildStatus) until the change is live. Row height (comfortable or compact) is
   // remembered on this computer (mb-admin-density).
-  import { onMount, tick } from 'svelte';
-  import { cms, safe } from '../lib/cms';
+  // The first website's list also has a box on every published row and one for all rows shown (owner and admin): the bar that
+  // then appears unpublishes or deletes the selected posts, one after another (lib/bulk.ts), after one question.
+  import { onMount, onDestroy, tick } from 'svelte';
+  import { siteCms, safe } from '../lib/cms';
   import { me, posts, postRows, postsState, postRequest, statsPostRequest, openPage } from '../lib/stores';
   import { canSeeStats } from '../lib/statsPosts';
   import { eatDay } from '../lib/stats';
@@ -17,6 +19,7 @@
     STATUS_TEXT, STATUS_HINT, type PostRow, type Site, type Show, type Density,
   } from '../lib/posts';
   import Editor from './Editor.svelte';
+  import WildlifeEditor from './WildlifeEditor.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
 import UnpublishDialog from './UnpublishDialog.svelte';
   import Dialog from '../ui/Dialog.svelte';
@@ -31,6 +34,11 @@ import UnpublishDialog from './UnpublishDialog.svelte';
   import Loader from '../ui/Loader.svelte';
   import { reveal, riseOnce } from '../lib/reveal';
   import { waitFlag } from '../lib/loading';
+  import { siteNow } from '../lib/sites';
+  import { featuredSlugs } from '../lib/wildSite';
+  import { runBulk, bulkSummary, leftSelected, allState, toggleAll, BULK_TEXT, type BulkKind } from '../lib/bulk';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   const PAGE = 50;
   // the app's one post list (lib/postsStore.ts): asked again whenever this screen opens or an editor closes
@@ -59,6 +67,18 @@ import UnpublishDialog from './UnpublishDialog.svelte';
   let limit = $state(PAGE);
   let density = $state<Density>(loadDensity(typeof localStorage === 'undefined' ? undefined : localStorage));
 
+  // A "wildlife" website: the posts its home page features (its settings' "Featured species") carry a chip and have a filter
+  // of their own. Asked once, and only for someone the server offers the settings to; when it cannot be read, neither shows.
+  const here = siteNow();
+  let featured = $state<Set<string> | null>(null);
+  let onlyFeatured = $state(false);
+  onMount(() => {
+    if (here?.kind !== 'wildlife' || !here.features.includes('settings')) return;
+    void safe(() => cms.call('site.get')).then((r) => {
+      featured = r.ok ? featuredSlugs(r.data) : null;
+    });
+  });
+
   const SHOWS: { id: Show; label: string; icon: IconName }[] = [
     { id: 'all', label: 'All', icon: 'file-text' },
     { id: 'published', label: 'Published', icon: 'circle-check' },
@@ -67,6 +87,9 @@ import UnpublishDialog from './UnpublishDialog.svelte';
   ];
 
   const myName = $derived($me?.profile?.name ?? $me?.name ?? '');
+  // a website of another kind (lib/sites.ts) has its own editor; what the server does not offer for it yet (stats, the share
+  // pack, unpublish and delete) is not shown
+  const wild = $derived(site?.kind === 'wildlife');
   const canRemove = $derived($me?.role === 'owner' || $me?.role === 'admin');
 
   /** "Stats" on a published row: that post's own numbers on the Stats screen (owner and admin on any post, a publisher
@@ -83,6 +106,14 @@ import UnpublishDialog from './UnpublishDialog.svelte';
 
   function setShow(s: Show) {
     show = s;
+    clearSelection();
+    onlyFeatured = false;
+    limit = PAGE;
+  }
+  function showFeatured() {
+    clearSelection();
+    show = 'all';
+    onlyFeatured = true;
     limit = PAGE;
   }
 
@@ -183,10 +214,66 @@ import UnpublishDialog from './UnpublishDialog.svelte';
     await focusHeading();
   }
   const labels = $derived(site?.categories.find((c) => c.slug === category)?.labels ?? []);
-  const shown = $derived(filterPosts(rows, { show, q, category, label, density }, myName, $me?.role === 'publisher'));
+  const listed = $derived(filterPosts(rows, { show, q, category, label, density }, myName, $me?.role === 'publisher'));
+  const shown = $derived(onlyFeatured && featured ? listed.filter((r) => featured!.has(r.slug)) : listed);
   const catName = (slug: string | null) => site?.categories.find((c) => c.slug === slug)?.name ?? slug ?? '';
   const labelName = (cat: string | null, slug: string | null) =>
     site?.categories.find((c) => c.slug === cat)?.labels?.find((l) => l.slug === slug)?.name ?? slug ?? '';
+
+  // ---------- several posts at once (the first website; owner and admin) ----------
+  let selected = $state<Set<string>>(new Set());
+  let bulkAsk = $state<BulkKind | null>(null);
+  let bulkRun = $state<{ kind: BulkKind; at: number; total: number } | null>(null);
+  let bulkSaid = $state<{ ok: boolean; lines: string[] } | null>(null);
+  let left = false;
+  onDestroy(() => {
+    left = true;
+  });
+  const canBulk = $derived(canRemove && !wild);
+  const selectable = (r: PostRow) => r.status !== 'draft' && !r.readOnly;
+  /** The posts shown now that can be selected, and those of them that are. */
+  const pickable = $derived(canBulk ? shown.slice(0, limit).filter(selectable) : []);
+  const picked = $derived(pickable.filter((r) => selected.has(r.slug)));
+  const headBox = $derived(allState(pickable.map((r) => r.slug), selected));
+  function clearSelection() {
+    if (selected.size) selected = new Set();
+  }
+  function togglePick(r: PostRow) {
+    const next = new Set(selected);
+    if (!next.delete(r.slug)) next.add(r.slug);
+    selected = next;
+    bulkSaid = null;
+  }
+  function narrowed() {
+    limit = PAGE;
+    clearSelection(); // a post that is no longer on show is never acted on
+  }
+
+  async function bulk(kind: BulkKind, how: { mode: UnpublishMode; note: string } = { mode: 'removed', note: '' }) {
+    bulkAsk = null;
+    const list = $state.snapshot(picked) as PostRow[];
+    if (busy || !list.length) return;
+    busy = true;
+    actionError = '';
+    bulkSaid = null;
+    bulkRun = { kind, at: 0, total: list.length };
+    const result = await runBulk(
+      list,
+      (row) => safe(() => (kind === 'unpublish' ? cms.call('posts.unpublish', { slug: row.slug }, unpublishBody(how.mode, how.note)) : cms.call('posts.delete', { slug: row.slug }, {}))),
+      (at, total) => (bulkRun = { kind, at, total }),
+      () => !left,
+    );
+    if (left) return;
+    selected = leftSelected(selected, result.done.map((r) => r.slug));
+    bulkSaid = bulkSummary(kind, result, (r) => r.title || r.slug);
+    if (result.done.length) bulkSaid.lines.push(BULK_TEXT.building);
+    await load();
+    bulkRun = null;
+    busy = false;
+    await tick();
+    document.getElementById('bulk-said')?.focus({ preventScroll: true });
+  }
+
 
   async function load() {
     // a refresh with the list already there (back from the editor or from a delete) keeps it: no loader, no rise;
@@ -300,12 +387,23 @@ import UnpublishDialog from './UnpublishDialog.svelte';
 
 <svelte:window onpointerdown={onWindowPointer} onresize={() => closeMenu()} onscroll={() => closeMenu()} />
 
-{#if asking?.kind === 'unpublish'}
+{#if asking?.kind === 'unpublish' && wild}
+  <ConfirmDialog title={PUBLISH_TEXT.unpublishTitle(asking.row.title || asking.row.slug)} text={PUBLISH_TEXT.wildUnpublishText} confirmLabel={PUBLISH_TEXT.unpublishConfirm}
+    onConfirm={() => asking && remove('unpublish', asking.row)} onCancel={() => (asking = null)} />
+{:else if asking?.kind === 'unpublish'}
   <UnpublishDialog title={PUBLISH_TEXT.unpublishTitle(asking.row.title || asking.row.slug)}
     onConfirm={(mode, note) => asking && remove('unpublish', asking.row, { mode, note })} onCancel={() => (asking = null)} />
 {:else if asking}
-  <ConfirmDialog title={PUBLISH_TEXT.deleteTitle(asking.row.title || asking.row.slug)} text={PUBLISH_TEXT.deleteText} confirmLabel="Delete"
+  <ConfirmDialog title={PUBLISH_TEXT.deleteTitle(asking.row.title || asking.row.slug)} text={wild ? PUBLISH_TEXT.wildDeleteText : PUBLISH_TEXT.deleteText} confirmLabel="Delete"
     onConfirm={() => asking && remove(asking.kind, asking.row)} onCancel={() => (asking = null)} />
+{/if}
+
+{#if bulkAsk === 'unpublish'}
+  <UnpublishDialog title={BULK_TEXT.unpublishTitle(picked.length)} text={BULK_TEXT.unpublishText(picked.length) + BULK_TEXT.budget(picked.length)}
+    onConfirm={(mode, note) => bulk('unpublish', { mode, note })} onCancel={() => (bulkAsk = null)} />
+{:else if bulkAsk === 'delete'}
+  <ConfirmDialog title={BULK_TEXT.deleteTitle(picked.length)} text={BULK_TEXT.deleteText(picked.length) + BULK_TEXT.budget(picked.length)} confirmLabel={BULK_TEXT.delete}
+    onConfirm={() => bulk('delete')} onCancel={() => (bulkAsk = null)} />
 {/if}
 
 {#if sharing}
@@ -332,7 +430,11 @@ import UnpublishDialog from './UnpublishDialog.svelte';
     <BuildStatus commit={removed.commit} title={removed.title} kind={removed.kind} />
   </div>
 {:else if (openId || openLiveSlug || fresh) && site}
-  <Editor draftId={openId} liveSlug={openLiveSlug} fresh={fresh ?? {}} {site} posts={rows} onClose={closeEditor} />
+  {#if wild}
+    <WildlifeEditor draftId={openId} liveSlug={openLiveSlug} {site} onClose={closeEditor} />
+  {:else}
+    <Editor draftId={openId} liveSlug={openLiveSlug} fresh={fresh ?? {}} {site} posts={rows} onClose={closeEditor} />
+  {/if}
 {:else}
   <div class="content" id="posts">
     <PageHeader title="Posts">
@@ -342,28 +444,38 @@ import UnpublishDialog from './UnpublishDialog.svelte';
     </PageHeader>
 
     {#if actionError}<p class="form-error" role="alert">{actionError}</p>{/if}
+    {#if bulkSaid}
+      <div class="bulk-said" class:warn={!bulkSaid.ok} id="bulk-said" tabindex="-1" role="status" data-testid="bulk-said">
+        <Icon name={bulkSaid.ok ? 'circle-check' : 'circle-alert'} size={18} />
+        <div class="bulk-lines">{#each bulkSaid.lines as line, n (n)}<p>{line}</p>{/each}</div>
+        <Button size="sm" variant="ghost" icon="x" aria-label="Close this note" onclick={() => (bulkSaid = null)} />
+      </div>
+    {/if}
 
     <div class="tools card" role="search" aria-label="Filter posts">
       <div class="pills" role="group" aria-label="Show">
         {#each SHOWS as s (s.id)}
-          <button type="button" class="pill" aria-pressed={show === s.id} onclick={() => setShow(s.id)}>
+          <button type="button" class="pill" aria-pressed={show === s.id && !onlyFeatured} onclick={() => setShow(s.id)}>
             <Icon name={s.icon} size={16} />{s.label}
           </button>
         {/each}
+        {#if featured}
+          <button type="button" class="pill" aria-pressed={onlyFeatured} onclick={showFeatured} data-testid="posts-featured"><Icon name="crown" size={16} />Featured</button>
+        {/if}
       </div>
       <div class="search">
         <label for="pf-q" class="visually-hidden">Search posts</label>
         <Icon name="search" size={16} class="search-icon" />
-        <input id="pf-q" type="search" placeholder="Search by title or slug" bind:value={q} oninput={() => (limit = PAGE)} autocomplete="off" />
+        <input id="pf-q" type="search" placeholder="Search by title or slug" bind:value={q} oninput={narrowed} autocomplete="off" />
       </div>
       <div class="selects">
         <label for="pf-cat" class="visually-hidden">Category</label>
-        <select id="pf-cat" bind:value={category} onchange={() => { label = ''; limit = PAGE; }}>
+        <select id="pf-cat" bind:value={category} onchange={() => { label = ''; narrowed(); }}>
           <option value="">All categories</option>
           {#each site?.categories ?? [] as c (c.slug)}<option value={c.slug}>{c.name}</option>{/each}
         </select>
         <label for="pf-label" class="visually-hidden">Label</label>
-        <select id="pf-label" bind:value={label} disabled={!labels.length} onchange={() => (limit = PAGE)}>
+        <select id="pf-label" bind:value={label} disabled={!labels.length} onchange={narrowed}>
           <option value="">All labels</option>
           {#each labels as l (l.slug)}<option value={l.slug}>{l.name}</option>{/each}
         </select>
@@ -392,13 +504,26 @@ import UnpublishDialog from './UnpublishDialog.svelte';
           <table class="table" class:compact={density === 'compact'} aria-label="Posts">
             <thead>
               <tr>
+                {#if canBulk}
+                  <th scope="col" class="pick-h">
+                    <input type="checkbox" class="pick" aria-label={BULK_TEXT.selectAll} checked={headBox === 'all'} indeterminate={headBox === 'some'} disabled={busy || pickable.length === 0}
+                      onchange={() => { selected = toggleAll(pickable.map((r) => r.slug), selected); bulkSaid = null; }} data-testid="pick-all" />
+                  </th>
+                {/if}
                 <th scope="col">Title</th><th scope="col">Status</th><th scope="col">Category</th><th scope="col">Author</th><th scope="col">Date</th>
                 <th scope="col" class="acts-h"><span class="visually-hidden">Actions</span></th>
               </tr>
             </thead>
             <tbody use:reveal={{ off: !rise.take() }}>
               {#each shown.slice(0, limit) as r (rowKey(r))}
-                <tr class:ro-row={r.readOnly}>
+                <tr class:ro-row={r.readOnly} class:picked={canBulk && selected.has(r.slug) && selectable(r)}>
+                  {#if canBulk}
+                    <td class="pick-cell">
+                      {#if selectable(r)}
+                        <input type="checkbox" class="pick" aria-label={BULK_TEXT.select(nameOf(r))} checked={selected.has(r.slug)} disabled={busy} onchange={() => togglePick(r)} data-testid="pick-row" />
+                      {/if}
+                    </td>
+                  {/if}
                   <td class="t-cell">
                     {#if r.readOnly}
                       <span class="title">{nameOf(r)}</span>
@@ -409,7 +534,7 @@ import UnpublishDialog from './UnpublishDialog.svelte';
                     {/if}
                     <span class="slug">{r.slug}</span>
                   </td>
-                  <td><span title={STATUS_HINT[r.status]}><Chip kind={statusChip(r)} text={STATUS_TEXT[r.status]} /></span></td>
+                  <td><span title={STATUS_HINT[r.status]}><Chip kind={statusChip(r)} text={STATUS_TEXT[r.status]} /></span>{#if featured?.has(r.slug)}<span class="feat" title="Featured on the home page" data-testid="row-featured"><Icon name="crown" size={14} />Featured</span>{/if}</td>
                   <td>{catName(r.category)}{#if r.label}<span class="sub">{labelName(r.category, r.label)}</span>{/if}</td>
                   <td class="who">{#if r.author}<span class="who-name" title={r.author}>{r.author}</span>{:else}<span aria-hidden="true">—</span><span class="visually-hidden"> Not listed</span>{/if}</td>
                   <td class="nowrap">{r.date ?? ''}</td>
@@ -418,11 +543,11 @@ import UnpublishDialog from './UnpublishDialog.svelte';
                       {#if !r.readOnly}
                         <Button variant="ghost" size="sm" icon="pen-line" disabled={busy} aria-label="Edit {nameOf(r)}" onclick={() => open(r)}>Edit</Button>
                       {/if}
-                      {#if canSeeStats($me?.role, r, myName, eatDay(Date.now()))}
+                      {#if !wild && canSeeStats($me?.role, r, myName, eatDay(Date.now()))}
                         <button type="button" class="icon-btn" data-testid="row-stats" aria-label="Stats for {nameOf(r)}" title="Stats"
                           onclick={() => openStats(r)}><Icon name="chart-column" size={16} /></button>
                       {/if}
-                      {#if !r.readOnly && r.status !== 'draft' && r.url}
+                      {#if !wild && !r.readOnly && r.status !== 'draft' && r.url}
                         <button type="button" class="icon-btn" aria-label="Share pack for {nameOf(r)}" title="Share pack" aria-haspopup="dialog"
                           onclick={() => openShare(r)}><Icon name="share-2" size={16} /></button>
                       {/if}
@@ -444,6 +569,20 @@ import UnpublishDialog from './UnpublishDialog.svelte';
         </div>
         {#if shown.length > limit}
           <div class="more"><Button variant="secondary" onclick={() => (limit += PAGE)}>Show more</Button></div>
+        {/if}
+        {#if canBulk && (picked.length > 0 || bulkRun)}
+          <div class="bulk" role="region" aria-label="Selected posts" data-testid="bulk-bar">
+            {#if bulkRun}
+              <span class="bulk-n" role="status" data-testid="bulk-progress"><Loader label="{BULK_TEXT.working(bulkRun.kind)} {BULK_TEXT.progress(Math.max(1, bulkRun.at), bulkRun.total)}" size="sm" inline /></span>
+            {:else}
+              <span class="bulk-n" role="status" data-testid="bulk-count">{BULK_TEXT.selected(picked.length)}</span>
+              <span class="bulk-acts">
+                <Button size="sm" variant="secondary" icon="eye-off" disabled={busy} onclick={() => (bulkAsk = 'unpublish')} data-testid="bulk-unpublish">{BULK_TEXT.unpublish}</Button>
+                <Button size="sm" variant="secondary" icon="trash-2" disabled={busy} onclick={() => (bulkAsk = 'delete')} data-testid="bulk-delete">{BULK_TEXT.delete}</Button>
+                <Button size="sm" variant="ghost" disabled={busy} onclick={clearSelection} data-testid="bulk-clear">{BULK_TEXT.clear}</Button>
+              </span>
+            {/if}
+          </div>
         {/if}
       {/if}
     {/if}
@@ -468,9 +607,10 @@ import UnpublishDialog from './UnpublishDialog.svelte';
     padding: 1rem 1rem; margin-bottom: 1rem;
   }
   .pills { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .feat { display: inline-flex; align-items: center; gap: 0.25rem; margin-left: 0.375rem; padding: 0.125rem 0.5rem; border-radius: 6px; font-size: 0.8125rem; font-weight: 500; line-height: 1.4; white-space: nowrap; color: var(--t-warn); background: var(--t-warn-bg); }
   .pill {
     display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.25rem; padding: 0.25rem 0.75rem; font: inherit; font-size: 0.9rem;
-    font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 8px;
+    font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: var(--radius-sm);
     cursor: pointer;
   }
   .pill:hover { background: var(--t-accent-soft); }
@@ -487,14 +627,15 @@ import UnpublishDialog from './UnpublishDialog.svelte';
   }
   .listbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.5rem; }
   .count { margin: 0; }
-  .density { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--t-border); border-radius: 8px; background: var(--t-surface-strong); }
+  .density { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--t-border); border-radius: var(--radius-sm); background: var(--t-surface-strong); }
   .dens {
-    display: grid; place-items: center; width: 2rem; height: 1.85rem; border: 0; border-radius: 8px; background: transparent;
+    display: grid; place-items: center; width: 2rem; height: 1.85rem; border: 0; border-radius: var(--radius-sm); background: transparent;
     color: var(--t-text-muted); cursor: pointer;
   }
   .dens[aria-pressed='true'] { background: var(--t-accent-soft); color: var(--t-nav-active); }
   .none { color: var(--t-text); }
-  .list { padding: 0.25rem 0.5rem; }
+  /* a window too narrow for every column: the list scrolls sideways inside its card, the page itself never does */
+  .list { padding: 0.25rem 0.5rem; overflow-x: auto; }
   .table tbody tr:hover td { background: color-mix(in srgb, var(--t-accent-soft) 60%, transparent); }
   .table.compact td { padding-top: 0.25rem; padding-bottom: 0.25rem; }
   .table.compact .slug, .table.compact .reason { display: none; }
@@ -517,28 +658,53 @@ import UnpublishDialog from './UnpublishDialog.svelte';
   .act-cell { white-space: nowrap; text-align: right; }
   .acts { display: inline-flex; align-items: center; gap: 0.125rem; margin: -0.25rem 0; } /* the 2rem buttons line up with the title line */
   .icon-btn {
-    display: inline-grid; place-items: center; width: 2rem; height: 2rem; border: 0; border-radius: 8px; background: transparent;
+    display: inline-grid; place-items: center; width: 2rem; height: 2rem; border: 0; border-radius: var(--radius-sm); background: transparent;
     color: var(--t-text); cursor: pointer;
   }
   .icon-btn:hover:not(:disabled), .icon-btn[aria-expanded='true'] { background: var(--t-accent-soft); }
   .icon-btn:disabled { opacity: 0.55; cursor: not-allowed; }
   .icon-btn:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 1px; }
   .more, .again { margin-top: 1rem; }
+  /* several posts at once: a box per row, and the bar that stays at the foot of the window while posts are selected */
+  .pick-h, .pick-cell { width: 1%; padding-right: 0; }
+  .pick { display: block; width: 1.125rem; height: 1.125rem; margin: 0.1875rem 0 0; accent-color: var(--t-accent-fill); cursor: pointer; }
+  .pick:disabled { cursor: not-allowed; }
+  .table tbody tr.picked td { background: var(--t-selected); }
+  .bulk {
+    position: sticky; bottom: 1rem; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem;
+    width: fit-content; max-width: 100%; min-height: 3rem; margin: 1rem auto 0; padding: 0.5rem 0.625rem 0.5rem 1.125rem; border-radius: var(--radius);
+    background: var(--t-surface-strong); border: 1px solid var(--t-border); box-shadow: var(--shadow-raised);
+  }
+  .bulk-n { font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bulk-acts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+  .bulk-said {
+    display: flex; align-items: flex-start; gap: 0.625rem; margin: 0 0 1rem; padding: 0.75rem 0.75rem 0.75rem 1rem; border-radius: var(--radius-sm);
+    color: var(--t-text); background: var(--t-ok-bg); border: 1px solid var(--t-hairline);
+  }
+  .bulk-said.warn { background: var(--t-warn-bg); }
+  .bulk-said > :global(svg) { flex: none; margin-top: 0.125rem; color: var(--t-ok); }
+  .bulk-said.warn > :global(svg) { color: var(--t-warn); }
+  .bulk-lines { flex: 1 1 auto; display: grid; gap: 0.25rem; min-width: 0; overflow-wrap: anywhere; }
+  .bulk-lines p { margin: 0; }
+  .bulk-lines p:first-child { font-weight: 500; }
   :global(.ui-dialog.share-dialog) { width: min(34rem, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); overflow-y: auto; }
   .share-of { margin: 0 0 0.75rem; font-weight: 500; color: var(--t-text); overflow-wrap: anywhere; }
   .menu {
-    position: fixed; z-index: 60; display: grid; min-width: 11rem; padding: 0.25rem; border-radius: 12px;
+    position: fixed; z-index: 60; display: grid; min-width: 11rem; padding: 0.25rem; border-radius: var(--radius);
     background: var(--t-surface-strong); border: 1px solid var(--t-border); box-shadow: var(--t-shadow-lg);
   }
   .menu:focus { outline: none; }
   .mi {
     display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.5rem 0.75rem; font: inherit; font-weight: 500; text-align: left;
-    color: var(--t-text); background: none; border: 0; border-radius: 8px; cursor: pointer;
+    color: var(--t-text); background: none; border: 0; border-radius: var(--radius-sm); cursor: pointer;
   }
   .mi:hover, .mi:focus-visible { background: var(--t-accent-soft); }
   .mi.danger { color: var(--t-danger); }
   @media (prefers-reduced-motion: no-preference) {
     .menu { animation: post-menu-in 0.2s ease-out; }
+    .bulk { animation: bulk-in var(--dur-enter) var(--spring-soft) backwards; }
+    .bulk-said { animation: post-menu-in var(--dur-enter) var(--ease) backwards; }
   }
+  @keyframes bulk-in { from { opacity: 0; transform: translateY(10px); } }
   @keyframes post-menu-in { from { opacity: 0; transform: translateY(-4px); } }
 </style>

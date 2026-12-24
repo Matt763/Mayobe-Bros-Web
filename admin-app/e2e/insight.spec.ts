@@ -119,11 +119,15 @@ test('owner: runs the report and sees rows; a post that fails says so with Retry
   await expect(win.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Quality report' })).toBeVisible();
   // two drafts with no address yet (both slug ''), and an open draft of a published post
   for (const t of [SECRET, SECOND]) {
-    const made = await win.evaluate((x) => (window as any).cms.call('drafts.create', {}, { slug: '', data: { title: x }, body: 'A private draft.' }), t);
+    const made = await win.evaluate((x) => (window as any).e2eCall('drafts.create', {}, { slug: '', data: { title: x }, body: 'A private draft.' }), t);
     expect(made.ok, JSON.stringify(made)).toBe(true);
   }
-  const fromLive = await win.evaluate((s) => (window as any).cms.call('drafts.create', {}, { fromLive: s }), LIVE_WITH_DRAFT);
+  const fromLive = await win.evaluate((s) => (window as any).e2eCall('drafts.create', {}, { fromLive: s }), LIVE_WITH_DRAFT);
   expect(fromLive.ok, JSON.stringify(fromLive)).toBe(true);
+  // a copy of a published post that was never saved is not a draft (the server leaves it out of every list since
+  // 2026-12-16), so this one is saved once: then the post has an open draft
+  const kept = await win.evaluate((d) => (window as any).e2eCall('drafts.save', { draftId: d.id }, { data: d.data, body: `${d.body}\n\nOne more line.`, rev: d.rev }), fromLive.data);
+  expect(kept.ok, JSON.stringify(kept)).toBe(true);
   await dev('/__dev/github/fail-file', { path: `content/posts/${FAIL_SLUG}.md` });
 
   await openPage(win, 'Quality', 'Quality report');
@@ -240,7 +244,7 @@ test("publisher: no AdSense readiness in the menu or the palette; the report lis
   await expect(pal.getByRole('option', { name: /Quality/ }).first()).toBeVisible();
   await win.keyboard.press('Escape');
 
-  const made = await win.evaluate((t) => (window as any).cms.call('drafts.create', {}, { slug: '', data: { title: t }, body: 'Her own draft.' }), OWN);
+  const made = await win.evaluate((t) => (window as any).e2eCall('drafts.create', {}, { slug: '', data: { title: t }, body: 'Her own draft.' }), OWN);
   expect(made.ok, JSON.stringify(made)).toBe(true);
   await openPage(win, 'Quality', 'Quality report');
   await runReport(win);

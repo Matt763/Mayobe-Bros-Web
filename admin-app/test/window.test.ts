@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { windowOptions, hardenApp, allowExternal, externalHosts, rendererDevUrl, debugSwitch } from '../src/main/window';
 
 // media-src: a ::video in the editor's preview plays from the live site (the srcdoc frame inherits this policy)
-const CSP = "default-src 'self'; img-src 'self' data: https://mayobebros.com; media-src https://mayobebros.com; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'none'";
+const CSP = "default-src 'self'; img-src 'self' data: https://mayobebros.com https://www.wildlifeuniverse.org https://upload.wikimedia.org https://live.staticflickr.com https://inaturalist-open-data.s3.amazonaws.com; media-src https://mayobebros.com; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'none'";
 
 describe('windowOptions', () => {
   const o = windowOptions();
@@ -93,6 +93,28 @@ describe('hardenApp', () => {
     c.emit(name, { preventDefault: () => { p = true; } }, ...args);
     return p;
   }
+  it('a second website\'s front page opens only while the server lists that website', () => {
+    const app = new EventEmitter() as any;
+    const opened: string[] = [];
+    let more: string[] = [];
+    hardenApp(app, { openExternal: async (u: string) => { opened.push(u); }, hosts: HOSTS, moreHosts: () => more });
+    const c = fakeContents();
+    app.emit('web-contents-created', {}, c);
+    const press = (url: string) => {
+      c.emit('input-event', {}, { type: 'mouseUp' });
+      return c.handlers.open({ url });
+    };
+    expect(press('https://www.wildlifeuniverse.org/')).toEqual({ action: 'deny' });
+    expect(opened).toEqual([]);
+    more = ['www.wildlifeuniverse.org'];
+    press('https://www.wildlifeuniverse.org/');
+    press('http://www.wildlifeuniverse.org/');
+    press('https://evil.example/');
+    expect(opened).toEqual(['https://www.wildlifeuniverse.org/']);
+    more = [];
+    press('https://www.wildlifeuniverse.org/');
+    expect(opened).toHaveLength(1);
+  });
   it('blocks every navigation and every webview', () => {
     const { c } = setup();
     expect(prevented(c, 'will-navigate', 'https://mayobebros.com/')).toBe(true);

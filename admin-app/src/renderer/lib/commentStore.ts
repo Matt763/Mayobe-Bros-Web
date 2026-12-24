@@ -3,6 +3,7 @@
 import { writable } from 'svelte/store';
 import type { CommentCounts } from '../../shared/ipc';
 import { asCounts } from './comments';
+import { ofOneSite } from './sites';
 
 export const commentCounts = writable<CommentCounts>({ state: 'none', pending: 0, needsReply: 0 });
 
@@ -29,3 +30,6 @@ export function watchCommentCounts(b: Bridge): () => void {
 export function clearCommentCounts(): void {
   commentCounts.set({ state: 'none', pending: 0, needsReply: 0 });
 }
+// The counts are of ONE website. They go to nothing before the page hears of another one (main then sends the new website's),
+// so the bell, the menu and the Dashboard never show one website's waiting comments under the other's name.
+ofOneSite(clearCommentCounts);

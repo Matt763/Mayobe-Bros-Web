@@ -24,6 +24,8 @@ interface World {
   bin: string;
   app: string;
   calls: string;
+  /** What the fake notify-send was asked to show (a notice needs no answer; zenity's dialogs go to `calls`). */
+  notes: string;
 }
 
 function world(opts: { fuse: boolean; manager?: 'apt-t64' | 'apt' | 'dnf' | 'pacman' | 'none'; zenity?: boolean; app?: string | null }): World {
@@ -41,6 +43,8 @@ function world(opts: { fuse: boolean; manager?: 'apt-t64' | 'apt' | 'dnf' | 'pac
   };
   shim('ldconfig', opts.fuse ? 'echo "	libfuse.so.2 (libc6,x86-64) => /lib/x86_64-linux-gnu/libfuse.so.2"' : 'echo "	libz.so.1 (libc6,x86-64) => /lib/libz.so.1"');
   if (opts.zenity !== false) shim('zenity', `printf '%s\\n' "$*" >> "${calls}"`);
+  const notes = join(dir, 'notes.log');
+  shim('notify-send', `printf '%s\\n' "$*" >> "${notes}"`);
   const m = opts.manager ?? 'apt-t64';
   if (m === 'apt-t64' || m === 'apt') {
     shim('apt-get', 'exit 0');
@@ -53,7 +57,7 @@ function world(opts: { fuse: boolean; manager?: 'apt-t64' | 'apt' | 'dnf' | 'pac
     writeFileSync(app, opts.app ?? `#!/bin/bash\nprintf '%s\\n' "ran $*" >> "${join(dir, 'ran.log')}"\nexit 0\n`);
     chmodSync(app, 0o755);
   }
-  return { dir, bin, app, calls };
+  return { dir, bin, app, calls, notes };
 }
 
 function run(w: World, args: string[] = [], env: Record<string, string> = {}) {
@@ -65,6 +69,29 @@ function run(w: World, args: string[] = [], env: Record<string, string> = {}) {
 }
 
 const dialogText = (w: World) => (existsSync(w.calls) ? readFileSync(w.calls, 'utf8') : '');
+const noteText = (w: World) => (existsSync(w.notes) ? readFileSync(w.notes, 'utf8') : '');
+
+/** Makes the link the app keeps while a copy is open: userData/SingletonLock -> "<computer>-<process number>". */
+function openCopy(w: World, pid: number): void {
+  const d = join(w.dir, '.config', 'mayobe-admin');
+  mkdirSync(d, { recursive: true });
+  symlinkSync(`some-computer-${pid}`, join(d, 'SingletonLock'));
+}
+
+/** A process number nothing runs under. */
+function deadPid(): number {
+  for (let pid = 4_000_000; pid > 3_999_000; pid--) {
+    try {
+      process.kill(pid, 0);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ESRCH') return pid;
+    }
+  }
+  throw new Error('no free process number found');
+}
+
+/** A fake app that keeps running for a few seconds, as a launch does while it waits for a copy that does not answer. */
+const WAITS = '#!/bin/bash\nsleep 4\nexit 0\n';
 
 describe.skipIf(!linux)('the Linux launcher', () => {
   beforeAll(() => {
@@ -161,9 +188,63 @@ describe.skipIf(!linux)('the Linux launcher', () => {
     expect(r.stderr).toContain('One thing must be installed first');
   });
 
+  // ---- a copy that is already open but has stopped answering (measured 2026-12-23: the app closes it after about 20 seconds
+  // and opens a new one; nothing shows meanwhile, so the launcher says what is happening) ----
+
+  it('says that the open copy is not answering while this launch is still waiting for it', () => {
+    const w = world({ fuse: true, app: WAITS });
+    openCopy(w, process.pid); // a copy is open: this test's own process stands in for it
+    const r = run(w, [], { MAYOBE_ADMIN_WAIT_SECONDS: '1' });
+    expect(r.status).toBe(0);
+    expect(noteText(w)).toContain('is not answering');
+    expect(r.stderr).toContain('is not answering');
+    expect(dialogText(w)).toBe(''); // a notice, never a dialog that must be closed
+  }, 30_000);
+
+  it('says nothing when the open copy answers and this launch ends', () => {
+    const w = world({ fuse: true }); // the fake app ends at once, as a second launch does when the first answers
+    openCopy(w, process.pid);
+    const r = run(w, ['--some-flag'], { MAYOBE_ADMIN_WAIT_SECONDS: '1' });
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(w.dir, 'ran.log'), 'utf8')).toContain('ran --some-flag');
+    expect(noteText(w)).toBe('');
+    expect(dialogText(w)).toBe('');
+  });
+
+  it('says nothing on an ordinary start, however long the app runs (no copy was open)', () => {
+    const w = world({ fuse: true, app: WAITS });
+    const r = run(w, [], { MAYOBE_ADMIN_WAIT_SECONDS: '1' });
+    expect(r.status).toBe(0);
+    expect(noteText(w)).toBe('');
+  }, 30_000);
+
+  it('says nothing when the lock is left over from a copy that is gone', () => {
+    const w = world({ fuse: true, app: WAITS });
+    openCopy(w, deadPid());
+    const r = run(w, [], { MAYOBE_ADMIN_WAIT_SECONDS: '1' });
+    expect(r.status).toBe(0);
+    expect(noteText(w)).toBe('');
+  }, 30_000);
+
+  it('still passes the status of the app through while it watches an open copy', () => {
+    const w = world({ fuse: true, app: '#!/bin/bash\nsleep 3\nexit 5\n' });
+    openCopy(w, process.pid);
+    const r = run(w, [], { MAYOBE_ADMIN_WAIT_SECONDS: '1' });
+    expect(r.status).toBe(5);
+  }, 30_000);
+
+  it('the notice is only printed when there is no screen', () => {
+    const w = world({ fuse: true, app: WAITS });
+    openCopy(w, process.pid);
+    const r = run(w, [], { MAYOBE_ADMIN_WAIT_SECONDS: '1', DISPLAY: '' });
+    expect(r.stderr).toContain('is not answering');
+    expect(noteText(w)).toBe('');
+  }, 30_000);
+
   it('keeps the wording rules in what it says', () => {
     const src = readFileSync(LAUNCHER, 'utf8');
-    const said = [...src.matchAll(/tell "([^"]+)" "([^"]*)"/g)].map((m) => `${m[1]} ${m[2]}`).join('\n');
+    const said = [...src.matchAll(/(?:tell|note) "([^"]+)" "([^"]*)"/g)].map((m) => `${m[1]} ${m[2]}`).join('\n');
+    expect(said).toContain('is not answering');
     expect(said.length).toBeGreaterThan(100);
     expect(said).not.toMatch(/sorry|please/i);
     expect(said).not.toContain('!');

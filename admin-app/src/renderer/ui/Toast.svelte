@@ -25,7 +25,7 @@
 <style>
   .toasts { position: fixed; top: 4.25rem; right: 1rem; z-index: 80; display: grid; gap: 0.5rem; width: min(22rem, calc(100vw - 2rem)); }
   .toast {
-    display: flex; align-items: flex-start; gap: 0.5rem; padding: 0.75rem 0.75rem 0.75rem 1rem; border-radius: 8px;
+    display: flex; align-items: flex-start; gap: 0.5rem; padding: 0.75rem 0.75rem 0.75rem 1rem; border-radius: var(--radius-sm);
     background: var(--t-surface-strong); color: var(--t-text); border: 1px solid var(--t-border); box-shadow: var(--t-shadow-lg);
   }
   .text { flex: 1; min-width: 0; overflow-wrap: anywhere; }

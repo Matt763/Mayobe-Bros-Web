@@ -2,10 +2,11 @@
   // The app once setup is done (spec 5.2): the top bar, the role sidebar (beside the page from 1100 px, as a 64 px rail
   // when collapsed, a slide-in drawer below 1100 px) and the open page. Only pages this person may open and whose screen
   // exists are in the menu (shell/nav.ts); the server refuses the rest anyway.
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { get } from 'svelte/store';
   import { cms, safe } from '../lib/cms';
-  import { me, screen, signedOut, openPage, editorFlush, badges, connection, posts, postRows, postsState, paletteOpen, postRequest, type Page, type PostRequest } from '../lib/stores';
+  import { me, screen, locked, signedOut, openPage, switchSite, editorFlush, badges, connection, posts, postRows, postsState, paletteOpen, postRequest, type Page, type PostRequest } from '../lib/stores';
+  import { siteState, currentSite, SWITCH_TEXT } from '../lib/sites';
   import { publishAlert } from '../lib/lastPublish';
   import { findPost, type PostWant } from '../lib/postsLoader';
   import { AUTOSAVE_TEXT, clearAllDrafts, hasUnsaved } from '../lib/autosave';
@@ -18,6 +19,7 @@
   import Dashboard from './Dashboard.svelte';
   import Calendar from './Calendar.svelte';
   import Stats from './stats/Stats.svelte';
+  import WildAudience from './WildAudience.svelte';
   import Quality from './Quality.svelte';
   import Readiness from './Readiness.svelte';
   import Bell from '../ui/Bell.svelte';
@@ -27,8 +29,14 @@
   import Account from './Account.svelte';
   import Profile from './Profile.svelte';
   import Site from './Site.svelte';
+  import WildSite from './WildSite.svelte';
+  import WildMedia from './WildMedia.svelte';
+  import Library from './Library.svelte';
   import Pages from './Pages.svelte';
   import Comments from './Comments.svelte';
+  import Subscribers from './Subscribers.svelte';
+  import SubscriberMoment from '../ui/SubscriberMoment.svelte';
+  import { subscriberCounts, watchSubscriberCounts, clearSubscriberCounts, arrivalToShow } from '../lib/subscriberStore';
   import { commentCounts, watchCommentCounts, clearCommentCounts } from '../lib/commentStore';
   import { waiting } from '../lib/comments';
   import Palette from '../ui/Palette.svelte';
@@ -47,7 +55,29 @@
   // the sidebar is left out when it is the drawer (its own transform keeps it out of view)
   const RISE = ['aside.side:not(.drawer)', 'header.topbar', 'main.page'];
 
-  const sections = $derived(navFor($me));
+  const sections = $derived(navFor($me, undefined, $currentSite));
+  const siteHome = $derived(`${$currentSite?.origin ?? 'https://mayobebros.com'}/`);
+
+  // Another website: an open editor saves first (text the server has not taken stays on this computer, under that website, and
+  // the person is asked before leaving it); then everything shown from the old website is dropped and the new one loads.
+  let switching = $state(false);
+  let siteSaid = $state(''); // read out by screen readers: which website the app works on now, or that the change failed
+  async function changeSite(id: string) {
+    if (switching || id === $siteState.site) return;
+    if (mode === 'drawer') drawerOpen = false;
+    await leaveThen(async () => {
+      switching = true;
+      siteSaid = '';
+      try {
+        const ok = await switchSite(id);
+        siteSaid = ok ? SWITCH_TEXT.switched($currentSite?.name ?? '') : SWITCH_TEXT.failed;
+        await tick();
+        if (ok) document.querySelector<HTMLElement>('.page h1')?.focus({ preventScroll: true });
+      } finally {
+        switching = false;
+      }
+    });
+  }
 
   // Sidebar: 'open' or 'rail' on wide windows (remembered under mb-admin-sidebar), a drawer below 1100 px.
   const SIDEBAR_KEY = 'mb-admin-sidebar';
@@ -162,10 +192,10 @@
           edit: (row) => void toPosts({ kind: 'edit', row }),
           newPost: () => void toPosts({ kind: 'new' }),
           setTheme: (p) => themePref.set(p),
-          visitSite: () => void window.open('https://mayobebros.com/', '_blank', 'noopener,noreferrer'),
+          visitSite: () => void window.open(siteHome, '_blank', 'noopener,noreferrer'),
           signOut: () => void signOut(),
           shortcuts: () => (helpOpen = true),
-        })
+        }, undefined, $currentSite)
       : [],
   );
 
@@ -206,6 +236,41 @@
     });
   });
 
+  // New subscribers of the website being worked on (the owner only): the menu's number, the bell's line, and a short moment
+  // at the top of the window for each arrival. Main numbers the arrivals, so each is shown once; another website starts afresh.
+  const maySeeSubscribers = $derived($me?.role === 'owner');
+  let moment = $state<{ arrived: number; total: number; key: number; site: string } | null>(null);
+  let shownSeq = 0;
+  $effect(() => {
+    const stop = watchSubscriberCounts(cms);
+    const open = cms.on('app:open-subscribers', () => {
+      if (maySeeSubscribers) void go('subscribers');
+    });
+    return () => {
+      stop();
+      open();
+      clearSubscriberCounts();
+    };
+  });
+  $effect(() => {
+    const c = $subscriberCounts;
+    if (c.state === 'none') { // signed out, locked away or another website: nothing of before stays
+      shownSeq = 0;
+      moment = null;
+      return;
+    }
+    const a = maySeeSubscribers ? arrivalToShow(c, shownSeq) : null;
+    shownSeq = c.seq;
+    if (a) moment = { ...a, key: c.seq, site: untrack(() => $currentSite?.name ?? '') };
+  });
+  $effect(() => {
+    const n = maySeeSubscribers && $subscriberCounts.state === 'ok' ? $subscriberCounts.fresh : 0;
+    badges.update((b) => {
+      const { subscribers: _drop, ...rest } = b;
+      return n > 0 ? { ...rest, subscribers: n } : rest;
+    });
+  });
+
   // App updates: main tells when the state moves (a new version found, a download done); the banner and the Account card read it.
   $effect(() => watchUpdates(cms));
   const appVersion = (window as unknown as { mayobe?: { version?: string } }).mayobe?.version ?? '';
@@ -214,7 +279,14 @@
   // "Open post" (bell, Dashboard, Calendar): waits for the shared list when it is not loaded yet, then opens the post
   let openingPost = $state(false);
   async function openPostBySlug(slug: PostWant) {
+    // the post is one of the website shown NOW. If the person changes website while the list is still on its way, the request
+    // ends there: the same address on the other website is another post, and must not open in its place.
+    const asked = $siteState.turn;
     const row = await findPost(posts, slug, (w) => (openingPost = w));
+    if ($siteState.turn !== asked) {
+      openingPost = false;
+      return;
+    }
     if (row) void toPosts({ kind: 'edit', row });
     else void go('posts');
   }
@@ -293,14 +365,17 @@
 <svelte:window onkeydown={shellKeys} />
 
 <div class="shell" use:reveal={{ off: !rise, pick: RISE, step: 60 }}>
-  <TopBar role={$me?.role ?? ''} {menuLabel} menuExpanded={mode === 'drawer' ? drawerOpen : side === 'open'} menuControls={SIDE_ID}
+  <TopBar role={$me?.role ?? ''} site={$currentSite} {menuLabel} menuExpanded={mode === 'drawer' ? drawerOpen : side === 'open'} menuControls={SIDE_ID}
     onMenu={toggleMenu} onSearch={() => paletteOpen.set(true)} connection={$connection} bind:menuButton>
-    {#snippet bell()}<Bell items={$publishAlert ? [$publishAlert] : []} onOpen={openPostBySlug} comments={mayOpenComments && $commentCounts.state === 'ok' ? $commentCounts : null} onComments={() => void go('comments')} />{/snippet}
+    {#snippet bell()}<Bell items={$publishAlert ? [$publishAlert] : []} onOpen={openPostBySlug} comments={mayOpenComments && $commentCounts.state === 'ok' ? $commentCounts : null} onComments={() => void go('comments')}
+      subscribers={maySeeSubscribers && $subscriberCounts.state === 'ok' ? $subscriberCounts.fresh : 0} onSubscribers={() => void go('subscribers')} />{/snippet}
   </TopBar>
   <div class="body {mode}">
     <Sidebar id={SIDE_ID} {sections} current={$screen} {mode} {drawerOpen} badges={$badges} role={$me?.role ?? ''}
       name={$me?.profile?.name ?? $me?.name ?? ''} {avatar} pref={$themePref} {leaving} version={appVersion}
+      sites={$siteState.sites} site={$siteState.site} siteBusy={switching} {siteHome} onSite={(s) => void changeSite(s)}
       onGo={(p) => void go(p)} onClose={closeDrawer} onPref={(p) => themePref.set(p)} onSignOut={signOut} />
+    <p class="visually-hidden" role="status" data-testid="site-said">{siteSaid}</p>
     <main class="page">
       {#if $connection === 'offline'}
         <p class="offline" role="status">Offline. The CMS server cannot be reached.</p>
@@ -308,12 +383,16 @@
       <!-- not a second "Loading posts" status where the page's own loader already says it (both wait for the same list) -->
       {#if openingPost}<Loader class="opening" label="Loading posts" size="sm" inline data-testid="opening-post"
         status={$screen !== 'dashboard' && $screen !== 'calendar'} />{/if}
+      <!-- another website: the open screen starts again, so nothing it loaded from the other website stays on show. The key is
+           the turn (main's number for this choice of website, lib/sites.ts): every screen below takes its own bridge for that
+           turn as it is made (lib/cms.ts siteCms), so a screen must never live through a change of turn. -->
+      {#key `${$siteState.site ?? ''}@${$siteState.turn}`}
       {#if $screen === 'dashboard'}
         <Dashboard onGo={(p) => void go(p)} onNewPost={() => void toPosts({ kind: 'new' })} onOpenPost={openPostBySlug} />
       {:else if $screen === 'calendar'}
         <Calendar onOpenPost={openPostBySlug} />
       {:else if $screen === 'stats'}
-        <Stats />
+        {#if $currentSite && !$currentSite.features.includes('stats')}<WildAudience />{:else}<Stats />{/if}
       {:else if $screen === 'quality'}
         <Quality onOpenPost={openPostBySlug} />
       {:else if $screen === 'readiness'}
@@ -327,16 +406,24 @@
       {:else if $screen === 'account'}
         <Account />
       {:else if $screen === 'site'}
-        <Site />
+        <!-- a website of the "wildlife" kind has its own settings (its own files and groups) -->
+        {#if $currentSite?.kind === 'wildlife'}<WildSite />{:else}<Site />{/if}
+      {:else if $screen === 'media'}
+        <WildMedia />
+      {:else if $screen === 'library'}
+        <Library />
       {:else if $screen === 'pages'}
         <Pages />
       {:else if $screen === 'comments'}
         <Comments />
+      {:else if $screen === 'subscribers'}
+        <Subscribers />
       {:else if $screen === 'profile'}
         <Profile />
       {:else}
         <Posts />
       {/if}
+      {/key}
     </main>
   </div>
 </div>
@@ -357,6 +444,12 @@
   <ConfirmDialog title="Sign out?" text={AUTOSAVE_TEXT.signOut} confirmLabel="Sign out" onConfirm={() => answer(true)} onCancel={() => answer(false)} />
 {/if}
 
+{#if moment && !$locked}
+  {#key moment.key}
+    <SubscriberMoment arrived={moment.arrived} total={moment.total} site={moment.site} onOpen={() => void go('subscribers')} onDone={() => (moment = null)} />
+  {/key}
+{/if}
+
 <style>
   .shell { min-height: 100vh; }
   .body { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
@@ -364,21 +457,23 @@
   /* inside the page column, so the sidebar (and Sign out) keeps its height */
   .offline {
     margin: -1rem 0 1.25rem; padding: 0.5rem 1rem; font-size: 0.875rem; font-weight: 500; text-align: center; color: var(--t-text);
-    background: var(--t-danger-bg); border: 1px solid var(--t-hairline); border-radius: 8px;
+    background: var(--t-danger-bg); border: 1px solid var(--t-hairline); border-radius: var(--radius-sm);
   }
   .page > :global(.mbl-loader.opening) { display: flex; justify-content: flex-start; margin: -1rem 0 1.25rem; }
-  .page { min-width: 0; padding: 2rem 2.5rem 3rem; }
+  .page { min-width: 0; padding: 2.25rem 2.75rem 3.5rem; }
   @media (prefers-reduced-motion: no-preference) {
-    .page > :global(*) { animation: shell-rise var(--dur-enter) var(--ease) backwards; }
+    /* the parts of a page arrive one after another, top first (the fifth and later ones together) */
+    .page > :global(*) { animation: shell-rise var(--dur-enter) var(--ease) backwards; animation-delay: calc((min(sibling-index(), 5) - 1) * 24ms); }
   }
-  @keyframes shell-rise { from { opacity: 0; transform: translateY(8px); } }
-  .page :global(h1) { margin: 0 0 0.25rem; font-size: 1.625rem; font-weight: 500; line-height: 1.2; }
+  @keyframes shell-rise { from { opacity: 0; transform: translateY(10px); } }
+  .page :global(h1) { margin: 0 0 0.25rem; font-family: var(--font-display); font-size: var(--fs-title); font-weight: 500; line-height: var(--lh-tight); letter-spacing: -0.015em; }
   .page :global(h1:focus) { outline: none; }
-  .page :global(h2) { margin: 0 0 0.75rem; font-size: 1.0625rem; font-weight: 500; line-height: 1.3; }
-  /* cards: the card colour and a hairline, flat */
-  .page :global(.card) {
+  .page :global(h2) { margin: 0 0 0.75rem; font-size: var(--fs-section); font-weight: 600; line-height: var(--lh-snug); letter-spacing: -0.005em; }
+  /* cards: the card colour, a hairline and soft depth. A default with no weight of its own (:where), so a screen's own
+     rule for its card (no padding for a list that runs edge to edge) always wins, whatever order the styles load in. */
+  :global(:where(.page .card)) {
     padding: 1.5rem; min-width: 0; border-radius: var(--radius);
-    background: var(--t-surface); border: 1px solid var(--t-hairline);
+    background: var(--t-surface); border: 1px solid var(--t-hairline); box-shadow: var(--shadow-rest);
   }
   .page :global(.table) { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
   .page :global(.table th) {

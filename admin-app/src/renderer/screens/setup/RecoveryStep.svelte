@@ -77,7 +77,7 @@
     padding: 1.25rem 1.5rem;
     list-style: none;
     background: var(--bg-alt);
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
     font-size: 1.0625rem;
     letter-spacing: 0.04em;

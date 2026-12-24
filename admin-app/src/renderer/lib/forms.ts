@@ -8,7 +8,7 @@ import { PICTURE_SPECS } from '../../shared/media';
 export type Setup = { password: boolean; totp: boolean; totpRequired: boolean; recoveryAcked?: boolean; profile: boolean };
 export type Social = Partial<Record<'facebook' | 'twitter' | 'instagram' | 'linkedin', string>>;
 export type Profile = { name: string; slug: string; roleLine: string; bio: string; photoAlt?: string; social?: Social };
-export type Me = { id: number; email: string; username?: string | null; name: string; role: 'owner' | 'admin' | 'publisher' | string; setup: Setup; profile: Profile | null; backupLeft?: number };
+export type Me = { /** false: no author page on a website (the server says so for someone who works elsewhere only). */ authorPage?: boolean; id: number; email: string; username?: string | null; name: string; role: 'owner' | 'admin' | 'publisher' | string; setup: Setup; profile: Profile | null; backupLeft?: number };
 
 /** Character limits (the plan's Global Constraints; cms-worker/src/profile.js checks the same). */
 export const LIMITS = { name: [2, 60], slug: [2, 60], roleLine: [3, 80], bio: [150, 700], photoAlt: 140, link: 200 } as const;
