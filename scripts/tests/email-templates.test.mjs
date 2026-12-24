@@ -13,7 +13,10 @@ const SITE = { origin: 'https://mayobebros.com', assetOrigin: 'https://mayobebro
 const ASSET = 'https://mayobebros.com';
 const LOGO = `${ASSET}/assets/email/logo.png`;
 // Pictures allowed per email: the logo everywhere; welcome adds a lead picture and two thumbnails, new article a hero.
-const MAX_IMG = { welcomeEmail: 4, newPostEmail: 2, guidesDigestEmail: 41, papersDigestEmail: 1, solutionsDigestEmail: 1 };
+const MAX_IMG = { welcomeEmail: 4, newPostEmail: 2, guidesDigestEmail: 41, papersDigestEmail: 1, solutionsDigestEmail: 1, holidayCardEmail: 3 };
+// The holiday card (a personal letter) has no button, and its two pictures are attached to the mail (cid:) instead of loaded from the site.
+const NO_BUTTON = new Set(['holidayCardEmail']);
+const ATTACHED = { holidayCardEmail: ['cid:holiday-card', 'cid:mclean-photo'] };
 // Classes that only carry layout (padding, width, stacking): everything else must be restyled by the dark block.
 // The card is 600 px with a 1 px border, so its inner width is 598; on phones (up to 620 px wide) it runs edge to edge.
 const MAX_CELL = 598, PHONE_MAX = 620;
@@ -58,6 +61,7 @@ const LONG = {
   guidesDigestEmail: { posts: GUIDE_POSTS, unsubscribeUrl: U('v1/newsletter/unsubscribe') },
   papersDigestEmail: { posts: PAPER_POSTS, unsubscribeUrl: U('v1/newsletter/unsubscribe') },
   solutionsDigestEmail: { posts: SOLUTION_POSTS, unsubscribeUrl: U('v1/newsletter/unsubscribe') },
+  holidayCardEmail: { unsubscribeUrl: U('newsletter/') + '#u' },
   farewellEmail: { resubscribeUrl: U('newsletter/') },
 };
 const SHORT = {
@@ -73,6 +77,7 @@ const SHORT = {
   guidesDigestEmail: { posts: [{ title: 'Jobs for PCM', excerpt: '', url: 'https://mayobebros.com/post/a/', image: IMG('thumb', 'a') }], unsubscribeUrl: 'https://mayobebros.com/u' },
   papersDigestEmail: { posts: [{ exam: 'psle', year: 2024, url: 'https://mayobebros.com/post/a/' }], unsubscribeUrl: 'https://mayobebros.com/u' },
   solutionsDigestEmail: { posts: [{ exam: 'psle', year: 2024, solutions: 1, url: 'https://mayobebros.com/post/a/' }], unsubscribeUrl: 'https://mayobebros.com/u' },
+  holidayCardEmail: { unsubscribeUrl: 'https://mayobebros.com/newsletter/#u' },
   farewellEmail: { resubscribeUrl: 'https://mayobebros.com/newsletter/' },
 };
 const BUILDERS = Object.keys(LONG);
@@ -99,8 +104,9 @@ function lint(out, data, { checkUrls = true, name = '' } = {}) {
   for (const t of imgs) {
     if (!/\salt="/.test(t) || !/\swidth="\d+"/.test(t) || !/\sheight="\d+"/.test(t)) errs.push('img attrs: ' + t);
     const src = decode((t.match(/\ssrc="([^"]*)"/) || [, ''])[1]);
-    if (!src || T.ownImage(src, ASSET) !== src) errs.push('img src not ownImage: ' + src);
-    if (!/^https:\/\/[^/]+\/assets\/email\/[a-z0-9-]+\.(jpg|png)(\?v=[0-9a-f]{8})?$/.test(src)) errs.push('img src shape: ' + src);
+    const attached = (ATTACHED[name] || []).includes(src);
+    if (!attached && (!src || T.ownImage(src, ASSET) !== src)) errs.push('img src not ownImage: ' + src);
+    if (!attached && !/^https:\/\/[^/]+\/assets\/email\/[a-z0-9-]+\.(jpg|png)(\?v=[0-9a-f]{8})?$/.test(src)) errs.push('img src shape: ' + src);
     const st = (t.match(/\sstyle="([^"]*)"/) || [, ''])[1];
     for (const rule of ['display:block', 'border:0', 'height:auto']) if (!st.includes(rule)) errs.push(`img without ${rule}: ${t}`);
     const w = Number((t.match(/\swidth="(\d+)"/) || [, 0])[1]);
@@ -156,8 +162,8 @@ function lint(out, data, { checkUrls = true, name = '' } = {}) {
   if (text.includes('\r')) errs.push('CR in text');
   // primary action: exactly one bgcolor cell wrapping an <a>, 48 px tall, same URL as a text link and in text
   const buttons = [...html.matchAll(/<td\b([^>]*\bbgcolor="[^"]*"[^>]*)>\s*<a\b([^>]*)>/g)];
-  if (buttons.length !== 1) errs.push('buttons ' + buttons.length);
-  else {
+  if (buttons.length !== (NO_BUTTON.has(name) ? 0 : 1)) errs.push('buttons ' + buttons.length);
+  else if (buttons.length) {
     const td = buttons[0][1];
     const a = buttons[0][2];
     const href = (a.match(/href="([^"]*)"/) || [])[1];

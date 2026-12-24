@@ -11,8 +11,10 @@
 //   node scripts/newsletter.mjs announce solutions                             preview of the ONE email that says the past paper solutions are on the
 //                                                                              site: what it would say and how many readers would get it; changes nothing
 //   node scripts/newsletter.mjs announce solutions --yes                       queues that email. It can be queued once, ever; the next morning runs send it
+//   node scripts/newsletter.mjs card                                           the holiday card of December 2026: who would still get it; changes nothing
+//   node scripts/newsletter.mjs card --yes                                     sends that card NOW to every active reader who has not had it (the morning run does this by itself until 2 January 2027)
 //
-// Sending is done only by the Cron Trigger (six runs each morning). The admin token is read as in scripts/comments.mjs
+// Everything else is sent only by the Cron Trigger (six runs each morning). The admin token is read as in scripts/comments.mjs
 // (ADMIN_TOKEN, or the git-ignored file ".admin-token").
 import fs from 'node:fs';
 import path from 'node:path';
@@ -113,7 +115,22 @@ try {
       else console.log(`not queued yet. ${readersOf(a.readers)} would get it. To queue it (once, ever), run the same command with --yes.`);
       if (a.paused) console.log('sending is paused (NEWSLETTER_SEND is not "true")');
     }
-  } else throw new Error(`Unknown command "${safe(cmd)}". Use: list, count, remove, dry-run, seed, announce.`);
+  } else if (cmd === 'card') {
+    const c = await call('GET', '/admin/newsletter/card');
+    console.log(`subject: ${safe(c.subject)}\nfrom: ${safe(c.from)}`);
+    console.log(`already sent to ${readersOf(c.sentTotal)}, still to send to ${readersOf(c.left)}`);
+    if (c.problem) console.log(`it cannot be sent now: ${safe(c.problem)}`);
+    if (!yes) console.log('Preview. Nothing was sent. To send it now, run the same command with --yes.');
+    else {
+      for (let left = c.left; left > 0;) { // a few readers per call
+        const r = await call('POST', '/admin/newsletter/card', { what: 'holidays-2026' });
+        console.log(`sent ${safe(r.sent)} now, ${safe(r.sentTotal)} in all, ${safe(r.left)} left${r.unsure ? `, ${safe(r.unsure)} without a clear answer (not repeated)` : ''}`);
+        if (r.stopped) throw new Error(`stopped: ${safe(r.stopped)}`);
+        if (r.left >= left) throw new Error('no progress; stopped');
+        left = r.left;
+      }
+    }
+  } else throw new Error(`Unknown command "${safe(cmd)}". Use: list, count, remove, dry-run, seed, announce, card.`);
 } catch (err) {
   console.error(`✖ ${safe(err.message)}`);
   process.exit(1);

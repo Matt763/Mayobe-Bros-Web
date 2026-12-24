@@ -485,3 +485,8 @@ All 21 pictures in the table are original illustrations drawn in code by `script
 | `labels.webp` | `labels` (/label/) | shelves of divider cards | same |
 
 ---------------------------------------------------------------------------------------------------
+
+## Holiday card email (2026-12-24)
+Not on the website: the pictures are attached to the email (`worker/src/greeting-art.js`).
+- Card: drawn in code by Mayobe Bros (`scripts/tools/greeting-holidays-art.html`). Lettering in Gloock and Lora Italic, both SIL Open Font License (`scripts/tools/data/greeting/`, licences beside the fonts).
+- Photo of Mclean: the author's own profile picture, `assets/img/authors/mclean-mbaga.webp`.

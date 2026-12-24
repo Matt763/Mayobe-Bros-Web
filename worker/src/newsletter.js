@@ -9,9 +9,12 @@
 //   runNewsletter(env, ctx, opts)  the Cron Trigger job (six runs each morning): seed guard, one email per new article per subscriber, clean-up
 //   GET  /v1/admin/newsletter/announce?what=solutions   (admin) what the solutions announcement would say and who would get it; changes nothing
 //   POST /v1/admin/newsletter/announce  { what: "solutions" }  (admin) queues it, once ever -> 200 { queued: true, ... } | 409 with the reason
+//   GET  /v1/admin/newsletter/card      (admin) the holiday card: who would still get it; changes nothing
+//   POST /v1/admin/newsletter/card      { what: "holidays-2026" }  (admin) sends it NOW, one card per active reader, a few readers per call -> { sent, left, ... }
 
 import { sendMail, validEmail, CAPS } from './mail.js';
-import { confirmSubscriptionEmail, welcomeEmail, farewellEmail, newPostEmail, resultsDigestEmail, guidesDigestEmail, papersDigestEmail, solutionsDigestEmail, SOLUTIONS_SUBJECT, oneLine } from './mail-templates.js';
+import { confirmSubscriptionEmail, welcomeEmail, farewellEmail, newPostEmail, resultsDigestEmail, guidesDigestEmail, papersDigestEmail, solutionsDigestEmail, SOLUTIONS_SUBJECT, holidayCardEmail, CARD_SUBJECT, CARD_FROM_NAME, oneLine } from './mail-templates.js';
+import { GREETING_ART } from './greeting-art.js';
 import { SOLUTIONS_KEY, liveSolutions, solutionsMailPosts } from './solutions.js';
 import { SLUG_RE, TOKEN_RE, now, reply, fail, sha, ipHash, newToken, hit, readJson, siteOrigin, siteOf, canonicalEmail, utcDay, DAY_TTL, later, humanCheck } from './util.js';
 
@@ -398,6 +401,10 @@ export async function runNewsletter(env, ctx, opts = {}) {
     if (!report.stopped) report.stopped = 'error';
     console.error('newsletter run failed', err && err.message ? err.message : err);
   }
+  // the holiday card for readers who joined since it went out: after the articles, on its own, only while it is open (the variable HOLIDAY_CARD "off" stops it early)
+  if (mode === 'send' && !report.paused && env.HOLIDAY_CARD !== 'off' && cardOpen(t) && env.RESEND_API_KEY && apiOrigin(env) && !['rate', 'budget'].includes(report.stopped)) {
+    try { report.card = await sendCards(menv, ctx, { t, sleep, room: (cost) => meter.n + cost <= meter.limit, spend: () => { meter.n++; } }); } catch (err) { console.error('newsletter: the holiday card failed', err && err.message ? err.message : err); }
+  }
   console.log(`newsletter: ${JSON.stringify({ mode, ...report, seeded: report.seeded.length, subrequests: meter.n })}`);
   return report;
 }
@@ -602,6 +609,85 @@ async function announceSolutions(request, env, url, cors) {
   if (put?.meta?.changes !== 1) { const other = await announcementRow(DB); return fail(other ? already(other) : 'It could not be queued. Nothing was changed.', 409, cors); }
   return reply({ ...facts, queued: true, queuedAt: t }, 200, cors);
 }
+
+// The holiday card (2026-12-24): one personal card from Mclean to every active reader. The owner sent it by hand (`card --yes`) on 24 December; from
+// then to 2 January the morning run gives it to readers who joined since (the owner's order), and it ends by itself: from 3 January nothing sends it.
+// The rules are the sender's own: a claim per reader in newsletter_deliveries before the mail (so a second call, or two at once, never sends twice),
+// the do-not-email list, the day's budget, a fresh unsubscribe link and the one-click headers. The key has a colon, which no post slug can have, and
+// no row in newsletter_sent, so the clean-up keeps its delivery rows. A reader who is removed and added again is a new row, so the inbox itself is
+// remembered too: a salted hash in `hits` (like the sign-up limit's), gone soon after the card has ended.
+export const CARD_KEY = 'card:holidays-2026';
+const CARD_OPEN = Date.UTC(2026, 11, 23, 21), CARD_CLOSE = Date.UTC(2027, 0, 2, 21); // 24 December 00:00 to 3 January 00:00 in Dar es Salaam
+const CARD_FORGET = Date.UTC(2027, 0, 10);
+const CARD_PER_CALL = 8; // readers per admin call or morning run
+const CARD_COST = SEND_COST + 2; // subrequests for one card, the inbox memory included
+const cardOpen = (t) => t >= CARD_OPEN && t < CARD_CLOSE;
+const cardSeason = (t) => (t < Date.UTC(2026, 11, 26, 21) ? 'christmas' : t < Date.UTC(2026, 11, 31, 21) ? 'holidays' : 'newyear');
+const CARD_WHO = "FROM newsletter_subscribers s WHERE s.status = 'active' AND NOT EXISTS (SELECT 1 FROM suppressed x WHERE x.email = s.email) AND NOT EXISTS (SELECT 1 FROM newsletter_deliveries d WHERE d.slug = ?1 AND d.subscriber_id = s.id)";
+const cardFrom = (env) => `${CARD_FROM_NAME} <${(/<([^<>]+)>/.exec(String(env.MAIL_FROM || ''))?.[1] || 'info@mayobebros.com').trim()}>`;
+const cardInbox = async (env, emailKey) => `nlcard:${(await sha(`${emailKey}|${env.HASH_SALT || 'mayobe'}`)).slice(0, 32)}`;
+const rememberInbox = (DB, k) => DB.prepare('INSERT INTO hits(k, n, expires) VALUES(?, 1, ?) ON CONFLICT(k) DO NOTHING').bind(k, CARD_FORGET);
+
+// Sends the card to the next few readers who have not had it. room(cost) says whether the run may still spend that many subrequests.
+async function sendCards(env, ctx, { t, sleep, room = () => true, spend = () => {} }) {
+  const DB = env.DB;
+  const out = { sent: 0, stopped: null };
+  if (!room(2 + CARD_COST)) return { ...out, stopped: 'subrequests' };
+  // readers who had it before the inbox memory existed (24 December), or whose run ended half way, are remembered here
+  const had = (await DB.prepare("SELECT s.email_key FROM newsletter_deliveries d JOIN newsletter_subscribers s ON s.id = d.subscriber_id WHERE d.slug = ? AND d.status IN ('claimed', 'sent', 'failed') ORDER BY d.at DESC LIMIT 100").bind(CARD_KEY).all()).results;
+  if (had.length) await DB.batch(await Promise.all(had.map(async (r) => rememberInbox(DB, await cardInbox(env, r.email_key)))));
+  if (!room(1 + CARD_COST)) return { ...out, stopped: 'subrequests' };
+  const page = (await DB.prepare(`SELECT s.id, s.email, s.email_key ${CARD_WHO} ORDER BY s.id LIMIT ${CARD_PER_CALL}`).bind(CARD_KEY).all()).results;
+  for (const [i, s] of page.entries()) {
+    if (!room(CARD_COST)) { out.stopped = 'subrequests'; break; }
+    const inbox = await cardInbox(env, s.email_key);
+    if (await DB.prepare('SELECT 1 AS x FROM hits WHERE k = ?').bind(inbox).first()) { // removed and added again: this inbox has its card
+      await DB.prepare("INSERT OR IGNORE INTO newsletter_deliveries(slug, subscriber_id, status, at) VALUES(?, ?, 'skipped', ?)").bind(CARD_KEY, s.id, now()).run();
+      continue;
+    }
+    if (i > 0) await sleep(GAP_MS);
+    const kit = await unsubscribeParts(env, s.id);
+    const [claim] = await DB.batch([
+      DB.prepare("INSERT OR IGNORE INTO newsletter_deliveries(slug, subscriber_id, status, at) SELECT ?, s.id, 'claimed', ? FROM newsletter_subscribers s WHERE s.id = ? AND s.status = 'active' AND NOT EXISTS (SELECT 1 FROM suppressed x WHERE x.email = s.email) RETURNING subscriber_id").bind(CARD_KEY, now(), s.id),
+      kit.insert,
+    ]);
+    if (!claim?.results?.length) continue;
+    const m = holidayCardEmail({ unsubscribeUrl: kit.pageUrl, season: cardSeason(t) }, siteOf(env));
+    spend(); // the Resend fetch
+    // the key ends with a piece of this mail's own token, so a retry after a refusal is a new message to Resend; the claim is what stops a second card
+    const res = await sendMail(env, ctx, { kind: 'news', to: s.email, from: cardFrom(env), ...m, attachments: GREETING_ART, headers: kit.headers, key: `nl-card-holidays-2026-${s.id}-${(await sha(kit.pageUrl)).slice(0, 10)}`, suppressionChecked: true, budgetLimit: ARTICLE_CAP });
+    const mark = (status) => DB.prepare('UPDATE newsletter_deliveries SET status = ?, at = ? WHERE slug = ? AND subscriber_id = ?').bind(status, now(), CARD_KEY, s.id);
+    if (res.ok) { out.sent++; await DB.batch([mark('sent'), rememberInbox(DB, inbox)]); continue; }
+    if (res.skipped === 'bad-address') { await mark('skipped').run(); continue; }
+    // certainly not sent (stopped here, or refused by Resend with a 4xx): the claim is given back, so a later call can try again. A 5xx or a
+    // timeout may have gone out: it stays claimed as failed and is never repeated. Either way the call ends, so one fault cannot repeat itself.
+    const refused = !!res.skipped || res.error === 'local' || (res.status >= 400 && res.status < 500);
+    if (refused) await DB.prepare("DELETE FROM newsletter_deliveries WHERE slug = ? AND subscriber_id = ? AND status = 'claimed'").bind(CARD_KEY, s.id).run();
+    else await DB.batch([mark('failed'), rememberInbox(DB, inbox)]);
+    out.stopped = res.skipped || res.error || (res.status ? `resend-${res.status}` : 'no-answer');
+    break;
+  }
+  return out;
+}
+
+async function holidayCard(request, env, ctx, cors) {
+  const state = async () => {
+    const r = await env.DB.prepare(`SELECT (SELECT COUNT(*) ${CARD_WHO}) AS remaining, (SELECT COUNT(*) FROM newsletter_deliveries d WHERE d.slug = ?1 AND d.status = 'sent') AS total, (SELECT COUNT(*) FROM newsletter_deliveries d WHERE d.slug = ?1 AND d.status IN ('claimed','failed')) AS unsure`).bind(CARD_KEY).first();
+    return { left: r?.remaining || 0, sentTotal: r?.total || 0, unsure: r?.unsure || 0 };
+  };
+  const t = now();
+  const why = env.NEWSLETTER_SEND !== 'true' ? 'Sending is paused (NEWSLETTER_SEND is not "true").'
+    : !env.RESEND_API_KEY ? 'RESEND_API_KEY is not set.'
+      : !apiOrigin(env) ? 'API_ORIGIN is missing or not https, so the unsubscribe header cannot be written.'
+        : !cardOpen(t) ? 'The holiday card can be sent only from 24 December 2026 to 2 January 2027.' : null;
+  const facts = { slug: CARD_KEY, subject: CARD_SUBJECT, from: cardFrom(env) };
+  if (request.method === 'GET') return reply({ ...facts, ...(await state()), problem: why }, 200, cors);
+  if ((await readJson(request))?.what !== 'holidays-2026') return fail('what must be "holidays-2026".', 400, cors);
+  if (why) return fail(`${why} Nothing was sent.`, 409, cors);
+  const { sent, stopped } = await sendCards(env, ctx, { t, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) });
+  return reply({ ...facts, sent, stopped, ...(await state()) }, 200, cors);
+}
+
 export async function newsletterAdmin(request, env, ctx, path, url, cors) {
   const method = request.method;
   if (!path.startsWith('/v1/admin/newsletter')) return null;
@@ -655,6 +741,7 @@ export async function newsletterAdmin(request, env, ctx, path, url, cors) {
     return reply({ removed: (out[2].results || []).length ? 1 : 0 }, 200, cors);
   }
   if ((method === 'GET' || method === 'POST') && path === '/v1/admin/newsletter/announce') return announceSolutions(request, env, url, cors);
+  if ((method === 'GET' || method === 'POST') && path === '/v1/admin/newsletter/card') return holidayCard(request, env, ctx, cors);
   if (method === 'POST' && path === '/v1/admin/newsletter/run') {
     const b = await readJson(request);
     if (!b || (b.mode !== 'dry' && b.mode !== 'seed')) return fail('mode must be "dry" or "seed".', 400, cors);

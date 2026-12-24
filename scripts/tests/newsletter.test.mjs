@@ -57,7 +57,7 @@ test.before(() => {
 test.after(() => { globalThis.fetch = realFetch; });
 const flushMail = async () => { while (pendingMail.length) await Promise.all(pendingMail.splice(0)); };
 test.afterEach(flushMail);
-test.beforeEach(() => { sent = []; resendMode = 'ok'; pendingMail = []; searchList = FIXTURE; searchMode = 'ok'; solutionsBody = null; solutionsReads = 0; solutionsGate = null; resendFn = null; onFetch = null; env = { DB: makeD1(), SITE_ORIGIN: ORIGIN, RESEND_API_KEY: 're_test_key', API_ORIGIN: 'https://worker.test' }; });
+test.beforeEach(() => { sent = []; resendMode = 'ok'; pendingMail = []; searchList = FIXTURE; searchMode = 'ok'; solutionsBody = null; solutionsReads = 0; solutionsGate = null; resendFn = null; onFetch = null; env = { DB: makeD1(), SITE_ORIGIN: ORIGIN, RESEND_API_KEY: 're_test_key', API_ORIGIN: 'https://worker.test', HOLIDAY_CARD: 'off' }; });
 
 async function call(path, { body, origin = ORIGIN, ip = '1.1.1.1' } = {}) {
   const headers = { 'CF-Connecting-IP': ip, 'Content-Type': 'application/json' };
@@ -511,7 +511,7 @@ function sendOn() { env.NEWSLETTER_SEND = 'true'; sleeps = []; sleepHook = null;
 
 test('the first run with an empty newsletter_sent seeds every listed post and sends nothing, even when paused', async () => {
   for (const flag of ['false', 'true', undefined]) {
-    env = { DB: makeD1(), SITE_ORIGIN: ORIGIN, RESEND_API_KEY: 're_test_key', API_ORIGIN: 'https://worker.test', NEWSLETTER_SEND: flag };
+    env = { DB: makeD1(), SITE_ORIGIN: ORIGIN, RESEND_API_KEY: 're_test_key', API_ORIGIN: 'https://worker.test', HOLIDAY_CARD: 'off', NEWSLETTER_SEND: flag };
     sent = [];
     addSub('a@example.com');
     searchList = [...OLD_LIST, entry('today-post', dayOf(0))];
@@ -905,7 +905,7 @@ test('under a D1 + fetch wrapper that throws past 50 calls, each run stops clean
 test('a D1 error at any point of a run leaves no claimed-but-unsent row, clean-up still runs, and the next run sends each subscriber once', async () => {
   const origErr = console.error;
   for (let k = 1; k <= 22; k++) {
-    env = { DB: makeD1(), SITE_ORIGIN: ORIGIN, RESEND_API_KEY: 're_test_key', API_ORIGIN: 'https://worker.test' };
+    env = { DB: makeD1(), SITE_ORIGIN: ORIGIN, RESEND_API_KEY: 're_test_key', API_ORIGIN: 'https://worker.test', HOLIDAY_CARD: 'off' };
     sent = [];
     await seeded();
     sendOn();
@@ -1281,7 +1281,7 @@ test('with SITE_ORIGIN http://127.0.0.1:8000, links use it and pictures stay on 
 
 test('image fields cost no subrequest: with subrequestLimit 20 the same number of emails go out with and without m, w and a', async () => {
   const perRun = async (fields) => {
-    env = { DB: makeD1(), SITE_ORIGIN: ORIGIN, RESEND_API_KEY: 're_test_key', API_ORIGIN: 'https://worker.test' };
+    env = { DB: makeD1(), SITE_ORIGIN: ORIGIN, RESEND_API_KEY: 're_test_key', API_ORIGIN: 'https://worker.test', HOLIDAY_CARD: 'off' };
     sent = [];
     await seeded();
     sendOn();
@@ -2117,4 +2117,151 @@ test('solutions announcement: with real limits (50 D1 calls and fetches a run) e
   assert.equal(new Set(solutionMails().map(to)).size, 20);
   const keys = sent.map((m) => m.headers['Idempotency-Key']);
   assert.equal(new Set(keys).size, keys.length);
+});
+
+// ---- The holiday card (December 2026): sent at once by the owner, one card per active reader, never twice ----
+const CARD = '/v1/admin/newsletter/card';
+const cardEnv = (over = {}) => Object.assign(env, { HOLIDAY_CARD: 'on', ADMIN_TOKEN: 'card-admin-token-0123456789', NEWSLETTER_SEND: 'true', MAIL_FROM: 'Mayobe Bros <info@mayobebros.com>', ...over });
+async function card(method, body, token = 'card-admin-token-0123456789') {
+  const res = await worker.fetch(new Request(`https://api.test${CARD}`, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'CF-Connecting-IP': '9.9.9.9' }, body: method === 'POST' ? JSON.stringify(body ?? { what: 'holidays-2026' }) : undefined }), env, { waitUntil: (p) => { pendingMail.push(p); } });
+  return { status: res.status, json: await res.json() };
+}
+const reader = (email, status = 'active') => env.DB.raw.prepare("INSERT INTO newsletter_subscribers(email, email_key, status, created, confirmed) VALUES(?, ?, ?, 1, ?)").run(email, email, status, status === 'active' ? 1 : null);
+const at = async (iso, fn) => { const real = Date.now; const shift = Date.parse(iso) - real(); Date.now = () => real() + shift; try { return await fn(); } finally { Date.now = real; } };
+const XMAS = '2026-12-24T12:00:00Z';
+
+test('holiday card: GET changes nothing; POST sends one card to each active reader, from Mclean, with both pictures and a working unsubscribe; a second POST sends nothing', () => at(XMAS, async () => {
+  cardEnv();
+  for (const e of ['a@example.com', 'b@example.com', 'c@example.com', 'bounced@example.com']) reader(e);
+  reader('waiting@example.com', 'pending'); reader('left@example.com', 'unsubscribed');
+  env.DB.raw.exec("INSERT INTO suppressed(email, reason, created) VALUES('bounced@example.com', 'bounce', 1)");
+  const look = await card('GET');
+  assert.deepEqual([look.status, look.json.left, look.json.sentTotal, look.json.problem], [200, 3, 0, null]);
+  assert.equal(sent.length, 0);
+  assert.equal(rows('SELECT COUNT(*) AS n FROM newsletter_deliveries')[0].n, 0);
+  const r = await card('POST');
+  assert.deepEqual([r.status, r.json.sent, r.json.left, r.json.stopped], [200, 3, 0, null]);
+  assert.deepEqual(sent.map((m) => m.body.to[0]).sort(), ['a@example.com', 'b@example.com', 'c@example.com']);
+  const tokens = new Set();
+  for (const { body, headers } of sent) {
+    assert.equal(body.from, 'Mclean from Mayobe Bros <info@mayobebros.com>');
+    assert.equal(body.subject, 'Happy Holidays from the Mayobe Team');
+    assert.equal(body.to.length, 1, 'no reader sees another address');
+    assert.deepEqual(body.attachments.map((a) => a.content_id), ['holiday-card', 'mclean-photo']);
+    for (const a of body.attachments) { assert.ok(body.html.includes(`src="cid:${a.content_id}"`)); assert.equal(Buffer.from(a.content, 'base64').subarray(0, 3).toString('hex'), 'ffd8ff', 'a real JPEG'); }
+    assert.match(body.headers['List-Unsubscribe'], /^<https:\/\/worker\.test\/v1\/newsletter\/one-click\?t=/);
+    assert.equal(body.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+    assert.ok(headers['Idempotency-Key']);
+    tokens.add(tokenFrom({ body }, '/newsletter/#u='));
+  }
+  assert.equal(tokens.size, 3, 'each reader has their own unsubscribe link');
+  const again = await card('POST');
+  assert.deepEqual([again.json.sent, again.json.left, again.json.sentTotal], [0, 0, 3]);
+  assert.equal(sent.length, 3, 'never twice');
+  assert.equal((await call('/v1/newsletter/unsubscribe', { body: { token: [...tokens][0] } })).status, 200);
+  assert.equal(rows("SELECT COUNT(*) AS n FROM newsletter_subscribers WHERE status = 'unsubscribed'")[0].n, 2);
+}));
+
+test('holiday card: two calls at once send each reader one card', () => at(XMAS, async () => {
+  cardEnv(); reader('a@example.com'); reader('b@example.com');
+  await Promise.all([card('POST'), card('POST')]);
+  assert.deepEqual(sent.map((m) => m.body.to[0]).sort(), ['a@example.com', 'b@example.com']);
+}));
+
+test('holiday card: a refusal by Resend gives the claim back and stops; a 500 is never repeated', () => at(XMAS, async () => {
+  cardEnv(); reader('a@example.com'); reader('b@example.com');
+  resendFn = () => new Response('{"name":"validation_error"}', { status: 422 });
+  let r = await card('POST');
+  assert.deepEqual([r.json.sent, r.json.stopped, r.json.left, sent.length], [0, 'resend-422', 2, 1]);
+  resendFn = () => new Response('{}', { status: 500 });
+  r = await card('POST');
+  assert.deepEqual([r.json.sent, r.json.stopped, r.json.left, r.json.unsure], [0, 'resend-500', 1, 1]);
+  resendFn = null; sent = [];
+  r = await card('POST');
+  assert.deepEqual([r.json.sent, r.json.left, sent.map((m) => m.body.to[0])], [1, 0, ['b@example.com']]);
+}));
+
+test('holiday card: refused without the token, for another name, while paused, and outside 24 December to 2 January', async () => {
+  cardEnv(); reader('a@example.com');
+  await at(XMAS, async () => {
+    assert.equal((await card('POST', undefined, 'wrong')).status, 401);
+    assert.equal((await card('GET', undefined, 'wrong')).status, 401);
+    assert.equal((await card('POST', { what: 'something' })).status, 400);
+    env.NEWSLETTER_SEND = 'false';
+    assert.equal((await card('POST')).status, 409);
+    env.NEWSLETTER_SEND = 'true';
+  });
+  for (const day of ['2026-12-23T20:59:00Z', '2027-01-02T21:00:00Z', '2027-12-24T12:00:00Z']) assert.equal((await at(day, () => card('POST'))).status, 409, day);
+  assert.equal(sent.length, 0);
+  assert.equal(rows('SELECT COUNT(*) AS n FROM newsletter_deliveries')[0].n, 0);
+});
+
+test('holiday card: the morning run neither repeats it nor clears its record', () => at(XMAS, async () => {
+  cardEnv(); reader('a@example.com');
+  await card('POST');
+  env.DB.raw.prepare("INSERT INTO newsletter_sent(slug, title, queued_at, sent_at, seeded) SELECT 'x', 'x', 1, 1, 1").run();
+  sent = [];
+  await runNewsletter(env, { waitUntil() {} }, { sleep: async () => {}, now: Date.now() + 45 * 86400000 });
+  assert.ok(!sent.some((m) => /Happy Holidays/.test(m.body.subject)));
+  assert.equal(rows("SELECT status FROM newsletter_deliveries WHERE slug = 'card:holidays-2026'")[0].status, 'sent');
+}));
+
+const morning = (iso, opts = {}) => at(iso, () => runNewsletter(env, { waitUntil() {} }, { sleep: async () => {}, now: Date.parse(iso), ...opts }));
+const cards = () => sent.filter((m) => /Happy Holidays/.test(m.body.subject));
+
+test('holiday card: the morning run gives it to readers who joined since, once, and stops by itself after 2 January', async () => {
+  cardEnv(); reader('old@example.com');
+  await at(XMAS, () => card('POST'));
+  assert.equal(cards().length, 1);
+  reader('new@example.com'); reader('waiting@example.com', 'pending');
+  await morning('2026-12-25T04:00:00Z'); await morning('2026-12-25T04:10:00Z'); await morning('2026-12-26T04:00:00Z');
+  assert.deepEqual(cards().map((m) => m.body.to[0]), ['old@example.com', 'new@example.com']);
+  reader('late@example.com');
+  await morning('2027-01-02T04:50:00Z');
+  assert.equal(cards().length, 3);
+  assert.match(cards()[2].body.html, /As the new year begins/);
+  assert.doesNotMatch(cards()[2].body.html, /Merry Christmas|Krismasi|Before the year ends/);
+  reader('after@example.com');
+  await morning('2027-01-03T04:00:00Z');
+  assert.equal(cards().length, 3, 'ended');
+});
+
+test('holiday card: a reader removed and added again never gets a second one, also one who had it before the inbox memory', async () => {
+  cardEnv(); reader('a@example.com');
+  await at(XMAS, () => card('POST'));
+  env.DB.raw.exec("DELETE FROM hits WHERE k LIKE 'nlcard:%'"); // as on 24 December
+  await morning('2026-12-25T04:00:00Z');
+  env.DB.raw.exec('DELETE FROM newsletter_deliveries; DELETE FROM newsletter_subscribers');
+  reader('a@example.com');
+  await morning('2026-12-26T04:00:00Z');
+  assert.equal(cards().length, 1);
+});
+
+test('holiday card: the morning run sends none while paused, in a dry run, or past its subrequest limit', async () => {
+  cardEnv({ NEWSLETTER_SEND: 'false' }); reader('a@example.com');
+  await morning('2026-12-25T04:00:00Z');
+  env.NEWSLETTER_SEND = 'true';
+  await morning('2026-12-25T04:10:00Z', { mode: 'dry' });
+  await morning('2026-12-25T04:20:00Z', { subrequestLimit: 8 });
+  assert.equal(cards().length, 0);
+  for (let i = 0; i < 9; i++) reader(`r${i}@example.com`);
+  const r = await morning('2026-12-25T04:30:00Z');
+  assert.ok(r.card.sent >= 1 && r.card.sent < 10, `sent ${r.card.sent}`);
+  for (const m of ['04:40', '04:50']) await morning(`2026-12-25T${m}:00Z`);
+  for (let d = 26; d < 30; d++) await morning(`2026-12-${d}T04:00:00Z`);
+  assert.equal(new Set(cards().map((m) => m.body.to[0])).size, cards().length);
+  assert.equal(cards().length, 10);
+});
+
+test('holiday card: a new article and the card go out in the same morning, and HOLIDAY_CARD "off" stops the card only', async () => {
+  cardEnv(); reader('a@example.com');
+  const day = '2026-12-28';
+  env.DB.raw.prepare("INSERT INTO newsletter_sent(slug, title, queued_at, sent_at, seeded) VALUES('older-post', 'x', 1, 1, 1)").run();
+  searchList = [{ ...FIXTURE[0], d: day }];
+  env.HOLIDAY_CARD = 'off';
+  await morning(`${day}T04:00:00Z`);
+  assert.deepEqual([sent.length, cards().length], [1, 0]);
+  env.HOLIDAY_CARD = 'on';
+  await morning(`${day}T04:10:00Z`);
+  assert.deepEqual([sent.length, cards().length], [2, 1]);
 });

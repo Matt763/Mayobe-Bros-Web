@@ -903,6 +903,46 @@ export function solutionsDigestEmail(data, site) {
   });
 }
 
+/* ------------------------------------------------------------------ holiday card (December 2026, one per reader, until 2 January 2027) */
+
+// A personal card from Mclean: the drawn card front (its lettering is the title), a short letter, and Mclean's photo at the end. It sells nothing, so
+// it has no button and no kicker. The two pictures are attached to the email itself (worker/src/greeting-art.js, cid: addresses), not loaded from the site.
+export const CARD_SUBJECT = 'Happy Holidays from the Mayobe Team';
+export const CARD_FROM_NAME = 'Mclean from Mayobe Bros';
+// season: 'christmas' (to 26 December), 'newyear' (from 1 January), anything else the days between.
+export function holidayCardEmail(data, site) {
+  const d = pick(data, ['unsubscribeUrl', 'season']);
+  const xmas = d.season === 'christmas', ny = d.season === 'newyear';
+  const s = resolveSite(site);
+  const { origin } = s;
+  const unsub = ownUrl(d.unsubscribeUrl, origin, `${origin}/contact/`);
+  const alt = 'Happy Holidays from the Mayobe Team. A family, arms around each other, under a tree full of lights near Kilimanjaro.';
+  const heading = 'Thank you for being here with us';
+  const letter = [
+    'Dear friend,',
+    (ny ? 'As the new year begins' : 'Before the year ends') + ', I want to say thank you. You let us into your inbox, you read our guides, and you gave us some of your time. That means a great deal to me and to all of us at Mayobe Bros.',
+    'I hope these days bring you close to the people you love. Share a meal, laugh over old stories, and call the ones who are far away. If you know someone who will be alone, keep a chair for them too. And if ' + (ny ? 'last' : 'this') + ' year was hard on you, I hope you find rest, and good people beside you.',
+    'For the year ahead, I wish you every success. If you are studying, may your hard work show in your results. If you are looking for a job or building a business, may the right door open for you. Keep going. We are cheering for you.',
+    xmas ? 'Merry Christmas if you are celebrating, and happy holidays to you and your family.' : ny ? 'Happy holidays and a happy new year to you and your family.' : 'Happy holidays to you and your family, and a happy new year when it comes.',
+  ];
+  const sw = xmas ? 'Krismasi njema na heri ya mwaka mpya.' : 'Heri ya mwaka mpya.';
+  const why = 'You got this card because you subscribed to the Mayobe Bros newsletter.';
+  const links = [['Unsubscribe', unsub], ...commonLinks(origin)];
+  const hero = picture('cid:holiday-card', HERO.w, 698, alt, `${origin}/`, 0, HERO.max);
+  const signature = '<table role="presentation" border="0" cellpadding="0" cellspacing="0" style="margin:0;"><tr>'
+    + `<td width="104" style="width:104px;padding:0 20px 0 0;vertical-align:middle;">${picture('cid:mclean-photo', 104, 104, 'Mclean', `${origin}/author/mclean-mbaga/`, 52)}</td>`
+    + `<td style="vertical-align:middle;"><p class="mb-heading" style="margin:0 0 2px;${SANS}font-size:22px;line-height:1.3;font-weight:800;letter-spacing:-0.2px;color:${L.heading};"><a class="mb-heading" href="${esc(`${origin}/author/mclean-mbaga/`)}" style="color:${L.heading};text-decoration:none;">Mclean</a></p>`
+    + `<p class="mb-muted" style="margin:0;${SANS}font-size:16px;line-height:1.5;color:${L.muted};">from Mayobe Bros</p></td></tr></table>`;
+  const bodyHtml = h1(esc(heading)) + letter.map((t) => p(esc(t), { size: 17, mb: 18 })).join('')
+    + `<p class="mb-heading" lang="sw" style="margin:0 0 28px;${SANS}font-size:17px;line-height:1.6;font-weight:bold;color:${L.heading};">${esc(sw)}</p>`
+    + p('With gratitude,', { size: 17, mb: 16 }) + signature;
+  return {
+    subject: CARD_SUBJECT,
+    html: shell({ title: CARD_SUBJECT, preheader: 'A card from Mclean, to say thank you for being here and to wish you and your family joy, rest and success.', bodyHtml, footerHtml: footer(why, links), site: s, heroHtml: hero }),
+    text: textPart([CARD_SUBJECT.toUpperCase(), heading, ...letter, sw, 'With gratitude,\nMclean\nfrom Mayobe Bros'], why, links, origin),
+  };
+}
+
 export function farewellEmail(data, site) {
   const d = pick(data, ['resubscribeUrl']);
   const { origin } = resolveSite(site);

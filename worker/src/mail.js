@@ -69,6 +69,13 @@ export async function sendMail(env, ctx, msg) {
       if (t.length) body.tags = t;
     }
 
+    // Pictures that travel inside the mail (the holiday card): each needs a name, a type, base64 content and the id its <img src="cid:..."> uses.
+    if (Array.isArray(msg.attachments) && msg.attachments.length) {
+      const good = (a) => a && ['filename', 'content_type', 'content_id'].every((k) => typeof a[k] === 'string' && /^[A-Za-z0-9._/-]{1,100}$/.test(a[k])) && typeof a.content === 'string' && a.content.length > 0;
+      if (!msg.attachments.every(good)) throw new Error('bad attachment');
+      body.attachments = msg.attachments.map(({ filename, content, content_type, content_id }) => ({ filename, content, content_type, content_id }));
+    }
+
     let res, text = '';
     try {
       res = await fetch(API, {

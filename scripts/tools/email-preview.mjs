@@ -23,6 +23,7 @@ import { findChrome } from '../lib/share.mjs';
 import { contrast, PAIRS } from '../../worker/src/mail-tokens.js';
 import * as T from '../../worker/src/mail-templates.js';
 import { solutionsSample } from '../lib/solutions-sample.mjs';
+import { GREETING_ART } from '../../worker/src/greeting-art.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = path.join(os.homedir(), '.cache', 'mayobe-email-preview');
@@ -102,6 +103,7 @@ const SAMPLES = [
   ['guides-digest', 'guidesDigestEmail', { posts: GUIDE_POSTS, unsubscribeUrl: 'https://mayobebros.com/v1/newsletter/unsubscribe?t=91aa' }],
   ['papers-digest', 'papersDigestEmail', { posts: PAPER_POSTS, unsubscribeUrl: 'https://mayobebros.com/v1/newsletter/unsubscribe?t=91aa' }],
   ['solutions-digest', 'solutionsDigestEmail', { posts: solutionsSample('https://mayobebros.com').posts, unsubscribeUrl: 'https://mayobebros.com/v1/newsletter/unsubscribe?t=91aa' }],
+  ['holiday-card', 'holidayCardEmail', { unsubscribeUrl: 'https://mayobebros.com/newsletter/#u=91aa' }],
   ['farewell', 'farewellEmail', { resubscribeUrl: 'https://mayobebros.com/newsletter/' }],
 ].filter(([name]) => !only.length || only.includes(name));
 
@@ -163,7 +165,8 @@ function pictureBytes(html) {
   return total;
 }
 let overBudget = 0;
-const localAssets = (html) => html.replace(/https:\/\/mayobebros\.com\/(assets\/[A-Za-z0-9/._-]+)/g, (m, rel) => {
+// (the holiday card's pictures are attached to the mail: shown here from the attachment itself)
+const localAssets = (html) => html.replace(/src="cid:([a-z-]+)"/g, (m, id) => { const a = GREETING_ART.find((x) => x.content_id === id); return a ? `src="data:${a.content_type};base64,${a.content}"` : m; }).replace(/https:\/\/mayobebros\.com\/(assets\/[A-Za-z0-9/._-]+)/g, (m, rel) => {
   const f = path.join(ROOT, rel);
   return fs.existsSync(f) ? pathToFileURL(f).href : m;
 });
