@@ -146,7 +146,7 @@ if (config.adsense.sidebarSlot && !/^\d{6,20}$/.test(String(config.adsense.sideb
   const b = String(rd.base || '');
   if (!/^\/[a-z0-9/_-]*[a-z0-9_-]$|^https:\/\/[^\s/]+(\/[^\s]*[^\s/])?$/i.test(b)) fail('site.config.json', '"resultsData.base" must be a path such as "/results-data" or an https address without a trailing slash');
   if (typeof rd.pages !== 'boolean') fail('site.config.json', '"resultsData.pages" must be true or false (true = the results Worker\'s pages exist and the exam pages link to them)');
-  if (!['off', 'hubs', 'all'].includes(rd.index)) fail('site.config.json', '"resultsData.index" must be "off", "hubs" or "all" (it is also the Worker variable RESULTS_INDEX; see results-worker/README.md)');
+  if (!/^(off|hubs|hubs\+20\d\d|all)$/.test(rd.index || '')) fail('site.config.json', '"resultsData.index" must be "off", "hubs", "hubs+YYYY" or "all" (it is also the Worker variable RESULTS_INDEX; see results-worker/README.md)');
   for (const id of rd.unavailable || []) if (!/^(csee|acsee|psle|ftna|sfna|dsee|dpee|dppee|dspee|dte|qt)-\d{4}$/.test(String(id))) fail('site.config.json', `"resultsData.unavailable" entry "${id}" must look like csee-2004`);
   for (const [id, d] of Object.entries(rd.datasets || {})) {
     if (!/^(csee|acsee|psle|ftna|sfna|dsee|dpee|dppee|dspee|dte|qt)-\d{4}$/.test(id)) fail('site.config.json', `"resultsData.datasets" key "${id}" must look like csee-2024`);

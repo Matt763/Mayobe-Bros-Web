@@ -2,12 +2,12 @@
 // handle(request, env, ctx) is the whole Worker; tests and scripts/serve.mjs call it directly with a stand-in for env.RESULTS.
 //   env.RESULTS        R2 bucket binding (objects named like the files in results-data/)
 //   env.ORIGIN         https://mayobebros.com (where results-shell.html is fetched and what absolute addresses start with)
-//   env.RESULTS_INDEX  off | hubs | all   (anything else means off)
+//   env.RESULTS_INDEX  off | hubs | hubs+YYYY | all   (hubs+2026 = the lists, plus the school pages of 2026 and later; anything else means off)
 //   env.RESULTS_INDEX_FROM  first exam year that may be indexed (empty = all years); older years stay noindex and out of the sitemaps
 import { getCentreText, getList, getMeta, getRegistry, examsOf, hasCentre, headerName, decodeCentre, decodeHeader, nameCount } from './data.js';
 import { districtPage, listPage, notFoundPage, overviewPage, regionPage, yearIndexPage, yearPage, P } from './render.js';
 import { fillShell, getShell } from './shell.js';
-import { isIndexable, normFrom, normMode, sitemapIndex, sitemapPart } from './sitemap.js';
+import { isIndexable, normFrom, normMode, schoolsFrom, sitemapIndex, sitemapPart } from './sitemap.js';
 import { EXAMS, PER_PAGE, hash, letterOf, slugLetter } from './util.js';
 
 const CACHE_OK = 'public, max-age=3600, s-maxage=2592000, stale-while-revalidate=86400';
@@ -18,10 +18,10 @@ const DATA_RE = /^(?:registry\.json|(?:csee|acsee|psle|ftna|sfna|dsee|dpee|dppee
 // Bump when a title, description or page template changes in a way the cached pages (kept 30 days at the edge) must not hide.
 const CODE_V = '4';
 
-export function robotsFor(mode, kind, ok) {
+export function robotsFor(mode, kind, ok, year = 0) {
   mode = normMode(mode);
   if (mode === 'off' || kind === 'notfound') return 'noindex, nofollow';
-  return isIndexable(mode, kind, ok) ? 'index, follow, max-image-preview:large, max-snippet:-1' : 'noindex, follow';
+  return isIndexable(mode, kind, ok, year) ? 'index, follow, max-image-preview:large, max-snippet:-1' : 'noindex, follow';
 }
 
 const baseHeaders = (type, cache) => ({ 'Content-Type': type, 'Cache-Control': cache, 'X-Content-Type-Options': 'nosniff', 'Content-Language': 'en' });
@@ -109,10 +109,11 @@ export async function handle(request, env, ctx) {
   // Pages made ahead of time (scripts/tools/results-prerender.mjs, objects pages/...): no registry, no data and no building, so the work per
   // request is small enough for the free plan's 10 ms. A stored page is served as it is; only a page that is not stored is built here.
   // A sitemap made ahead of time holds what was indexable on that day. With school pages closed, only the lists' own sitemap may be
-  // answered from the store: the school sitemap is gone, and the combined one is worked out again.
-  const closed = mode !== 'all' && route.file ? route.group : null;
+  // answered from the store: the school sitemap is gone, and the combined one is worked out again. With hubs+YYYY both have their own files in
+  // the store (storedKey), so a file made for another setting is never handed out.
+  const closed = mode !== 'all' && !schoolsFrom(mode) && route.file ? route.group : null;
   if (closed === 'schools') return textResponse('Not found', 'text/plain; charset=utf-8', 404, CACHE_404, 'noindex, nofollow');
-  const stored = closed === 'all' ? null : await fromStore(env, route);
+  const stored = closed === 'all' ? null : await fromStore(env, route, mode);
   if (stored) {
     if (stored.kind === 'file') {
       if (mode === 'off') return textResponse('Not found', 'text/plain; charset=utf-8', 404, CACHE_404, 'noindex, nofollow');
@@ -154,7 +155,7 @@ export async function handle(request, env, ctx) {
 
 /** The finished response of a page object (what build() returns) inside the shell. Shared by the page built here and the stored one. */
 function pageResponse(env, shell, route, page, mode, from, origin, cacheControl) {
-  const robots = robotsFor(mode, page.kind, page.ok && !(page.year < from));
+  const robots = robotsFor(mode, page.kind, page.ok && !(page.year < from), page.year);
   const html = fillShell(shell, { ...page, titleFull: page.titleFull || (page.title.length + 14 <= 62 ? `${page.title} | Mayobe Bros` : page.title), robots, path: page.path, image: shareImageOf(route, page, origin), imageAlt: shareAltOf(route, page) });
   return textResponse(html, 'text/html; charset=utf-8', 200, cacheControl, robots.startsWith('index') ? '' : robots, page.modified);
 }
@@ -162,11 +163,14 @@ function pageResponse(env, shell, route, page, mode, from, origin, cacheControl)
 // A stored page is a gzip JSON file: { page } (the object build() returns) or { xml, modified } for a sitemap. Missing, unreadable or without
 // gzip support in the stand-in bucket (tests): null, and the page is built the usual way.
 const CACHE_STORED = 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400';
-export const storedKey = (canonical) => `pages${canonical}${canonical.endsWith('/') ? 'index' : ''}.json.gz`;
-async function fromStore(env, route) {
+export const storedKey = (canonical, mode = 'all') => {
+  const own = schoolsFrom(mode) && /^\/results\/sitemap(?!-hubs)[a-z0-9-]*\.xml$/.test(canonical); // the school sitemap and the combined one
+  return `pages${own ? `/schools-from-${schoolsFrom(mode)}` : ''}${canonical}${canonical.endsWith('/') ? 'index' : ''}.json.gz`;
+};
+async function fromStore(env, route, mode) {
   if (route.type === 'home' || route.type === 'data' || !env.RESULTS || typeof env.RESULTS.get !== 'function') return null;
   try {
-    const o = await env.RESULTS.get(storedKey(route.canonical));
+    const o = await env.RESULTS.get(storedKey(route.canonical, mode));
     if (!o || typeof o.arrayBuffer !== 'function') return null;
     const text = await new Response(new Blob([await o.arrayBuffer()]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
     const j = JSON.parse(text);

@@ -48,3 +48,5 @@ Remove the routes (Workers > mayobe-results > Settings > Domains and routes, or 
 - English only; no candidate names or PREM numbers exist in the data. Pages carry `BreadcrumbList` and `WebPage` JSON-LD only.
 
 2026-12-24: set to `hubs` on the owner's word (lists only). Search Console showed 550,100 pages not indexed after school pages opened. School pages still work and send `noindex, follow`; `sitemap-schools.xml` answers 404 and robots.txt no longer names it.
+
+2026-12-24 (later the same day): `hubs+2026` on the owner's word: the school pages of 2026 and later are indexable and listed in `sitemap-schools.xml` again; earlier years' school pages stay `noindex, follow`. Keep `RESULTS_INDEX` and `resultsData.index` equal. The school and combined sitemaps for this setting are stored under `pages/schools-from-2026/`.

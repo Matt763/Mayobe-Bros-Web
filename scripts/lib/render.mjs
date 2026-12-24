@@ -118,7 +118,7 @@ const LABEL_HEADINGS = (label, cat) => [
 ];
 
 /** True when the results Worker's pages exist and may be indexed (its sitemap is then named in robots.txt). */
-export const resultsPagesIndexed = (config) => !!(config.resultsData?.pages && ['hubs', 'all'].includes(config.resultsData.index));
+export const resultsPagesIndexed = (config) => !!(config.resultsData?.pages && /^(hubs(\+20\d\d)?|all)$/.test(config.resultsData.index || ''));
 
 const NO_AD_PAGES = new Set(['legal', 'search', 'notfound']);
 
@@ -2238,7 +2238,7 @@ ${items.map((p) => `  <item>
       '',
       `Sitemap: ${abs('/sitemap.xml')}`,
       // every single school page has its own sitemap index; the year, A to Z and region lists have another (/results/sitemap.xml holds both and is not named: it would repeat them)
-      ...(resultsPagesIndexed(config) ? [...(config.resultsData.index === 'all' ? [`Sitemap: ${abs('/results/sitemap-schools.xml')}`] : []), `Sitemap: ${abs('/results/sitemap-hubs.xml')}`] : []),
+      ...(resultsPagesIndexed(config) ? [...(config.resultsData.index !== 'hubs' ? [`Sitemap: ${abs('/results/sitemap-schools.xml')}`] : []), `Sitemap: ${abs('/results/sitemap-hubs.xml')}`] : []),
     ];
     if (ai) lines.push('', ...aiRobotsGroups({ closed, answers: config.aiAnswers }));
     return lines.join('\n').replace(/\n+$/, '\n');

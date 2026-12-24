@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { handle, parse, robotsFor } from '../../results-worker/src/index.js';
+import { handle, parse, robotsFor, storedKey } from '../../results-worker/src/index.js';
 import { resetMemory } from '../../results-worker/src/data.js';
 import { resetShell } from '../../results-worker/src/shell.js';
 import { urlsOf } from '../../results-worker/src/sitemap.js';
@@ -321,12 +321,12 @@ test('the blog side: shell tokens, robots.txt, and nothing links to the Worker w
   const robots = fs.readFileSync(path.join(ROOT, 'robots.txt'), 'utf8');
   assert.match(robots, /Disallow: \/results-shell\.html/);
   const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'site.config.json'), 'utf8'));
-  assert.ok(['off', 'hubs', 'all'].includes(config.resultsData.index));
+  assert.match(config.resultsData.index, /^(off|hubs|hubs\+20\d\d|all)$/);
   assert.equal(typeof config.resultsData.pages, 'boolean');
   // a sitemap index may not list another index, so the root sitemap never lists the Worker's; robots.txt names it when the pages may be indexed
   assert.ok(!fs.readFileSync(path.join(ROOT, 'sitemap.xml'), 'utf8').includes('/results/sitemap.xml'), 'the root sitemap does not list the Worker sitemap');
   const live = config.resultsData.pages && config.resultsData.index !== 'off';
-  assert.equal(robots.includes('Sitemap: https://mayobebros.com/results/sitemap-schools.xml'), live && config.resultsData.index === 'all', 'robots.txt names the school sitemap exactly when school pages may be indexed');
+  assert.equal(robots.includes('Sitemap: https://mayobebros.com/results/sitemap-schools.xml'), live && config.resultsData.index !== 'hubs', 'robots.txt names the school sitemap exactly when school pages may be indexed');
   assert.equal(robots.includes('Sitemap: https://mayobebros.com/results/sitemap-hubs.xml'), !!live, 'robots.txt names the list sitemap exactly when its pages may be indexed');
   assert.ok(!robots.includes('Sitemap: https://mayobebros.com/results/sitemap.xml'), 'the combined Worker sitemap repeats the two others and is not named');
   if (!config.resultsData.pages) {
@@ -449,4 +449,22 @@ test('every family: titles up to 100, descriptions 70 to 160, unique, one table 
       assert.ok(!/undefined|NaN|\[object/.test(mainOf(t)), `${p} has a stray value`);
     }
   }
+});
+
+test('hubs+2026: the lists of every year, and only the school pages of 2026 and later', { skip }, async () => {
+  const env = envFor('hubs+2026');
+  const reg = await getRegistry(env);
+  assert.equal(robotsFor('hubs+2026', 'year', true, 2025), 'noindex, follow');
+  assert.match(robotsFor('hubs+2026', 'year', true, 2026), /^index, follow/);
+  assert.equal(robotsFor('hubs+2026', 'year', false, 2026), 'noindex, follow', 'a small centre stays out');
+  assert.match(robotsFor('hubs+2026', 'list', true, 2014), /^index, follow/);
+  assert.equal(robotsFor('hubs+', 'list', true), 'noindex, nofollow', 'a wrong value means off');
+  for (const e of reg.exams) {
+    const urls = await urlsOf(env, reg, e, 'hubs+2026', 0, 'schools');
+    if (e.year < 2026) assert.equal(urls.length, 0, e.id);
+    else { assert.ok(urls.length > 0, e.id); assert.ok(urls.every((u) => u.endsWith(`/${e.year}/`)), e.id); }
+  }
+  assert.notEqual(storedKey('/results/sitemap-schools.xml', 'hubs+2026'), storedKey('/results/sitemap-schools.xml', 'all'));
+  assert.equal(storedKey('/results/sitemap-hubs.xml', 'hubs+2026'), storedKey('/results/sitemap-hubs.xml', 'all'));
+  assert.equal(storedKey('/results/csee/s0101/2025/', 'hubs+2026'), storedKey('/results/csee/s0101/2025/', 'all'));
 });

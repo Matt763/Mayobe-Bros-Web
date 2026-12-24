@@ -11,8 +11,8 @@
     { "binding": "RESULTS", "bucket_name": "mayobe-results-data" }
   ],
   "vars": {
-    // off | hubs | all. Keep "off" until the owner decides to let search engines see these pages (README, "Turning indexing on").
-    "RESULTS_INDEX": "hubs",
+    // off | hubs | hubs+YYYY | all. hubs+2026 = the lists of every year, plus the single school pages of 2026 and later (owner, 2026-12-24). Keep "off" until the owner decides to let search engines see these pages (README, "Turning indexing on").
+    "RESULTS_INDEX": "hubs+2026",
     // The first exam year that may be indexed ("" = every year). A roll-out knob for "hubs" and "all": start with the newest years (for example "2023"),
     // deploy, watch Search Console, then lower it. Older years stay noindex and out of the sitemaps. Works with the cache key: nothing to purge.
     "RESULTS_INDEX_FROM": "",

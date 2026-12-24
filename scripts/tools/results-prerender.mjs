@@ -56,7 +56,7 @@ const sizes = [];
 const bad_ = [];
 const seen = new Set();
 function save(p, buf) {
-  const file = path.join(outDir, worker.storedKey(p));
+  const file = path.join(outDir, worker.storedKey(p, mode));
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, buf);
 }

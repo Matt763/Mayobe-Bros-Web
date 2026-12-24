@@ -5,13 +5,16 @@ import { PER_PAGE, esc } from './util.js';
 
 export const URLS_PER_FILE = 10_000;
 
-/** The one rule that decides robots and sitemaps. mode: off | hubs | all. */
-export function isIndexable(mode, kind, ok) {
+/** "hubs+2026": the lists of every year, plus the single school pages of 2026 and later. The first such year; 0 when the mode has none. */
+export const schoolsFrom = (mode) => Number(/^hubs\+(\d{4})$/.exec(mode)?.[1] || 0);
+
+/** The one rule that decides robots and sitemaps. mode: off | hubs | hubs+YYYY | all. year: the exam year of a school page. */
+export function isIndexable(mode, kind, ok, year = 0) {
   if (!ok || mode === 'off') return false;
-  if (kind === 'year') return mode === 'all';
+  if (kind === 'year') return mode === 'all' || (schoolsFrom(mode) > 0 && year >= schoolsFrom(mode));
   return kind === 'list' || kind === 'hub' || kind === 'overview' || kind === 'yearindex';
 }
-export const normMode = (v) => (v === 'hubs' || v === 'all' ? v : 'off');
+export const normMode = (v) => (v === 'hubs' || v === 'all' || /^hubs\+20\d\d$/.test(v) ? v : 'off');
 /** RESULTS_INDEX_FROM: the first exam year that may be indexed (0 or empty = every year). A roll-out knob: start with the newest years, then lower it. */
 export const normFrom = (v) => {
   if (v === undefined || v === null || String(v).trim() === '') return 0;
@@ -42,7 +45,7 @@ export async function urlsOf(env, reg, exam, mode, from = 0, group = 'all') {
       }
     }
   }
-  if (wantSchools && isIndexable(mode, 'overview', true)) {
+  if (wantSchools && !schoolsFrom(mode) && isIndexable(mode, 'overview', true)) { // with hubs+YYYY the school sitemap holds that year's pages and nothing else
     // an overview is listed once, with the newest year the centre has results for
     const later = new Set();
     for (const e of examsOf(reg, exam.cat)) {
@@ -52,7 +55,7 @@ export async function urlsOf(env, reg, exam, mode, from = 0, group = 'all') {
     // the overview shows the figures of the centre's newest year, so it follows that year's bar: a centre too small to index there is not listed
     for (const r of list.rows) if (!later.has(r.c) && !exam.thinSet.has(r.c)) out.push(P.overview(exam.cat, r.c));
   }
-  if (wantSchools && isIndexable(mode, 'year', true)) {
+  if (wantSchools && isIndexable(mode, 'year', true, exam.year)) {
     for (const r of list.rows) if (!exam.thinSet.has(r.c)) out.push(P.year(exam.cat, r.c, exam.year));
   }
   return out;
