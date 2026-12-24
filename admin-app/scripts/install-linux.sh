@@ -11,7 +11,7 @@
 # only then remove the .deb. sudo is asked for only to remove the .deb (and, if needed, to install libfuse2).
 set -euo pipefail
 
-VERSION="0.3.8"
+VERSION="0.3.9"
 DRY=0
 FROM=""
 while [ "$#" -gt 0 ]; do

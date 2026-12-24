@@ -43,7 +43,7 @@ describe('who may open which page', () => {
 
 describe('navFor: the menu', () => {
   it('owner, every screen built: exactly the old panel order', () => {
-    expect(labels(owner, ALL)).toEqual(['Dashboard', 'Posts', 'Website', 'Pages', 'Comments', 'Stats', 'Quality', 'AdSense readiness', 'Calendar', 'Team', 'Activity', 'Settings', 'Account & Security', 'Author profile']);
+    expect(labels(owner, ALL)).toEqual(['Dashboard', 'Share app', 'Posts', 'Website', 'Pages', 'Comments', 'Stats', 'Quality', 'AdSense readiness', 'Calendar', 'Team', 'Activity', 'Settings', 'Account & Security', 'Author profile']);
     expect(navFor(owner, ALL).map((s) => s.label)).toEqual(['Main', 'Content', 'Insight', 'Configuration', 'Account']);
   });
   it('publisher: no Team, Activity or readiness, and no empty section', () => {

@@ -24,6 +24,7 @@
   import Readiness from './Readiness.svelte';
   import Bell from '../ui/Bell.svelte';
   import Team from './Team.svelte';
+  import ShareApp from './ShareApp.svelte';
   import Activity from './Activity.svelte';
   import Settings from './Settings.svelte';
   import Account from './Account.svelte';
@@ -399,6 +400,8 @@
         <Readiness onGo={(p) => void go(p)} />
       {:else if $screen === 'team'}
         <Team />
+      {:else if $screen === 'share'}
+        <ShareApp />
       {:else if $screen === 'activity'}
         <Activity />
       {:else if $screen === 'settings'}

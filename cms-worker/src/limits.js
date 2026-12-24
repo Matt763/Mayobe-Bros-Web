@@ -8,6 +8,7 @@ export const BUDGETS = {
   upload: [60, 10 * 60 * 1000], // draft pictures
   draft: [120, 60 * 60 * 1000], // new drafts
   invite: [20, 60 * 60 * 1000], // team invitations
+  share: [30, 10 * 60 * 1000], // opening and closing the app's download page
   read: [2000, 10 * 60 * 1000], // the routes that read the site from GitHub (posts list, one post, site)
   account: [30, 10 * 60 * 1000], // my own username, email, authenticator, sessions and the step-up (Part A)
   emailchange: [3, 60 * 60 * 1000], // new-email requests (each one sends a message)

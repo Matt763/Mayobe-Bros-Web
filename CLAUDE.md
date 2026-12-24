@@ -557,3 +557,13 @@ Deploy order (each needs the owner's yes): the engage Worker, the admin server, 
 Tested: 1,242 admin and counter tests (1,241 pass, 1 skipped); a real browser running the real `js/stats.js` against the real `/v1/hit` code on this computer (5 checks); app unit and screen tests. Not verified: on the live site, or with the new signal on a real phone.
 
 Open, the owner's decision: blocking the named crawlers at Cloudflare (WAF rule) would cut most of the account's Worker requests.
+
+## Share app: the admin app's download page (2026-12-24, owner's request; app 0.3.9)
+
+- **Owner's decisions:** the CEO and Administrators may share (publishers never); a new private link each time; the installers stay public on GitHub (public repository), so the 24 hours closes the page, not the files.
+- **How:** `cms-worker/src/app-share.js`. App routes `GET/POST/DELETE /v1/app-share` (owner, admin; audit `app.share_started` / `app.share_stopped`); page `mayobebros.com/get-app/<10 characters>` (Worker route `mayobebros.com/get-app*`, var `APP_PAGE_ORIGIN`), stylesheet `/get-app/page.css`, `POST …/windows|linux|appimage` → 303 to the newest release (`latest.yml`, remembered 5 minutes). Migration `0026_app_share.sql` (the unreleased Messages migration in the app folder, never applied anywhere, becomes 0027). App screen `ShareApp.svelte`.
+- **Page rules:** no script, CSP `default-src 'none'`, `x-robots-tag: noindex, nofollow`, no-store, no-referrer; not in any sitemap or robots.txt; off, wrong or finished links answer 410.
+- **Count:** one per browser per link, when a button is pressed (not a finished install); 30 presses an hour per network. **Cookie** `mb_get` (random, Path `/get-app`, 24 h, set only on a press; the database keeps only its hash; no address stored).
+- **Deploy:** restore point of `mayobe-cms` before 0026: `00000441-00000008-0000514b-f79cb57102a7f32b10c9eafd8850ace7`.
+- **Not verified:** installing from the page on a real Windows computer or a second Linux computer.
+

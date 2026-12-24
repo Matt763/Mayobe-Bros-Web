@@ -921,6 +921,7 @@ async function main() {
     MAIL_FETCH: devMail(dir),
     RESEND_API_KEY: 'dev-not-a-real-key', // never sent anywhere: MAIL_FETCH answers
     MAIL_FROM: 'Mayobe Bros Admin <admin@dev.local>',
+    APP_FETCH: async () => new Response('version: 1.2.3\n'), // "Share app": the newest release, made up (nothing is fetched)
     ...secrets(dir),
   };
   // --passkeys (development only): passkeys on for http://localhost:<port> (a browser treats localhost as a secure place; the real

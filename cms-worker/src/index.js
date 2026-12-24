@@ -22,6 +22,7 @@ import {
 } from './drafts.js';
 import { publishRoute, unpublishRoute, deleteRoute } from './publish.js';
 import { statusRoute } from './status.js';
+import { appShareRoute, appShareStartRoute, appShareStopRoute, appPageRoute, appDownloadRoute, appCssRoute } from './app-share.js';
 import { readinessRoute } from './readiness.js';
 import {
   meStepUpRoute, myUsernameRoute, myEmailRoute, myEmailConfirmRoute, myAuthenticatorResetRoute, myAuthenticatorConfirmRoute, endOthersRoute,
@@ -177,6 +178,14 @@ const ROUTES = [
   ['GET', /^\/v1\/team\/([0-9]{1,12})\/passkeys$/, passkeyTeamListRoute],
   ['DELETE', /^\/v1\/team\/([0-9]{1,12})\/passkeys\/([0-9]{1,12})$/, passkeyTeamRemoveRoute],
   ['GET', /^\/v1\/audit$/, auditRoute],
+  // Share app (owner and admin, src/app-share.js): the download page is opened for 24 hours and closed here.
+  ['GET', /^\/v1\/app-share$/, appShareRoute],
+  ['POST', /^\/v1\/app-share$/, appShareStartRoute],
+  ['DELETE', /^\/v1\/app-share$/, appShareStopRoute],
+  // The download page itself, for a browser (no sign-in): the private link, its style, and the three buttons.
+  ['GET', /^\/get-app\/page\.css$/, appCssRoute],
+  ['POST', /^\/get-app\/([a-z0-9]{10})\/(windows|linux|appimage)$/, appDownloadRoute],
+  ['GET', /^\/get-app(?:\/([^/]{0,64}))?\/?$/, appPageRoute],
   // Several websites behind one sign-in (src/sites.js): the list, and every content route below also as /v1/sites/:site/...
   ['GET', /^\/v1\/sites$/, sitesRoute],
   ['GET', /^\/v1\/site$/, siteRoute],
