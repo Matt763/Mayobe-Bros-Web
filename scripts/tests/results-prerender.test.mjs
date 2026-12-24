@@ -73,3 +73,13 @@ test('a stored page holds no candidate number (no table of candidates, only the 
   const txt = zlib.gunzipSync(fs.readFileSync(f)).toString('utf8');
   assert.doesNotMatch(txt.replace(/e\.g\. [A-Z0-9\/-]+/g, ''), /\b[A-Z]{1,2}\d{4,9}[-\/](?!(?:19|20)\d{2}\b)\d{3,4}\b/);
 });
+
+test('lists only (hubs): the stored sitemaps made while schools were indexed hand out no school page', { skip }, async () => {
+  const hubs = () => mkEnv(true, { RESULTS_INDEX: 'hubs' });
+  assert.equal((await get('/results/sitemap-schools.xml', hubs())).status, 404);
+  assert.equal((await get('/results/sitemap-schools-dte-2019-1.xml', hubs())).status, 404);
+  const all = await get('/results/sitemap-dte-2019-1.xml', hubs());
+  assert.equal(all.status, 200);
+  assert.doesNotMatch(await all.text(), /\/results\/dte\/[a-z]+\d+\//);
+  assert.equal((await get('/results/sitemap-hubs.xml', hubs())).status, 200);
+});

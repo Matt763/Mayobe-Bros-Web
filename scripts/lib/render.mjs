@@ -2238,7 +2238,7 @@ ${items.map((p) => `  <item>
       '',
       `Sitemap: ${abs('/sitemap.xml')}`,
       // every single school page has its own sitemap index; the year, A to Z and region lists have another (/results/sitemap.xml holds both and is not named: it would repeat them)
-      ...(resultsPagesIndexed(config) ? [`Sitemap: ${abs('/results/sitemap-schools.xml')}`, `Sitemap: ${abs('/results/sitemap-hubs.xml')}`] : []),
+      ...(resultsPagesIndexed(config) ? [...(config.resultsData.index === 'all' ? [`Sitemap: ${abs('/results/sitemap-schools.xml')}`] : []), `Sitemap: ${abs('/results/sitemap-hubs.xml')}`] : []),
     ];
     if (ai) lines.push('', ...aiRobotsGroups({ closed, answers: config.aiAnswers }));
     return lines.join('\n').replace(/\n+$/, '\n');
