@@ -14,7 +14,7 @@
   import { get } from 'svelte/store';
   import { me } from '../../lib/stores';
   import { siteCms, safe } from '../../lib/cms';
-  import { createSpeedController, cloudflareCard, SPEED_SOURCE, CF_GROUP_TITLE, CF_COUNTER_NEW, type SpeedLoad } from '../../lib/statsSpeed';
+  import { createSpeedController, cloudflareCard, SPEED_SOURCE, CF_GROUP_TITLE, CF_COUNTER_NEW, CF_PROGRAMS, type SpeedLoad } from '../../lib/statsSpeed';
   import type { StatsRange } from '../../lib/statsView';
   import ChartFrame from '../../charts/ChartFrame.svelte';
   import LineChart from '../../charts/LineChart.svelte';
@@ -43,7 +43,8 @@
   const tip = $derived.by(() => {
     if (card.kind !== 'figures') return { lines: [`Source: ${SPEED_SOURCE}`], ids: [] as (string | undefined)[] };
     const lines = [`Source: ${card.source}. Days are UTC. This is Cloudflare's own count, separate from the counter's views above, and it is never added to them.`];
-    const ids: (string | undefined)[] = ['cloudflare-intro'];
+    const ids: (string | undefined)[] = ['cloudflare-intro', 'cloudflare-programs'];
+    lines.push(CF_PROGRAMS);
     for (const n of card.notes) {
       lines.push(n.text);
       ids.push(`cloudflare-note-${n.id}`);
@@ -72,13 +73,18 @@
       <p class="quiet strong" role="status" data-testid="cloudflare-failure">{card.failure}. The figures below were saved up to {card.lastSaved}.</p>
     {/if}
     {#if card.clamp}<p class="quiet strong" data-testid="cloudflare-clamp">{card.clamp}</p>{/if}
-    <StatStrip cols={2} testid="cloudflare-figures">
+    <StatStrip cols={card.phones ? 3 : 2} testid="cloudflare-figures">
       <Figure label="Visits (sampled)" value={card.visits} tip={[`Source: ${card.source}`]} testid="cf-visits">
         <p class="note">{card.rangeLabel}: {card.coverage}.</p>
       </Figure>
       <Figure label="Page views (sampled)" value={card.pageviews} tip={[`Source: ${card.source}`]} testid="cf-pageviews">
         <p class="note">{card.rangeLabel}: {card.coverage}.</p>
       </Figure>
+      {#if card.phones}
+        <Figure label="From phones and tablets" value={card.phones.value} tip={[`Source: ${card.source}`, CF_PROGRAMS]} testid="cf-phones">
+          <p class="note">Page views, {card.phones.coverage}.</p>
+        </Figure>
+      {/if}
     </StatStrip>
     {#if card.chart}
       <section class="panel" data-testid="cloudflare-chart">

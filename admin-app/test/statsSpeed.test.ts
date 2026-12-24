@@ -496,3 +496,15 @@ describe('Cloudflare history chart: the saved days of the range as a line with b
     expect(text).not.toMatch(/\bsorry\b|\bplease\b|\w!|\bcodes?\b/i);
   });
 });
+
+describe('page views from phones and tablets', () => {
+  type Figures = Extract<ReturnType<typeof cloudflareCard>, { kind: 'figures' }>;
+  it('shown with how many days they cover', () => {
+    const f = cloudflareCard(loaded(answer({ phones: { pageviews: 1805, days: 2, series: [] } })), 'week') as Figures;
+    expect(f.phones).toEqual({ value: '1,805', coverage: '2 of 7 days, 5 days have no data' });
+  });
+  it('left out when Cloudflare gave no split, and with an older server', () => {
+    expect((cloudflareCard(loaded(answer({ phones: null })), 'week') as Figures).phones).toBeNull();
+    expect((cloudflareCard(loaded(answer({})), 'week') as Figures).phones).toBeNull();
+  });
+});

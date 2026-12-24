@@ -151,6 +151,8 @@ export function visitsChart(answer: unknown): VisitsChart {
 /** The group's heading: Cloudflare's count is the history from before the site's own counter, and it is sampled. */
 export const CF_GROUP_TITLE = 'Earlier visits (Cloudflare, sampled)';
 export const CF_HISTORY_TITLE = 'Visits per day, counted by Cloudflare';
+/** Why Cloudflare's total is far above the counter's (found 2026-12-24: 61,473 of 61,832 page views in one day were desktop Chrome, one page each). */
+export const CF_PROGRAMS = 'Cloudflare also counts programs that load pages in a desktop browser. On some days they are most of its total. Few of them pose as a phone, so the figure for phones and tablets is closer to real readers. It leaves out readers on a computer.';
 /** One quiet sentence above the group while the site's own counter has no day with views in the range. */
 export const CF_COUNTER_NEW = 'The site\'s own counter started recently. Its numbers fill in above as visitors arrive; this is Cloudflare\'s count of the days before.';
 export const CF_NOTE_SAMPLED = 'Sampled: Cloudflare counts a share of the page loads and scales it up.';
@@ -260,6 +262,8 @@ export type CloudflareCard =
   | {
       kind: 'figures'; visits: string; pageviews: string; coverage: string; source: string; rangeLabel: string; clamp: string | null;
       notes: SpeedNote[]; failure: string | null; lastSaved: string | null; chart: CfHistory | null;
+      /** Page views from phones and tablets, on the days Cloudflare gave the split; null without one (and with an older server). */
+      phones: { value: string; coverage: string } | null;
     };
 
 /** What the Overview's "Cloudflare visits (sampled)" group shows. Not connected, empty or no day with visits: one quiet line, no figure. */
@@ -275,8 +279,10 @@ export function cloudflareCard(l: Loaded | null, range: StatsRange): CloudflareC
   const v = cfVisits(a);
   if (v.visits === null) return { kind: 'quiet', text: failure ? `${failure}. No day with visits has been saved.` : 'No day in this range has visits to show.' };
   const n = speedNotes(a, range);
+  const p = obj(a.phones);
   return {
     kind: 'figures',
+    phones: fin(p.pageviews) && fin(p.days) && p.days > 0 ? { value: formatNumber(p.pageviews), coverage: coverageText(p.days, daysOf(a).length) } : null,
     visits: formatNumber(v.visits),
     pageviews: v.pageviews === null ? NO_DATA : formatNumber(v.pageviews),
     coverage: v.coverage,

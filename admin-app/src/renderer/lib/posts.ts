@@ -1,6 +1,7 @@
 // The Posts list and the editor's data: the server's answers read into types (cms-worker/src/drafts.js), the list
 // filters, and the front matter cleaned before it is saved. Pure (no bridge calls), so it is unit tested.
 import { isReservedName } from '../../shared/reserved';
+import { eatDay } from './stats';
 import { slugify } from '@site/markdown.mjs';
 
 export type Label = { name: string; slug: string; short?: string; sections?: { name: string; slug: string; short?: string }[] };
@@ -28,6 +29,7 @@ export interface PostRow {
   status: 'draft' | 'live' | 'live+draft';
   category: string | null;
   label: string | null;
+  /** The day it was first published; null for a draft never published. */
   date: string | null;
   author: string | null;
   draftId?: string;
@@ -88,7 +90,7 @@ export function asRows(v: unknown): PostRow[] {
       status,
       category: strOrNull(r.category),
       label: strOrNull(r.label),
-      date: strOrNull(r.date),
+      date: status === 'draft' ? null : strOrNull(r.date), // the server sets it at publish: what a new draft holds is only the day it was started
       author: strOrNull(r.author),
       readOnly: r.readOnly === true,
     };
@@ -122,9 +124,11 @@ export function asDraft(v: unknown): Draft | null {
   };
 }
 
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
 /** When a row last changed (ms): the later of the live post's date and its open draft's last save. */
 function changedAt(r: PostRow): number {
-  const day = r.date && /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? Date.parse(`${r.date}T00:00:00Z`) : 0;
+  const day = r.date && ISO_DAY.test(r.date) ? Date.parse(`${r.date}T00:00:00Z`) : 0;
   return Math.max(day || 0, r.updatedAt ?? 0);
 }
 
@@ -248,12 +252,28 @@ export function cleanData(data: Record<string, unknown>): Record<string, unknown
       if (list.length) out[k] = list;
     } else if (typeof v === 'boolean') {
       if (v || k !== 'featured') out[k] = v;
+    } else if (k === 'date' || k === 'updated') {
+      // nobody can correct a date here, so one the server could refuse would stop every save of the draft
+      if (isPastDay(v, eatDay(Date.now()))) out[k] = v;
     } else {
       const s = String(v).replace(/[\r\n]+/g, ' ');
       if (s.trim() !== '') out[k] = s;
     }
   }
   return out;
+}
+
+/** A real day as YYYY-MM-DD, `today` at the latest. */
+const isPastDay = (v: unknown, today: string): v is string => typeof v === 'string' && ISO_DAY.test(v) && Number.isFinite(Date.parse(`${v}T00:00:00Z`)) && v <= today;
+
+/** The front matter with the dates the server writes at publish (cms-worker/src/publish.js publishDates), whatever the
+ * draft says. Not on the site yet (`onSite` null): dated today, in Dar es Salaam. On the site: its first date stays and
+ * it is updated today, left out on that first day. `onSite.date` is the post list's; the draft's copy when not known. */
+export function withPublishDates(data: Record<string, unknown>, onSite: { date: string | null } | null, now = Date.now()): Record<string, unknown> {
+  const { date, updated: _updated, ...rest } = data;
+  const day = eatDay(now);
+  const first = onSite && (onSite.date ?? date);
+  return isPastDay(first, day) && first !== day ? { ...rest, date: first, updated: day } : { ...rest, date: day };
 }
 
 /** Today in the computer's own time zone, as YYYY-MM-DD (the site's date format). */

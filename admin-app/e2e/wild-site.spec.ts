@@ -376,6 +376,10 @@ test('Audience: who is reading now, and the real readers of each day', async () 
   await expect(win.getByTestId('live-note')).toHaveText('9 in the last 30 minutes. 41 today.');
   await expect(now).toContainText('Home page');
   await expect(win.getByTestId('live-days')).toContainText('Real readers per day');
+  await expect(win.getByTestId('views-today')).toContainText('128');
+  await expect(win.getByTestId('views-today')).toContainText('Home page');
+  await expect(win.getByTestId('views-days')).toContainText('Page views per day');
+  await expect(win.getByTestId('audience-by')).toHaveText('Counted by Cloudflare');
   await now.scrollIntoViewIfNeeded();
   await fits();
   await both('wild-site-live');

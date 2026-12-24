@@ -4,10 +4,14 @@
 // /data/stats.json) before the allowance runs out.
 //
 // Ladder (plan "Budget arithmetic"; share = site.config.json stats.budget, default 50,000 of the account's 100,000):
-//   counter >= 95% of the share, or account >= 85,000   -> rate 0 (counter off) until 00:00 UTC
-//   counter >= 85% of the share                          -> rate 4 (one view in 4)
+//   account >= 85,000 (STATS_ACCOUNT_OFF raises it)     -> rate 0 (counter off) until 00:00 UTC
+//   counter >= 85% of the share                          -> rate 4 (one view in 4), the least the counter's own use can ask for
 //   counter >= 70% of the share                          -> rate 2 (one view in 2)
 //   otherwise                                            -> rate 1 (every view)
+// counter = the readers' points only (views and events). What was set aside (kind 'x': programs, floods) is left out: on
+// 21 to 24 December 2026 robots' points used up the share by midday and the guard switched the readers' counter off for
+// about 14 hours a day, so the app showed a small part of the real visits. For the same reason the share alone never
+// switches the counter off any more: the busiest day is sampled (and said to be), not lost.
 // Within a UTC day the guard only LOWERS the rate (1 -> 2 -> 4 -> 0); at its first run of a new UTC day it follows the
 // usage again (so back to 1). Days here are UTC days: Cloudflare's daily allowance resets at 00:00 UTC (plan ruling 2).
 //
@@ -52,7 +56,6 @@ import { failureText } from './cron.js';
 export const DEFAULT_SHARE = 50_000;
 export const ACCOUNT_OFF = 85_000; // account Worker requests of the UTC day at which the counter is switched off
 export const STEPS = Object.freeze([
-  { pct: 95, rate: 0 },
   { pct: 85, rate: 4 },
   { pct: 70, rate: 2 },
 ]);
@@ -124,9 +127,9 @@ const shareFresh = (now) => shareCache && now - shareCache.at < (shareCache.ok ?
 
 const failed = (id, e) => Object.assign(new Error(id), { reason: e?.reason || e?.message || 'error', detail: typeof e?.detail === 'string' ? e.detail : undefined });
 
-// Analytics Engine points of the UTC day so far, every kind (each one was a request to /v1/hit).
+// The readers' Analytics Engine points of the UTC day so far: views and events, never what was set aside (kind 'x').
 async function counterToday(env, since, now) {
-  const sql = aeSelect(env, { select: [{ agg: 'n', as: 'n' }], since, until: now + 1 });
+  const sql = aeSelect(env, { select: [{ agg: 'n', as: 'n' }], where: [{ col: 'kind', op: 'IN', value: ['v', 'e'] }], since, until: now + 1 });
   const rows = await aeQuery(env, sql);
   const n = Number(rows?.[0]?.n ?? 0);
   if (!isCount(n)) throw Object.assign(new Error('ae_failed'), { reason: 'bad_number' });

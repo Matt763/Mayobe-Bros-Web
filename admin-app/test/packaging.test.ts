@@ -77,7 +77,7 @@ describe('the install script (0.2.1)', () => {
     expect(sh).toMatch(/chmod 4755/);
     expect(sh).toMatch(/apparmor_parser --replace/);
   });
-  it('the version is 0.3.8 (single source)', () => {
-    expect(pkg.version).toBe('0.3.8');
+  it('the version is 0.3.13 (single source)', () => {
+    expect(pkg.version).toBe('0.3.13');
   });
 });

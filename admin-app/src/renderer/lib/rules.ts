@@ -5,7 +5,6 @@ export type Role = 'owner' | 'admin' | 'publisher' | undefined;
 
 export const RULE_TEXT = Object.freeze({
   featured: 'Only an admin can feature a post.',
-  dateFar: 'Date is too far in the future.',
   hidden: 'Has hidden characters. Remove invisible spaces and joined emoji.',
   altHidden: 'Alt text has hidden characters.',
   alias: 'Alias is not valid.',
@@ -20,29 +19,19 @@ const HIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 export const hasHidden = (s: string): boolean => HIDDEN.test(s);
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const DAY = 86_400_000;
 const POST_PICTURE = /^assets\/posts\/[A-Za-z0-9._-]+\.webp$/;
 const PICTURE_KEYS = ['image', 'heroImage', 'emailImage'] as const;
 
-export type RuleContext = { role: Role; live: boolean; now?: number };
+export type RuleContext = { role: Role; live: boolean };
 
 /** Problems the server would refuse for this front matter, one sentence per field. */
 export function frontMatterProblems(data: Record<string, unknown>, ctx: RuleContext): Record<string, string> {
   const out: Record<string, string> = {};
-  const now = ctx.now ?? Date.now();
   for (const [k, v] of Object.entries(data)) {
     const parts = typeof v === 'string' ? [v] : Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
     if (parts.some(hasHidden)) out[k] = /Alt$/.test(k) ? RULE_TEXT.altHidden : RULE_TEXT.hidden;
   }
   if (ctx.role === 'publisher' && data.featured === true) out.featured = RULE_TEXT.featured;
-  for (const k of ['date', 'updated'] as const) {
-    const v = data[k];
-    if (typeof v === 'string' && DATE.test(v) && !out[k]) {
-      const t = Date.parse(`${v}T00:00:00Z`);
-      if (Number.isFinite(t) && t - now > 366 * DAY) out[k] = RULE_TEXT.dateFar;
-    }
-  }
   if (Array.isArray(data.aliases) && !out.aliases) {
     const list = data.aliases.filter((x): x is string => typeof x === 'string');
     if (list.length > 10) out.aliases = RULE_TEXT.aliasMany;

@@ -5,9 +5,12 @@
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
   "preview_urls": false,
+  // The admin app's download page (src/app-share.js) on the website's own address; everything else stays on workers.dev.
+  "routes": [{ "pattern": "mayobebros.com/get-app*", "zone_name": "mayobebros.com" }],
   "observability": { "enabled": true },
   "vars": {
     "SITE_ORIGIN": "https://mayobebros.com",
+    "APP_PAGE_ORIGIN": "https://mayobebros.com",
     "GH_OWNER": "Matt763",
     "GH_REPO": "Mayobe-Bros-Web",
     "GH_BRANCH": "main",

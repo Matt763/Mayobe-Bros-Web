@@ -56,16 +56,16 @@ describe('the screens a site has', () => {
   });
   it('account, profile, team, activity and settings belong to the person, not to a site', () => {
     const none: SiteInfo = { ...WILD, features: [] };
-    for (const p of ['account', 'profile', 'team', 'activity', 'settings'] as const) expect(siteServes(none, p), p).toBe(true);
+    for (const p of ['account', 'profile', 'team', 'activity', 'settings', 'share'] as const) expect(siteServes(none, p), p).toBe(true);
     for (const p of ['dashboard', 'posts', 'calendar', 'quality', 'site', 'pages', 'comments', 'subscribers', 'stats', 'readiness'] as const) expect(siteServes(none, p), p).toBe(false);
   });
   it('a site that only has posts shows the writing screens and hides the rest', () => {
-    expect(PAGES.filter((p) => siteServes(WILD, p))).toEqual(['dashboard', 'posts', 'team', 'activity', 'settings', 'account', 'profile']);
+    expect(PAGES.filter((p) => siteServes(WILD, p))).toEqual(['dashboard', 'posts', 'team', 'activity', 'settings', 'account', 'profile', 'share']);
     expect(PAGES.filter((p) => siteServes(MAYOBE, p))).toEqual(PAGES.filter((p) => p !== 'media')); // Pictures: the library of the other kind of website
   });
   it('the menu follows the site', () => {
     const ids = (s: SiteInfo | null) => navFor(owner, undefined, s).flatMap((x) => x.items.map((i) => i.id));
-    expect(ids(WILD)).toEqual(['dashboard', 'posts', 'team', 'activity', 'settings', 'account', 'profile']);
+    expect(ids(WILD)).toEqual(['dashboard', 'share', 'posts', 'team', 'activity', 'settings', 'account', 'profile']);
     expect(ids(null)).toEqual(ids(MAYOBE).filter((p) => p !== 'subscribers' && p !== 'library')); // both need a server that offers them
   });
   it('the screen shown after a switch: the one that was open when the new site has it, else its first one', () => {

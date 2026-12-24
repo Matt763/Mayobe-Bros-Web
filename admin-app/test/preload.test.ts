@@ -24,7 +24,7 @@ describe('preload', () => {
   it('exposes only window.cms (and the app version) and nothing else', () => {
     expect([...exposed.keys()].sort()).toEqual(['cms', 'mayobe']);
     const cms = exposed.get('cms');
-    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'ai', 'call', 'cancelSignIn', 'changePassword', 'commentCounts', 'copyText', 'createPassword', 'deriveAndLogin', 'on', 'passkey', 'pickPhoto', 'resendCode', 'saveText', 'setThemePref', 'site', 'state', 'submitCodes', 'subscriberCounts', 'unlock', 'update', 'video']);
+    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'ai', 'call', 'cancelSignIn', 'changePassword', 'commentCounts', 'copyText', 'createPassword', 'deriveAndLogin', 'on', 'passkey', 'pickPhoto', 'resendCode', 'saveText', 'setThemePref', 'shareLink', 'site', 'state', 'submitCodes', 'subscriberCounts', 'unlock', 'update', 'video']);
     expect(Object.isFrozen(cms)).toBe(true);
     expect(Object.keys(exposed.get('mayobe'))).toEqual(['version', 'theme']);
     expect(Object.isFrozen(exposed.get('mayobe'))).toBe(true);
@@ -79,6 +79,8 @@ describe('preload', () => {
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.pickPhoto);
     await cms.saveText('codes.txt', 'ABCD-EFGH');
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.saveText, 'codes.txt', 'ABCD-EFGH');
+    await cms.shareLink('telegram', 'https://mayobebros.com/get-app/abcdefghjk', 5);
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.shareLink, 'telegram', 'https://mayobebros.com/get-app/abcdefghjk', 5);
     await cms.copyText('ABCDE23456');
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.copyText, 'ABCDE23456');
     await cms.setThemePref('dark');

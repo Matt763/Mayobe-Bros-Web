@@ -261,3 +261,20 @@ describe('CSV: escaped, and spreadsheets cannot run a cell', () => {
     expect(out).toBe('﻿Name,"Views, counted"\r\n\'=x,3\r\ny,\r\n');
   });
 });
+
+describe('days the counter was switched off for some hours', () => {
+  const off = [{ day: '2027-02-03', state: 'counter_off', hours: 14 }];
+  it('no comparison: those counts are too low', () => {
+    const a = comparisonChip('views', win({ states: off }), prev(), 'week');
+    expect(a.show).toBe(false);
+    expect((a as { reason: string }).reason).toBe('The counter was off for some hours in one of the periods.');
+    expect(comparisonChip('visitors', win(), prev({ states: [{ day: '2027-01-25', state: 'counter_off', hours: 3 }] }), 'week').show).toBe(false);
+  });
+  it('the mark on the chart and the sentence say it, with the hours', () => {
+    const t = tickMarks(['2027-02-02', '2027-02-03'], [], off, 'day');
+    expect(t.outage).toEqual([{ i: 1, day: '2027-02-03', reason: 'the counter was off for 14 hours, so this day is too low', low: true }]);
+    expect(tickMarks(['2027-02-03'], [], [{ day: '2027-02-03', state: 'counter_off', hours: 1 }], 'day').outage[0].reason).toContain('for 1 hour,');
+    const s = overviewSentence({ range: { from: '2027-02-02', to: '2027-02-03' }, cards: { views: 42 }, series: [{ day: '2027-02-02', views: 21 }, { day: '2027-02-03', views: 21 }], gaps: [], estimated: [], states: off }, 'week');
+    expect(s).toMatch(/1 day too low because the counter was off for some hours\.$/);
+  });
+});

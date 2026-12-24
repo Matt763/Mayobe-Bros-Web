@@ -556,6 +556,13 @@ export function seedStats(db, files, now = Date.now(), total = 400) {
   db.exec('BEGIN');
   try {
     for (const t of tables) db.exec(`DELETE FROM ${t}`);
+    // one day the counter was switched off from 12:45 to midnight Dar es Salaam time (the guard at rate 0), so its figures are too low
+    const offDay = plusDays(today, -20);
+    const eat = (h) => Date.parse(`${offDay}T00:00:00Z`) + (h - 3) * 3600e3;
+    db.prepare('DELETE FROM st_rate_log WHERE reason LIKE ?').run('%(made up)');
+    const rate = db.prepare('INSERT INTO st_rate_log (at, utc_day, rate, reason, commit_oid) VALUES (?, ?, ?, ?, ?)');
+    rate.run(eat(12.75), offDay, 0, 'committed: account over its limit (made up)', 'dev-off');
+    rate.run(eat(24), offDay, 1, 'committed: on again (made up)', 'dev-on');
     for (let i = total; i >= 1; i--) {
       const day = plusDays(today, -i);
       const r = stream(Number(day.replaceAll('-', '')));
@@ -921,6 +928,7 @@ async function main() {
     MAIL_FETCH: devMail(dir),
     RESEND_API_KEY: 'dev-not-a-real-key', // never sent anywhere: MAIL_FETCH answers
     MAIL_FROM: 'Mayobe Bros Admin <admin@dev.local>',
+    APP_FETCH: async () => new Response('version: 1.2.3\n'), // "Share app": the newest release, made up (nothing is fetched)
     ...secrets(dir),
   };
   // --passkeys (development only): passkeys on for http://localhost:<port> (a browser treats localhost as a secure place; the real

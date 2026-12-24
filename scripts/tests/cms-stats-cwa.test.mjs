@@ -983,3 +983,16 @@ test('GET /v1/stats/speed: an old failure followed by a newer success is not sho
   assert.equal(r.json.state, 'ok');
   assert.equal(r.json.lastError, null);
 });
+
+test('GET /v1/stats/speed: page views from phones and tablets, only for the days whose devices were saved', async () => {
+  const { env, team } = await routeSetup();
+  for (const n of [-2, -1, 0]) await cwaDone(env, day(n), { visits: 61656, pageviews: 61832 });
+  const dev = (d, key, views) => env.DB.prepare("INSERT INTO st_cwa_dim_day (day, dim, key, visits, views) VALUES (?, 'device', ?, NULL, ?)").bind(d, key, views).run();
+  await dev(day(-2), 'desktop', 14507); await dev(day(-2), 'mobile', 1775); await dev(day(-2), 'tablet', 30);
+  await dev(day(-1), '(other)', 470); // Cloudflare gave no split that day
+  await dev(day(0), 'desktop', 12); // split saved, no phone: a real 0
+  const j = (await get(env, team.owner, '/v1/stats/speed?range=week')).json;
+  assert.deepEqual(j.phones, { pageviews: 1805, days: 2, series: [{ day: day(-2), pageviews: 1805 }, { day: day(-1), pageviews: null }, { day: day(0), pageviews: 0 }] });
+  await env.DB.prepare('DELETE FROM st_cwa_dim_day').run();
+  assert.equal((await get(env, team.owner, '/v1/stats/speed?range=week')).json.phones, null);
+});

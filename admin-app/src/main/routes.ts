@@ -303,6 +303,10 @@ export const ROUTES = Object.freeze({
   'subscribers.unsubscribe': r('POST', '/v1/subscribers/:id/unsubscribe', P.commentId),
   'subscribers.remove': r('POST', '/v1/subscribers/:id/remove', P.commentId),
   // team (owner)
+  // Share app (owner and admin): the app's download page, open for 24 hours; it belongs to the app, not to one website
+  'share.get': r('GET', '/v1/app-share', P.none),
+  'share.start': r('POST', '/v1/app-share', P.none),
+  'share.stop': r('DELETE', '/v1/app-share', P.none),
   'team.list': r('GET', '/v1/team', P.none),
   'team.invite': r('POST', '/v1/team/invite', P.none, { body: z.strictObject({ email, name: str(200), role, username: str(CAPS.username).optional(), sites: memberSites.optional() }) }),
   'team.patch': r('PATCH', '/v1/team/:userId', P.userId, { body: z.strictObject({ role: role.optional(), active: z.boolean().optional(), sites: memberSites.optional() }) }),

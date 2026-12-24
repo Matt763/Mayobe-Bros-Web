@@ -11,7 +11,10 @@ import { createRequire } from 'node:module';
 const EXEC = process.env.E2E_EXECUTABLE;
 export const MAIN = fileURLToPath(new URL('../../out/main/index.js', import.meta.url));
 // Only for machines whose chrome-sandbox helper is not setuid root; the app itself never turns the sandbox off.
-const extra = process.env.E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : [];
+// E2E_HEADLESS=1: no window on the desktop. Without it a test window takes the keyboard, and what the person at the computer types
+// lands in it (seen as refused sign-ins and a username with one letter too many).
+// The screen size is given because the headless default is so small that the app folds its side menu away.
+const extra = [...(process.env.E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : []), ...(process.env.E2E_HEADLESS === '1' ? ['--ozone-platform=headless', '--ozone-override-screen-size=1600,1000'] : [])];
 
 /** The command line of a plain second start of the same app with profile `dir` (no Playwright: it hands over and ends). */
 export function plainStart(dir: string): { file: string; args: string[] } {

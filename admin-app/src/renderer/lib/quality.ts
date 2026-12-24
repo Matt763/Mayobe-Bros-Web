@@ -17,7 +17,7 @@
 import { runChecks, ruleOf } from './checks';
 import { textStats } from './textstats';
 import { isGeneratedSeries } from './calendar';
-import type { PostRow } from './posts';
+import { withPublishDates, type PostRow } from './posts';
 import type { Me } from './forms';
 
 export const QUALITY_KEY = 'mb-admin-quality';
@@ -195,7 +195,9 @@ function dayOfMs(ms: number): string {
 
 /** The report line for one fetched post. */
 export function checkOne(t: QualityTarget, f: Fetched, site: QualitySite, otherSlugs: Iterable<string>): QualityRow {
-  const r = runChecks(f.data, f.body, {
+  // a draft is checked with the dates the server will give it; a published post as it is
+  const checked = t.kind === 'draft' ? withPublishDates(f.data, t.row.status === 'draft' ? null : t.row, site.now) : f.data;
+  const r = runChecks(checked, f.body, {
     slug: t.slug, categories: site.categories, assetNames: site.assetNames, media: f.media ?? [], otherSlugs, now: site.now,
   });
   const byKind: Record<string, number> = {};

@@ -80,6 +80,8 @@ const ACTIONS: Record<string, string> = {
   'auth.unlock_ended': 'Signed out after wrong passwords on the lock screen',
   'auth.password_changed': 'Changed their password',
   'invite.accepted': 'Accepted an invite',
+  'app.share_started': 'Opened the app’s download page',
+  'app.share_stopped': 'Closed the app’s download page',
   'team.invite': 'Invited a person',
   'team.role': 'Changed a role',
   'team.sites': 'Changed a person’s websites',

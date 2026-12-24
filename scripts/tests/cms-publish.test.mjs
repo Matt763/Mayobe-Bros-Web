@@ -15,6 +15,8 @@ import { statsCatalog } from '../../cms-worker/src/stats/routes.js';
 import { statsScope } from '../../cms-worker/src/stats/scope.js';
 import { postRefs, postIndexJson } from '../../scripts/lib/post-index.mjs';
 import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
+import { publishDates } from '../../cms-worker/src/publish.js';
+import { eatDay } from '../../cms-worker/src/stats/cron.js';
 import worker from '../../cms-worker/src/index.js';
 
 const KEY = Buffer.alloc(32, 7).toString('base64url');
@@ -284,7 +286,7 @@ test('cms publish: a valid draft publishes as ONE commit with the expected paths
   assert.equal(c.branch.branchName, 'main');
   const md = added(c, 'content/posts/habari-za-leo.md').toString('utf8');
   const { data, body } = parseFrontMatter(md);
-  assert.deepEqual(data, { ...DATA, author: 'Mclean Mbaga' });
+  assert.deepEqual(data, { ...DATA, date: today(), author: 'Mclean Mbaga' }); // the day of publishing, whatever the draft says
   assert.equal(body, cleanBody());
   assert.deepEqual(new Uint8Array(added(c, 'assets/posts/habari-cover.webp')), pic(10));
 
@@ -298,6 +300,114 @@ test('cms publish: a valid draft publishes as ONE commit with the expected paths
   const again = await publish(env, owner, d.id);
   assert.equal(again.status, 409);
   assert.equal(fake.commits.length, 1);
+});
+
+// ---------- the dates (owner, 2026-12-24): the day Publish is pressed, never the day the draft was written ----------
+
+const today = () => eatDay(Date.now());
+const postFile = (fake, slug) => parseFrontMatter(fake.files.get(`content/posts/${slug}.md`)).data;
+/** The clock for one test: everything (sessions, limits, the publish) reads the same moment. */
+const clock = (t, iso) => t.mock.timers.enable({ apis: ['Date'], now: Date.parse(iso) });
+
+test('cms dates: a draft written days ago is dated the day it is published, in Dar es Salaam', async (t) => {
+  clock(t, '2026-12-23T23:30:00Z'); // 02:30 on the 24th in Dar es Salaam
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  const d = await newDraft(env, owner, { data: { ...DATA, date: '2026-12-16', updated: '2026-12-17' } });
+  const r = await publish(env, owner, d.id);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const out = postFile(fake, 'habari-za-leo');
+  assert.equal(out.date, '2026-12-24');
+  assert.equal('updated' in out, false, 'a new post has not been updated');
+});
+
+test('cms dates: a draft with no date, a wrong one or one far ahead publishes with the day of publishing', async (t) => {
+  clock(t, '2026-12-24T09:00:00Z');
+  for (const date of [undefined, 'soon', '2027-11-30']) {
+    const { env, fake } = setup();
+    const { owner } = await team(env);
+    const { date: _d, ...rest } = DATA;
+    const d = await newDraft(env, owner, { data: date === undefined ? rest : { ...rest, date } });
+    const r = await publish(env, owner, d.id);
+    assert.equal(r.status, 200, `${date}: ${JSON.stringify(r.json)}`);
+    assert.equal(postFile(fake, 'habari-za-leo').date, '2026-12-24', String(date));
+  }
+});
+
+async function editLive(env, who, slug, change = {}) {
+  const d = (await call(env, 'POST', '/v1/drafts', { token: who.token, body: { fromLive: slug } })).json;
+  const { custom: _c, ...data } = d.data;
+  const s = await call(env, 'PUT', `/v1/drafts/${d.id}`, { token: who.token, body: { data: { ...data, ...change }, body: cleanBody(), rev: d.rev, slug: change.slug ?? slug } });
+  assert.equal(s.status, 200, JSON.stringify(s.json));
+  return publish(env, who, d.id, { reason: 'Checked and corrected.' });
+}
+
+test('cms dates: a post already on the site keeps its first date and is updated on the day it is published again', async (t) => {
+  clock(t, '2026-12-24T09:00:00Z');
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  // whatever the draft says about the dates is not used
+  const r = await editLive(env, owner, 'first-post', { date: '2026-12-20', updated: '2026-05-05' });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(postFile(fake, 'first-post').date, '2026-04-13');
+  assert.equal(postFile(fake, 'first-post').updated, '2026-12-24');
+});
+
+test('cms dates: published again on its first day, a post is not marked as updated; on a later day it is', async (t) => {
+  clock(t, '2026-04-13T10:00:00Z');
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  assert.equal((await editLive(env, owner, 'first-post')).status, 200);
+  assert.equal(postFile(fake, 'first-post').date, '2026-04-13');
+  assert.equal('updated' in postFile(fake, 'first-post'), false);
+});
+
+test('cms dates: a renamed post keeps its first date too', async (t) => {
+  clock(t, '2026-12-24T09:00:00Z');
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  const d = (await call(env, 'POST', '/v1/drafts', { token: owner.token, body: { fromLive: 'first-post' } })).json;
+  const { custom: _c, ...data } = d.data;
+  await call(env, 'PUT', `/v1/drafts/${d.id}`, { token: owner.token, body: { data, body: cleanBody(), rev: d.rev, slug: 'first-post-renamed' } });
+  const r = await publish(env, owner, d.id, { reason: 'Rename the post.' });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.deepEqual([postFile(fake, 'first-post-renamed').date, postFile(fake, 'first-post-renamed').updated], ['2026-04-13', '2026-12-24']);
+});
+
+test('cms dates: a post taken off the site and published again really comes back, with its first date, updated that day', async (t) => {
+  clock(t, '2026-12-24T09:00:00Z');
+  for (const off of [{}, { mode: 'updating', note: 'New figures are coming.' }]) {
+    const { env, fake } = setup();
+    const { owner } = await team(env);
+    assert.equal((await call(env, 'POST', '/v1/posts/first-post/unpublish', { token: owner.token, body: off })).status, 200);
+    assert.equal(postFile(fake, 'first-post').draft, true);
+    // what the editor opens holds nothing the server would refuse to take back
+    const seen = await call(env, 'GET', '/v1/posts/first-post', { token: owner.token });
+    assert.deepEqual(Object.keys(seen.json.live.data).filter((k) => /^unpublished/.test(k)), []);
+    const r = await editLive(env, owner, 'first-post');
+    assert.equal(r.status, 200, `${JSON.stringify(off)} ${JSON.stringify(r.json)}`);
+    const out = postFile(fake, 'first-post');
+    assert.deepEqual([out.date, out.updated], ['2026-04-13', '2026-12-24']);
+    for (const k of ['draft', 'unpublished', 'unpublishedNote', 'unpublishedAt']) assert.equal(k in out, false, `${k} would keep the post off the site`);
+  }
+});
+
+test('cms dates: the notice of a post taken off after midnight in Dar es Salaam carries the new day', async (t) => {
+  clock(t, '2026-12-23T22:30:00Z'); // 01:30 on the 24th
+  const { env, fake } = setup();
+  const { owner } = await team(env);
+  assert.equal((await call(env, 'POST', '/v1/posts/first-post/unpublish', { token: owner.token, body: { mode: 'review' } })).status, 200);
+  assert.equal(postFile(fake, 'first-post').unpublishedAt, '2026-12-24');
+});
+
+test('cms dates: a live post with a date still ahead or none at all gets a real one', () => {
+  const day = '2026-12-24';
+  assert.deepEqual(publishDates(null, day), { date: day });
+  assert.deepEqual(publishDates({ date: '2026-12-01' }, day), { date: '2026-12-01', updated: day });
+  assert.deepEqual(publishDates({ date: day, updated: '2026-12-25' }, day), { date: day });
+  assert.deepEqual(publishDates({ date: '2027-01-05' }, day), { date: day });
+  assert.deepEqual(publishDates({ date: 'soon' }, day), { date: day });
+  assert.deepEqual(publishDates({}, day), { date: day });
 });
 
 test('cms publish: a publisher gets 403; a publisher\'s draft is published by an admin, with the reason in the commit', async () => {

@@ -28,7 +28,8 @@ export function recentPosts(rows: PostRow[], _m?: Me | null, n = 6): PostRow[] {
   return rows.slice(0, n);
 }
 
-export type MyItem = { kind: 'draft' | 'published'; title: string; slug: string; day: string; at: number };
+/** `key` is the line's own: two drafts may both have no address yet, so the address alone does not tell them apart. */
+export type MyItem = { key: string; kind: 'draft' | 'published'; title: string; slug: string; day: string; at: number };
 
 /** This person's own recent work from the post list (not the activity log, which is the owner's): drafts by their
  * last save, published posts by their date. Newest first. */
@@ -42,8 +43,8 @@ export function ownActivity(rows: PostRow[], m: Me | null, n = 6): MyItem[] {
   for (const r of rows) {
     const byMe = !!me && r.author === me;
     const title = r.title || r.slug;
-    if (r.draftId && typeof r.updatedAt === 'number' && (pub || byMe)) out.push({ kind: 'draft', title, slug: r.slug, day: dayOf(r.updatedAt), at: r.updatedAt });
-    if (byMe && r.status !== 'draft' && r.date && /^\d{4}-\d{2}-\d{2}$/.test(r.date)) out.push({ kind: 'published', title, slug: r.slug, day: r.date, at: Date.parse(`${r.date}T00:00:00Z`) });
+    if (r.draftId && typeof r.updatedAt === 'number' && (pub || byMe)) out.push({ key: `draft:${r.draftId}`, kind: 'draft', title, slug: r.slug, day: dayOf(r.updatedAt), at: r.updatedAt });
+    if (byMe && r.status !== 'draft' && r.date && /^\d{4}-\d{2}-\d{2}$/.test(r.date)) out.push({ key: `published:${r.slug}`, kind: 'published', title, slug: r.slug, day: r.date, at: Date.parse(`${r.date}T00:00:00Z`) });
   }
   return out.sort((a, b) => b.at - a.at).slice(0, n);
 }

@@ -145,6 +145,9 @@ const HOURS_SQL = 'SELECT day, hour, rate_max FROM st_hour WHERE day BETWEEN ? A
 const CONSENT_SQL = 'SELECT COUNT(*) AS n FROM st_quality_day WHERE day BETWEEN ? AND ? AND consent_accept > 0';
 const CONSENT_DAYS_SQL = 'SELECT day FROM st_quality_day WHERE day BETWEEN ? AND ? AND consent_accept > 0';
 const ENGAGE_DONE_SQL = "SELECT day FROM st_jobs WHERE job = 'engage' AND status = 'done' AND day BETWEEN ? AND ?";
+// Every change of the counter's rate that took effect (a wanted change that was not made has no commit), from two days before
+// the first day read: the guard sets the rate again at each new UTC day, so an earlier change cannot reach into the range.
+const RATE_SQL = "SELECT at, rate FROM st_rate_log WHERE utc_day >= ? AND (commit_oid IS NOT NULL OR reason LIKE 'noop:%' OR reason LIKE 'drift:%') ORDER BY at, rowid";
 const NEVER = '9999-12-31'; // binds a statement that must return nothing (keeps the batch's positions fixed)
 
 // The asked range as days. 'all' starts at `since` (known only after the batch): from null until then.
@@ -182,6 +185,27 @@ function frame({ from, to, today, jobs, since, live }) {
     out.states.push({ day: d, state: !j ? 'pending' : j.status === 'done' ? 'no_points' : j.status });
   }
   return out;
+}
+
+// The hours of each Dar es Salaam day the counter was switched off (rate 0) -> Map day -> whole hours, 1 at least.
+function offHours(rateRows, now) {
+  const ms = new Map();
+  rateRows.forEach((r, i) => {
+    if (r.rate !== 0) return;
+    const end = Math.min(rateRows[i + 1]?.at ?? now, now);
+    for (let t = r.at; t < end;) {
+      const d = eatDay(t);
+      const next = Math.min(end, Date.parse(`${addDays(d, 1)}T00:00:00Z`) - 3 * 3600e3);
+      ms.set(d, (ms.get(d) || 0) + next - t);
+      t = next;
+    }
+  });
+  return new Map([...ms].map(([d, v]) => [d, Math.max(1, Math.round(v / 3600e3))]));
+}
+// Marks the days that have figures but were counted only in part: their counts are too low, and the screens say so.
+function markOff(f, off) {
+  for (const d of f.data) if (off.has(d)) f.states.push({ day: d, state: 'counter_off', hours: off.get(d) });
+  f.states.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
 }
 
 // st_hour rows (rate_max > 1) of the data days, plus today's live sampled hours -> [{ day, hours, rate }].
@@ -504,7 +528,7 @@ export async function overviewRoute(request, _m, env) {
 
 async function overviewAnswer(env, key, clamp, now, today) {
   const { r, cw, lo, plan } = overviewPlan(key, today);
-  const { over, rows, res: [jobs, since, pages, visitors, hours, consent, engReads, engJobs] } = await guardedBatch(env, plan, [
+  const { over, rows, res: [jobs, since, pages, visitors, hours, consent, engReads, engJobs, rates] } = await guardedBatch(env, plan, [
     env.DB.prepare(JOBS_SQL).bind(lo, today),
     env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
     heavy(env, 'SELECT day, SUM(views) AS v, SUM(views_est) AS e FROM st_page_day WHERE day BETWEEN ? AND ? GROUP BY day', [lo, today]),
@@ -514,12 +538,15 @@ async function overviewAnswer(env, key, clamp, now, today) {
     heavy(env, "SELECT day, SUM(n) AS n FROM st_engage_day WHERE kind = 'read' AND day BETWEEN ? AND ? GROUP BY day",
       [cw ? cw.previous.from : NEVER, cw ? cw.complete.to : NEVER]),
     env.DB.prepare(ENGAGE_DONE_SQL).bind(cw ? cw.previous.from : NEVER, cw ? cw.complete.to : NEVER),
+    env.DB.prepare(RATE_SQL).bind(lo > '2000' ? addDays(lo, -2) : lo),
   ], env.DB.prepare(ROWS_SQL).bind(planLo(plan, today), today));
   if (over) return { over, rows, planOf: (k) => overviewPlan(k, today).plan };
+  const off = offHours(rates.results, now);
   const sinceDay = since.results[0]?.since ?? null;
   const consentDays = new Set(consent.results.map((x) => x.day));
   const live = await tryLive(async () => ({ ...(await liveHours(env, today, now)), visitors: await liveVisitors(env, today, now) }));
   const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: live ? 'ok' : 'failed' });
+  markOff(f, off);
   const pv = new Map(pages.results.map((x) => [x.day, x]));
   const vis = new Map(visitors.results.filter((x) => x.key === 'visitors').map((x) => [x.day, num(x.n)]));
   // real readers per finished day (today is on Real time); a day before the signal existed is null, never 0
@@ -548,6 +575,7 @@ async function overviewAnswer(env, key, clamp, now, today) {
   }));
   // the comparison windows, from the same rows
   const w = windowsOf(cw, jobs.results, sinceDay, hours.results, consentDays, today);
+  for (const name of cw ? ['complete', 'previous'] : []) markOff(w.frames[name], off);
   const engDone = new Set(engJobs.results.map((x) => x.day));
   const readsByDay = new Map(engReads.results.map((x) => [x.day, num(x.n)]));
   const win = (name) => {
@@ -1469,13 +1497,15 @@ export async function speedRoute(request, _m, env) {
 async function speedAnswer(env, key, clamp, latest) {
   const from = key === 'all' ? null : addDays(latest, 1 - RANGE_DAYS[key]);
   const sqlFrom = from ?? '0000-01-01';
-  const [jobs, since, series, note, failure, doneAt] = await env.DB.batch([
+  const [jobs, since, series, note, failure, doneAt, devices] = await env.DB.batch([
     env.DB.prepare("SELECT day, status FROM st_jobs WHERE job = 'cwa' AND day BETWEEN ? AND ?").bind(sqlFrom, latest),
     env.DB.prepare("SELECT MIN(day) AS since FROM st_jobs WHERE job = 'cwa' AND status = 'done'"),
     env.DB.prepare(`SELECT day, visits, pageviews, lcp_p75, inp_p75, cls_p75, sampled, sample_interval FROM st_cwa_day WHERE day BETWEEN ? AND ? ORDER BY day LIMIT ${MAX_DAYS + 1}`).bind(sqlFrom, latest),
     env.DB.prepare("SELECT error FROM st_jobs WHERE job = 'cwa' AND status = 'done' AND error IS NOT NULL AND day BETWEEN ? AND ? ORDER BY day DESC LIMIT 1").bind(sqlFrom, latest),
     env.DB.prepare("SELECT error, at FROM st_jobs WHERE job = 'cwa' AND status IN ('failed', 'gave_up') ORDER BY at DESC LIMIT 1"),
     env.DB.prepare("SELECT MAX(at) AS at FROM st_jobs WHERE job = 'cwa' AND status = 'done'"),
+    // the split by device, for the days Cloudflare gave one ('(other)' alone is no split)
+    env.DB.prepare("SELECT day, SUM(CASE WHEN key IN ('mobile', 'tablet') THEN views ELSE 0 END) AS n FROM st_cwa_dim_day WHERE dim = 'device' AND day BETWEEN ? AND ? GROUP BY day HAVING SUM(key IN ('mobile', 'tablet', 'desktop')) > 0").bind(sqlFrom, latest),
   ]);
   const sinceDay = since.results[0]?.since ?? null;
   const status = new Map(jobs.results.map((j) => [j.day, j.status]));
@@ -1512,6 +1542,11 @@ async function speedAnswer(env, key, clamp, latest) {
     }
   }
   const range = { from: sinceDay ? start : start0, to: latest };
+  // Phones and tablets: the part of Cloudflare's count that programs hardly touch (they run a desktop browser)
+  const byPhone = new Map(devices.results.map((x) => [x.day, num(x.n)]));
+  const phoneSeries = days.map((d) => ({ day: d.day, pageviews: d.pageviews !== null && byPhone.has(d.day) ? byPhone.get(d.day) : null }));
+  const phoneDays = phoneSeries.filter((x) => x.pageviews !== null);
+  const phones = phoneDays.length ? { pageviews: phoneDays.reduce((a, x) => a + x.pageviews, 0), days: phoneDays.length, series: phoneSeries } : null;
   const word = (m, value) => ({ value, status: vitalStatus(m, value) });
   const latestOut = {};
   const medianOut = {};
@@ -1533,6 +1568,7 @@ async function speedAnswer(env, key, clamp, latest) {
       range, since: sinceDay, estimated: [], gaps, states, partial: false, clamped: clampedOf(clamp, range),
       days,
       totals: days.some((d) => d.visits !== null) ? { visits, pageviews } : null,
+      phones,
       latest: latestOut,
       median: medianOut,
       vitalsNote: note.results[0]?.error ?? null,

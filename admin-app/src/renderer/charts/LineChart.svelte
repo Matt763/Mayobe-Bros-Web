@@ -22,7 +22,7 @@
   import { formatNumber, formatTick } from '../lib/format';
   import type { ExamMarker } from './markers';
 
-  type Marks = { publish: { i: number; day: string; titles: string[] }[]; outage: { i: number; day: string; reason: string }[] };
+  type Marks = { publish: { i: number; day: string; titles: string[] }[]; outage: { i: number; day: string; reason: string; low?: boolean }[] };
 
   let {
     series, days, estimatedDays = [], partialDays = [], partialNote = 'Dotted: so far', marks = { publish: [], outage: [] }, unit = 'day',
@@ -57,12 +57,16 @@
   const estFlags = $derived(days.map((d) => est.has(d)));
   const part = $derived(new Set(partialDays));
   const partFlags = $derived(days.map((d) => part.has(d)));
+  const noFigures = $derived(marks.outage.filter((o) => !o.low));
+  const tooLow = $derived(marks.outage.filter((o) => o.low));
   const summary = $derived.by(() => {
     const parts = [lineSummary(shown, days, estimatedDays)];
     if (partialDays.length) parts.push(`${partialNote}.`);
     const more = (n: number) => (n > 5 ? '; and more' : '');
     if (marks.publish.length) parts.push(`${marks.publish.length} ${marks.publish.length === 1 ? 'day' : 'days'} with a post published: ${marks.publish.slice(0, 5).map((p) => `${longDay(p.day)}, ${p.titles.join(' and ')}`).join('; ')}${more(marks.publish.length)}.`);
-    if (marks.outage.length) parts.push(`${marks.outage.length} ${marks.outage.length === 1 ? 'day' : 'days'} without figures: ${marks.outage.slice(0, 5).map((o) => `${longDay(o.day)}, ${o.reason}`).join('; ')}${more(marks.outage.length)}.`);
+    for (const [list, what] of [[noFigures, 'without figures'], [tooLow, 'counted in part']] as const) {
+      if (list.length) parts.push(`${list.length} ${list.length === 1 ? 'day' : 'days'} ${what}: ${list.slice(0, 5).map((o) => `${longDay(o.day)}, ${o.reason}`).join('; ')}${more(list.length)}.`);
+    }
     return parts.join(' ');
   });
   const publishAt = $derived(new Map(marks.publish.map((p) => [p.i, p])));
@@ -304,7 +308,7 @@
           {#if est.has(days[active])}<span class="tip-est">Estimated</span>{/if}
           {#if part.has(days[active])}<span class="tip-est">{unit === 'week' ? 'Not a whole week yet' : 'Today so far'}</span>{/if}
           {#if publishAt.get(active)}<span class="tip-mark">Published: {publishAt.get(active)!.titles.join('; ')}</span>{/if}
-          {#if outageAt.get(active)}<span class="tip-mark">No figures: {outageAt.get(active)!.reason}</span>{/if}
+          {#if outageAt.get(active)}<span class="tip-mark">{outageAt.get(active)!.low ? 'Counted in part' : 'No figures'}: {outageAt.get(active)!.reason}</span>{/if}
           {#each shown as s, si (s.name)}
             {@const v = s.points[active]}
             <span class="tip-row">
@@ -340,8 +344,11 @@
       {#if marks.publish.length}
         <li><svg width="12" height="12" aria-hidden="true"><path d="M6,0l5,6l-5,6l-5,-6z" class="mark-key" /></svg>Day a post was published</li>
       {/if}
-      {#if marks.outage.length}
-        <li><svg width="12" height="12" aria-hidden="true"><path d="M6,1l5,10l-10,0z" class="mark-key out" /></svg>Day without figures: {[...new Set(marks.outage.map((o) => o.reason))].join(', ')}</li>
+      {#if noFigures.length}
+        <li><svg width="12" height="12" aria-hidden="true"><path d="M6,1l5,10l-10,0z" class="mark-key out" /></svg>Day without figures: {[...new Set(noFigures.map((o) => o.reason))].join(', ')}</li>
+      {/if}
+      {#if tooLow.length}
+        <li><svg width="12" height="12" aria-hidden="true"><path d="M6,1l5,10l-10,0z" class="mark-key out" /></svg>Day counted in part: the counter was off for some hours</li>
       {/if}
       {#if markerBands.length}
         <li><span class="key-band" aria-hidden="true"></span>Exam seasons: approximate. Check the official date.</li>

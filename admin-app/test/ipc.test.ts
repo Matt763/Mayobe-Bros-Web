@@ -53,6 +53,7 @@ describe('registerIpc', () => {
   const pickPhoto = vi.fn(async () => null);
   const saveText = vi.fn(async () => ({ saved: true }));
   const copyText = vi.fn(() => undefined);
+  const shareLink = vi.fn(async () => true);
   const setThemePref = vi.fn(() => undefined);
   const themeNow = vi.fn((): 'light' | 'dark' | 'system' | null => 'dark');
   const update = vi.fn(async (op: string) => ({ current: '0.2.1', lastChecked: null, state: 'idle' as const, op }));
@@ -63,7 +64,7 @@ describe('registerIpc', () => {
     handlers.clear();
     syncs.clear();
     vi.clearAllMocks();
-    registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setThemePref, themeNow, update: update as never, isTrusted: (e) => (e as typeof own).senderFrame?.url === 'app://own' });
+    registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, shareLink, setThemePref, themeNow, update: update as never, isTrusted: (e) => (e as typeof own).senderFrame?.url === 'app://own' });
   });
 
   it('registers exactly the agreed channels, all with the fixed prefix', () => {
@@ -97,6 +98,7 @@ describe('registerIpc', () => {
     expect(pickPhoto).not.toHaveBeenCalled();
     expect(saveText).not.toHaveBeenCalled();
     expect(copyText).not.toHaveBeenCalled();
+    expect(shareLink).not.toHaveBeenCalled();
     expect(setThemePref).not.toHaveBeenCalled();
   });
 
@@ -127,6 +129,16 @@ describe('registerIpc', () => {
       await expect(Promise.resolve().then(() => handlers.get(CHANNELS.copyText)!(own, ...bad))).rejects.toThrow();
     }
     expect(copyText).toHaveBeenCalledTimes(2);
+  });
+
+  it('shareLink takes one of the three ways, a link and a time, and nothing else', async () => {
+    const link = 'https://mayobebros.com/get-app/abcdefghjk';
+    for (const way of ['whatsapp', 'telegram', 'email']) expect(await handlers.get(CHANNELS.shareLink)!(own, way, link, 2_000_000_000_000)).toBe(true);
+    expect(shareLink).toHaveBeenLastCalledWith('email', link, 2_000_000_000_000);
+    for (const bad of [['sms', link, 1], ['whatsapp', link], ['whatsapp', 'x'.repeat(301), 1], ['whatsapp', link, 1.5], ['whatsapp', link, -1], ['whatsapp', link, 9e15], ['whatsapp', link, 1, 'text'], [], [{ way: 'email' }]]) {
+      await expect(Promise.resolve().then(() => handlers.get(CHANNELS.shareLink)!(own, ...bad)), JSON.stringify(bad)).rejects.toThrow();
+    }
+    expect(shareLink).toHaveBeenCalledTimes(3);
   });
 
   it('saveText takes a short name and at most 4 KB of text', async () => {

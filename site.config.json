@@ -83,8 +83,8 @@
 
   "commentsApi": "https://mayobe-engage.mattmclean763.workers.dev",
   "turnstileSiteKey": "0x4AAAAAAF41k4B_JXhi2wiP",
-  "stats": { "enabled": true, "consent": "none", "budget": 50000 },
-  "maintenance": { "enabled": false, "scope": "site", "pages": [], "title": "We are making the site better", "message": "Mayobe Bros is being updated. The articles will be back in a few minutes.", "eta": "" },
+  "stats": { "enabled": true, "consent": "none", "budget": 85000 },
+  "maintenance": { "enabled": false, "scope": "pages", "pages": [], "title": "We are making the site better", "message": "Mayobe Bros is being updated. The articles will be back in a few minutes.", "eta": "" },
 
   "sitemapUrlsPerFile": 200,
 

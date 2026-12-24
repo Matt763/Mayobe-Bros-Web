@@ -4,6 +4,7 @@
 // countdown and these helpers wait for it, then press Resend.
 import { expect, type Page } from '@playwright/test';
 import { readdirSync, statSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { codeMails, nextCode } from './mail';
 import { phoneCode } from './owner';
@@ -14,8 +15,6 @@ function lastAudit(): string {
   try {
     const root = process.env.E2E_DIR;
     if (!root) return 'no E2E_DIR';
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
     const dbs = readdirSync(root)
       .map((d) => join(root, d, 'cms.sqlite'))
       .filter((f) => { try { return statSync(f).isFile(); } catch { return false; } })

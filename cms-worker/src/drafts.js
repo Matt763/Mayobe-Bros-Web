@@ -103,11 +103,16 @@ async function fromSite(fn) {
   }
 }
 
+// The notice an unpublish leaves in a post file (publish.js withDraftTrue). They are not fields of a post: checkData refuses them, so a
+// post opened with them could never be saved again.
+export const NOTICE_KEYS = ['unpublished', 'unpublishedNote', 'unpublishedAt'];
+export const withoutNotice = (data) => Object.fromEntries(Object.entries(data).filter(([k]) => !NOTICE_KEYS.includes(k)));
+
 async function liveFile(env, slug) {
   const f = await fromSite(() => gh(env).file(`content/posts/${slug}.md`));
   if (!f || typeof f.text !== 'string') return null;
   const { data, body } = parseFrontMatter(f.text);
-  return { data, body, oid: f.oid };
+  return { data: withoutNotice(data), body, oid: f.oid };
 }
 
 // Front matter from the app: a plain object whose keys are known post keys (never app:) and whose values are strings

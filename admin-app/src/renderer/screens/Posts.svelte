@@ -337,7 +337,7 @@ import UnpublishDialog from './UnpublishDialog.svelte';
   async function newPost() {
     if (busy) return;
     actionError = '';
-    fresh = { date: today(), ...(myName ? { author: myName } : {}) };
+    fresh = myName ? { author: myName } : {};
     await focusHeading();
   }
 
@@ -537,7 +537,8 @@ import UnpublishDialog from './UnpublishDialog.svelte';
                   <td><span title={STATUS_HINT[r.status]}><Chip kind={statusChip(r)} text={STATUS_TEXT[r.status]} /></span>{#if featured?.has(r.slug)}<span class="feat" title="Featured on the home page" data-testid="row-featured"><Icon name="crown" size={14} />Featured</span>{/if}</td>
                   <td>{catName(r.category)}{#if r.label}<span class="sub">{labelName(r.category, r.label)}</span>{/if}</td>
                   <td class="who">{#if r.author}<span class="who-name" title={r.author}>{r.author}</span>{:else}<span aria-hidden="true">—</span><span class="visually-hidden"> Not listed</span>{/if}</td>
-                  <td class="nowrap">{r.date ?? ''}</td>
+                  <!-- a draft never published has no date yet: its last save, said in words -->
+                  <td class="nowrap">{#if r.status === 'draft' && r.updatedAt}{today(new Date(r.updatedAt))}<span class="sub">Draft saved</span>{:else}{r.date ?? ''}{/if}</td>
                   <td class="act-cell">
                     <div class="acts">
                       {#if !r.readOnly}

@@ -367,7 +367,7 @@ describe('the job runner: one at a time, Stop, the website, limits', () => {
       signal = s;
       s.addEventListener('abort', () => f.fail());
       return opened(answer(f.body, 'claude'));
-    }], { limits: { emitMs: 0, textIdleMs: 40, textTotalMs: 120 } });
+    }], { limits: { emitMs: 0, textIdleMs: 400, textTotalMs: 800 } }); // wide: a slow build machine runs timers late
     ai.start(DRAFT, 3);
     await tick();
     for (let i = 0; i < 4; i++) {
@@ -376,7 +376,8 @@ describe('the job runner: one at a time, Stop, the website, limits', () => {
     }
     expect(ai.status(3)).toMatchObject({ state: 'running', text: '....' });
     const timer = setInterval(() => { try { f.push(delta('.')); } catch { /* ended */ } }, 15);
-    const failed = await until(ai, 'failed');
+    await vi.waitFor(() => expect(ai.status(3).state).toBe('failed'), { timeout: 5000 });
+    const failed = ai.status(3);
     clearInterval(timer);
     expect(failed).toMatchObject({ error: 'timeout' });
     expect(signal.aborted).toBe(true);

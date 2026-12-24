@@ -882,6 +882,23 @@ test('live: the readers of this website now, rebuilt field by field, with each p
   assert.equal(own.json.now, 3);
 });
 
+test('live: page views come with it when the readers\' Worker counts them, checked and titled the same way', async () => {
+  const { env, wEngage } = setup();
+  const owner = await member(env, 'owner@example.com', 'Olu Owner', 'owner');
+  const base = { now: 0, last30: 0, today: 0, pages: [], days: [] };
+  const views = { today: 7, pages: [{ path: '/animals/mammals/lion/', views: 5, secret: 'x' }, { path: '/', views: 2 }], days: [{ day: '2026-12-25', views: 300, secret: 'x' }] };
+  wEngage.setLive({ ...base, views });
+  const r = await call(env, 'GET', `${W}/audience/live`, { token: owner });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.deepEqual(r.json.views, {
+    today: 7, pages: [{ path: '/animals/mammals/lion/', title: 'Lion', views: 5 }, { path: '/', title: 'Home page', views: 2 }], days: [{ day: '2026-12-25', views: 300 }],
+  });
+  for (const bad of [{ ...views, today: -1 }, { ...views, pages: 'x' }, { ...views, pages: [{ path: 'https://evil.test/', views: 1 }] }, { ...views, days: [{ day: 'x', views: 1 }] }, 'x', []]) {
+    wEngage.setLive({ ...base, views: bad });
+    assert.equal((await call(env, 'GET', `${W}/audience/live`, { token: owner })).status, 502, JSON.stringify(bad).slice(0, 60));
+  }
+});
+
 test('live: a readers\' Worker that does not count yet says so; a wrong answer is refused whole', async () => {
   const { env, wEngage } = setup();
   const owner = await member(env, 'owner@example.com', 'Olu Owner', 'owner');

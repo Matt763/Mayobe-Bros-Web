@@ -12,6 +12,8 @@ export const CHANNELS = Object.freeze({
   pickPhoto: 'cms:pick-photo',
   saveText: 'cms:save-text',
   copyText: 'cms:copy-text',
+  /** Share app: opens WhatsApp, Telegram or the email app with the download link (main/shareLink.ts writes the message). */
+  shareLink: 'cms:share-link',
   setTheme: 'cms:set-theme',
   /** Sync, asked by the preload on every load: main's current Light / Dark / System (or null when it has none). */
   themeNow: 'cms:theme-now',
@@ -140,3 +142,7 @@ export type OtpStep =
 /** What the first run answers when the right initial password made the server email a temporary password. The key and the
  * password stay in main; `resendIn` says when "Send it again" may be asked. */
 export type TempStep = { step: 'temp'; maskedEmail: string; expiresIn: number; resendIn: number };
+
+/** The ways the app's download link can be sent (Share app). */
+export const SHARE_WAYS = ['whatsapp', 'telegram', 'email'] as const;
+export type ShareWay = (typeof SHARE_WAYS)[number];

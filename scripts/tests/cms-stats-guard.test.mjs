@@ -29,7 +29,8 @@ const ctx = { waitUntil() {}, passThroughOnException() {} };
 const AT = (iso) => Date.parse(iso);
 const NOON = AT('2026-12-13T12:00:00Z');
 const PEM = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' });
-const REAL_CONFIG = fs.readFileSync(new URL('../../site.config.json', import.meta.url), 'utf8');
+// the real settings with a fixed share, so the steps below (35,000 and 42,500) do not move when the owner changes the share
+const REAL_CONFIG = fs.readFileSync(new URL('../../site.config.json', import.meta.url), 'utf8').replace(/"budget": \d+/, '"budget": 50000');
 // a fixed starting file: the real one is rewritten all day by the guard itself, so a test must never start from it
 const RATE_TEXT = '{ "rate": 1, "set": "2026-12-09", "reason": "start" }\n';
 
@@ -73,15 +74,15 @@ const decodeAdd = (a) => Buffer.from(a.contents, 'base64').toString('utf8');
 
 // ---------------- decideRate (Step 1 cases, verbatim) ----------------
 
-test('guard: decideRate gives 1 at 34,999, 2 at 35,000, 4 at 42,500, 0 at 47,500', () => {
+test('guard: decideRate gives 1 at 34,999, 2 at 35,000, 4 at 42,500 and above', () => {
   const base = { account: 1000, share: 50000, current: 1, utcHour: 12 };
   assert.equal(decideRate({ ...base, counter: 34999 }).rate, 1);
   assert.equal(decideRate({ ...base, counter: 35000 }).rate, 2);
   assert.equal(decideRate({ ...base, counter: 42500 }).rate, 4);
-  assert.equal(decideRate({ ...base, counter: 47500 }).rate, 0);
+  assert.equal(decideRate({ ...base, counter: 47500 }).rate, 4);
   assert.match(decideRate({ ...base, counter: 35000 }).reason, /70%/);
   assert.match(decideRate({ ...base, counter: 42500 }).reason, /85%/);
-  assert.match(decideRate({ ...base, counter: 47500 }).reason, /95%/);
+  assert.match(decideRate({ ...base, counter: 47500 }).reason, /85%/);
 });
 
 test('guard: decideRate gives 0 when the account is at 85,000 and the counter at 1,000', () => {
@@ -244,7 +245,7 @@ test('guard: the share comes from site.config.json stats.budget', async () => {
 });
 
 test('guard: a fifth change in one UTC day is not committed and is logged once', async () => {
-  const { env, fake } = setup({ counter: 47500, account: 50000, live: { rate: 4, set: '2026-12-13', reason: 'seeded' } });
+  const { env, fake } = setup({ counter: 47500, account: 85000, live: { rate: 4, set: '2026-12-13', reason: 'seeded' } });
   const t = AT('2026-12-13T01:00:00Z');
   await committed(env, t, 1);
   await committed(env, t + 1, 2);
@@ -296,7 +297,7 @@ test('guard: an AE or GraphQL failure changes nothing and records failed', async
 });
 
 test('guard: a failed commit is recorded, not retried in the run, and retried by the next run', async () => {
-  const { env, fake } = setup({ counter: 47500, account: 48000 });
+  const { env, fake } = setup({ counter: 47500, account: 85000 });
   const orig = fake.fetch.bind(fake);
   let commitTries = 0;
   let down = true;
@@ -694,4 +695,23 @@ test('guard: runGuard follows STATS_ACCOUNT_OFF; without it a busy account still
   assert.equal(b.rate, 1);
   assert.equal(on.fake.commits.length, 0);
   assert.doesNotMatch(String(b.reason), /account/);
+});
+
+// ---------------- the fault of 21 to 24 December 2026: programs switched the readers' counter off ----------------
+
+test('guard: programs set aside never use up the readers\' share (56,320 robot hits and 143 readers keep every view counted)', async () => {
+  const { env, ae } = setup({ account: 1000 });
+  ae.rows.push(point({ kind: 'x', day: '2026-12-13', path: '/', event: 'bot_ua', sample: 56320, timestamp: AT('2026-12-13T00:30:00Z') }));
+  ae.rows.push(point({ kind: 'v', day: '2026-12-13', path: '/', sample: 100, timestamp: AT('2026-12-13T00:31:00Z') }));
+  ae.rows.push(point({ kind: 'e', day: '2026-12-13', path: '/', event: 'alive', event_key: '1', sample: 43, timestamp: AT('2026-12-13T00:32:00Z') }));
+  const r = await runGuard(env, NOON);
+  assert.equal(r.counter, 143, 'views and events only');
+  assert.equal(r.rate, 1);
+});
+
+test('guard: a very busy day is sampled, never switched off (one reader in 4 is the least)', async () => {
+  for (const counter of [47500, 50000, 400000]) assert.equal(decideRate({ counter, account: 1000, share: 50000, current: 1, utcHour: 12 }).rate, 4, String(counter));
+  const { env, fake } = setup({ counter: 400000, account: 1000 });
+  assert.equal((await runGuard(env, NOON)).rate, 4);
+  assert.equal(JSON.parse(fake.files.get('content/stats-rate.json')).rate, 4);
 });

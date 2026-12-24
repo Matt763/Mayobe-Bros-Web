@@ -13,6 +13,7 @@ import { createVideo } from './video';
 import { createAi } from './ai';
 import { createApi, cmsBaseUrl } from './api';
 import { registerIpc, senderCheck, pickPhotoFile, saveTextFile } from './ipc';
+import { createShareLink, shareOrigins } from './shareLink';
 import { startIdleLock } from './idle';
 import { deviceIdStore, deviceName } from './device';
 import { readThemeChoice, rendererQuery, saveThemeChoice, windowBackground, type ThemePref } from './theme';
@@ -388,6 +389,7 @@ async function start(): Promise<void> {
     pickPhoto: (event) => pickPhotoFile(dialog, windowOf(event)),
     saveText: (event, name, text) => saveTextFile(dialog, windowOf(event), name, text),
     copyText: (text, secret) => clipboardGuard.copy(text, secret),
+    shareLink: createShareLink({ openExternal: (url) => shell.openExternal(url), origins: shareOrigins(cmsBaseUrl(__CMS_URL__, app.isPackaged, process.env.CMS_URL)) }),
     setThemePref: (pref) => {
       themeNow = pref;
       saveThemeChoice(themeFile(), pref, (msg) => console.error(msg));

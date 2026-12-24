@@ -5,7 +5,10 @@ import { formatNumber } from './format';
 
 export interface LivePage { path: string; title: string; readers: number }
 export interface LiveDay { day: string; readers: number }
-export interface Live { now: number; last30: number; today: number; pages: LivePage[]; days: LiveDay[] }
+export interface ViewPage { path: string; title: string; views: number }
+export interface ViewDay { day: string; views: number }
+export interface Views { today: number; pages: ViewPage[]; days: ViewDay[] }
+export interface Live { now: number; last30: number; today: number; pages: LivePage[]; days: LiveDay[]; /** Absent: the website's server does not count page views yet. */ views?: Views }
 
 export const LIVE_TEXT = Object.freeze({
   title: 'On the site now',
@@ -17,11 +20,30 @@ export const LIVE_TEXT = Object.freeze({
   first: 'The first finished day appears here tomorrow.',
   failed: 'The readers could not be counted.',
   retry: 'Try again',
+  views: 'Page views today',
+  viewsAbout: 'Each page a browser shows is one view, also when the same person opens it again. Programs that say what they are, server networks and a browser opened with #stats-off are left out. Cloudflare counts in its own way, so its figures differ.',
+  viewPages: 'Most viewed today',
+  viewsChart: 'Page views per day',
 });
 
 const isObj = (v: unknown): v is Record<string, unknown> => v != null && typeof v === 'object' && !Array.isArray(v);
 const whole = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const clean = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 200);
+
+function asViews(v: unknown): Views | null {
+  if (!isObj(v) || !whole(v.today) || !Array.isArray(v.pages) || !Array.isArray(v.days)) return null;
+  const pages: ViewPage[] = [];
+  for (const p of v.pages) {
+    if (!isObj(p) || typeof p.path !== 'string' || typeof p.title !== 'string' || !whole(p.views)) return null;
+    pages.push({ path: clean(p.path), title: clean(p.title).trim() || clean(p.path), views: p.views });
+  }
+  const days: ViewDay[] = [];
+  for (const d of v.days) {
+    if (!isObj(d) || typeof d.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d.day) || !whole(d.views)) return null;
+    days.push({ day: d.day, views: d.views });
+  }
+  return { today: v.today, pages, days };
+}
 
 /** The answer, or null when it is not the agreed one. */
 export function asLive(data: unknown): Live | null {
@@ -36,7 +58,10 @@ export function asLive(data: unknown): Live | null {
     if (!isObj(d) || typeof d.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d.day) || !whole(d.readers)) return null;
     days.push({ day: d.day, readers: d.readers });
   }
-  return { now: data.now, last30: data.last30, today: data.today, pages, days };
+  const live: Live = { now: data.now, last30: data.last30, today: data.today, pages, days };
+  if (data.views === undefined) return live;
+  const views = asViews(data.views);
+  return views && { ...live, views };
 }
 
 /** A website or a server that does not count yet: there is nothing to show, and nothing to say. */

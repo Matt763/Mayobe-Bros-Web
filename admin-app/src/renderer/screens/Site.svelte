@@ -8,7 +8,7 @@
   import { SITE_ORIGIN } from '../lib/publish';
   import {
     GROUP_ORDER, SITE_SETTINGS_TEXT as T, DETAIL_FIELDS, SOCIAL_FIELDS, CONTACT_FIELDS, asSiteSettings, asSaved, saveFailure, changeCount, detailProblem,
-    maintenanceProblems, CONSTRUCTION_TEXT,
+    maintenanceProblems, confirmCover, CONSTRUCTION_TEXT,
     type GroupName, type SiteSettings, type SaveFailure, type Saved,
   } from '../lib/siteSettings';
   import PageHeader from '../ui/PageHeader.svelte';
@@ -225,7 +225,7 @@
               </div>
             {/each}
           {:else if g === 'construction'}
-            <ConstructionForm m={d.maintenance} options={data.options} errors={(k) => err(g, k)} typed={dirty(g) > 0} />
+            <ConstructionForm m={d.maintenance} live={data.groups.construction?.values.maintenance?.enabled === true} options={data.options} errors={(k) => err(g, k)} typed={dirty(g) > 0} />
           {:else if g === 'home'}
             <div class="field narrow">
               <label for="site-home-recent">Recent posts on the home page</label>
@@ -336,7 +336,7 @@
 
 {#if confirmFor}
   <ConfirmDialog title={CONSTRUCTION_TEXT.confirmTitle}
-    text={drafts.construction?.maintenance?.scope === 'pages' ? CONSTRUCTION_TEXT.confirmPages : CONSTRUCTION_TEXT.confirmSite}
+    text={data && drafts.construction ? confirmCover(drafts.construction.maintenance, data.options) : CONSTRUCTION_TEXT.confirmSite}
     confirmLabel={CONSTRUCTION_TEXT.confirmButton} onConfirm={confirmed} onCancel={() => (confirmFor = null)} />
 {/if}
 
