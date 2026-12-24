@@ -276,7 +276,7 @@ test('owner: a failed request shows "Could not load this." with Retry on its own
   await expect(win.getByTestId('stats-overview').getByRole('button', { name: 'Retry' })).toHaveCount(0);
 });
 
-test('owner: Now opens Real time; it refreshes every 15 s while the window has focus and only every 120 s when it loses focus', async () => {
+test('owner: Now opens Real time; it refreshes every 5 s while the window has focus and only every 120 s when it loses focus', async () => {
   test.setTimeout(450_000);
   const app = apps[0];
   const win = await app.firstWindow();
@@ -298,11 +298,11 @@ test('owner: Now opens Real time; it refreshes every 15 s while the window has f
   expect(await win.evaluate(() => localStorage.getItem('mb-admin-stats-calls'))).toMatch(/^\{"\d+":\{"day":"\d{4}-\d{2}-\d{2}","n":\d+\}\}$/);
   await shoot(win, 'stats-realtime');
 
-  // focused: another question within about 15 s
+  // focused: another question within about 5 s
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
   await win.evaluate(() => window.dispatchEvent(new Event('focus')));
   const before = (await calls()).realtime;
-  await expect.poll(async () => (await calls()).realtime, { timeout: 40_000, intervals: [1000] }).toBeGreaterThan(before);
+  await expect.poll(async () => (await calls()).realtime, { timeout: 12_000, intervals: [500] }).toBeGreaterThan(before);
 
   // not focused: the slow rhythm (every 120 s), so nothing for well over a minute
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].blur());

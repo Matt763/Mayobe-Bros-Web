@@ -7,7 +7,7 @@
   // Under it, what readers left on the posts (comments and the four reactions, from the website's own comments server): asked
   // once. A website with no comments server shows no such card at all.
   // At the top, who is reading now and the real readers of each day, from the same server (lib/wildLive.ts). That card alone
-  // asks again by itself: every 30 s with the focus, every 120 s without it, never while hidden or locked.
+  // asks again by itself: every 5 s with the focus, every 120 s without it, never while hidden or locked.
   import { onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
   import { locked } from '../lib/stores';
@@ -88,7 +88,7 @@
     visible: typeof document === 'undefined' || document.visibilityState === 'visible',
     focused: typeof document === 'undefined' || document.hasFocus(),
     locked: get(locked),
-    intervalMs: 30_000,
+    intervalMs: 5_000,
   });
   const onVisibility = () => poller.setVisible(document.visibilityState === 'visible');
   const onFocus = () => poller.setFocused(true);

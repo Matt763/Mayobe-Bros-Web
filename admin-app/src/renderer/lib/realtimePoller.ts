@@ -1,5 +1,5 @@
 // The timing of Stats > Real time, apart from the component so it can be tested with fake timers (test/realtimePoller.test.ts).
-// One request at a time. It asks again `intervalMs` (15 s) after the last call while the window has the focus and
+// One request at a time. It asks again `intervalMs` (5 s) after the last call while the window has the focus and
 // `unfocusedMs` (120 s) while the page is visible without the focus; a hidden page and a locked app ask nothing. With the
 // focus it stops after IDLE_STOP_MS without input (refresh() starts it again). A call that is
 // blocked (locked, closed, already one on its way) is never counted against the daily budget: `take` runs only right
@@ -22,14 +22,14 @@ export interface PollerDeps<R> {
   visible?: boolean;
   focused?: boolean;
   locked?: boolean;
-  /** The wait between asks while the window has the focus (default REFRESH_MS). */
-  intervalMs?: number;
+  /** The wait between asks while the window has the focus (default REFRESH_MS); a function is asked before every wait. */
+  intervalMs?: number | (() => number);
   /** The wait while the page is visible without the focus (default UNFOCUSED_REFRESH_MS). */
   unfocusedMs?: number;
 }
 
-/** The least time between two asks to the server, whoever asks (the timer, the Refresh button): the server caches an answer for this long. */
-export const MIN_CALL_GAP_MS = 15_000;
+/** The least time between two asks to the server, whoever asks (the timer, the Refresh button): the server keeps an answer for about this long. */
+export const MIN_CALL_GAP_MS = 5_000;
 
 export function createPoller<R>(d: PollerDeps<R>) {
   const now = d.now ?? (() => Date.now());
@@ -57,7 +57,7 @@ export function createPoller<R>(d: PollerDeps<R>) {
     timer = null;
   }
   const may = () => !destroyed && !locked && visible;
-  const every = () => (focused ? d.intervalMs ?? REFRESH_MS : d.unfocusedMs ?? UNFOCUSED_REFRESH_MS);
+  const every = () => (focused ? (typeof d.intervalMs === 'function' ? d.intervalMs() : d.intervalMs ?? REFRESH_MS) : d.unfocusedMs ?? UNFOCUSED_REFRESH_MS);
 
   async function call(): Promise<void> {
     if (destroyed || locked || busy) return; // blocked: nothing is sent and nothing is counted
@@ -115,7 +115,7 @@ export function createPoller<R>(d: PollerDeps<R>) {
     async refresh() {
       lastInput = now();
       setStopped(false);
-      // the server caches the answer for 15 s: a second press inside that time asks nothing (the figures on screen are that fresh)
+      // the server keeps the answer for about 5 s: a second press inside that time asks nothing (the figures on screen are that fresh)
       if (lastCall === 0 || now() - lastCall >= MIN_CALL_GAP_MS) await call();
       schedule();
     },
