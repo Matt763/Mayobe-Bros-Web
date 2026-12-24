@@ -53,6 +53,7 @@ export const AUDIENCE_TEXT = {
   none: 'No visits recorded in this range.',
   failed: 'The figures could not be read. Try again.',
   lists: { pages: 'Most viewed pages', referrers: 'Where visitors came from', countries: 'Countries', devices: 'Devices', browsers: 'Browsers' } as Record<AudienceList, string>,
+  byCloudflare: 'Counted by Cloudflare',
   why: {
     no_key: 'The Cloudflare key is not set. The owner adds it in Settings, under Connections.',
     no_tag: 'Cloudflare Web Analytics has no site with this website’s address in the account.',

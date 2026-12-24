@@ -8,6 +8,14 @@ describe('who is reading a website with its own count', () => {
     expect(asLive(good)).toEqual(good);
   });
 
+  it('reads the page views when the server counts them, and does without when it does not', () => {
+    const views = { today: 7, pages: [{ path: '/', title: 'Home page', views: 5 }], days: [{ day: '2026-12-25', views: 300 }] };
+    expect(asLive({ ...good, views })).toEqual({ ...good, views });
+    expect(asLive(good)!.views).toBeUndefined();
+    for (const bad of ['x', { ...views, today: -1 }, { ...views, pages: null }, { ...views, pages: [{ path: '/', views: 1 }] }, { ...views, days: [{ day: 'x', views: 1 }] }])
+      expect(asLive({ ...good, views: bad })).toBeNull();
+  });
+
   it('refuses anything else whole', () => {
     for (const bad of [null, 'x', [], {}, { ...good, now: -1 }, { ...good, today: 1.5 }, { ...good, pages: null }, { ...good, pages: [{ path: '/', readers: 1 }] }, { ...good, days: [{ day: 'x', readers: 1 }] }])
       expect(asLive(bad)).toBeNull();

@@ -386,7 +386,14 @@ test('audience: what is missing is said, not guessed', async () => {
   };
   assert.deepEqual(await why({ CLOUDFLARE: cloudflare(), CF_API_TOKEN: '' }), { connected: false, why: 'no_key' });
   assert.deepEqual(await why({ CLOUDFLARE: cloudflare({ sites: [{ site_tag: TAG, ruleset: { zone_name: 'other.org' } }] }) }), { connected: false, why: 'no_tag' });
-  assert.deepEqual(await why({ CLOUDFLARE: cloudflare({ listStatus: 403 }) }), { connected: false, why: 'refused' });
+  // the list of sites needs a wider permission than the figures do: refused there, the figures are asked for by the website's address
+  const byHost = cloudflare({ listStatus: 403 });
+  assert.equal((await why({ CLOUDFLARE: byHost })).connected, true);
+  const asked = byHost.asked.find((a) => a.path.endsWith('/graphql')).body;
+  assert.match(asked.query, /requestHost_in: \["www\.wildlifeuniverse\.org","wildlifeuniverse\.org"\]/);
+  assert.ok(!/siteTag/.test(asked.query) && !('siteTag' in asked.variables), 'no site tag is sent');
+  // refused there as well: the refusal is what is said
+  assert.deepEqual(await why({ CLOUDFLARE: cloudflare({ listStatus: 403, answer: { data: null, errors: [{ message: 'not authorized' }] } }) }), { connected: false, why: 'refused' });
   assert.deepEqual(await why({ CLOUDFLARE: cloudflare({ answer: { errors: [{ message: 'x' }] } }) }), { connected: false, why: 'unreachable' });
   assert.deepEqual(await why({ CLOUDFLARE: cloudflare({ answer: { data: { viewer: { accounts: [] } } } }) }), { connected: false, why: 'refused' });
   // a month has 30 days, each present

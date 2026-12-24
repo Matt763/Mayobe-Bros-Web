@@ -124,6 +124,15 @@
     return { days, series, table: lineTable(series, days) };
   });
 
+  const viewed = $derived.by(() => {
+    // the same filling of empty days as for the readers
+    const rows = live?.views ? readerDays(live.views.days.map((d) => ({ day: d.day, readers: d.views })), eatDay(Date.now())) : [];
+    if (!rows.length) return null;
+    const days = rows.map((x) => x.day);
+    const series = [{ name: 'Page views', points: rows.map((x) => x.readers) }];
+    return { days, series, table: lineTable(series, days) };
+  });
+
   const on = $derived(data?.connected ? data : null);
   const view = $derived(on ? audienceView(on, new Date().toISOString().slice(0, 10)) : null);
   const tip = [`Source: ${T.source}`, T.about];
@@ -169,6 +178,26 @@
           <p class="quiet">{L.first}</p>
         {/if}
       </section>
+      {#if live.views}
+        <section class="panel" aria-labelledby="views-title" data-testid="views-today">
+          <h2 id="views-title" class="ptitle"><span>{L.views}</span><Info text={[`Source: ${L.source}`, L.viewsAbout]} /></h2>
+          <div class="nowrow"><p class="big">{formatNumber(live.views.today)}</p></div>
+          {#if live.views.pages.length}
+            <h3 class="unit">{L.viewPages}</h3>
+            <BarList rows={live.views.pages.map((p) => ({ key: p.path, label: p.title, value: p.views, title: p.path }))} />
+          {/if}
+        </section>
+        <section class="panel" data-testid="views-days">
+          {#if viewed}
+            <ChartFrame title={L.viewsChart} source={L.source} about={[L.viewsAbout]} footer={L.chartAbout} table={viewed.table}>
+              <LineChart series={viewed.series} days={viewed.days} height={180} />
+            </ChartFrame>
+          {:else}
+            <h2>{L.viewsChart}</h2>
+            <p class="quiet">The first full day, 25 December 2026, appears here the day after.</p>
+          {/if}
+        </section>
+      {/if}
     </div>
   {/if}
 
@@ -186,6 +215,7 @@
     </div>
   {:else if on && view}
     <div class="body" aria-busy={loading ? 'true' : undefined}>
+      {#if live && liveState !== 'off'}<h2 class="by" data-testid="audience-by">{T.byCloudflare}</h2>{/if}
       <StatStrip cols={3} testid="audience-figures">
         <Figure label={T.visits} value={view.figures.visits} {tip} testid="aud-visits"><p class="note">{T.ranges[on.range]}</p></Figure>
         <Figure label={T.views} value={view.figures.views} {tip} testid="aud-views"><p class="note">{T.ranges[on.range]}</p></Figure>
@@ -281,6 +311,7 @@
   .panel { padding: 1.1rem 1.25rem 1.25rem; border: 1px solid var(--t-hairline); border-radius: var(--radius); background: var(--t-surface); min-width: 0; color: var(--t-text); }
   .lists { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); align-items: start; min-width: 0; }
   h2 { margin: 0; font-size: 0.9375rem; font-weight: 500; }
+  .by { margin-top: 0.5rem; }
   .unit { margin: 0.15rem 0 0.75rem; font-size: 0.8125rem; color: var(--t-text-muted); }
   .quiet { margin: 0; font-size: 0.9375rem; color: var(--t-text-muted); }
   .say { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; padding: 1rem 1.25rem; border: 1px solid var(--t-hairline); border-radius: var(--radius); background: var(--t-surface); }

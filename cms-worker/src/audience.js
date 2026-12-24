@@ -5,6 +5,8 @@
 //   { connected: false, why: 'no_key' | 'no_tag' | 'refused' | 'unreachable' }   (200: the screen says what is missing)
 // The site tag is the site's own (SITES entry "cwaSiteTag", never the first website's CWA_SITE_TAG). Without one it is looked
 // up once in the account's Web Analytics sites by the website's host name, and remembered while the Worker lives.
+// That list needs the "Account Settings Read" permission, which a key made for figures ("Account Analytics Read") lacks: refused there,
+// the figures are asked for by the website's address instead.
 // One answer per website and range is kept for 5 minutes. Figures are Cloudflare's own (sampled; bots left out).
 import { json, error } from './http.js';
 import { requireSession } from './session.js';
@@ -20,8 +22,10 @@ const DAY_MS = 86_400_000;
 const TOP = 12;
 const DIMS = { pages: 'requestPath', referrers: 'refererHost', countries: 'countryName', devices: 'deviceType', browsers: 'userAgentBrowser' };
 
-const FILTER = '{ siteTag: $siteTag, bot: 0, datetime_geq: $start, datetime_lt: $end }';
-export const AUDIENCE_QUERY = `query Audience($accountTag: string!, $siteTag: string!, $start: Time!, $end: Time!) {
+// `hosts`: null asks by the site tag ($siteTag), a list asks by the website's own addresses
+export const audienceQuery = (hosts = null) => {
+  const FILTER = `{ ${hosts ? `requestHost_in: ${JSON.stringify(hosts)}` : 'siteTag: $siteTag'}, bot: 0, datetime_geq: $start, datetime_lt: $end }`;
+  return `query Audience($accountTag: string!, ${hosts ? '' : '$siteTag: string!, '}$start: Time!, $end: Time!) {
   viewer {
     accounts(filter: { accountTag: $accountTag }) {
       days: rumPageloadEventsAdaptiveGroups(limit: 40, filter: ${FILTER}, orderBy: [date_ASC]) { count sum { visits } dimensions { date } }
@@ -29,6 +33,7 @@ ${Object.entries(DIMS).map(([name, dim]) => `      ${name}: rumPageloadEventsAda
     }
   }
 }`;
+};
 
 const tags = new Map(); // "<account>|<host>" -> site tag
 const answers = new Map(); // "<site>|<range>" -> { at, data }
@@ -145,16 +150,25 @@ export async function audienceRoute(request, _m, env0) {
     } catch {
       throw new Off('no_key');
     }
-    const tag = await siteTag(env, account, token);
+    let tag = null;
+    let refused = null;
+    try {
+      tag = await siteTag(env, account, token);
+    } catch (e) {
+      if (!(e instanceof Off) || e.why !== 'refused') throw e;
+      refused = e;
+    }
+    const host = hostOf(env.SITE_ORIGIN);
+    const hosts = tag ? null : [...new Set([host, bare(host)])];
     const start = `${utcDay(now - (RANGES[range] - 1) * DAY_MS)}T00:00:00Z`;
     const end = new Date(now).toISOString().replace(/\.\d+Z$/, 'Z');
     const { status, body } = await ask(env, GRAPHQL_URL, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'User-Agent': 'mayobe-cms' },
-      body: JSON.stringify({ query: AUDIENCE_QUERY, variables: { accountTag: account, siteTag: tag, start, end } }),
+      body: JSON.stringify({ query: audienceQuery(hosts), variables: { accountTag: account, ...(tag ? { siteTag: tag } : {}), start, end } }),
     });
     const accounts = body?.data?.viewer?.accounts;
-    if (status !== 200 || (Array.isArray(body?.errors) && body.errors.length)) throw new Off('unreachable');
+    if (status !== 200 || (Array.isArray(body?.errors) && body.errors.length)) throw refused ?? new Off('unreachable');
     if (!Array.isArray(accounts) || !accounts.length) throw new Off('refused');
     data = shapeAudience(accounts[0], range, now);
   } catch (e) {

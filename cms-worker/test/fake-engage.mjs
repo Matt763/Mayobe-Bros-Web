@@ -160,6 +160,11 @@ export function createFakeEngage(slugs = ['dev-post-one', 'dev-post-two'], opts 
     today: 41,
     pages: [{ path: '/animals/mammals/lion/', readers: 2 }, { path: '/', readers: 1 }],
     days: Array.from({ length: 30 }, (_, i) => ({ day: new Date(Date.now() + 3 * 3600000 - (30 - i) * 86400000).toISOString().slice(0, 10), readers: 20 + ((i * 7) % 23) })),
+    views: {
+      today: 128,
+      pages: [{ path: '/animals/mammals/lion/', views: 61 }, { path: '/', views: 40 }],
+      days: Array.from({ length: 30 }, (_, i) => ({ day: new Date(Date.now() + 3 * 3600000 - (30 - i) * 86400000).toISOString().slice(0, 10), views: 90 + ((i * 11) % 47) })),
+    },
   });
   function postStats(limit) {
     const bySlug = new Map();

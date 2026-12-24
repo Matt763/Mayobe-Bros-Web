@@ -541,6 +541,12 @@ Our own counter (`js/stats.js` -> engage Worker `POST /v1/hit` -> Workers Analyt
 - **Development only:** `MAYOBE_CMS_DEV_REAL_AI=1 node cms-worker/dev.mjs ...` sends the AI key tests and the AI routes to the real providers (charged); everything else stays made up. The tests never set it.
 - **Not verified:** the new screens used signed in against the live server; any real text or picture from Anthropic, OpenAI or Gemini (no working paid key yet); a real message to a hand-added address; Wildlife audience figures (its `SITES` entry has no `cwaSiteTag`); the installed 0.3.7 app updating itself.
 
+## Wildlife page views and its Cloudflare figures (2026-12-24, owner's yes; app 0.3.13)
+
+- **Page views:** the Wildlife page script sends `POST /v1/view` once when a page is really on screen; its readers' Worker (Wildlife repository, `engage-worker/src/presence.js`, migration `0004_views.sql`) adds one to today's page and to the day's total and stores nothing about the visitor. Programs, server networks and `#stats-off` browsers are left out; one network adds at most 60 a minute in one copy of the Worker. `GET /v1/audience/live` passes it on as optional `views`. The chart starts with 25 December, the first whole day.
+- **Cloudflare figures:** the site tag is found with `rum/site_info/list`, which needs "Account Settings Read"; the setup guide asked for "Account Analytics Read" only, so the list is refused (inferred from Cloudflare's documentation, not seen live). `audience.js` then asks by address (`requestHost_in`) with the same key.
+- Not verified: Cloudflare's answer to the question by address with the live key.
+
 ## Under construction: a chosen page was saved with the switch off (2026-12-24, owner's report; app 0.3.12)
 
 The owner ticked Advertise and saved; the commit held `"pages": ["/advertise/"]` with `"enabled": false`, so the site rightly stayed open and the app said nothing. The site build was fine (a real build with the switch on covers that page only). Now `coverPage()` (`lib/siteSettings.ts`) moves the switch with the pages: ticking one turns it on, taking the last away turns it off. `coverStatus()` never calls an unsaved choice live, pages left in the list while the switch is off carry a line that says they are open, and the question before saving names the pages. GitHub Pages sends `max-age=600`, so a browser can show the old page for 10 minutes until it is refreshed; the question says so.
