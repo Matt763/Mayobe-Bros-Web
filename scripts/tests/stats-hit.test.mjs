@@ -200,11 +200,18 @@ test('the rate: only 1, 2 or 4 are taken; anything else counts as 1 and the view
   assert.equal(last().doubles[0], 1);
 });
 
+// automated requests are written one in 50 at random: the tests that look at their point make the draw succeed
+async function drawn(run) {
+  const real = Math.random;
+  Math.random = () => 0;
+  try { return await run(); } finally { Math.random = real; }
+}
+
 test('set-aside points never carry the client\'s rate', async () => {
-  await call({ ...VIEW, n: 4 }, { ua: 'curl/8.5.0' });
+  await drawn(() => call({ ...VIEW, n: 4 }, { ua: 'curl/8.5.0' }));
   await call({ k: 'e', p: '/', ev: 'nope', n: 4 });
   await call({ k: 'z', p: '/', n: 4 });
-  assert.deepEqual(pts().map((p) => [p.indexes[0], p.doubles[0]]), [['x', 1], ['x', 1], ['x', 1]]);
+  assert.deepEqual(pts().map((p) => [p.indexes[0], p.doubles[0]]), [['x', 50], ['x', 1], ['x', 1]]);
   const at = Date.parse('2026-12-13T10:00:00Z');
   for (let i = 0; i <= FLOOD_MAX; i++) await hitRoute(req({ ...VIEW, n: 4 }), env, {}, at + i);
   assert.deepEqual([last().blobs[16], last().doubles[0]], ['flood', 1]);
@@ -212,7 +219,7 @@ test('set-aside points never carry the client\'s rate', async () => {
 
 test('bots and bare scripts are set aside as x/bot_ua and still answered 204', async () => {
   for (const ua of ['Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)', 'curl/8.5.0', '', 'Mozilla/5.0 HeadlessChrome/126.0 Safari/537.36']) {
-    const r = await call(VIEW, { ua });
+    const r = await drawn(() => call(VIEW, { ua }));
     assert.equal(r.status, 204);
     assert.equal(r.text, '');
   }
@@ -223,6 +230,35 @@ test('bots and bare scripts are set aside as x/bot_ua and still answered 204', a
     assert.equal(p.blobs[14], '');
     assert.equal(p.blobs[15], '');
   }
+});
+
+test('programs are not counted: a verified crawler, a server network posing as Chrome, and only one in 50 is written', async () => {
+  const chrome = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36';
+  const programs = [
+    { ua: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ShapBot/0.1.0', cf: { verifiedBotCategory: 'AI Search', asn: 396982, country: 'US' } },
+    { ua: 'Mozilla/5.0 (compatible; ExaSearchBot/1.0; +https://crawler.exa.ai/)', cf: { verifiedBotCategory: 'Search Engine Crawler', asn: 16509 } },
+    { ua: chrome, cf: { asn: 132203, country: 'SG' } },
+  ];
+  for (const p of programs) await drawn(() => call(VIEW, p));
+  assert.deepEqual(pts().map((p) => [p.indexes[0], p.blobs[16], p.doubles[0]]), [['x', 'bot_ua', 50], ['x', 'bot_ua', 50], ['x', 'bot_ua', 50]]);
+  const real = Math.random;
+  Math.random = () => 0.5; // not drawn: nothing is written, so the day's allowance is not used up
+  try { for (const p of programs) assert.equal((await call(VIEW, p)).status, 204); } finally { Math.random = real; }
+  assert.equal(pts().length, 3);
+  // a phone on a Tanzanian mobile network and a reader behind iCloud Private Relay (Cloudflare's network) are people
+  await call(VIEW, { cf: { asn: 36908, country: 'TZ' } });
+  await call(VIEW, { ip: '104.28.1.1', cf: { asn: 13335, country: 'TZ' } });
+  assert.deepEqual(pts().slice(3).map((p) => p.indexes[0]), ['v', 'v']);
+});
+
+test('the person signal: event alive with key 1 or 2, nothing else', async () => {
+  for (const ek of ['1', '2']) {
+    await call({ k: 'e', p: '/', ev: 'alive', ek, n: 1 });
+    assert.deepEqual([last().indexes[0], last().blobs[16], last().blobs[17]], ['e', 'alive', ek]);
+    assert.ok(last().blobs[14], 'a visitor hash, so people can be counted once');
+  }
+  await call({ k: 'e', p: '/', ev: 'alive', ek: '3', n: 1 });
+  assert.equal(last().blobs[16], 'unknown_event');
 });
 
 test('bad bodies are set aside as x/bad_body: too long, not JSON, not an object, wrong kind, bad path, bad rate', async () => {

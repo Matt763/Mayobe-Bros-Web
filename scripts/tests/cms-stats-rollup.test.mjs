@@ -714,3 +714,17 @@ test('rollup: within ONE run, the day after a failed day is still rolled and sto
     assert.equal((await pageRow(env, '/a/', d)).views, 1, d);
   }
 });
+
+test('rollup: real readers of the day are the visitors behind the first person signal, not views and not repeat signals', async () => {
+  const { env } = setup([
+    v({ path: '/a/', visitor: 'h1', group: 'g' }), v({ path: '/a/', visitor: 'h2', group: 'g' }), v({ path: '/a/', visitor: 'h3', group: 'g' }),
+    point({ kind: 'e', day: D, event: 'alive', event_key: '1', visitor: 'h1', group: 'g' }),
+    point({ kind: 'e', day: D, event: 'alive', event_key: '1', visitor: 'h1', group: 'g' }),
+    point({ kind: 'e', day: D, event: 'alive', event_key: '2', visitor: 'h1', group: 'g' }),
+    point({ kind: 'e', day: D, event: 'alive', event_key: '1', visitor: 'h2', group: 'g' }),
+    point({ kind: 'x', day: D, event: 'bot_ua', rate: 50 }),
+  ]);
+  await rollupDay(env, D, { at: NOW });
+  assert.deepEqual(await all(env, "SELECT n FROM st_event_day WHERE day = ? AND kind = 'site' AND key = 'people'", D), [{ n: 2 }]);
+  assert.deepEqual(await all(env, 'SELECT bot_ua FROM st_quality_day WHERE day = ?', D), [{ bot_ua: 50 }], 'a sampled robot point stands for 50');
+});

@@ -508,7 +508,7 @@ async function overviewAnswer(env, key, clamp, now, today) {
     env.DB.prepare(JOBS_SQL).bind(lo, today),
     env.DB.prepare(SINCE_SQL).bind(NO_POINTS),
     heavy(env, 'SELECT day, SUM(views) AS v, SUM(views_est) AS e FROM st_page_day WHERE day BETWEEN ? AND ? GROUP BY day', [lo, today]),
-    env.DB.prepare("SELECT day, n FROM st_event_day WHERE kind = 'site' AND key = 'visitors' AND day BETWEEN ? AND ?").bind(lo, today),
+    env.DB.prepare("SELECT day, key, n FROM st_event_day WHERE kind = 'site' AND key IN ('visitors', 'people') AND day BETWEEN ? AND ?").bind(lo, today),
     env.DB.prepare(HOURS_SQL).bind(lo, today),
     env.DB.prepare(CONSENT_DAYS_SQL).bind(lo, today),
     heavy(env, "SELECT day, SUM(n) AS n FROM st_engage_day WHERE kind = 'read' AND day BETWEEN ? AND ? GROUP BY day",
@@ -521,7 +521,11 @@ async function overviewAnswer(env, key, clamp, now, today) {
   const live = await tryLive(async () => ({ ...(await liveHours(env, today, now)), visitors: await liveVisitors(env, today, now) }));
   const f = frame({ from: r.from, to: today, today, jobs: jobs.results, since: sinceDay, live: live ? 'ok' : 'failed' });
   const pv = new Map(pages.results.map((x) => [x.day, x]));
-  const vis = new Map(visitors.results.map((x) => [x.day, num(x.n)]));
+  const vis = new Map(visitors.results.filter((x) => x.key === 'visitors').map((x) => [x.day, num(x.n)]));
+  // real readers per finished day (today is on Real time); a day before the signal existed is null, never 0
+  const ppl = new Map(visitors.results.filter((x) => x.key === 'people').map((x) => [x.day, num(x.n)]));
+  const peopleSeries = [...f.data, ...f.gaps].filter((d) => d !== today).sort().map((d) => ({ day: d, people: ppl.get(d) ?? null }));
+  const peopleDays = peopleSeries.filter((x) => x.people !== null);
   const series = [];
   let views = 0, viewsEst = 0, visSum = 0;
   for (const d of f.data) {
@@ -590,6 +594,9 @@ async function overviewAnswer(env, key, clamp, now, today) {
     cards: { views, viewsEst, avgDailyVisitors: mean(visSum, f.data.length), visitorsAtLeast: estimated.length > 0 },
     series,
     visitorsSeries,
+    people: peopleDays.length
+      ? { since: peopleDays[0].day, days: peopleDays.length, avg: mean(peopleDays.reduce((a, x) => a + x.people, 0), peopleDays.length), series: peopleSeries }
+      : null,
     complete: cw ? win('complete') : null,
     previous: cw ? win('previous') : null,
     // today so far: never part of a comparison; null when the live figures could not be read
@@ -611,12 +618,14 @@ export async function realtimeRoute(request, _m, env) {
   return json(await shared(env, 'realtime', () => realtimeBody(env), { keep: (b) => b.available === true }));
 }
 
-// The last 30 minutes and today so far, from AE, in 4 questions at most (every other one is cached longer):
+// The last 30 minutes and today so far, from AE, in 7 questions at most (every other one is cached longer):
 //   1 every counted view of the window, grouped by its second, page, rate, flags, channel, referrer host, country, screen and
 //     browser: the per-minute series, the pages, sources, channels, countries, devices, browsers, the consent-accept flag
 //     and the latest arrivals are all worked out from this ONE answer (a group is one view or a few identical ones)
 //   2 the 30-minute visitors (distinct hashes of exact views)                     shared 30 s
 //   3, 4 today's views by hour and today's distinct visitors (liveHours, liveVisitors; shared with overview and posts) 30 s
+//   5, 6 people (distinct visitors with the person signal) in the last 5 and 30 minutes        shared 30 s
+//   7 automated requests set aside in the last 30 minutes (sampled and weighted)               shared 30 s
 // 1 is the core: if it fails, or any row is in a shape this code does not read, the whole answer is "unavailable" (never
 // zeros). 2 to 4 fail alone: their part is null and named in sectionsUnavailable. No identifier of a reader is ever read
 // (the distinct counts are COUNTs); an arrival row holds time, page, country, channel and device class only.
@@ -629,12 +638,23 @@ async function realtimeBody(env) {
   const base = { source: 'counter', tz: TZ, range, estimated: [], asOf: new Date(now).toISOString() };
   // Not available: AE down or not configured, or an answer whose shape is not the one this code reads (not checked
   // against live AE yet). Never silent zeros: the screen says the real-time figures are unavailable and why.
+  // what the counter is doing: 1 every view, 2 or 4 one view in that many, 0 off (the last rate the guard committed)
+  let rate = null;
+  try {
+    const row = await env.DB.prepare('SELECT rate FROM st_rate_log WHERE commit_oid IS NOT NULL ORDER BY at DESC, rowid DESC LIMIT 1').first();
+    rate = row ? num(row.rate) : null;
+  } catch (e) { console.error('stats rate read failed', e && e.message ? e.message : e); }
   const unavailable = (reason) => ({
-    ...base, gaps: [today], states: [{ day: today, state: 'live_unavailable' }], partial: false,
+    counting: { rate }, ...base, gaps: [today], states: [{ day: today, state: 'live_unavailable' }], partial: false,
     available: false, realtime: { unavailable: true, reason }, minutes: [], pages: [], channels: [], countries: [], truncated: false,
   });
   const where = [{ col: 'kind', value: 'v' }, { col: 'flags', op: 'IN', value: FLAG_SETS.page }];
-  const [a, d, th, tv] = await Promise.allSettled([
+  // a person signal from a visitor (js/stats.js): counted by distinct visitor, over 5 and 30 minutes
+  const peopleSince = (from) => aeQuery(env, aeSelect(env, {
+    select: [{ agg: 'distinct', col: 'visitor', as: 'dv' }],
+    where: [{ col: 'kind', value: 'e' }, { col: 'event', value: 'alive' }, { col: 'visitor', op: '!=', value: '' }], since: from, until,
+  }));
+  const [a, d, th, tv, p5, p30, au] = await Promise.allSettled([
     aeQuery(env, aeSelect(env, {
       select: [
         { timestamp: true, as: 't' }, { col: 'path' }, { col: 'rate' }, { col: 'flags' }, { col: 'channel' }, { col: 'ref' },
@@ -648,6 +668,11 @@ async function realtimeBody(env) {
     })), { slow: true }),
     liveHours(env, today, now),
     liveVisitors(env, today, now),
+    shared(env, 'rt-people5', () => peopleSince(Math.floor(now / 60e3) * 60e3 - 4 * 60e3), { slow: true }),
+    shared(env, 'rt-people30', () => peopleSince(since), { slow: true }),
+    shared(env, 'rt-automated', () => aeQuery(env, aeSelect(env, {
+      select: [{ agg: 'weighted', as: 'w' }], where: [{ col: 'kind', value: 'x' }, { col: 'event', value: 'bot_ua' }], since, until,
+    })), { slow: true }),
   ]);
   if (a.status !== 'fulfilled') return unavailable('ae_unavailable');
 
@@ -722,10 +747,20 @@ async function realtimeBody(env) {
   if (todayOut === null) sectionsUnavailable.push('today');
   else if (todayOut.visitors === null && !sectionsUnavailable.includes('visitors')) sectionsUnavailable.push('visitors');
 
+  const count = (s, key) => (s.status === 'fulfilled' ? num(s.value?.[0]?.[key]) : null);
+  const people5 = count(p5, 'dv');
+  const people30 = count(p30, 'dv');
+  const automated30 = count(au, 'w');
+  if (people5 === null || people30 === null) sectionsUnavailable.push('people');
+  if (automated30 === null) sectionsUnavailable.push('automated');
+
   return {
     ...base, gaps: [], states: [], partial, available: true, realtime: { unavailable: false },
+    counting: { rate },
+    now: { minutes: 5, people: people5 },
+    automated30,
     window: { from: new Date(since).toISOString(), to: new Date(until).toISOString(), minutes: 30 },
-    last30: { views: last.views, viewsEst: last.viewsEst, visitors: visitors30 },
+    last30: { views: last.views, viewsEst: last.viewsEst, visitors: visitors30, people: people30 },
     today: todayOut,
     minutes: [...minutes.values()],
     pages: pages.rows,

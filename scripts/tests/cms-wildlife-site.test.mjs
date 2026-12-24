@@ -210,6 +210,7 @@ test('roles: a publisher is refused on settings, pictures and reactions; another
     ['PUT', '/media/new-one.webp', undefined, PICTURE],
     ['DELETE', '/media/toad-1.webp'],
     ['GET', '/audience/reactions'],
+    ['GET', '/audience/live'],
   ];
   const commits = wildlife.commits.length;
   for (const [m, p, body, raw] of routes) {
@@ -239,6 +240,7 @@ test('roles: a publisher is refused on settings, pictures and reactions; another
     assert.equal(r.json.error, 'not_for_this_site');
   }
   assert.equal((await call(env, 'GET', '/v1/sites/mayobe/audience/reactions', { token: owner })).json.error, 'not_for_this_site');
+  assert.equal((await call(env, 'GET', '/v1/sites/mayobe/audience/live', { token: owner })).json.error, 'not_for_this_site');
   assert.equal((await call(env, 'POST', '/v1/sites/mayobe/iucn/verify', { token: owner, body: { scientific: 'Panthera leo' } })).status, 404);
   assert.equal((await call(env, 'GET', '/v1/media', { token: owner })).status, 404);
 
@@ -853,6 +855,55 @@ test('pictures: one is removed in one commit, unless an open draft of this websi
   // a draft that is published or discarded no longer holds a picture back
   await env.DB.prepare("UPDATE site_drafts SET status = 'published' WHERE site = 'wildlife'").run();
   assert.equal((await del('toad-1.webp')).status, 200);
+});
+
+// ---------- who is reading now ----------
+
+test('live: the readers of this website now, rebuilt field by field, with each page\'s title', async () => {
+  const { env, wEngage, mEngage } = setup();
+  const admin = await member(env, 'admin@example.com', 'Ada Admin', 'admin');
+  wEngage.setLive({
+    now: 2, last30: 5, today: 12, secret: 'never shown',
+    pages: [{ path: '/animals/mammals/lion/', readers: 1, secret: 'never shown' }, { path: '/', readers: 1 }, { path: '/not-in-the-index/', readers: 1 }],
+    days: [{ day: '2026-12-22', readers: 30 }, { day: '2026-12-23', readers: 41, secret: 'x' }],
+  });
+  const r = await call(env, 'GET', `${W}/audience/live`, { token: admin });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.deepEqual(r.json, {
+    now: 2, last30: 5, today: 12,
+    pages: [{ path: '/animals/mammals/lion/', title: 'Lion', readers: 1 }, { path: '/', title: 'Home page', readers: 1 }, { path: '/not-in-the-index/', title: '/not-in-the-index/', readers: 1 }],
+    days: [{ day: '2026-12-22', readers: 30 }, { day: '2026-12-23', readers: 41 }],
+  });
+  assert.deepEqual(wEngage.log, ['GET /v1/admin/live']);
+  assert.deepEqual(mEngage.log, [], 'the first website\'s readers\' Worker is never asked');
+  wEngage.setLive(null);
+  const own = await call(env, 'GET', `${W}/audience/live`, { token: admin });
+  assert.equal(own.status, 200, JSON.stringify(own.json));
+  assert.equal(own.json.now, 3);
+});
+
+test('live: a readers\' Worker that does not count yet says so; a wrong answer is refused whole', async () => {
+  const { env, wEngage } = setup();
+  const owner = await member(env, 'owner@example.com', 'Olu Owner', 'owner');
+  wEngage.setLive({ error: 'Not found.' }, 404);
+  const old = await call(env, 'GET', `${W}/audience/live`, { token: owner });
+  assert.equal(old.status, 503);
+  assert.equal(old.json.error, 'live_off');
+  const good = { now: 0, last30: 0, today: 0, pages: [], days: [] };
+  const bad = [
+    'text', [], {},
+    { ...good, now: -1 }, { ...good, today: 1.5 }, { ...good, last30: '3' }, { ...good, pages: 'x' }, { ...good, days: null },
+    { ...good, pages: [null] }, { ...good, pages: [{ path: 'https://evil.test/', readers: 1 }] }, { ...good, pages: [{ path: '/a/', readers: -1 }] },
+    { ...good, pages: Array.from({ length: 11 }, () => ({ path: '/a/', readers: 1 })) },
+    { ...good, days: [{ day: 'yesterday', readers: 1 }] }, { ...good, days: [{ day: '2026-12-23', readers: null }] },
+    { ...good, days: Array.from({ length: 32 }, () => ({ day: '2026-12-23', readers: 1 })) },
+  ];
+  for (const b of bad) {
+    wEngage.setLive(b);
+    const r = await call(env, 'GET', `${W}/audience/live`, { token: owner });
+    assert.equal(r.status, 502, JSON.stringify(b).slice(0, 80));
+    assert.equal(r.json.error, 'bad_upstream');
+  }
 });
 
 // ---------- readers' reactions ----------

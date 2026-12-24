@@ -33,6 +33,7 @@ import { WILDLIFE_ROUTES } from './wildlife.js';
 import { WILDLIFE_SITE_ROUTES } from './wildlife-site.js';
 import { WILDLIFE_MEDIA_ROUTES } from './wildlife-media.js';
 import { reactionsRoute } from './wildlife-reactions.js';
+import { liveRoute } from './wildlife-live.js';
 import { iucnVerifyRoute } from './iucn.js';
 import { aiRoute, aiTextRoute, aiImageRoute } from './ai.js';
 import { feedRoute as commentsFeedRoute, listRoute as commentsListRoute, approveRoute as commentApproveRoute, spamRoute as commentSpamRoute, deleteRoute as commentDeleteRoute, replyRoute as commentReplyRoute } from './comments.js';
@@ -228,6 +229,7 @@ const WILDLIFE_MORE = [
   ...WILDLIFE_SITE_ROUTES,
   ...WILDLIFE_MEDIA_ROUTES,
   ['GET', /^\/v1\/audience\/reactions$/, reactionsRoute],
+  ['GET', /^\/v1\/audience\/live$/, liveRoute],
   ['POST', /^\/v1\/iucn\/verify$/, iucnVerifyRoute],
 ];
 
