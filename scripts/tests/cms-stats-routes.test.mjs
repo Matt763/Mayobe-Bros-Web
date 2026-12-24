@@ -442,7 +442,7 @@ test('stats routes: each request uses at most two D1 batches after the session a
     assert.ok(calls <= 6, `${path}: ${calls} D1 calls`); // whose website it is (1, src/sites.js guardFirstSite) + session (2, or 3 when it refreshes seen_at) + 2 batches (light, then heavy)
     // the real-time answer asks 4 (its window, its visitors, today's hours and today's visitors); the dim routes 2 (today's keys and
     // hours); the others 2 or fewer. Production shares these for 10 to 30 s (LIVE_CACHE_MS is 0 in these tests).
-    assert.ok(ae.queries.length - q0 <= (path.includes('/realtime') ? 4 : 2), `${path}: ${ae.queries.length - q0} AE questions`);
+    assert.ok(ae.queries.length - q0 <= (path.includes('/realtime') ? 7 : 2), `${path}: ${ae.queries.length - q0} AE questions`);
   }
 });
 
@@ -509,12 +509,12 @@ test('stats events: counter and engage come back as two objects, estimates apart
   assert.deepEqual(r.json.sourceOf, { counter: 'counter', counterEst: 'counter', engage: 'engage' });
 });
 
-test('stats realtime: the last 30 minutes per minute, pages with titles, sources, devices, browsers and arrivals (4 AE questions)', async () => {
+test('stats realtime: the last 30 minutes per minute, pages with titles, sources, devices, browsers and arrivals (7 AE questions)', async () => {
   const { env, t, ae } = await world();
   const q0 = ae.queries.length;
   const r = await get(env, t.owner, '/v1/stats/realtime');
   assert.equal(r.status, 200);
-  assert.equal(ae.queries.length - q0, 4);
+  assert.equal(ae.queries.length - q0, 7);
   assert.equal(r.json.available, true);
   assert.deepEqual(r.json.sectionsUnavailable, []);
   assert.equal(r.json.minutes.length, 30);
@@ -525,7 +525,8 @@ test('stats realtime: the last 30 minutes per minute, pages with titles, sources
   assert.ok(Date.parse(r.json.minutes[29].at) <= Date.now() && Date.now() - Date.parse(r.json.minutes[29].at) < 60e3 + 1000);
   assert.equal(r.json.window.minutes, 30);
   assert.equal(r.json.window.from, r.json.minutes[0].at);
-  assert.deepEqual(r.json.last30, { views: 3, viewsEst: 4, visitors: 2 });
+  assert.deepEqual(r.json.last30, { views: 3, viewsEst: 4, visitors: 2, people: 0 });
+  assert.deepEqual([r.json.now, r.json.automated30, r.json.counting], [{ minutes: 5, people: 0 }, 0, { rate: null }]);
   assert.deepEqual(r.json.today, { day: TODAY, since: new Date(Date.parse(`${TODAY}T00:00:00Z`) - 3 * 3600e3).toISOString(), until: r.json.today.until, views: 3, viewsEst: 4, visitors: 2 });
   assert.match(r.json.today.until, /^\d\d:\d\d$/);
   assert.match(r.json.asOf, /^\d{4}-\d\d-\d\dT/);
@@ -571,7 +572,7 @@ test('stats realtime: the 15 latest arrivals only; a window with no views is 30 
   assert.deepEqual(e.json.arrivals, []);
   assert.equal(e.json.minutes.length, 30);
   assert.ok(e.json.minutes.every((m) => m.views === 0 && m.viewsEst === 0));
-  assert.deepEqual(e.json.last30, { views: 0, viewsEst: 0, visitors: 0 });
+  assert.deepEqual(e.json.last30, { views: 0, viewsEst: 0, visitors: 0, people: 0 });
 });
 
 test('stats realtime: a failing optional question names its part and the rest still answers', async () => {
@@ -582,8 +583,10 @@ test('stats realtime: a failing optional question names its part and the rest st
   const r = await get(env, t.owner, '/v1/stats/realtime');
   assert.equal(r.status, 200);
   assert.equal(r.json.available, true);
-  assert.deepEqual(r.json.sectionsUnavailable, ['visitors']);
+  assert.deepEqual(r.json.sectionsUnavailable, ['visitors', 'people']);
   assert.equal(r.json.last30.visitors, null);
+  assert.equal(r.json.last30.people, null);
+  assert.equal(r.json.now.people, null);
   assert.equal(r.json.today.visitors, null);
   assert.equal(r.json.last30.views, 3);
   assert.equal(r.json.arrivals.length, 5);
@@ -604,7 +607,7 @@ test('stats realtime: the answer is shared for 10 s per server (one question set
   const q0 = ae.queries.length;
   const a = await get(env, t.owner, '/v1/stats/realtime');
   const q1 = ae.queries.length;
-  assert.equal(q1 - q0, 4);
+  assert.equal(q1 - q0, 7);
   const b = await get(env, t.owner, '/v1/stats/realtime');
   assert.equal(ae.queries.length, q1, 'the second request in the same 10 s asked AE nothing');
   assert.deepEqual(b.json, a.json);
@@ -618,6 +621,38 @@ test('stats realtime: the answer is shared for 10 s per server (one question set
   ae.fail = null;
   assert.equal((await get(env, t.owner, '/v1/stats/realtime')).json.available, true);
   resetLiveCache();
+});
+
+test('stats realtime: people are the visitors who sent the person signal, robots are said apart, and the counter rate is told', async () => {
+  const ago = (min) => Date.now() - min * 60e3;
+  const base = { day: TODAY, hour: eatHour(NOW), path: pathOf('peters-guide'), channel: 'direct', country: 'TZ' };
+  const s = setup({ ae: [
+    point({ ...base, kind: 'v', visitor: 'a', group: 'g', timestamp: ago(1) }),
+    point({ ...base, kind: 'v', visitor: 'b', group: 'g', timestamp: ago(1) }),
+    point({ ...base, kind: 'e', event: 'alive', event_key: '1', visitor: 'a', group: 'g', timestamp: ago(1) }),
+    point({ ...base, kind: 'e', event: 'alive', event_key: '2', visitor: 'a', group: 'g', timestamp: ago(1) }), // the same person again
+    point({ ...base, kind: 'e', event: 'alive', event_key: '1', visitor: 'c', group: 'g', timestamp: ago(20) }), // earlier, not "now"
+    point({ kind: 'x', day: TODAY, hour: eatHour(NOW), event: 'bot_ua', rate: 50, timestamp: ago(2) }),
+  ] });
+  const t = await team(s.env);
+  await s.env.DB.prepare("INSERT INTO st_rate_log (at, utc_day, rate, reason, commit_oid) VALUES (1, '2026-12-13', 4, 'committed: x', 'abc'), (2, '2026-12-13', 0, 'limit: y', NULL)").run();
+  const r = await get(s.env, t.owner, '/v1/stats/realtime');
+  assert.deepEqual(r.json.now, { minutes: 5, people: 1 });
+  assert.equal(r.json.last30.people, 2);
+  assert.equal(r.json.automated30, 50);
+  assert.deepEqual(r.json.counting, { rate: 4 }, 'the last rate that was really committed');
+});
+
+test('stats overview: real readers per finished day, and null before the signal existed', async () => {
+  const { env, t } = await world();
+  const d = (n) => new Date(Date.parse(`${TODAY}T00:00:00Z`) - n * 86400e3).toISOString().slice(0, 10);
+  const before = await get(env, t.owner, '/v1/stats/overview?range=week');
+  assert.equal(before.json.people, null);
+  await env.DB.prepare("INSERT INTO st_event_day (day, kind, key, n, n_est) VALUES (?, 'site', 'people', 10, 0), (?, 'site', 'people', 30, 0)").bind(d(1), d(2)).run();
+  const r = await get(env, t.owner, '/v1/stats/overview?range=week');
+  assert.deepEqual([r.json.people.since, r.json.people.days, r.json.people.avg], [d(2), 2, 20]);
+  assert.deepEqual(r.json.people.series.filter((x) => x.people !== null), [{ day: d(2), people: 30 }, { day: d(1), people: 10 }]);
+  assert.ok(r.json.people.series.every((x) => x.day !== TODAY));
 });
 
 test('stats quality: job states, rate log, budget and cap time, with secrets masked and no raw tokens', async () => {

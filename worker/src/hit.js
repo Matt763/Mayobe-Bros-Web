@@ -29,16 +29,17 @@
 //     b15 visitorHash  sha(day|net|os-browser|salt).slice(0,16); '' when the request carries DNT: 1 or Sec-GPC: 1, when the salt could
 //                      not be had, and on every x point
 //     b16 groupHash    sha('g'|day|net|os-browser|salt).slice(0,12); '' in the same cases as b15 (it is an identity of the same reach)
-//     b17 event        e: the event kind (stats.js EVENTS); x: the reason bot_ua | flood | bad_body | unknown_event; v: ''
+//     b17 event        e: the event kind (stats.js EVENTS; 'alive' = a person is on the page); x: the reason bot_ua | flood | bad_body | unknown_event; v: ''
 //     b18 eventKey     e: eventKey(ev, ek); otherwise ''
 //     b19 flags        comma list in this order of: 404 (f=1), land (l=1), dnt (header DNT: 1 or Sec-GPC: 1), ca (c='a'), nosalt (the salt store failed:
 //                      the view still counts, with no hashes); '' when none. On x points: ''.
 //     b20 spare        ''
-//   doubles: [d1 rate, d2 hour]   rate = n when n is 1, 2 or 4, else 1 (the hit stands for that many views); always 1 on an x point; hour = Dar es Salaam hour 0-23 (eatHour)
+//   doubles: [d1 rate, d2 hour]   rate = n when n is 1, 2 or 4, else 1 (the hit stands for that many views); on an x point 1, or AUTOMATED_SAMPLE on a 'bot_ua' point (one in that many is written); hour = Dar es Salaam hour 0-23 (eatHour)
 //   On an x point only b1, b2 (when clean), b17 and the doubles are filled; every other blob is ''.
 //   net = visitorNet(CF-Connecting-IP) (an IPv6 /64 is one network); os-browser = browserClass(ua) from reads.js.
 //
-// Set aside (kind x, so the data-quality panel can count them): bot_ua (isBotUa: crawler names, headless tools, bare scripts), flood
+// Set aside (kind x, so the data-quality panel can count them): bot_ua (isAutomated: crawler names, headless tools, bare scripts,
+// Cloudflare-verified crawlers, server-rental networks; sampled), flood
 // (one network + browser kind sent more than FLOOD_MAX hits within FLOOD_WINDOW_MS to this isolate), bad_body (over BODY_MAX, not a JSON
 // object, unknown k, unclean path, u not an object), unknown_event (k='e' with an unknown kind or an unacceptable key).
 //
@@ -66,7 +67,7 @@
 //     most 16 KB per data point, 250 data points per invocation, data kept three months)
 import { readJson, sha, siteOrigin, visitorNet } from './util.js';
 import { browserClass } from './reads.js';
-import { eatDay, eatHour, cleanPath, refHost, utm, channel, screenClass, uaFamily, isBotUa, eventKey, EVENTS } from './stats.js';
+import { eatDay, eatHour, cleanPath, refHost, utm, channel, screenClass, uaFamily, isAutomated, eventKey, EVENTS } from './stats.js';
 
 export const BODY_MAX = 1000;
 export const RATES = Object.freeze([1, 2, 4]); // the only rates the budget guard (content/stats-rate.json) ever publishes
@@ -155,12 +156,15 @@ const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 function write(env, point) {
   try { env.STATS.writeDataPoint(point); } catch (err) { console.error('stats write failed', err && err.message ? err.message : err); }
 }
-function setAside(env, day, hour, path, reason) {
+// Automated requests are too many to write one by one (they used up the day's allowance and switched the counter off for readers):
+// one in AUTOMATED_SAMPLE is written, weighted so the totals stay right.
+export const AUTOMATED_SAMPLE = 50;
+function setAside(env, day, hour, path, reason, weight = 1) {
   const blobs = new Array(20).fill('');
   blobs[0] = day;
   blobs[1] = path || '';
   blobs[16] = reason;
-  write(env, { indexes: ['x'], blobs, doubles: [1, hour] });
+  write(env, { indexes: ['x'], blobs, doubles: [weight, hour] });
 }
 
 // Parses and checks the body. Returns { ok: false, path } or { ok: true, b, path, rate, u }.
@@ -177,7 +181,7 @@ async function readBody(request) {
 }
 
 export async function hitRoute(request, env, ctx, opts = {}) {
-  const { at = Date.now(), cors = {} } = typeof opts === 'number' ? { at: opts } : opts;
+  const { at = Date.now(), cors = {}, random = Math.random } = typeof opts === 'number' ? { at: opts } : opts;
   const done = new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store', ...cors } });
   if (!env.STATS || typeof env.STATS.writeDataPoint !== 'function') return done; // no binding: count nothing, make no salt
   const day = eatDay(at);
@@ -188,7 +192,10 @@ export async function hitRoute(request, env, ctx, opts = {}) {
   const { b, path, rate, u } = body;
 
   const ua = request.headers.get('User-Agent') || '';
-  if (isBotUa(ua)) { setAside(env, day, hour, path, 'bot_ua'); return done; }
+  if (isAutomated(ua, request.cf)) {
+    if (random() < 1 / AUTOMATED_SAMPLE) setAside(env, day, hour, path, 'bot_ua', AUTOMATED_SAMPLE);
+    return done;
+  }
 
   let ev = '';
   let ek = '';

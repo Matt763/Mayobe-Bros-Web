@@ -326,7 +326,7 @@ test('the blog side: shell tokens, robots.txt, and nothing links to the Worker w
   // a sitemap index may not list another index, so the root sitemap never lists the Worker's; robots.txt names it when the pages may be indexed
   assert.ok(!fs.readFileSync(path.join(ROOT, 'sitemap.xml'), 'utf8').includes('/results/sitemap.xml'), 'the root sitemap does not list the Worker sitemap');
   const live = config.resultsData.pages && config.resultsData.index !== 'off';
-  assert.equal(robots.includes('Sitemap: https://mayobebros.com/results/sitemap-schools.xml'), !!live, 'robots.txt names the school sitemap exactly when its pages may be indexed');
+  assert.equal(robots.includes('Sitemap: https://mayobebros.com/results/sitemap-schools.xml'), live && config.resultsData.index === 'all', 'robots.txt names the school sitemap exactly when school pages may be indexed');
   assert.equal(robots.includes('Sitemap: https://mayobebros.com/results/sitemap-hubs.xml'), !!live, 'robots.txt names the list sitemap exactly when its pages may be indexed');
   assert.ok(!robots.includes('Sitemap: https://mayobebros.com/results/sitemap.xml'), 'the combined Worker sitemap repeats the two others and is not named');
   if (!config.resultsData.pages) {

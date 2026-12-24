@@ -6,7 +6,18 @@
   // names its source in the "i". Not connected: one sentence that says what is missing.
   // Under it, what readers left on the posts (comments and the four reactions, from the website's own comments server): asked
   // once. A website with no comments server shows no such card at all.
-  import { onMount } from 'svelte';
+  // At the top, who is reading now and the real readers of each day, from the same server (lib/wildLive.ts). That card alone
+  // asks again by itself: every 30 s with the focus, every 120 s without it, never while hidden or locked.
+  import { onDestroy, onMount } from 'svelte';
+  import { get } from 'svelte/store';
+  import { locked } from '../lib/stores';
+  import { createPoller } from '../lib/realtimePoller';
+  import type { CallResult } from '../../shared/ipc';
+  import { asLive, liveOff, liveNoteText, readerDays, LIVE_TEXT as L, type Live } from '../lib/wildLive';
+  import { peopleNowText } from '../lib/statsLive';
+  import { eatDay } from '../lib/stats';
+  import { lineTable } from '../charts/scale';
+  import Info from './stats/Info.svelte';
   import { siteCms, safe } from '../lib/cms';
   import { siteNow } from '../lib/sites';
   import { asAudience, audienceView, barsOf, whyText, canRetry, AUDIENCE_TEXT as T, type Audience, type AudienceRange, type AudienceList } from '../lib/audience';
@@ -57,9 +68,60 @@
     reactions = r.ok ? asReactions(r.data) : null;
     reactionsState = reactions ? 'ok' : !r.ok && reactionsOff(r) ? 'off' : 'failed';
   }
+  // who is reading now: 'off' = this website or server does not count yet (nothing is shown)
+  let live = $state<Live | null>(null);
+  let liveState = $state<'loading' | 'ok' | 'off' | 'failed'>('loading');
+  const poller = createPoller<CallResult>({
+    take: () => liveState !== 'off',
+    fetch: () => safe(() => cms.call('audience.live')),
+    apply: (r) => {
+      const next = r.ok ? asLive(r.data) : null;
+      if (next) {
+        live = next;
+        liveState = 'ok';
+      } else if (!r.ok && liveOff(r)) {
+        liveState = 'off';
+      } else {
+        liveState = 'failed'; // figures already on screen stay
+      }
+    },
+    visible: typeof document === 'undefined' || document.visibilityState === 'visible',
+    focused: typeof document === 'undefined' || document.hasFocus(),
+    locked: get(locked),
+    intervalMs: 30_000,
+  });
+  const onVisibility = () => poller.setVisible(document.visibilityState === 'visible');
+  const onFocus = () => poller.setFocused(true);
+  const onBlur = () => poller.setFocused(false);
+  const onInput = () => poller.input();
+  const INPUTS = ['pointerdown', 'keydown', 'wheel', 'pointermove'] as const;
+  const offLocked = locked.subscribe((l) => poller.setLocked(l));
+
   onMount(() => {
     void load();
     void loadReactions();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    for (const e of INPUTS) window.addEventListener(e, onInput, { passive: true });
+    void poller.start();
+  });
+  onDestroy(() => {
+    poller.destroy();
+    offLocked();
+    if (typeof document === 'undefined') return;
+    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('focus', onFocus);
+    window.removeEventListener('blur', onBlur);
+    for (const e of INPUTS) window.removeEventListener(e, onInput);
+  });
+
+  const readers = $derived.by(() => {
+    const rows = live ? readerDays(live.days, eatDay(Date.now())) : [];
+    if (!rows.length) return null;
+    const days = rows.map((x) => x.day);
+    const series = [{ name: 'Real readers', points: rows.map((x) => x.readers) }];
+    return { days, series, table: lineTable(series, days) };
   });
 
   const on = $derived(data?.connected ? data : null);
@@ -68,7 +130,8 @@
 </script>
 
 <div class="aud" data-testid="wild-audience">
-  <PageHeader title={T.title} subtitle={T.subtitle(site?.name ?? 'the website')}>
+  <!-- with the live card on top, not every figure on the screen is Cloudflare's: each says its own source -->
+  <PageHeader title={T.title} subtitle={live && liveState !== 'off' ? `Readers of ${site?.name ?? 'the website'}` : T.subtitle(site?.name ?? 'the website')}>
     {#snippet actions()}
       <div class="seg" role="group" aria-label="Range">
         {#each RANGES as r (r)}
@@ -77,6 +140,37 @@
       </div>
     {/snippet}
   </PageHeader>
+
+  {#if liveState === 'failed' && !live}
+    <p class="quiet live-failed" role="status" data-testid="live-failed">{L.failed} <button type="button" class="link-btn" onclick={() => void poller.refresh()}>{L.retry}</button></p>
+  {:else if live && liveState !== 'off'}
+    <div class="live">
+      <section class="panel" aria-labelledby="live-title" data-testid="live-now">
+        <h2 id="live-title" class="ptitle"><span>{L.title}</span><Info text={[`Source: ${L.source}`, L.about]} /></h2>
+        <div class="nowrow">
+          <p class="big" data-testid="live-count">{formatNumber(live.now)}</p>
+          <div class="nowwords">
+            <p>{peopleNowText(live.now)}</p>
+            <p class="note" data-testid="live-note">{liveNoteText(live)}</p>
+          </div>
+        </div>
+        {#if live.pages.length}
+          <h3 class="unit">{L.pages}</h3>
+          <BarList rows={live.pages.map((p) => ({ key: p.path, label: p.title, value: p.readers, title: p.path }))} />
+        {/if}
+      </section>
+      <section class="panel" data-testid="live-days">
+        {#if readers}
+          <ChartFrame title={L.chart} source={L.source} about={[L.about]} footer={L.chartAbout} table={readers.table}>
+            <LineChart series={readers.series} days={readers.days} height={180} />
+          </ChartFrame>
+        {:else}
+          <h2>{L.chart}</h2>
+          <p class="quiet">{L.first}</p>
+        {/if}
+      </section>
+    </div>
+  {/if}
 
   {#if loading && !data}
     <Loader label="Loading the audience figures" />
@@ -165,6 +259,14 @@
 
 <style>
   .aud { min-width: 0; }
+  .live { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); align-items: start; margin-bottom: 1rem; min-width: 0; }
+  .live-failed { margin-bottom: 1rem; }
+  .ptitle { display: flex; align-items: center; gap: 0.4rem; }
+  .nowrow { display: flex; align-items: center; gap: 1rem; margin: 0.5rem 0 0.75rem; }
+  .big { margin: 0; font-size: 2.75rem; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .nowwords p { margin: 0; font-size: 0.9375rem; }
+  .nowwords .note { font-size: 0.8125rem; color: var(--t-text-muted); }
+  h3.unit { font-weight: 500; }
   .rx { margin-top: 1rem; }
   .rx-failed { margin-top: 1rem; }
   .rx-cards { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); margin-bottom: 1rem; }

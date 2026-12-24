@@ -229,7 +229,7 @@ test('cleanTerm: hostile input', () => {
 });
 
 test('EVENTS and eventKey', () => {
-  assert.deepEqual(EVENTS, ['pdf_open', 'results_centre', 'results_cand', 'search', 'search_none']);
+  assert.deepEqual(EVENTS, ['pdf_open', 'results_centre', 'results_cand', 'search', 'search_none', 'alive']);
   assert.ok(Object.isFrozen(EVENTS));
   assert.equal(eventKey('results_centre', 'csee-2025'), 'csee-2025');
   assert.equal(eventKey('results_cand', 'PSLE-2024'), 'psle-2024');

@@ -134,8 +134,8 @@ test('the numbers written in CLAUDE.md are the numbers in the code', () => {
   }
   // the size limits of js/stats.js that stats-client.test.mjs pins
   const t = read('scripts/tests/stats-client.test.mjs');
-  assert.ok(/gz < 3072/.test(t) && /byteLength\(SRC\) < 7168/.test(t), 'the limits changed in stats-client.test.mjs: update the docs');
-  assert.ok(s.includes('7,168') && s.includes('3,072'));
+  assert.ok(/gz < 3584/.test(t) && /byteLength\(SRC\) < 8704/.test(t), 'the limits changed in stats-client.test.mjs: update the docs');
+  assert.ok(s.includes('8,704') && s.includes('3,584'));
 });
 
 test('the rollback and the never-edit rule are written down', () => {

@@ -12,7 +12,7 @@
   ],
   "vars": {
     // off | hubs | all. Keep "off" until the owner decides to let search engines see these pages (README, "Turning indexing on").
-    "RESULTS_INDEX": "all",
+    "RESULTS_INDEX": "hubs",
     // The first exam year that may be indexed ("" = every year). A roll-out knob for "hubs" and "all": start with the newest years (for example "2023"),
     // deploy, watch Search Console, then lower it. Older years stay noindex and out of the sitemaps. Works with the cache key: nothing to purge.
     "RESULTS_INDEX_FROM": "",

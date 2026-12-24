@@ -231,7 +231,7 @@ export async function rollupDay(env, day, { at = Date.now() } = {}) {
   // 7. sources per page (exact views)
   const src = await ask('sources', { select: [{ col: 'path' }, { col: 'channel' }, n], where: V([page, { col: 'rate', value: 1 }]), groupBy: true, orderBy: byN, limit: SRC_LIMIT });
   // 8. events
-  const events = await ask('events', { select: [{ col: 'event' }, { col: 'event_key', as: 'ekey' }, { col: 'rate' }, n, w], where: [{ col: 'kind', value: 'e' }, { col: 'day', value: day }], groupBy: true, orderBy: byW, limit: EVENT_LIMIT });
+  const events = await ask('events', { select: [{ col: 'event' }, { col: 'event_key', as: 'ekey' }, { col: 'rate' }, n, w, dv], where: [{ col: 'kind', value: 'e' }, { col: 'day', value: day }], groupBy: true, orderBy: byW, limit: EVENT_LIMIT });
   // 9. visitors per search term
   const terms = await ask('terms', { select: [{ col: 'event' }, { col: 'event_key', as: 'ekey' }, dv], where: [{ col: 'kind', value: 'e' }, { col: 'day', value: day }, { col: 'event', op: 'IN', value: ['search', 'search_none'] }, { col: 'visitor', op: '!=', value: '' }], groupBy: true, orderBy: [{ by: 'dv', dir: 'DESC' }], limit: TERM_LIMIT });
   // 10. 404 views
@@ -252,7 +252,7 @@ export async function rollupDay(env, day, { at = Date.now() } = {}) {
     const pts = int(r.n);
     points += pts;
     if (r.kind === 'x') {
-      if (REASONS.includes(r.event)) quality[r.event] += pts;
+      if (REASONS.includes(r.event)) quality[r.event] += int(r.w) || pts; // weighted: automated hits are sampled
       continue;
     }
     if (r.kind !== 'v' && r.kind !== 'e') continue;
@@ -461,6 +461,9 @@ export async function rollupDay(env, day, { at = Date.now() } = {}) {
     });
     if (tot.nfV > nfN || tot.nfE > nfE) evAdd('notfound', OTHER_PATHS, Math.max(0, tot.nfV - nfN), Math.max(0, tot.nfE - nfE));
     if (site.length) evAdd('site', 'visitors', int(site[0].dv), 0);
+    // real readers: the visitors behind the first person signal (js/stats.js: a touch, click, key, wheel or mouse movement)
+    const people = events.filter((r) => str(r.event) === 'alive' && str(r.ekey) === '1' && r.rate === 1).reduce((a, r) => a + int(r.dv), 0);
+    if (people > 0) evAdd('site', 'people', people, 0);
     add('st_event_day', ['kind', 'key', 'n', 'n_est'], [...evMap.values()]);
 
     // ---- hours, quality ----

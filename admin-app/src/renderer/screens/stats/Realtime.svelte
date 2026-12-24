@@ -24,7 +24,7 @@
   } from '../../lib/stats';
   import { minuteColumns, realtimeHeadline } from '../../lib/statsCompare';
   import {
-    liveFigures, readersText, arrivalRows, newKeys, channelRows, deviceRows, browserRows, unavailableSections, type Arrival,
+    liveFigures, livePeople, peopleNowText, countingText, readersText, arrivalRows, newKeys, channelRows, deviceRows, browserRows, unavailableSections, type Arrival,
   } from '../../lib/statsLive';
   import { formatNumber } from '../../lib/format';
   import ChartFrame from '../../charts/ChartFrame.svelte';
@@ -122,6 +122,8 @@
   const columns = $derived(minuteColumns(answer?.minutes));
   const headline = $derived(realtimeHeadline(answer?.minutes));
   const figures = $derived(liveFigures(answer));
+  const people = $derived(livePeople(answer));
+  const counting = $derived(countingText(answer));
   const down = $derived(unavailableSections(answer));
   const minuteData = $derived(minuteTable(answer?.minutes));
   const pages = $derived(listRows(answer?.pages, 'page'));
@@ -157,6 +159,10 @@
     <Button size="sm" icon="refresh-cw" onclick={refresh} disabled={loading || limited} data-testid="realtime-refresh">Refresh</Button>
   </div>
 
+  {#if counting}
+    <p class="counting" role="status" data-testid="realtime-counting">{counting}</p>
+  {/if}
+
   {#if first && (loading || $waitShown)}
     <Loader label="Loading real time" shown={$waitShown} size="lg" />
   {:else if failed && !answer}
@@ -168,12 +174,26 @@
   {:else}
     <div class="stack" use:reveal={{ off: !first && answer !== null }}>
       <p class="visually-hidden" data-testid="realtime-headline">{headline}</p>
+      {#if people}
+        <section class="panel now" aria-labelledby="rt-now-title" data-testid="rt-now">
+          <h3 id="rt-now-title" class="ptitle"><span>On the site now</span><Info text={[`Source: ${src}`, 'Real readers: visitors who touched, clicked, typed or scrolled on a page. A program that only loads pages is not counted.']} cls="source" label="About On the site now" /></h3>
+          <div class="nowrow">
+            <p class="big" data-testid="rt-now-count">{people.now === null ? '–' : formatNumber(people.now)}</p>
+            <div class="nowwords">
+              <p data-testid="rt-now-text">{peopleNowText(people.now)}</p>
+              {#if people.last30 !== null}<p class="note" data-testid="rt-people30">{formatNumber(people.last30)} in the last 30 minutes.</p>{/if}
+              {#if people.automated}<p class="note" data-testid="rt-automated">About {formatNumber(people.automated)} robot requests were left out in the last 30 minutes.</p>{/if}
+            </div>
+          </div>
+        </section>
+      {/if}
+
       {#if figures}
         <StatStrip cols={figures.today ? 3 : 2} testid="realtime-figures">
           <Figure label="Views, last 30 minutes" value={figures.views30 === null ? 'Not available' : formatNumber(figures.views30)} none={figures.views30 === null} tip={sourceTip} testid="rt-views">
             {#if figures.est30 > 0}<p class="note">Plus about {formatNumber(figures.est30)} estimated</p>{/if}
           </Figure>
-          <Figure label="Readers, last 30 minutes" value={readersText(figures.readers30)} none={figures.readers30 === null} tip={[`Source: ${src}`, 'Different readers with a counted view in these 30 minutes. A lower figure: readers who share a network and a browser count as one.']} testid="rt-readers" />
+          <Figure label="All visitors, last 30 minutes" value={readersText(figures.readers30)} none={figures.readers30 === null} tip={[`Source: ${src}`, 'Different visitors with a counted page view in these 30 minutes, whether or not they touched the page. A lower figure: visitors who share a network and a browser count as one.']} testid="rt-readers" />
           {#if figures.today}
             <Figure label="Today so far" value={formatNumber(figures.today.views)} tip={[`Source: ${src}`, 'Since 00:00 Dar es Salaam time. Today is not finished and is not compared with a full day.']} testid="rt-today">
               <p class="note">Until {figures.today.until}{#if figures.today.est > 0}. Plus about {formatNumber(figures.today.est)} estimated{/if}</p>
@@ -269,6 +289,12 @@
   .ptitle { margin: 0 0 0.75rem; display: flex; align-items: center; gap: 0.4rem; font-size: 0.9375rem; font-weight: 500; color: var(--t-text); }
   .none { margin: 0; font-size: 0.875rem; color: var(--t-text-muted); }
   .failed { margin: 0; }
+  .counting { margin: 0; padding: 0.7rem 1rem; border: 1px solid var(--t-hairline); border-radius: var(--radius); background: var(--t-surface); font-size: 0.875rem; font-weight: 500; color: var(--t-text); }
+  .nowrow { display: flex; align-items: center; gap: 1.25rem; flex-wrap: wrap; }
+  .big { margin: 0; font-size: 3rem; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--t-text); }
+  .nowwords { min-width: 0; display: grid; gap: 0.2rem; font-size: 0.9375rem; color: var(--t-text); }
+  .nowwords p { margin: 0; }
+  .nowwords .note { font-size: 0.8125rem; color: var(--t-text-muted); }
   .stale { color: var(--t-text); font-weight: 500; }
   .feed { margin: 0; padding: 0; list-style: none; display: grid; }
   .arr {

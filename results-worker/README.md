@@ -46,3 +46,5 @@ Remove the routes (Workers > mayobe-results > Settings > Domains and routes, or 
 - A Worker cannot fetch a path on its own route, so the shell is fetched from `/results-shell.html`, which the route does not match.
 - Query strings are ignored (the cache key and the page are the same); the app may add `?cq=&grade=&cno=` on centre pages.
 - English only; no candidate names or PREM numbers exist in the data. Pages carry `BreadcrumbList` and `WebPage` JSON-LD only.
+
+2026-12-24: set to `hubs` on the owner's word (lists only). Search Console showed 550,100 pages not indexed after school pages opened. School pages still work and send `noindex, follow`; `sitemap-schools.xml` answers 404 and robots.txt no longer names it.

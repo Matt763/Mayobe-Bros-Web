@@ -11,6 +11,9 @@
 // And the figures per post (GET /v1/admin/post-stats?limit=): the approved comments it holds and a few made-up reactions
 // (`opts.reactions`: { <slug>: { like, amazed, sad, angry } }), most reactions first. setPostStats(body) makes it answer with
 // `body` instead (any value, for the tests of a wrong answer); setPostStats(null) brings its own answer back.
+//
+// And who is reading now (GET /v1/admin/live): three readers on the posts and a month of finished days. setLive(body, status)
+// answers `body` instead (status 404 is a readers' Worker that does not count yet); setLive(null) brings its own back.
 export const DEV_ENGAGE_TOKEN = 'dev-engage-token-not-real';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -150,6 +153,14 @@ export function createFakeEngage(slugs = ['dev-post-one', 'dev-post-two'], opts 
   // ---------- comments and reactions per post ----------
   const reactions = opts.reactions ?? Object.fromEntries(slugs.map((s, i) => [s, { like: 24 - i * 9, amazed: 7 - i * 2, sad: i, angry: i === 0 ? 1 : 0 }]));
   let postStatsOverride = null;
+  let liveOverride = null;
+  const liveNow = () => ({
+    now: 3,
+    last30: 9,
+    today: 41,
+    pages: [{ path: '/animals/mammals/lion/', readers: 2 }, { path: '/', readers: 1 }],
+    days: Array.from({ length: 30 }, (_, i) => ({ day: new Date(Date.now() + 3 * 3600000 - (30 - i) * 86400000).toISOString().slice(0, 10), readers: 20 + ((i * 7) % 23) })),
+  });
   function postStats(limit) {
     const bySlug = new Map();
     const of = (slug) => {
@@ -175,6 +186,9 @@ export function createFakeEngage(slugs = ['dev-post-one', 'dev-post-two'], opts 
     if (method === 'GET' && u.pathname === '/v1/admin/post-stats') {
       if (postStatsOverride !== null) return json(200, postStatsOverride.body);
       return json(200, postStats(Math.min(200, Math.max(1, int(u.searchParams.get('limit'), 50, 200)))));
+    }
+    if (method === 'GET' && u.pathname === '/v1/admin/live') {
+      return liveOverride !== null ? json(liveOverride.status, liveOverride.body) : json(200, liveNow());
     }
     if (method === 'GET' && u.pathname === '/v1/admin/stats-day') {
       // the cron's nightly engagement call (rollup.js engageDay): an empty, well-formed day, so a dev cron never logs a failure
@@ -241,6 +255,10 @@ export function createFakeEngage(slugs = ['dev-post-one', 'dev-post-two'], opts 
     /** The answer of the figures per post from now on (any value); null brings the fake's own answer back. */
     setPostStats(body) {
       postStatsOverride = body === null ? null : { body };
+    },
+    /** The answer of who is reading from now on (any value and status); null brings the fake's own answer back. */
+    setLive(body, status = 200) {
+      liveOverride = body === null ? null : { body, status };
     },
     /** Someone subscribed on the website and confirmed just now (the notice, the bell and the page's moment). Answers the id. */
     subscribe(email = `reader${nextPerson}@example.com`) {

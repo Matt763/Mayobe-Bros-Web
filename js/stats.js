@@ -12,6 +12,8 @@
     var land = loc.pathname, landQ = loc.search;
     // rate -1 = not known yet; ticket: one draw per page show; first: 1 page load, 2 cache restore, 0 in-page swap
     var rate = -1, at = 0, busy = null, acc = 0, ticket = Math.random(), pending = 1, first = 1, counted = 0, last = '', n = 0, seen = {}, given = '', dec = 0, qd = [];
+    var opened = 0, used = 0, beat = 0, beats = 0, ua = nav.userAgent || '';
+    var robot = /bot\b|crawl|spider|headless|\+https?:/i.test(ua) && !/cubot/i.test(ua); // a named crawler sends nothing
     var noop = function () {};
     var get = function (k) { try { return w.localStorage.getItem(k); } catch (e) { return null; } };
     var off = function () { return get(KEY) === '1'; };
@@ -50,7 +52,7 @@
         w.fetch((d.documentElement.getAttribute('data-base') || '') + '/data/stats.json').then(function (r) { return r.json(); }).then(done, function () { done(); });
       } catch (e) { done(); }
     };
-    var allowed = function () { return !off() && !nav.webdriver && (!acc || (given || get('mayobebros-cookie-consent')) === 'accepted'); };
+    var allowed = function () { return !off() && !nav.webdriver && !robot && (!acc || (given || get('mayobebros-cookie-consent')) === 'accepted'); };
     var ok = function () { return rate > 0 && ticket < 1 / rate && allowed(); }; // one draw per page show
     var post = function (b) {
       b.n = rate; b.w = w.innerWidth | 0;
@@ -70,6 +72,8 @@
       var p = first === 1 ? land : loc.pathname, own = loc.origin + '/', m, u = {}, any, q, i;
       if (p !== last) {
         last = p; n = 0; seen = {}; counted = ok();
+        opened = Date.now(); used = 0; beats = 0;
+        if (counted && w.setTimeout) w.setTimeout(here, 5100);
         if (counted) {
           var b = { k: 'v', p: p };
           m = /^(https?|android-app):\/\/([^\/?#@:]+)[^\/?#@]*/i.exec(first ? d.referrer || '' : own); // the referrer's origin only
@@ -91,6 +95,14 @@
       first = 0;
       if (pending) go();
     };
+    // a person, not only a page load: touch, click, key, wheel or mouse after 5 s, again every 4 min of use (8 a page)
+    var here = function () {
+      var t = Date.now(), p = last, k;
+      if (!counted || !used || beats > 7 || d.visibilityState !== 'visible' || t - opened < 5000 || used < beat || (beats && t - beat < 240000)) return;
+      beat = t; k = beats++ ? '2' : '1';
+      fresh(function () { if (ok()) post({ k: 'e', p: p, ev: 'alive', ek: k }); });
+    };
+    var touch = function (e) { if (e.isTrusted !== false) { used = Date.now(); here(); } };
     var view = function () { if (pending && d.visibilityState === 'visible' && !d.prerendering) fresh(go); };
     w.MBStats = { event: function (kind, key) {
       try {
@@ -107,7 +119,8 @@
     hash(1);
     show();
     w.addEventListener('hashchange', function () { hash(); });
-    if (!api || nav.webdriver || off()) return;
+    if (!api || nav.webdriver || robot || off()) return;
+    'touchstart pointerdown keydown wheel mousemove'.split(' ').forEach(function (k) { d.addEventListener(k, touch, { passive: true }); });
     d.addEventListener('visibilitychange', function () {
       if (d.visibilityState === 'visible') at = 0; // shown again: read the rate again before the next send
       view();

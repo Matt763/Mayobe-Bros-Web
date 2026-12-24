@@ -388,6 +388,8 @@ export const ROUTES = Object.freeze({
   audience: r('GET', '/v1/audience', z.strictObject({ range: z.enum(['week', 'month']).optional() })),
   // what readers left on its posts: comments and reactions per post (owner and admin; cms-worker/src/wildlife-reactions.js)
   'audience.reactions': r('GET', '/v1/audience/reactions', P.none),
+  // who is reading now and the readers of each day, counted by that website's own readers' Worker
+  'audience.live': r('GET', '/v1/audience/live', P.none),
   // The pictures library of a "wildlife" website (owner and admin; cms-worker/src/wildlife-media.js): the files its articles show
   // as /media/inline/<name>. An upload is one WebP of at most 1,500,000 bytes under a free name.
   'library.list': r('GET', '/v1/media', P.none),

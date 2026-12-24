@@ -367,6 +367,21 @@ test('Audience: what readers left on the posts', async () => {
   await checkContrast(win, 'main', 'Audience of a wildlife site with reader reactions');
 });
 
+test('Audience: who is reading now, and the real readers of each day', async () => {
+  await go('Stats', 'Audience');
+  const now = win.getByTestId('live-now');
+  await expect(now).toBeVisible({ timeout: 15_000 });
+  await expect(win.getByTestId('live-count')).toHaveText('3');
+  await expect(now).toContainText('people reading in the last 5 minutes.');
+  await expect(win.getByTestId('live-note')).toHaveText('9 in the last 30 minutes. 41 today.');
+  await expect(now).toContainText('Home page');
+  await expect(win.getByTestId('live-days')).toContainText('Real readers per day');
+  await now.scrollIntoViewIfNeeded();
+  await fits();
+  await both('wild-site-live');
+  await checkContrast(win, 'main', 'Audience of a wildlife site with readers now');
+});
+
 test('Posts: the featured posts carry a mark and have a filter of their own', async () => {
   await go('Posts');
   await expect(win.getByRole('row', { name: /Dev Lion/ })).toBeVisible();

@@ -108,7 +108,11 @@ export async function handle(request, env, ctx) {
 
   // Pages made ahead of time (scripts/tools/results-prerender.mjs, objects pages/...): no registry, no data and no building, so the work per
   // request is small enough for the free plan's 10 ms. A stored page is served as it is; only a page that is not stored is built here.
-  const stored = await fromStore(env, route);
+  // A sitemap made ahead of time holds what was indexable on that day. With school pages closed, only the lists' own sitemap may be
+  // answered from the store: the school sitemap is gone, and the combined one is worked out again.
+  const closed = mode !== 'all' && route.file ? route.group : null;
+  if (closed === 'schools') return textResponse('Not found', 'text/plain; charset=utf-8', 404, CACHE_404, 'noindex, nofollow');
+  const stored = closed === 'all' ? null : await fromStore(env, route);
   if (stored) {
     if (stored.kind === 'file') {
       if (mode === 'off') return textResponse('Not found', 'text/plain; charset=utf-8', 404, CACHE_404, 'noindex, nofollow');

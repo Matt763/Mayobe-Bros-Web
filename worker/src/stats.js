@@ -143,6 +143,30 @@ export function isBotUa(ua) {
   return looksTooBare(s) || BOT_PATTERN.test(s) || EXTRA_BOTS.test(s);
 }
 
+// Cloud and server-rental networks: a reader is on a phone or home network, a program is on one of these. Not listed on purpose:
+// Cloudflare, Akamai and Fastly (WARP and iCloud Private Relay send real readers through them). A reader on a VPN rented from one of
+// these networks is not counted; that is the price of keeping scrapers that pose as Chrome out of the figures.
+export const HOSTING_ASNS = Object.freeze(new Set([
+  16509, 14618, // Amazon
+  396982, // Google Cloud
+  8075, // Microsoft Azure
+  31898, // Oracle Cloud
+  45102, 37963, // Alibaba Cloud
+  132203, 45090, // Tencent
+  136907, 55990, // Huawei Cloud
+  150436, 396986, // BytePlus
+  14061, // DigitalOcean
+  16276, // OVH
+  24940, // Hetzner
+  63949, // Linode
+  20473, // Vultr
+  51167, // Contabo
+]));
+// A program rather than a person: a crawler's name, a crawler Cloudflare has verified, or a server network.
+export function isAutomated(ua, cf) {
+  return isBotUa(ua) || !!(cf && cf.verifiedBotCategory) || HOSTING_ASNS.has(Number(cf && cf.asn));
+}
+
 // ---- Search terms ----
 export const REMOVED_TERM = '(number or address removed)';
 const INVISIBLE = /[\p{Cc}\p{Cf}]/gu;
@@ -165,7 +189,7 @@ export function cleanTerm(raw) {
 }
 
 // ---- Events ----
-export const EVENTS = Object.freeze(['pdf_open', 'results_centre', 'results_cand', 'search', 'search_none']);
+export const EVENTS = Object.freeze(['pdf_open', 'results_centre', 'results_cand', 'search', 'search_none', 'alive']);
 const PDF_ID = /^[0-9a-f]{16}$/;
 const PDF_FILE = /^\/?(assets\/pdf\/[a-z0-9][a-z0-9_-]{0,99}\.pdf)$/;
 const EXAM_YEAR = /^[a-z]{2,6}-(?:19|20)\d{2}$/;
@@ -175,6 +199,7 @@ export function eventKey(kind, raw) {
   if (!EVENTS.includes(kind) || typeof raw !== 'string' || raw.length > 300) return null;
   if (kind === 'search' || kind === 'search_none') return cleanTerm(raw);
   const v = raw.trim().toLowerCase();
+  if (kind === 'alive') return v === '1' || v === '2' ? v : null; // a person is on the page: '1' the first signal, '2' still there
   if (kind === 'pdf_open') {
     if (PDF_ID.test(v)) return v;
     const m = PDF_FILE.exec(v);

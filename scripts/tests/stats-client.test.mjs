@@ -14,7 +14,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 
 async function setup({
   config = { rate: 1, consent: 'none' }, configOk = true, api = 'https://api.test', visibility = 'visible', prerendering = false,
-  gpc = false, dnt = null, webdriver = false, stored = {}, beacon = true, beaconReturns = true, random = 0.5, notFound = false,
+  gpc = false, dnt = null, webdriver = false, userAgent = undefined, stored = {}, beacon = true, beaconReturns = true, random = 0.5, notFound = false,
   pathname = '/post/a/', search = '', hash = '', referrer = '', innerWidth = 390, oddGlobals = false, base = '', framed = false,
 } = {}) {
   const sent = [];
@@ -48,7 +48,7 @@ async function setup({
     sent.push({ url, via: 'fetch', init, body: JSON.parse(init.body) });
     return Promise.resolve({});
   };
-  const navigator = { globalPrivacyControl: gpc, doNotTrack: dnt, webdriver };
+  const navigator = { globalPrivacyControl: gpc, doNotTrack: dnt, webdriver, userAgent };
   if (beacon) navigator.sendBeacon = function (url, blob) { assert.equal(this, navigator, 'called as a method'); sent.push({ url, via: 'beacon', type: blob.type, body: JSON.parse(blob.text) }); return beaconReturns; };
   const document = {
     documentElement: { getAttribute: (k) => (k === 'data-base' ? base : null) },
@@ -66,11 +66,13 @@ async function setup({
   const history = { state: null, replaceState: (s, t, u) => { replaced.push(u); const i = u.indexOf('#'); loc.hash = i === -1 ? '' : u.slice(i); }, pushState() {} };
   const math = Object.create(Math);
   math.random = () => random;
+  const timers = [];
   const ctx = {
     document, navigator, location: loc, history, Blob: FakeBlob, JSON, Math: math, Promise, String, Object, Array, RegExp, Date: { now: () => state.now }, encodeURIComponent, decodeURIComponent,
     fetch: fetchImpl, innerWidth,
     localStorage, sessionStorage,
     addEventListener: on(handlers.win),
+    setTimeout: (f) => timers.push(f),
   };
   ctx.window = ctx; ctx.top = framed ? {} : ctx;
   if (oddGlobals) { ctx.MBStats = 'taken'; delete ctx.Blob; delete ctx.fetch; navigator.sendBeacon = undefined; Object.defineProperty(ctx, 'localStorage', { get() { throw new Error('denied'); } }); }
@@ -91,6 +93,9 @@ async function setup({
     async hashchange(h) { loc.hash = h; fire(handlers.win, 'hashchange'); await flush(); },
     clickToggle() { toggles.forEach((f) => f({ preventDefault() {} })); },
     fireDoc(t) { fire(handlers.doc, t); },
+    async use(type = 'touchstart', e) { fire(handlers.doc, type, e); await flush(); },
+    async timers() { for (const f of timers.splice(0)) f(); await flush(); },
+    alive: () => sent.filter((x) => x.body.ev === 'alive').map((x) => x.body.ek),
   };
 }
 
@@ -482,10 +487,10 @@ test('odd globals (no Blob, no fetch, storage that throws, MBStats taken) never 
   await assert.doesNotReject(setup({ oddGlobals: true }));
 });
 
-test('ES5 syntax and under 3 KB as sent (gzip, as GitHub Pages serves it); the plain file stays small too', () => {
+test('ES5 syntax and under 3.5 KB as sent (gzip, as GitHub Pages serves it); the plain file stays small too', () => {
   const gz = zlib.gzipSync(SRC, { level: 9 }).length;
-  assert.ok(gz < 3072, `${gz} bytes gzipped`);
-  assert.ok(Buffer.byteLength(SRC) < 7168, `${Buffer.byteLength(SRC)} bytes`);
+  assert.ok(gz < 3584, `${gz} bytes gzipped`);
+  assert.ok(Buffer.byteLength(SRC) < 8704, `${Buffer.byteLength(SRC)} bytes`);
   assert.doesNotThrow(() => new vm.Script(SRC));
   assert.ok(!/=>|\blet\b|\bconst\b|`|\bclass\b/.test(SRC), 'no arrows, let, const, template strings or classes');
 });
@@ -546,4 +551,45 @@ test('opting out in the middle of a visit stops the next view and the next event
   s.clickToggle();
   await s.go('/c/'); await s.view();
   assert.equal(s.views().length, 2, 'counting again after turning it back on');
+});
+
+test('loading a page is not a person: no signal without a touch, click, key, wheel or mouse movement', async () => {
+  const s = await setup();
+  await s.tick(60000); await s.timers();
+  await s.use('touchstart', { isTrusted: false }); // made by a script
+  assert.deepEqual(s.alive(), []);
+  assert.equal(s.views().length, 1);
+});
+
+test('a person: one signal after 5 seconds of an open page, then again after 4 minutes of further use, 8 at most', async () => {
+  const s = await setup({ pathname: '/post/a/' });
+  await s.use('wheel'); // at once: too early
+  assert.deepEqual(s.alive(), []);
+  await s.tick(5100); await s.timers(); // the page's own 5 second check finds the earlier use
+  assert.deepEqual(s.alive(), ['1']);
+  assert.deepEqual(s.sent[1].body, { k: 'e', p: '/post/a/', ev: 'alive', ek: '1', n: 1, w: 390 });
+  await s.tick(60000); await s.use('keydown');
+  assert.deepEqual(s.alive(), ['1'], 'not again within 4 minutes');
+  await s.tick(200000); await s.use('mousemove');
+  assert.deepEqual(s.alive(), ['1', '2']);
+  for (let i = 0; i < 12; i++) { await s.tick(250000); await s.use(); }
+  assert.equal(s.alive().length, 8);
+  await s.go('/post/b/'); await s.view(); // a new page starts again
+  await s.tick(6000); await s.use('pointerdown');
+  assert.equal(s.alive().length, 9);
+  assert.equal(s.sent[s.sent.length - 1].body.p, '/post/b/');
+});
+
+test('no signal for a page that was not counted, and a crawler that names itself sends nothing at all', async () => {
+  const out = await setup({ config: { rate: 4, consent: 'none' }, random: 0.9 }); // this view is not drawn
+  await out.tick(6000); await out.use();
+  assert.equal(out.sent.length, 0);
+  for (const userAgent of ['Mozilla/5.0 (compatible; ExaSearchBot/1.0; +https://crawler.exa.ai/)', 'Mozilla/5.0 AppleWebKit/537.36; compatible; ShapBot/0.1.0']) {
+    const bot = await setup({ userAgent });
+    await bot.tick(6000); await bot.use(); await bot.timers();
+    assert.equal(bot.sent.length, 0, userAgent);
+    assert.equal(bot.fetches.length, 0, userAgent);
+  }
+  const phone = await setup({ userAgent: 'Mozilla/5.0 (Linux; Android 13; CUBOT NOTE 30) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36' });
+  assert.equal(phone.views().length, 1, 'a Cubot phone is a person');
 });

@@ -31,9 +31,11 @@
     "CWA_SITE_TAG": "0082ead8a13a4f5cb940c36800583630",
     // Stats budget guard: the account's Worker requests in a UTC day at which the visit counter is switched off. The default
     // (85,000) protects the Free plan's 100,000 a day. This account logged 245,243 and 193,725 on 14 and 15 December, which the
-    // Free plan cannot serve, so it is on a paid plan and the guard was switching the counter off every afternoon. 1,000,000 is
-    // a safety net for a runaway, not a quota. Lower it (never below 85,000) if the plan ever goes back to Free.
-    "STATS_ACCOUNT_OFF": "1000000",
+    // Free plan cannot serve, so it is on a paid plan and the guard was switching the counter off every afternoon.
+    // 2026-12-24: AI crawlers on the results pages took the account past 1,000,000 by late morning (1.2 to 2 million a day),
+    // so the counter was switched off again; the level is now the most the guard accepts, which leaves only the counter's own
+    // share. Lower it (never below 85,000) if the plan ever goes back to Free.
+    "STATS_ACCOUNT_OFF": "100000000",
     // The other websites this CMS writes for (src/sites.js). A plain list, never a secret.
     "SITES": "[{\"id\":\"wildlife\",\"name\":\"Wildlife Universe\",\"origin\":\"https://www.wildlifeuniverse.org\",\"kind\":\"wildlife\",\"ghOwner\":\"Matt763\",\"ghRepo\":\"Wildlife-Universe-Static\",\"ghBranch\":\"main\",\"engageOrigin\":\"https://api-engage.wildlifeuniverse.org\",\"newsOrigin\":\"https://api-news.wildlifeuniverse.org\"}]"
   },
