@@ -18,6 +18,7 @@
 //   the last 30 minutes, made afresh on every question. Without it there is no Analytics Engine: the stats routes say
 //   today and real time are unavailable. Nothing here is reachable from the Worker's own code (src/ never imports it).
 // --reset deletes the dev files first (users, drafts, sessions, secrets); it refuses a folder holding anything else.
+// MAYOBE_CMS_DEV_REAL_AI=1: the AI keys and the AI routes use the real providers (charged); see below. Not for tests.
 // MAYOBE_CMS_DEV_DIR overrides the folder. Needs Node 22.5 or newer (node:sqlite).
 // Dev-only controls of the fake GitHub, for the app's end-to-end tests (answered here, before the Worker; the Worker
 // itself has no such routes, and they answer only callers on this machine):
@@ -54,7 +55,10 @@ import worker from './src/index.js';
 import { wrapD1 } from '../scripts/lib/d1-shim.mjs';
 import { makeR2 } from './test/helpers.mjs';
 import { FakeGitHub } from './test/fake-github.mjs';
-import { wildlifeHub } from './dev-wildlife.mjs';
+import { parseFrontMatter } from '../scripts/lib/frontmatter.mjs';
+import { postRefs } from '../scripts/lib/post-index.mjs';
+import { wildlifeHub, audienceFake, redListFake } from './dev-wildlife.mjs';
+import { devAiAnswer } from './dev-ai.mjs';
 import { fakeAe, point, ACCOUNT } from './test/fake-ae.mjs';
 import { createFakeEngage, DEV_ENGAGE_TOKEN } from './test/fake-engage.mjs';
 import { ownerInviteSql, ownerFirstRunSql } from './scripts/owner-invite.mjs';
@@ -144,6 +148,9 @@ function repoFiles(repo) {
   // real bytes: the publish guards compare git blob ids, so a stand-in file would look like a different picture
   each('assets/posts', /\.webp$/, true);
   each('assets/img/authors', /\.webp$/, true);
+  // the pictures library (GET /v1/library) lists these two folders beside the two above
+  each('assets/img/heroes', /\.webp$/, true);
+  each('assets/img/topics', /\.webp$/, true);
   // The local data/post-index.json comes from an older build and has no author field ("u"), which the member-delete check needs:
   // write a fresh one from the posts that were just read (blob id, author as written). Dev only; the real file comes from the site build.
   if (files.has('data/post-index.json')) {
@@ -157,6 +164,17 @@ function repoFiles(repo) {
     }
     const old = JSON.parse(files.get('data/post-index.json'));
     for (const [slug, v] of Object.entries(out)) out[slug] = { ...old[slug], ...v };
+    // the pictures library's "is it used" check reads each post's pictures ("p") from this file: a post edited since that older
+    // build gets its pictures (and old addresses) from the file as it is now, like the site build would write them
+    for (const [slug, v] of Object.entries(out)) {
+      if (old[slug]?.b === v.b) continue;
+      const { data, body } = parseFrontMatter(files.get(`content/posts/${slug}.md`));
+      const refs = postRefs(data, body);
+      delete v.a;
+      delete v.p;
+      if (refs.a.length) v.a = refs.a;
+      if (refs.p.length) v.p = refs.p;
+    }
     files.set('data/post-index.json', JSON.stringify(out));
   }
   if (!files.has('content/categories.json') || !files.has('site.config.json')) {
@@ -220,6 +238,13 @@ export function devMail(dir, { log = console.log, env = process.env } = {}) {
 // statistics read, the comments server's admin route and Google's token address answer "yes" unless the key or token has the word
 // "invalid" in it (a refusal) or "unreachable" (a lost connection), so a screen test can make a test fail and pass. Nothing leaves this computer. `inner` is the stats fake
 // that --seed-stats installs as env.CLOUDFLARE: everything that is not a key check goes to it.
+// The same words work for the AI keys (env.AI_FETCH: the "list the models" read of Anthropic, OpenAI and Gemini; "busy" in a key
+// is the service's own "too many requests") and for the Red List key (env.IUCN: the made-up Red List of dev-wildlife.mjs, which
+// knows the lion). An AI_FETCH or IUCN that is already there (a test's own) is kept or wrapped.
+// The same env.AI_FETCH also answers the AI routes (src/ai.js) for every website: Claude's and OpenAI's streams and Gemini's
+// picture, made up in dev-ai.mjs. Words in what the editor sent change the answer, for the app's tests: "refuse" (Claude's stream
+// ends with stop_reason "refusal"), "claude-down" (Claude answers 529, so OpenAI answers), "fail" (every service answers 500),
+// "cut-off" (the writer stops at its limit). A key is still checked first, as above.
 export function devKeyServices(env, inner = null) {
   const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const bad = (v) => /invalid/i.test(String(v ?? ''));
@@ -257,6 +282,29 @@ export function devKeyServices(env, inner = null) {
       },
     };
   }
+  if (typeof env.AI_FETCH !== 'function') {
+    const MODEL_LISTS = ['https://api.anthropic.com/v1/models?limit=1', 'https://api.openai.com/v1/models', 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1'];
+    env.AI_FETCH = async (url, init = {}) => {
+      const h = new Headers(init.headers ?? {});
+      const key = h.get('x-api-key') ?? h.get('x-goog-api-key') ?? String(h.get('authorization') ?? '').replace(/^Bearer /, '');
+      if (/unreachable/i.test(key)) throw new TypeError('fetch failed');
+      if (/busy/i.test(key)) return reply(429, { error: 'dev: too many requests' });
+      if (!key || bad(key)) return reply(401, { error: 'dev: invalid key' });
+      if ((init.method || 'GET') === 'GET' && MODEL_LISTS.includes(String(url))) return reply(200, { data: [] });
+      // the AI routes' own calls (src/ai.js): made-up, correctly shaped answers and the test triggers, see dev-ai.mjs
+      return devAiAnswer(url, init) ?? reply(404, { error: 'dev: no such AI call' });
+    };
+  }
+  const redList = env.IUCN?.fetch ? env.IUCN : redListFake();
+  env.IUCN = {
+    ...redList,
+    async fetch(url, init = {}) {
+      const token = String(init.headers?.Authorization ?? '').replace(/^Bearer /, '');
+      if (/unreachable/i.test(token)) throw new TypeError('fetch failed');
+      if (bad(token)) return reply(401, { error: 'dev: invalid token' });
+      return redList.fetch(url, init);
+    },
+  };
   return env;
 }
 
@@ -365,6 +413,21 @@ export async function devControl(fake, method, url, body = {}, failing = null, s
       extra.body = input.body;
     }
     return { status: 200, json: { id: engage.arrive(extra) } };
+  }
+  // the newsletter's subscribers of a website (`site`: an extra website's id; left out: the first website)
+  if (engage && path.startsWith('/__dev/subscribers/')) {
+    const id = method === 'GET' ? new URL(url, 'http://x').searchParams.get('site') : input.site;
+    const news = id ? engage.sites?.[id]?.news : engage;
+    if (!news) return bad('site');
+    if (method === 'POST' && path === '/__dev/subscribers/arrive') {
+      if (input.email !== undefined && (typeof input.email !== 'string' || !/^[^\s@]{1,64}@example\.(com|org|net)$/.test(input.email))) return bad('email');
+      return { status: 200, json: { id: news.subscribe(input.email) } };
+    }
+    if (method === 'GET' && path === '/__dev/subscribers/state') return { status: 200, json: { people: news.people(), mails: news.mails, log: news.log } };
+  }
+  if (engage && method === 'GET' && path === '/__dev/comments/site-log') {
+    const id = new URL(url, 'http://x').searchParams.get('site');
+    return engage.sites?.[id] ? { status: 200, json: { log: engage.sites[id].engage.log } } : bad('site');
   }
   if (engage && method === 'GET' && path === '/__dev/comments/state') return { status: 200, json: { comments: engage.state(), counts: engage.counts() } };
   if (engage && method === 'GET' && path === '/__dev/comments/log') return { status: 200, json: { log: engage.log } };
@@ -865,13 +928,18 @@ async function main() {
   // browser page with Chromium's virtual authenticator in the tests (e2e/passkey*.spec.ts): there is no fake in this server.
   if (opt.passkeys) Object.assign(env, { PASSKEY_RP_ID: 'localhost', PASSKEY_ORIGIN: `http://localhost:${port}`, PASSKEY_ALLOW_LOCALHOST: '1' });
   // DEV_SITES (development only): more websites behind this sign-in, as the SITES variable of the real server (src/sites.js)
-  // A site of the "wildlife" kind gets its own small made-up repository (dev-wildlife.mjs); its commits are read at
-  // GET /__dev/sites/<id>/commits and another push is made with POST /__dev/sites/<id>/move-head, as for the first website.
+  // A site of the "wildlife" kind gets its own small made-up repository (dev-wildlife.mjs: three posts, content/site.json,
+  // content/categories.json, content/videos.json and three pictures in static/media/inline); its commits are read at
+  // GET /__dev/sites/<id>/commits (the text of every .json, .html and .md file a commit wrote; the size and first bytes of a
+  // picture) and another push is made with POST /__dev/sites/<id>/move-head, as for the first website.
+  // With --comments its readers' Worker also answers the figures per post (GET /v1/sites/<id>/audience/reactions).
   let wild = null;
   if (process.env.DEV_SITES) {
     env.SITES = process.env.DEV_SITES;
     wild = wildlifeHub(env.GITHUB, JSON.parse(process.env.DEV_SITES), fake);
     env.GITHUB = wild;
+    // the editor's Red List check (src/iucn.js): a made-up key and a stand-in for the Red List ("Panthera leo" is VU there)
+    Object.assign(env, { IUCN: redListFake(), IUCN_API_TOKEN: 'dev-iucn-token-not-real' });
   }
   let stats = null;
   let gsc = null;
@@ -896,7 +964,24 @@ async function main() {
     console.log(`Stats seeded (development only): ${days} days of made-up figures, a fake Analytics Engine for today and real time.`);
   }
 
+  // MAYOBE_CMS_DEV_REAL_AI=1 (development only, the owner's own try-out): the AI keys saved in Settings and the AI routes
+  // talk to the REAL Anthropic, OpenAI and Gemini instead of the made-up answers of dev-ai.mjs. Every call is charged to the
+  // key's account. Everything else stays made up (GitHub, email, Cloudflare, Google, the Red List). Never set by the tests.
+  if (process.env.MAYOBE_CMS_DEV_REAL_AI === '1') {
+    env.AI_FETCH = (url, init) => fetch(url, init);
+    console.log('REAL AI providers are on (MAYOBE_CMS_DEV_REAL_AI=1): AI keys are tested and used against the real services, and calls are charged.');
+  }
   if (!opt['seed-stats']) devKeyServices(env);
+  // DEV_AUDIENCE (development only, with DEV_SITES): made-up audience figures for the extra websites. Its two questions
+  // (src/audience.js) go to the stand-in; every other Cloudflare call goes where it went before. Without it the audience
+  // of those websites says that Cloudflare is not connected.
+  if (process.env.DEV_AUDIENCE && process.env.DEV_SITES) {
+    const base = env.CLOUDFLARE;
+    const audience = audienceFake(JSON.parse(process.env.DEV_SITES));
+    const mine = (url, init) => /\/rum\/site_info\/list/.test(String(url)) || (/\/graphql$/.test(String(url)) && String(init?.body ?? '').includes('query Audience('));
+    env.CLOUDFLARE = { ...base, fetch: (url, init) => (mine(url, init) ? audience.fetch(url, init) : base.fetch(url, init)) };
+    if (!env.CF_API_TOKEN) Object.assign(env, { CF_ACCOUNT_ID: ACCOUNT, CF_API_TOKEN: 'dev-only-not-a-token' });
+  }
 
   // --comments (development only): the engage Worker's comment routes as an in-memory fake (see the top of this file)
   let engage = null;
@@ -904,6 +989,30 @@ async function main() {
     const slugs = [...files.keys()].filter((k) => k.startsWith('content/posts/')).map((k) => k.slice(14, -3)).slice(0, 2);
     engage = createFakeEngage(slugs.length === 2 ? slugs : undefined);
     Object.assign(env, { ENGAGE: engage, ENGAGE_ADMIN_TOKEN: DEV_ENGAGE_TOKEN, COMMENTS_CACHE_MS: 0 });
+    // every extra website gets readers' Workers of its own (comments, newsletter), each with its own token, as in production
+    engage.sites = {};
+    if (env.SITES) {
+      const list = JSON.parse(env.SITES);
+      for (const site of list) {
+        if (!site || typeof site.id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(site.id)) continue;
+        const name = `SITE_${site.id.toUpperCase().replace(/-/g, '_')}`;
+        let own = [];
+        try {
+          own = JSON.parse(wild?.fakes.get(site.id)?.index ?? '[]').map((row) => String(row[3]).split('/').filter(Boolean).pop()).slice(0, 2);
+        } catch {
+          own = [];
+        }
+        const pair = {
+          engage: createFakeEngage(own.length === 2 ? own : [`${site.id}-post-one`, `${site.id}-post-two`], { token: `dev-${site.id}-engage-token`, team: `${site.name} Team` }),
+          news: createFakeEngage(undefined, { token: `dev-${site.id}-news-token`, people: [[`first.reader@example.org`, 'active', 'site'], [`second.reader@example.org`, 'active', 'site'], [`waiting.reader@example.org`, 'pending', 'site']] }),
+        };
+        engage.sites[site.id] = pair;
+        site.engageOrigin ??= `https://engage-${site.id}.dev.local`;
+        site.newsOrigin ??= `https://news-${site.id}.dev.local`;
+        Object.assign(env, { [`${name}_ENGAGE`]: pair.engage, [`${name}_ENGAGE_TOKEN`]: `dev-${site.id}-engage-token`, [`${name}_NEWS`]: pair.news, [`${name}_NEWS_TOKEN`]: `dev-${site.id}-news-token` });
+      }
+      env.SITES = JSON.stringify(list);
+    }
   }
 
   const server = http.createServer(async (req, res) => {
@@ -933,13 +1042,17 @@ async function main() {
         res.end(JSON.stringify(out.json));
         return;
       }
-      if (fail.count > 0 && fail.path && new URL(req.url || '/', 'http://dev').pathname.startsWith(fail.path)) {
+      // The first website is also asked under its own name (/v1/sites/mayobe/posts is /v1/posts): a control set on the short
+      // address covers both, so a test written for one website holds when the app knows the list of websites.
+      const asked = new URL(req.url || '/', 'http://dev').pathname;
+      const hits = (p) => asked.startsWith(p) || asked.replace(/^\/v1\/sites\/mayobe\//, '/v1/').startsWith(p);
+      if (fail.count > 0 && fail.path && hits(fail.path)) {
         fail.count -= 1;
         res.writeHead(fail.status, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: ({ 403: 'stats_forbidden', 503: 'rows_budget' })[fail.status] ?? 'server_error' }));
         return;
       }
-      if (slow.ms > 0 && new URL(req.url || '/', 'http://dev').pathname.startsWith(slow.path)) {
+      if (slow.ms > 0 && hits(slow.path)) {
         await new Promise((r) => setTimeout(r, slow.ms));
       }
       const headers = new Headers();
@@ -953,6 +1066,14 @@ async function main() {
       const pending = [];
       const ctx = { waitUntil: (p) => { pending.push(Promise.resolve(p).catch(() => {})); }, passThroughOnException() {} };
       const response = await worker.fetch(request, env, ctx);
+      if ((response.headers.get('content-type') || '').startsWith('text/event-stream') && response.body) {
+        // a writer's stream (the AI routes) goes out as it comes, part by part, as the real Worker hands it on
+        res.writeHead(response.status, Object.fromEntries(response.headers));
+        for await (const part of response.body) res.write(part);
+        res.end();
+        await Promise.all(pending);
+        return;
+      }
       const out = Buffer.from(await response.arrayBuffer());
       res.writeHead(response.status, Object.fromEntries(response.headers));
       res.end(out);

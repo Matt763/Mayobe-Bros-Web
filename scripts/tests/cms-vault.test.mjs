@@ -1,5 +1,7 @@
 // CMS Worker: the key vault (Settings > Connections), design 2026-12-15 Part K. Only fakes: no real Resend, Cloudflare, Google
 // or engage server is ever called (a stray real fetch fails the test), and every address is example.com or dev.local.
+// The AI keys, the Red List key and the AI settings (2026-12-24) are in the lists here, so every "all names" test covers them;
+// their own rules, tests and readers are in cms-vault-ai.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeEnv, call, acceptInvite } from '../../cms-worker/test/helpers.mjs';
@@ -22,8 +24,9 @@ const KEY = Buffer.alloc(32, 7).toString('base64url');
 const ACCOUNT = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const SITE_TAG = '0123456789abcdef0123456789abcdef';
 const ORIGIN = 'https://engage.example.com';
-const SECRETS = ['RESEND_API_KEY', 'CF_API_TOKEN', 'ENGAGE_ADMIN_TOKEN', 'GOOGLE_SA_KEY', 'GOOGLE_GSC_CLIENT', 'GOOGLE_GSC_SECRET', 'GOOGLE_GSC_REFRESH'];
-const PLAINS = ['CF_ACCOUNT_ID', 'CWA_SITE_TAG', 'GSC_PROPERTY', 'MAIL_FROM'];
+const SECRETS = ['RESEND_API_KEY', 'CF_API_TOKEN', 'ENGAGE_ADMIN_TOKEN', 'GOOGLE_SA_KEY', 'GOOGLE_GSC_CLIENT', 'GOOGLE_GSC_SECRET', 'GOOGLE_GSC_REFRESH',
+  'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'IUCN_API_TOKEN'];
+const PLAINS = ['CF_ACCOUNT_ID', 'CWA_SITE_TAG', 'GSC_PROPERTY', 'MAIL_FROM', 'AI_CLAUDE_MODEL', 'AI_OPENAI_MODEL', 'AI_IMAGE_MODEL', 'AI_ACCESS'];
 const NEVER = ['PEPPER', 'TOTP_KEY', 'GH_APP_ID', 'GH_APP_KEY', 'GH_INSTALLATION_ID'];
 
 // a service account key file (a real RSA key, so the token request can be signed) and a recognisable single-line value per name
@@ -92,11 +95,24 @@ function makeGoogle() {
   return g;
 }
 
+// The AI services (Anthropic, OpenAI, Gemini) through env.AI_FETCH, and the Red List through env.IUCN: both say yes here
+// (cms-vault-ai.test.mjs makes them refuse). Every request is kept, so a test can look for a key in an address.
+function makeAi() {
+  const ai = { calls: [], fetch: async (url, init = {}) => { ai.calls.push({ url: String(url), init }); return reply(200, { data: [] }); } };
+  return ai;
+}
+function makeRedList() {
+  const list = { asked: [], fetch: async (url) => { list.asked.push(String(url)); return reply(200, { taxon: { scientific_name: 'Panthera leo' }, assessments: [] }); } };
+  return list;
+}
+
 function setup(over = {}) {
   const cf = makeCf();
   const google = makeGoogle();
-  const env = makeEnv({ CLOUDFLARE: cf, GOOGLE: google, ENGAGE_ORIGIN: ORIGIN, ...over });
-  return { env, cf, google, mail: env.MAILBOX };
+  const ai = makeAi();
+  const redList = makeRedList();
+  const env = makeEnv({ CLOUDFLARE: cf, GOOGLE: google, ENGAGE_ORIGIN: ORIGIN, AI_FETCH: ai.fetch, IUCN: redList, ...over });
+  return { env, cf, google, mail: env.MAILBOX, ai, redList };
 }
 
 // A user with setup finished and an authenticator on (its secret kept, so a test can make OTPs). Returns { id, token, secret, email }.
@@ -985,7 +1001,7 @@ test('vault: no answer, error, audit row, email, log line or table holds a value
   const saved = {};
   for (const k of ['log', 'warn', 'error', 'info', 'debug']) { saved[k] = console[k]; console[k] = (...a) => logs.push(a.map(String).join(' ')); }
   try {
-    const { env, mail } = setup({ CF_ACCOUNT_ID: ACCOUNT });
+    const { env, mail, ai, redList } = setup({ CF_ACCOUNT_ID: ACCOUNT });
     const u = await makeOwner(env);
     await stepUp(env, u);
     for (const name of SECRETS) assert.equal((await put(env, u, name, valueOf(name))).status, 200, name);
@@ -996,7 +1012,8 @@ test('vault: no answer, error, audit row, email, log line or table holds a value
     await list(env, u);
     await api(env, 'DELETE', S('CF_API_TOKEN'), { token: u.token });
     const everything = [asText(wire), asText(logs), asText(await audits(env, 'vault.put')), asText((await env.DB.prepare('SELECT * FROM audit').all()).results),
-      asText(mail.sent), asText((await dumpDb(env))), asText(mail.calls.map((c) => c.url))];
+      asText(mail.sent), asText((await dumpDb(env))), asText([...mail.calls.map((c) => c.url), ...ai.calls.map((c) => c.url), ...redList.asked])];
+    assert.ok(ai.calls.length >= 9 && redList.asked.length >= 3, 'the AI services and the Red List were asked');
     const dumpWithoutVault = asText({ ...(await dumpDb(env)), vault: [] });
     for (const name of SECRETS) {
       for (let n = 1; n <= 3; n++) {
@@ -1004,7 +1021,7 @@ test('vault: no answer, error, audit row, email, log line or table holds a value
         assert.ok(!asText(logs).includes(FRAG(name, n)), `${name} #${n} is in a log line`);
         assert.ok(!dumpWithoutVault.includes(FRAG(name, n)), `${name} #${n} is in the database outside the vault`);
         assert.ok(!asText(mail.sent).includes(FRAG(name, n)), `${name} #${n} is in an email`);
-        assert.ok(!everything[6].includes(FRAG(name, n)));
+        assert.ok(!everything[6].includes(FRAG(name, n)), `${name} #${n} is in an address that was asked`);
         assert.ok(!everything[5].includes(FRAG(name, n)), `${name} #${n} is in the database`);
       }
     }

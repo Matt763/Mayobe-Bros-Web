@@ -336,7 +336,7 @@
   .otp-head h1 { margin: 0; }
   .otp-icon {
     display: grid; place-items: center; width: 2.4rem; height: 2.4rem; flex: none;
-    color: var(--link); background: var(--soft); border-radius: 8px;
+    color: var(--link); background: var(--soft); border-radius: var(--radius-sm);
   }
   .addr { color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
   .swap { margin: -0.5rem 0 1rem; }

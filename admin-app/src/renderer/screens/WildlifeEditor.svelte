@@ -8,7 +8,7 @@
   // The text is written as HTML with a row of blocks to insert; the preview shows it through previewHtml, which lets through
   // only what the site's posts are made of, names pictures and never follows a link, so it loads nothing from the internet.
   import { onMount, onDestroy, tick } from 'svelte';
-  import { cms, safe } from '../lib/cms';
+  import { siteCms, safe } from '../lib/cms';
   import { me, editorFlush, locked } from '../lib/stores';
   import { currentSite } from '../lib/sites';
   import { asDraft, type Draft, type Site } from '../lib/posts';
@@ -16,11 +16,17 @@
   import { PUBLISH_TEXT, asPublished, asConflict, publishProblem, clearLocalCopies, getLiveOrigin, type Conflict } from '../lib/publish';
   import { SERVER_TEXT } from '../lib/serverErrors';
   import {
-    IUCN_NAMES, FIELD_LABEL, SNIPPETS, SLUG_RE, text, listOf, faqOf, splitList, cleanFacts, slugFromTitle, bodyStats, articlePath, labelNameOf,
-    missingForPublish, previewHtml, insertSnippet, liveKey, olderLiveKeys, type Missing, type WildField, type Snippet, type Faq,
+    IUCN_NAMES, asRedList, redListLine, redListFailure, FIELD_LABEL, SNIPPETS, SLUG_RE, text, listOf, faqOf, splitList, cleanFacts, slugFromTitle, bodyStats, articlePath, labelNameOf,
+    missingForPublish, previewHtml, coverShown, insertSnippet, liveKey, olderLiveKeys, type Missing, type WildField, type Snippet, type Faq,
   } from '../lib/wildlife';
+  import { inlineScore, seoMetrics } from '../lib/seoScore';
   import EditorTop from '../components/editor/EditorTop.svelte';
+  import Assistant, { type Range, type SeoKey } from '../components/editor/Assistant.svelte';
+  import { asAiInfo, headingAbove, applyCorrection, wildFigure, AI_WORDS, type AiInfo } from '../lib/ai';
+  import { toWebp, convertErrorOf } from '../lib/picture';
+  import { LIBRARY_SIDE, LIBRARY_MIN_WIDTH, LIBRARY_MAX, asLibrary, freeName, nameFromFile, uploadFailure } from '../lib/wildMedia';
   import SidePanel from '../components/editor/SidePanel.svelte';
+  import SeoScore from '../components/editor/SeoScore.svelte';
   import BuildStatus from '../components/BuildStatus.svelte';
   import ConflictView from '../components/ConflictView.svelte';
   import WildPublishDialog from '../components/WildPublishDialog.svelte';
@@ -28,6 +34,8 @@
   import Loader from '../ui/Loader.svelte';
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/icons';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let {
     draftId,
@@ -72,10 +80,20 @@
   let panelOpen = $state(store()?.getItem(PANEL_KEY) !== '0');
   let previewOpen = $state(false);
   let previewButton: HTMLButtonElement | undefined = $state();
-  // what the preview shows: the text 200 ms after the last change
+  // the text 200 ms after the last change: what the preview shows and what the SEO card counts. settle() is called
+  // at every change (changed) and when a text is shown (show), preview open or not, so it is always the text as it is.
   let settledBody = $state('');
   let settleTimer: ReturnType<typeof setTimeout> | null = null;
-  const shown = $derived(previewOpen ? previewHtml(settledBody) : '');
+  const shown = $derived(previewOpen ? previewHtml(settledBody, $currentSite?.origin ?? null) : '');
+  // the cover, when it is kept where covers are kept (anything else is not loaded: the address is checked on the server)
+  const coverUrl = $derived(coverShown(text(data, 'cover')));
+  let coverBroken = $state('');
+  // the SEO score as the old Wildlife CMS counted it (lib/seoScore.ts): the short one beside the word count, and the ring
+  // of seven metrics, which reads the whole text and so follows the settled copy, never each key
+  const seoInline = $derived(inlineScore({ title, description: text(data, 'description'), slug, cover: text(data, 'cover'), words: stats.words }));
+  const seo = $derived(seoMetrics({
+    title, metaTitle: text(data, 'metaTitle'), description: text(data, 'description'), keywords: text(data, 'keywords'), cover: text(data, 'cover'), body: settledBody,
+  }));
 
   function settle(now = false) {
     if (settleTimer) clearTimeout(settleTimer);
@@ -118,6 +136,23 @@
   function set(key: string, value: unknown) {
     data = { ...data, [key]: value };
     changed();
+  }
+
+  // The Red List check: asks the server what the IUCN Red List says about the scientific name and takes the answer as the
+  // status (through set(), so it is saved like a choice made by hand). It never stands in the way of typing.
+  let redList = $state<{ busy: boolean; line: string; bad: boolean }>({ busy: false, line: '', bad: false });
+  async function checkRedList() {
+    const name = text(data, 'scientific').replace(/\s+/g, ' ').trim();
+    if (!name || redList.busy) return;
+    redList = { busy: true, line: '', bad: false };
+    const r = await safe(() => cms.call('iucn.verify', {}, { scientific: name }));
+    const got = r.ok ? asRedList(r.data) : null;
+    if (!got) {
+      redList = { busy: false, line: r.ok ? 'The answer of the Red List could not be read.' : redListFailure(r), bad: true };
+      return;
+    }
+    if (text(data, 'iucn') !== got.status) set('iucn', got.status);
+    redList = { busy: false, line: redListLine(got), bad: false };
   }
 
   function setTitle(v: string) {
@@ -166,6 +201,101 @@
     if (!document.execCommand('insertText', false, block)) ta.value = next.body;
     ta.setSelectionRange(next.cursor, next.cursor);
     setBody(ta.value);
+  }
+
+  // ---------- the assistant (components/editor/Assistant.svelte) ----------
+  // The server says whether the AI tools are open to this person on this website (GET ai); when it says no there is no entry.
+  // The panel never changes the article by itself: each function below runs on a button of the panel.
+  let aiInfo = $state<AiInfo | null>(null);
+  let assistantOpen = $state(false);
+  let assistantButton: HTMLButtonElement | undefined = $state();
+  // the selection of the text, remembered when the text loses the focus (a click in the panel takes it)
+  let lastSel = { from: 0, to: 0 };
+  function keepSel() {
+    if (bodyEl) lastSel = { from: bodyEl.selectionStart ?? body.length, to: bodyEl.selectionEnd ?? body.length };
+  }
+  async function loadAi() {
+    const r = await safe(() => cms.call('ai.get'));
+    const got = r.ok ? asAiInfo(r.data) : null;
+    aiInfo = got?.allowed ? got : null;
+  }
+  async function closeAssistant() {
+    assistantOpen = false;
+    await tick();
+    assistantButton?.focus();
+  }
+  const aiRead = () => ({ title, body, selected: '', category: text(data, 'category') });
+  function aiSelection(): Range {
+    const from = Math.min(lastSel.from, body.length);
+    const to = Math.min(Math.max(lastSel.to, from), body.length);
+    return { from, to, text: body.slice(from, to) };
+  }
+  const aiHeading = () => headingAbove(body, aiSelection().to, 'html');
+  /** One change of the assistant, typed into the text so its own Undo takes it back. */
+  function aiChange(from: number, to: number, insert: string) {
+    const ta = bodyEl;
+    if (!ta) return;
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(from, to);
+    if (!document.execCommand('insertText', false, insert)) ta.setRangeText(insert, from, to, 'end');
+    const end = from + insert.length;
+    ta.setSelectionRange(end, end);
+    lastSel = { from: end, to: end };
+    setBody(ta.value);
+  }
+  /** A block of its own line at the cursor. */
+  function aiBlock(html: string) {
+    const at = aiSelection().to;
+    aiChange(at, at, `${at === 0 || body[at - 1] === '\n' ? '' : '\n'}${html.trim()}\n`);
+  }
+  function aiInsert(answer: string, how: 'cursor' | 'range' | 'all', range?: Range): boolean {
+    const t = answer.trim();
+    if (how === 'all') {
+      aiChange(0, body.length, t + '\n');
+      return true;
+    }
+    if (how === 'range' && range && body.slice(range.from, range.to) === range.text) {
+      aiChange(range.from, range.to, t);
+      return true;
+    }
+    aiBlock(t);
+    return how === 'cursor';
+  }
+  function aiCorrection(original: string, suggestion: string): boolean {
+    const c = applyCorrection(body, original, suggestion);
+    if (!c) return false;
+    aiChange(c.from, c.to, suggestion);
+    return true;
+  }
+  function aiSeo(key: SeoKey, value: string | string[]) {
+    const one = (v: string) => v.replace(/\s+/g, ' ').trim();
+    if (key === 'keywords') set('keywords', (Array.isArray(value) ? value : []).map(one).filter(Boolean).join(', '));
+    else set(key === 'seoTitle' ? 'metaTitle' : key === 'metaDescription' ? 'description' : 'excerpt', one(String(value)));
+  }
+  // a picture of this website lives in its picture library, which the CEO and the admins keep (the server refuses anyone else)
+  const canAddPictures = $derived(!!$currentSite?.features.includes('media'));
+  /** A picture the assistant made: converted to the library's rules, added to the website's pictures, then used. */
+  async function aiPicture(picture: Blob, alt: string, _credit: string, as: 'cover' | 'inline'): Promise<string> {
+    let out;
+    try {
+      out = await toWebp(picture, { maxSide: LIBRARY_SIDE, maxBytes: LIBRARY_MAX, minWidth: LIBRARY_MIN_WIDTH });
+    } catch (e) {
+      return convertErrorOf(e);
+    }
+    const listed = await safe(() => cms.call('library.list'));
+    const lib = listed.ok ? asLibrary(listed.data) : null;
+    if (!lib) return listed.ok || listed.status !== 403 ? 'The picture could not be added. Try again.' : AI_WORDS.wildNoPictures;
+    const name = freeName(nameFromFile(`${slug || slugFromTitle(title) || 'picture'}-ai.webp`), new Set(lib.items.map((i) => i.name)));
+    const bytes = new Uint8Array(await out.blob.arrayBuffer());
+    const r = await safe(() => cms.call('library.put', { name }, bytes));
+    if (!r.ok) return uploadFailure(r, lib.max);
+    if (as === 'cover') {
+      data = { ...data, cover: `${$currentSite?.origin ?? ''}/media/inline/${name}`, coverAlt: alt };
+      changed();
+    } else {
+      aiBlock(wildFigure(name, alt, '', out.width, out.height));
+    }
+    return '';
   }
 
   // ---------- questions ----------
@@ -551,6 +681,7 @@
 
   onMount(() => {
     void load();
+    void loadAi();
     editorFlush.set(flushAll);
     // a save refused while the app was locked is sent once it is unlocked
     return locked.subscribe((v) => {
@@ -582,12 +713,19 @@
   <h2 class="pc-title" id={id}><Icon name={icon} size={16} />{label}</h2>
 {/snippet}
 
-<div class="wed" data-testid="wild-editor">
+<div class="wed" class:ai-open={assistantOpen && !!aiInfo && !published} data-testid="wild-editor">
   <EditorTop heading={openedNew ? 'New post' : 'Edit post'} words={stats.words} minutes={stats.minutes} showActions={!published && !!draft}
     {panelOpen} onTogglePanel={togglePanel} {previewOpen} onPreview={togglePreview} bind:previewButton
     saveDisabled={!saver || saveStatus === 'conflict' || (isNew && !touched)} saveTitle={isNew && !touched ? 'Nothing to save yet.' : undefined} onSave={save}
     {canPublish} {publishLabel} {publishDisabled} publishTitle={isNew && !touched ? PUBLISH_TEXT.nothing : undefined} onPublish={openPublish}
-    reviewLabel={PUBLISH_TEXT.review} reviewNote={PUBLISH_TEXT.reviewNote} onBack={back} />
+    reviewLabel={PUBLISH_TEXT.review} reviewNote={PUBLISH_TEXT.reviewNote} onBack={back}
+    assistant={!!aiInfo && !!draft} {assistantOpen} onAssistant={() => (assistantOpen ? void closeAssistant() : (assistantOpen = true))} bind:assistantButton />
+  {#if aiInfo && draft && !published}
+    <Assistant open={assistantOpen} info={aiInfo} read={aiRead} selection={aiSelection} heading={aiHeading} credit={false}
+      canUsePictures={canAddPictures} pictureNote={AI_WORDS.libraryNote}
+      seoLabels={{ seoTitle: 'Search title', metaDescription: 'Description', keywords: 'Keywords', excerpt: 'Excerpt' }}
+      onClose={closeAssistant} onInsert={aiInsert} onTitle={setTitle} onSeo={aiSeo} onCorrection={aiCorrection} onPicture={aiPicture} />
+  {/if}
 
   {#if loadError}
     <p class="form-error" role="alert">{loadError}</p>
@@ -659,7 +797,10 @@
 
         {#if previewOpen}
           <section class="pv" aria-label="Preview" data-testid="wild-preview">
-            <p class="pv-note">How the text reads. Pictures are named, not loaded, and links are not followed here.</p>
+            <p class="pv-note">How the text reads. Pictures already on the site are shown; a new one appears once it is on the site. Links are not followed here.</p>
+            {#if coverUrl && coverBroken !== coverUrl}
+              <img class="pv-cover" src={coverUrl} alt={text(data, 'coverAlt')} onerror={() => (coverBroken = coverUrl)} data-testid="wild-preview-cover" />
+            {/if}
             <h1 class="pv-title">{title || 'Untitled post'}</h1>
             {#if text(data, 'scientific')}<p class="pv-sci"><em>{text(data, 'scientific')}</em>{#if text(data, 'iucn')}{' · '}{IUCN_NAMES[text(data, 'iucn')] ?? text(data, 'iucn')}{/if}</p>{/if}
             {#if text(data, 'excerpt')}<p class="pv-lead">{text(data, 'excerpt')}</p>{/if}
@@ -669,7 +810,7 @@
         {:else}
           <div class="text-field">
             <label class="visually-hidden" for="w-body">Text, written as HTML</label>
-            <textarea id="w-body" class="body-input" bind:this={bodyEl} value={body} oninput={(e) => setBody(e.currentTarget.value)} spellcheck="true"
+            <textarea id="w-body" class="body-input" bind:this={bodyEl} value={body} oninput={(e) => setBody(e.currentTarget.value)} onblur={keepSel} onselect={keepSel} onkeyup={keepSel} onpointerup={keepSel} spellcheck="true"
               placeholder="<h2>Introduction</h2>&#10;<p>Write the post here.</p>"
               aria-describedby="w-body-hint{fieldErrors.body ? ' w-body-err' : ''}" aria-invalid={fieldErrors.body ? 'true' : undefined}></textarea>
             <p class="hint" id="w-body-hint">The text is HTML. Use the blocks above for headings, lists, links, tables and fact boxes.</p>
@@ -678,12 +819,17 @@
         {/if}
 
         <p class="statusbar" role="status" aria-live="polite">
-          <span>{stats.words.toLocaleString('en')} {stats.words === 1 ? 'word' : 'words'}</span>
+          <span class="counts">
+            <span>{stats.words.toLocaleString('en')} {stats.words === 1 ? 'word' : 'words'}</span>
+            <span class="seo-inline {seoInline.tone}" data-testid="wild-seo-inline">Score: {seoInline.score}/100</span>
+          </span>
           {#if saveText}<span class="save" class:warn={saveWarn} data-testid="wild-save">{saveText}</span>{/if}
         </p>
       </div>
 
       <SidePanel open={panelOpen}>
+        <SeoScore result={seo} testid="wild-seo-score" />
+
         <section class="pcard flat" aria-labelledby="wc-place">
           {@render head('wc-place', 'layout-dashboard', 'Organization')}
           <div class="field">
@@ -713,6 +859,14 @@
               {#each iucn as k (k)}<option value={k}>{IUCN_NAMES[k] ?? k}{k ? ` (${k})` : ''}</option>{/each}
             </select>
             <p class="hint" id="w-iucn-hint">The IUCN Red List category of the species, when the post is about one.</p>
+            <div class="rl">
+              <button type="button" class="btn btn-secondary btn-sm" disabled={!text(data, 'scientific').trim() || redList.busy} onclick={checkRedList} data-testid="wild-redlist">
+                {redList.busy ? 'Checking…' : 'Check the Red List'}
+              </button>
+              {#if redList.line}
+                <p class="rl-line" class:bad={redList.bad} role="status" data-testid="wild-redlist-line">{redList.line}</p>
+              {/if}
+            </div>
             {@render fe('iucn')}
           </div>
         </section>
@@ -757,6 +911,11 @@
             <input id="w-cover" type="url" value={text(data, 'cover')} oninput={(e) => set('cover', e.currentTarget.value.trim())} maxlength="500" spellcheck="false" placeholder="https://" aria-describedby="w-cover-hint" />
             <p class="hint" id="w-cover-hint">The web address of the picture file. Use a picture you may publish.</p>
             {@render fe('cover')}
+            {#if coverUrl && coverBroken !== coverUrl}
+              <img class="cover-thumb" src={coverUrl} alt="" onerror={() => (coverBroken = coverUrl)} data-testid="wild-cover-thumb" />
+            {:else if coverUrl}
+              <p class="hint" role="status">The picture could not be loaded from this address.</p>
+            {/if}
           </div>
           <div class="field">
             <label for="w-coverCaption">Credit and licence</label>
@@ -808,10 +967,15 @@
 
 <style>
   .wed { container: editor / inline-size; max-width: 110rem; }
-  .notice { margin: 0 0 1rem; padding: 0.5rem 0.75rem; font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 8px; }
+  /* the assistant is a sheet at the right edge: the editor moves over, so the text and the top bar's actions stay in sight */
+  .wed.ai-open { padding-right: calc(var(--assistant-w) - 1rem); }
+  .rl { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+  .rl-line { margin: 0; font-size: 0.875rem; font-weight: 500; color: var(--t-ok); }
+  .rl-line.bad { color: var(--err); }
+  .notice { margin: 0 0 1rem; padding: 0.5rem 0.75rem; font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: var(--radius-sm); }
   .banner {
     display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin: 0 0 1rem; padding: 0.75rem 1rem;
-    background: var(--t-surface-strong); border: 1px solid var(--t-danger); border-radius: 8px;
+    background: var(--t-surface-strong); border: 1px solid var(--t-danger); border-radius: var(--radius-sm);
   }
   .banner p { margin: 0; font-weight: 500; color: var(--t-text); }
   .banner .row { display: flex; gap: 0.5rem; }
@@ -849,7 +1013,7 @@
   .tools[hidden] { display: none; }
   .tool {
     min-height: 2rem; padding: 0.25rem 0.75rem; font: inherit; font-size: 0.8125rem; font-weight: 500; color: var(--t-text);
-    background: transparent; border: 1px solid var(--t-hairline); border-radius: 8px; cursor: pointer;
+    background: transparent; border: 1px solid var(--t-hairline); border-radius: var(--radius-sm); cursor: pointer;
   }
   .tool:hover { background: var(--t-accent-soft); }
   .tool:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
@@ -857,23 +1021,27 @@
   .text-field { display: grid; gap: 0.5rem; }
   .body-input {
     width: 100%; min-height: 28rem; padding: 0.75rem 1rem; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 0.875rem; line-height: 1.75;
-    color: var(--t-text); background: var(--t-surface); border: 1px solid var(--t-hairline); border-radius: 8px; resize: vertical; field-sizing: content;
+    color: var(--t-text); background: var(--t-surface); border: 1px solid var(--t-hairline); border-radius: var(--radius-sm); resize: vertical; field-sizing: content;
     tab-size: 2; overflow-wrap: anywhere;
   }
   .body-input:focus { outline: 2px solid var(--t-focus); outline-offset: 1px; }
   .statusbar { display: flex; justify-content: space-between; gap: 1rem; margin: 0; font-size: 0.8125rem; color: var(--t-text-muted); font-variant-numeric: tabular-nums; }
   .statusbar .warn { color: var(--t-danger); font-weight: 500; }
+  .counts { display: flex; flex-wrap: wrap; gap: 0 1rem; min-width: 0; }
+  .seo-inline { font-weight: 500; color: var(--t-danger); }
+  .seo-inline.ok { color: var(--t-warn); }
+  .seo-inline.good { color: var(--t-ok); }
 
   .pcard { padding: 1rem 1.25rem 0.25rem; border-radius: var(--radius); min-width: 0; }
   .pc-title { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 1rem; font-size: 1rem; font-weight: 500; }
   .pcard select, .pcard input, .pcard textarea { width: 100%; }
   .swatches { display: flex; gap: 0.25rem; margin: 0; }
   .swatches span { width: 1.5rem; height: 1.5rem; border-radius: 4px; border: 1px solid var(--t-hairline); }
-  .faq { margin: 0 0 1rem; padding: 0.75rem; border: 1px solid var(--t-hairline); border-radius: 8px; min-width: 0; }
+  .faq { margin: 0 0 1rem; padding: 0.75rem; border: 1px solid var(--t-hairline); border-radius: var(--radius-sm); min-width: 0; }
   .faq legend { padding: 0 0.25rem; font-size: 0.8125rem; font-weight: 500; color: var(--t-text-muted); }
 
   /* the preview: the text as it reads, on the app's own surfaces */
-  .pv { padding: 1rem 1.25rem 1.5rem; background: var(--t-surface); border: 1px solid var(--t-hairline); border-radius: 8px; min-width: 0; overflow-wrap: anywhere; }
+  .pv { padding: 1rem 1.25rem 1.5rem; background: var(--t-surface); border: 1px solid var(--t-hairline); border-radius: var(--radius-sm); min-width: 0; overflow-wrap: anywhere; }
   .pv-note { margin: 0 0 1rem; font-size: 0.8125rem; color: var(--t-text-muted); }
   .pv-title { margin: 0 0 0.25rem; font-size: 1.75rem; font-weight: 500; line-height: 1.25; }
   .pv-sci { margin: 0 0 0.5rem; color: var(--t-text-muted); }
@@ -893,6 +1061,9 @@
   .pv-body :global(blockquote > p:last-child) { margin-bottom: 0; }
   .pv-body :global(figure) { margin: 0 0 1rem; }
   .pv-body :global(figcaption) { margin-top: 0.25rem; font-size: 0.8125rem; color: var(--t-text-muted); }
-  .pv-body :global(.pv-pic) { display: block; padding: 1.5rem 1rem; text-align: center; font-size: 0.875rem; color: var(--t-text-muted); background: var(--t-surface-strong); border: 1px dashed var(--t-hairline); border-radius: 8px; }
+  .pv-cover { display: block; width: 100%; max-height: 22rem; object-fit: cover; border-radius: var(--radius); margin: 0 0 1rem; background: var(--t-surface-strong); }
+  .cover-thumb { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; margin-top: 0.5rem; border-radius: var(--radius-sm); border: 1px solid var(--t-hairline); background: var(--t-surface-strong); }
+  .pv-body :global(.pv-img) { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: var(--radius-sm); }
+  .pv-body :global(.pv-pic) { display: block; padding: 1.5rem 1rem; text-align: center; font-size: 0.875rem; color: var(--t-text-muted); background: var(--t-surface-strong); border: 1px dashed var(--t-hairline); border-radius: var(--radius-sm); }
   .pv-body :global(.pv-link) { color: var(--link); text-decoration: underline; cursor: default; }
 </style>

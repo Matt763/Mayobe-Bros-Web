@@ -10,12 +10,14 @@ import { createVault } from './vault';
 import { appMenuTemplate } from './menu';
 import { createClipboardGuard } from './clipboardGuard';
 import { createVideo } from './video';
+import { createAi } from './ai';
 import { createApi, cmsBaseUrl } from './api';
 import { registerIpc, senderCheck, pickPhotoFile, saveTextFile } from './ipc';
 import { startIdleLock } from './idle';
 import { deviceIdStore, deviceName } from './device';
 import { readThemeChoice, rendererQuery, saveThemeChoice, windowBackground, type ThemePref } from './theme';
 import { createCommentWatch, pollEvery, readCursors, writeCursors } from './commentWatch';
+import { createSubscriberWatch, noticeText, readMarks, writeMarks } from './subscriberWatch';
 import { createUpdater, supportFor, updateFeedFrom } from './updater';
 import { createSigFetch, type NetLike } from './sigFetch';
 import { createReporter, firstTime, logLine, markSafeGraphics, safeGraphicsOn } from './problems';
@@ -24,7 +26,7 @@ import { createElectronDriver } from './updaterElectron';
 import { ROUTES, isRouteName } from './routes';
 import { readSiteChoice, writeSiteChoice } from './siteChoice';
 import { UPDATE_PUBLIC_KEY, UPDATE_TEST_PUBLIC_KEY } from '../shared/updateKey';
-import { COMMENT_EVENTS, EVENTS, UPDATE_EVENTS, type AppEvent } from '../shared/ipc';
+import { AI_EVENTS, COMMENT_EVENTS, EVENTS, SUBSCRIBER_EVENTS, UPDATE_EVENTS, type AppEvent } from '../shared/ipc';
 
 declare const __ALLOW_DEBUG__: boolean; // false in every shipped build (see electron.vite.config.ts)
 declare const __APP_VERSION__: string; // package.json's version, set by electron.vite.config.ts
@@ -89,6 +91,37 @@ function showCommentNotice(text: string): void {
       win.focus();
     }
     emitTo(COMMENT_EVENTS.open);
+  });
+  n.show();
+}
+
+/** The operating system's notice for new subscribers: how many, the website and the total (subscriberWatch.ts noticeText),
+ * never an address. Pressing it opens the Subscribers screen. MB_NOTIFY_LOG records it for the tests, as above. */
+function showSubscriberNotice(arrived: number, total: number, site: string): void {
+  const text = noticeText(arrived, total, site);
+  const log = app.isPackaged ? undefined : process.env.MB_NOTIFY_LOG;
+  if (log) {
+    try {
+      appendFileSync(log, `${JSON.stringify({ text: text.title, body: text.body })}\n`);
+    } catch {
+      /* a test seam only */
+    }
+  }
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: text.title, body: text.body });
+  liveNotices.add(n);
+  const done = () => void liveNotices.delete(n);
+  n.on('close', done);
+  n.on('failed', done);
+  n.on('click', () => {
+    done();
+    const [win] = BrowserWindow.getAllWindows();
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+    emitTo(SUBSCRIBER_EVENTS.open);
   });
   n.show();
 }
@@ -245,6 +278,8 @@ async function start(): Promise<void> {
     void reporter.report('no_keyring', 'safeStorage unavailable or basic_text');
   }
   siteHosts = () => api.site.current().sites.map((s) => new URL(s.origin).hostname);
+  // set once the AI job runner exists: a lock or the end of a session drops the job and whatever it had written
+  let stopAi: () => void = () => {};
   const api = createApi({
     baseUrl: cmsBaseUrl(__CMS_URL__, app.isPackaged, process.env.CMS_URL),
     fetch: (url, init) => net.fetch(url, init),
@@ -253,6 +288,7 @@ async function start(): Promise<void> {
     emit: (event) => {
       clipboardGuard.flush();
       emit(event);
+      stopAi();
     },
     device: deviceName(hostname()),
     deviceId: deviceIdStore(join(app.getPath('userData'), 'device.json')),
@@ -261,8 +297,10 @@ async function start(): Promise<void> {
   // comments from the website: counts for the bell and the dock, and one notice when something new arrives (commentWatch.ts)
   const cursorFile = join(app.getPath('userData'), 'comments-cursor.json');
   const watch = createCommentWatch({
-    call: (name, params) => api.call(name, params),
+    // the watcher says which turn each question is for, and belongs to the website being worked on (never two mixed)
+    call: (name, params, turn) => api.call(name, params, undefined, turn),
     state: () => api.state(),
+    site: () => api.site.watching(),
     notify: showCommentNotice,
     onChange: (c) => {
       try {
@@ -278,15 +316,30 @@ async function start(): Promise<void> {
     tickMs: Math.min(5000, pollEvery(process.env.MB_COMMENT_POLL_MS, app.isPackaged)),
   });
   app.on('before-quit', () => watch.stop());
+  // new subscribers of the website being worked on (the owner only): numbers for the page, and one notice when somebody arrives
+  const marksFile = join(app.getPath('userData'), 'subscribers-mark.json');
+  const subWatch = createSubscriberWatch({
+    call: (name, params, turn) => api.call(name, params, undefined, turn),
+    state: () => api.state(),
+    site: () => api.site.watchingSubscribers(),
+    notify: showSubscriberNotice,
+    onChange: () => emitTo(SUBSCRIBER_EVENTS.changed),
+    readMarks: () => readMarks(marksFile),
+    writeMarks: (m) => writeMarks(marksFile, m),
+    pollMs: pollEvery(process.env.MB_COMMENT_POLL_MS, app.isPackaged),
+    tickMs: Math.min(5000, pollEvery(process.env.MB_COMMENT_POLL_MS, app.isPackaged)),
+  });
+  app.on('before-quit', () => subWatch.stop());
   // App updates (updater.ts): idle = not locked and no save or publish from the window in flight
   let inflight = 0;
   const tracked = {
     ...api,
-    call: async (name: Parameters<typeof api.call>[0], params?: unknown, body?: unknown) => {
+    call: async (name: Parameters<typeof api.call>[0], params?: unknown, body?: unknown, turn?: number) => {
       const writes = isRouteName(name) && ROUTES[name].method !== 'GET';
+      if (name === 'auth.logout') stopAi(); // signing out by hand raises no event: the job ends here
       if (writes) inflight += 1;
       try {
-        return await api.call(name, params, body);
+        return await api.call(name, params, body, turn);
       } finally {
         if (writes) inflight -= 1;
       }
@@ -304,7 +357,7 @@ async function start(): Promise<void> {
         ...(feedUrl ? { feed: { url: feedUrl, configDir: app.getPath('userData') } } : {}),
         ...(feedUrl && process.env.MB_UPDATE_INSTALL_LOG ? { installLog: process.env.MB_UPDATE_INSTALL_LOG } : {}),
       }),
-    idle: () => !api.isLocked() && inflight === 0,
+    idle: () => !api.isLocked() && inflight === 0 && !ai.busy(),
     emit: () => emitTo(UPDATE_EVENTS.changed),
     fetch: createSigFetch(net as unknown as NetLike), // the signature's request: net.fetch throws on a manual redirect (sigFetch.ts)
     publicKey: feedUrl ? UPDATE_TEST_PUBLIC_KEY : UPDATE_PUBLIC_KEY,
@@ -312,6 +365,19 @@ async function start(): Promise<void> {
     ...(feedUrl && process.env.MB_UPDATE_FIRST_CHECK_MS && /^\d{1,6}$/.test(process.env.MB_UPDATE_FIRST_CHECK_MS) ? { firstCheckMs: Number(process.env.MB_UPDATE_FIRST_CHECK_MS) } : {}),
   });
   app.on('before-quit', () => updater.stop());
+  // The editor's AI tools (ai.ts): one job, read here, bound to the website turn it was started on. Nothing is written to disk.
+  const ai = createAi({
+    stream: (name, body, turn, signal) => api.stream(name, body, turn, signal),
+    writers: async (turn) => {
+      const r = await api.call('ai.get', {}, undefined, turn);
+      const list = r.ok ? (r.data as { text?: { providers?: unknown } } | null)?.text?.providers : null;
+      return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+    },
+    turn: () => api.site.current().turn,
+    emit: () => emitTo(AI_EVENTS.changed),
+  });
+  stopAi = () => ai.stop();
+  app.on('before-quit', () => ai.stop());
   const video = createVideo({ resourcesPath: process.resourcesPath });
   // a lock or a sign-out forgets the picked file and anything made
   app.on('before-quit', () => void video.discard());
@@ -335,9 +401,18 @@ async function start(): Promise<void> {
     site: async (op, id) => {
       const next = op === 'current' ? api.site.current() : op === 'load' ? await api.site.load(readSiteChoice(siteFile())) : api.site.choose(id);
       if (op === 'choose') writeSiteChoice(siteFile(), next.site);
+      // another website: its comment counts replace the ones shown (they go to nothing first), asked now and not a minute later
+      if (op !== 'current') {
+        ai.siteChanged(); // an answer on its way for the website before is dropped
+        void watch.refresh().catch(() => {});
+        void subWatch.refresh().catch(() => {});
+      }
       return next;
     },
     commentCounts: (refresh) => (refresh ? watch.refresh() : Promise.resolve(watch.counts())),
+    subscriberCounts: (op) => (op === 'refresh' ? subWatch.refresh() : Promise.resolve(op === 'seen' ? subWatch.seen() : subWatch.counts())),
+    ai: (op, arg, turn) =>
+      op === 'start' && arg ? ai.start(arg, turn) : op === 'cancel' ? ai.cancel(turn) : op === 'take' ? ai.take(turn) : op === 'clear' ? ai.clear(turn) : ai.status(turn),
     video: async (event, op, arg) => {
       if (op === 'tools') return video.tools();
       if (op === 'pick') {
@@ -370,12 +445,14 @@ async function start(): Promise<void> {
     isSignedIn: api.signedIn,
     onLock: () => {
       clipboardGuard.flush();
+      stopAi();
       if (api.lock()) emit(EVENTS.locked);
     },
   });
   createWindow();
   started = true;
   watch.start();
+  subWatch.start();
   updater.start(); // the first check comes 30 seconds from now
 }
 

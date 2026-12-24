@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { ROUTES, type RouteName } from '../src/main/routes';
 import { createApi } from '../src/main/api';
 import { CAPS } from '../src/shared/caps';
-import { VAULT_SECRETS, VAULT_PLAIN, VAULT_KEPT } from '../src/shared/vault';
+import { VAULT_SECRETS, VAULT_PLAIN, VAULT_KEPT, AI_CLAUDE_MODELS, AI_ACCESS_VALUES, AI_MODEL_SHAPE } from '../src/shared/vault';
 
 const TOKEN = 'T'.repeat(42) + 'A';
 const KEY = 'K'.repeat(42) + 'A';
@@ -47,6 +47,18 @@ describe('the names', () => {
     expect([...VAULT_SECRETS]).toEqual(serverList('SECRET_NAMES'));
     expect([...VAULT_PLAIN]).toEqual(serverList('PLAIN_NAMES'));
     expect([...VAULT_KEPT]).toEqual(serverList('NEVER'));
+  });
+  it('the AI lists and shapes equal the server\'s: the Claude models, who may use the tools, and the two model name checks', () => {
+    expect([...AI_CLAUDE_MODELS]).toEqual(serverList('AI_CLAUDE_MODELS'));
+    expect([...AI_ACCESS_VALUES]).toEqual(serverList('AI_ACCESS_VALUES'));
+    const src = readFileSync(fileURLToPath(new URL('../site/cms-worker/src/vault.js', import.meta.url)), 'utf8');
+    for (const n of ['AI_OPENAI_MODEL', 'AI_IMAGE_MODEL'] as const) {
+      const m = new RegExp(`${n}: \\(v\\) => \\((/.+?/)\\.test\\(v\\)`).exec(src);
+      expect(m, n).toBeTruthy();
+      expect(String(AI_MODEL_SHAPE[n]), n).toBe(m![1]);
+    }
+    for (const n of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'IUCN_API_TOKEN']) expect(VAULT_SECRETS as readonly string[]).toContain(n);
+    for (const n of ['AI_CLAUDE_MODEL', 'AI_OPENAI_MODEL', 'AI_IMAGE_MODEL', 'AI_ACCESS']) expect(VAULT_PLAIN as readonly string[]).toContain(n);
   });
   it('the root of trust is in no managed list', () => {
     for (const k of VAULT_KEPT) {
@@ -174,6 +186,24 @@ describe('what main sends', () => {
     ]);
     expect(calls[0].init.body).toBeUndefined();
     await expect(api.call('settings.delete' as RouteName, { secret: 'CF_API_TOKEN' }, { value: 'x' })).rejects.toThrow();
+    // the AI tools: a key and a setting of each kind go to their own addresses; an AI setting is not a secret and a key is not a setting
+    calls.length = 0;
+    await api.call('settings.put' as RouteName, { secret: 'ANTHROPIC_API_KEY' }, { value: CANARY });
+    await api.call('settings.test' as RouteName, { secret: 'GEMINI_API_KEY' });
+    await api.call('settings.putPlain' as RouteName, { plain: 'AI_CLAUDE_MODEL' }, { value: 'claude-sonnet-5-6' });
+    await api.call('settings.putPlain' as RouteName, { plain: 'AI_ACCESS' }, { value: 'admins' });
+    await api.call('settings.deletePlain' as RouteName, { plain: 'AI_IMAGE_MODEL' });
+    expect(calls.map((c) => [c.init.method, c.url])).toEqual([
+      ['PUT', `${BASE}/v1/settings/secrets/ANTHROPIC_API_KEY`],
+      ['POST', `${BASE}/v1/settings/secrets/GEMINI_API_KEY/test`],
+      ['PUT', `${BASE}/v1/settings/plain/AI_CLAUDE_MODEL`],
+      ['PUT', `${BASE}/v1/settings/plain/AI_ACCESS`],
+      ['DELETE', `${BASE}/v1/settings/plain/AI_IMAGE_MODEL`],
+    ]);
+    await expect(api.call('settings.put' as RouteName, { secret: 'AI_ACCESS' }, { value: CANARY })).rejects.toThrow();
+    await expect(api.call('settings.putPlain' as RouteName, { plain: 'OPENAI_API_KEY' }, { value: 'x'.repeat(20) })).rejects.toThrow();
+    await expect(api.call('settings.putPlain' as RouteName, { plain: 'AI_ACCESS' }, { value: '' })).rejects.toThrow();
+    expect(calls).toHaveLength(5);
   });
 
   it('sends nothing while the app is locked (423), and the key stays unsent', async () => {

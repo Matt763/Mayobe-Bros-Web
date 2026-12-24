@@ -41,7 +41,7 @@
   .tip-text {
     position: absolute; z-index: 5; top: calc(100% + 0.4rem); left: -6rem; width: 17rem; padding: 0.6rem 0.7rem;
     font-size: 0.8125rem; font-weight: 400; line-height: 1.4; color: var(--t-text); background: var(--t-surface-strong);
-    border: 1px solid var(--t-border); border-radius: 8px; box-shadow: var(--t-shadow-lg);
+    border: 1px solid var(--t-border); border-radius: var(--radius-sm); box-shadow: var(--t-shadow-lg);
     opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity 0.2s, transform 0.2s;
   }
   .tip:hover .tip-text, .tip-btn:focus-visible + .tip-text { opacity: 1; transform: translateY(0); }

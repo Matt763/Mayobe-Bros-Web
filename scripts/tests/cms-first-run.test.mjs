@@ -1438,9 +1438,10 @@ test('housekeeping: old lockout rows are purged daily, a running lock and recent
     await withConsole(async () => { await worker.scheduled({ scheduledTime: t }, env, { waitUntil: (p) => pending.push(p) }); await Promise.allSettled(pending); });
     return (await env.DB.prepare("SELECT COUNT(*) AS n FROM login_fails WHERE key = 'anon:old2'").first()).n;
   };
-  assert.equal(await run1(Date.UTC(2026, 11, 15, 12, 0)), 1, 'not at noon');
-  assert.equal(await run1(Date.UTC(2026, 11, 15, 3, 20)), 1, 'not after the first quarter hour');
-  assert.equal(await run1(Date.UTC(2026, 11, 15, 3, 5)), 0, 'at 03:05 UTC');
+  const today = Math.floor(now / DAY) * DAY; // of the day the test runs: the old row's age is counted from the scheduled time
+  assert.equal(await run1(today + 12 * HOUR), 1, 'not at noon');
+  assert.equal(await run1(today + 3 * HOUR + 20 * 60_000), 1, 'not after the first quarter hour');
+  assert.equal(await run1(today + 3 * HOUR + 5 * 60_000), 0, 'at 03:05 UTC');
 });
 
 test('migration 0018 rollback: the README block applies on a copy and leaves the 0017 schema', async () => {

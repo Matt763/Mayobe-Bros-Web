@@ -55,7 +55,8 @@ const MAINTENANCE_MAX_PAGES = 30;
 const CONTACT_KEYS = ['general', 'support', 'executive'];
 const CONTACT_LABEL = { general: 'General email', support: 'Support email', executive: 'Executive email' };
 
-function plainText(raw, label, min, max, fields, key) {
+// (exported: the second website's settings, src/wildlife-site.js, check their text the same way)
+export function plainText(raw, label, min, max, fields, key) {
   if (typeof raw !== 'string') return (fields[key] = `${label} must be text.`), null;
   const t = tidy(raw);
   if (HIDDEN.test(raw.replace(/[\n\t]/g, ' '))) return (fields[key] = `${label} has hidden characters.`), null;

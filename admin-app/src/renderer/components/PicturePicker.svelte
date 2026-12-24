@@ -7,7 +7,7 @@
   //   inline - a picture in the text: onInsert gets the Markdown (picture line + credit line) for the cursor.
   // Upload is blocked until the alt text (and, for cover and inline, the credit) is filled. Remove deletes the draft's
   // file (a picture already on the site is only unlinked) and clears the fields.
-  import { cms, safe } from '../lib/cms';
+  import { siteCms, safe } from '../lib/cms';
   import {
     toWebp, convertErrorOf, convertKindOf, ssimWords, kb as kbOf, putFreeName, pictureName, pictureBlock, ownCredit, focusOf, dataUrlOf, PICTURE_TEXT, type PictureKind,
   } from '../lib/picture';
@@ -17,6 +17,8 @@
   import type { PhotoPick } from '../../shared/ipc';
   import Button from '../ui/Button.svelte';
   import Loader from '../ui/Loader.svelte';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let {
     kind,
@@ -310,7 +312,7 @@
 </fieldset>
 
 <style>
-  .picker { margin: 0 0 1rem; padding: 0.75rem 1rem 0.25rem; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface); min-width: 0; }
+  .picker { margin: 0 0 1rem; padding: 0.75rem 1rem 0.25rem; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface); min-width: 0; }
   .picker legend { padding: 0 0.25rem; }
   .row { display: flex; gap: 0.75rem; align-items: flex-start; margin-bottom: 0.75rem; }
   .grow { flex: 1; min-width: 0; display: grid; gap: 0.5rem; }
@@ -320,7 +322,7 @@
   .status { margin: 0 0 0.75rem; font-size: 0.875rem; color: var(--text-2); }
   .result {
     display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin: 0 0 0.75rem; padding: 0.5rem 0.75rem; font-size: 0.875rem; font-weight: 500;
-    font-variant-numeric: tabular-nums; color: var(--text); background: var(--soft); border-radius: 8px;
+    font-variant-numeric: tabular-nums; color: var(--text); background: var(--soft); border-radius: var(--radius-sm);
   }
   .check { margin-top: 0.125rem; }
   /* no edge of its own (the browser's default grey, 2.8:1 on the light page, is replaced by the text colour); the track and thumb carry the accent */
@@ -329,7 +331,7 @@
   input[type='range']:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   input[readonly] { color: var(--text-2); background: var(--bg-alt); }
   .crop {
-    position: relative; width: 100%; aspect-ratio: 1200 / 630; overflow: hidden; border-radius: 8px;
+    position: relative; width: 100%; aspect-ratio: 1200 / 630; overflow: hidden; border-radius: var(--radius-sm);
     border: 1px solid var(--line); background: var(--bg-alt); display: grid; place-items: center;
   }
   .crop img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }

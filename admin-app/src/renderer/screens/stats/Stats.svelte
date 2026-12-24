@@ -260,7 +260,7 @@
   .ranges { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: 1px solid var(--t-hairline); border-radius: 10px; }
   .seg {
     min-height: 2rem; padding: 0.25rem 0.75rem; font: inherit; font-size: 0.875rem; font-weight: 400; color: var(--t-text-muted); background: none; border: 0;
-    border-radius: 8px; cursor: pointer; transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    border-radius: var(--radius-sm); cursor: pointer; transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
   }
   .seg:hover { color: var(--t-text); background: var(--t-hover); }
   .seg[aria-pressed='true'] { color: var(--t-text); background: var(--t-selected); }

@@ -211,3 +211,144 @@ describe('the watcher', () => {
     expect(r.notes).toEqual([]);
   });
 });
+
+// Two websites behind one sign-in: the counts, the notices and the "newest comment seen" marker belong to ONE website, the one
+// being worked on. Nothing of a website stays when the person changes to another, and an answer on its way is thrown away.
+describe('the watcher and two websites', () => {
+  type Where = { key: string; on: boolean; turn: number };
+  function rig2(script: (name: string, params: Record<string, unknown> | undefined, turn: number | undefined) => CallResult | Promise<CallResult>, start: Where, kept: Record<string, number> = {}) {
+    let t = 1_000_000;
+    const where = { ...start };
+    const notes: string[] = [];
+    const changes: CommentCounts[] = [];
+    let cursors: Record<string, number> = { ...kept };
+    const call = vi.fn(async (name: string, params?: Record<string, unknown>, turn?: number) => script(name, params, turn));
+    const w = createCommentWatch({
+      call: call as never,
+      state: () => ({ signedIn: true, locked: false }),
+      site: () => ({ ...where }),
+      now: () => t,
+      notify: (x) => void notes.push(x),
+      onChange: (c) => void changes.push({ ...c }),
+      readCursors: () => ({ ...cursors }),
+      writeCursors: (m) => void (cursors = { ...m }),
+      pollMs: POLL_MS,
+    });
+    const go = (next: Where) => Object.assign(where, next);
+    return { w, call, notes, changes, go, advance: (ms: number) => (t += ms), cursors: () => cursors };
+  }
+  const FIRST: Where = { key: '', on: true, turn: 1 };
+  const SECOND: Where = { key: 'wildlife', on: true, turn: 2 };
+  const feedCalls = (r: { call: { mock: { calls: unknown[][] } } }) => r.call.mock.calls.filter((c) => c[0] === 'comments.feed');
+
+  it('a change of website empties the counts at once, then asks the new website from its own beginning', async () => {
+    const r = rig2((n, _p, turn) => (n === 'me.get' ? ME : turn === 1 ? feed([], 40, { pending: 5, needsReply: 2 }) : feed([], 3, { pending: 1, needsReply: 0 })), FIRST);
+    await r.w.tick();
+    expect(r.w.counts()).toEqual({ state: 'ok', pending: 5, needsReply: 2 });
+    r.go(SECOND);
+    await r.w.tick();
+    // the windows were told "nothing" before they were told the new website's counts: never the old numbers under the new name
+    expect(r.changes).toEqual([
+      { state: 'ok', pending: 5, needsReply: 2 },
+      { state: 'none', pending: 0, needsReply: 0 },
+      { state: 'ok', pending: 1, needsReply: 0 },
+    ]);
+    expect(r.notes).toEqual([]);
+    // each website has its own marker; the first website's keeps the key it always had
+    expect(r.cursors()).toEqual({ '7': 40, '7@wildlife': 3 });
+    // and the new website's first ask carried no marker of the other
+    expect(feedCalls(r).map((c) => c[1])).toEqual([{}, {}]);
+  });
+
+  it('the marker of one website is never used for the other, in either direction', async () => {
+    const seen: Array<[number | undefined, unknown]> = [];
+    const r = rig2(
+      (n, p, turn) => {
+        if (n === 'me.get') return ME;
+        seen.push([turn, p?.since]);
+        return turn === 1 ? feed([], 40) : feed([], 9);
+      },
+      SECOND,
+      { '7': 40, '7@wildlife': 9 },
+    );
+    await r.w.tick();
+    r.go(FIRST);
+    await r.w.tick();
+    expect(seen).toEqual([
+      [2, 9],
+      [1, 40],
+    ]);
+    expect(r.notes).toEqual([]);
+  });
+
+  it('a website without comments is never asked and shows no count', async () => {
+    const r = rig2((n) => (n === 'me.get' ? ME : feed([], 40, { pending: 5, needsReply: 2 })), FIRST);
+    await r.w.tick();
+    r.go({ key: 'wildlife', on: false, turn: 2 });
+    await r.w.tick();
+    r.advance(POLL_MS * 3);
+    await r.w.tick();
+    expect(r.w.counts()).toEqual({ state: 'none', pending: 0, needsReply: 0 });
+    expect(feedCalls(r).length).toBe(1);
+    expect(r.cursors()).toEqual({ '7': 40 });
+    // back on the first website: asked again at once, from its own marker
+    r.go(FIRST);
+    await r.w.tick();
+    expect(feedCalls(r).at(-1)?.[1]).toEqual({ since: 40 });
+    expect(r.w.counts().state).toBe('ok');
+  });
+
+  it('an answer on its way when the website changes is thrown away: no count, no notice, no marker', async () => {
+    let release = () => {};
+    const held = new Promise<void>((res) => (release = res));
+    const r = rig2(
+      async (n, p, turn) => {
+        if (n === 'me.get') return ME;
+        if (turn === 1 && p?.since === 40) {
+          await held;
+          return feed([{ id: 41, postTitle: 'A post of the first website' }], 41, { pending: 8, needsReply: 8 });
+        }
+        return turn === 1 ? feed([], 40) : feed([], 3, { pending: 1, needsReply: 0 });
+      },
+      FIRST,
+    );
+    await r.w.tick();
+    r.advance(POLL_MS);
+    const old = r.w.tick(); // asks the first website; the answer is held back
+    await new Promise((res) => setTimeout(res, 0));
+    r.go(SECOND);
+    const next = r.w.tick(); // the person changed website while it was on its way
+    expect(r.w.counts()).toEqual({ state: 'none', pending: 0, needsReply: 0 });
+    release();
+    await Promise.all([old, next]);
+    expect(r.notes).toEqual([]);
+    expect(r.w.counts()).toEqual({ state: 'ok', pending: 1, needsReply: 0 });
+    expect(r.cursors()).toEqual({ '7': 40, '7@wildlife': 3 });
+    expect(r.changes.some((c) => c.pending === 8)).toBe(false);
+  });
+
+  it('every question says which turn it was made for, so main can refuse one made for the website before', async () => {
+    const r = rig2((n) => (n === 'me.get' ? ME : feed([], 1)), SECOND);
+    await r.w.tick();
+    expect(r.call.mock.calls.map((c) => [c[0], c[2]])).toEqual([
+      ['me.get', 2],
+      ['comments.feed', 2],
+    ]);
+  });
+
+  it('a refusal on one website (403) does not end the asking on the other', async () => {
+    const r = rig2((n, _p, turn) => (n === 'me.get' ? ME : turn === 1 ? fail(403) : feed([], 3, { pending: 4, needsReply: 0 })), FIRST);
+    await r.w.tick();
+    expect(r.w.counts().state).toBe('none');
+    r.go(SECOND);
+    await r.w.tick();
+    expect(r.w.counts()).toEqual({ state: 'ok', pending: 4, needsReply: 0 });
+  });
+
+  it('the marker file takes a key per person and website, and nothing else', () => {
+    const d = mkdtempSync(join(tmpdir(), 'cw2-'));
+    const f = join(d, 'c.json');
+    writeFileSync(f, JSON.stringify({ '7': 40, '7@wildlife': 3, '7@': 1, '7@../x': 2, '@wildlife': 5, '7@UPPER': 6 }));
+    expect(readCursors(f)).toEqual({ '7': 40, '7@wildlife': 3 });
+  });
+});

@@ -65,8 +65,8 @@ async function cwa(body: { connected?: boolean; data?: 'empty' | 'full'; failing
   const res = await fetch(`${server.url}/__dev/cwa`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   expect(res.status).toBe(200);
 }
-/** The newest day Cloudflare's answer can hold (UTC, yesterday after 01:00), as the server counts it. */
-const cwaNewest = () => plusDays(new Date(Date.now() - 3600e3).toISOString().slice(0, 10), -1);
+/** The newest day Cloudflare's answer can hold (UTC, yesterday once it has been over for 3 hours), as the server counts it (`DELAY_MS` in `stats/cwa.js`). */
+const cwaNewest = () => plusDays(new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10), -1);
 
 async function start(email: string, password: string, who: { secret: string; clock: { lastStep: number } }) {
   const app = await launch(userDir(), server.url);
@@ -966,11 +966,11 @@ test('publisher: only the Posts tab (no Overview, no Real time, no Now)', async 
   await expect(win.getByTestId('stats-tabs').getByRole('tab', { name: 'Google Search' })).toHaveCount(0);
   await expect(win.getByTestId('stats-range').getByRole('button', { name: 'Now' })).toHaveCount(0);
   // the server refuses a publisher the Google routes too (no figure, whatever the screen shows)
-  const refused = await win.evaluate(async () => [await (window as any).cms.call('stats.search', { range: 'week', by: 'query' }), await (window as any).cms.call('stats.indexing')]);
+  const refused = await win.evaluate(async () => [await (window as any).e2eCall('stats.search', { range: 'week', by: 'query' }), await (window as any).e2eCall('stats.indexing')]);
   for (const r of refused) { expect(r.ok).toBe(false); expect(r.status).toBe(403); }
   // ... and the Page speed route (Cloudflare Web Analytics): no tab, and the server says 403
   await expect(win.getByTestId('stats-tabs').getByRole('tab', { name: 'Page speed' })).toHaveCount(0);
-  const speedRefused = await win.evaluate(async () => (window as any).cms.call('stats.speed', { range: 'week' }));
+  const speedRefused = await win.evaluate(async () => (window as any).e2eCall('stats.speed', { range: 'week' }));
   expect(speedRefused.ok).toBe(false);
   expect(speedRefused.status).toBe(403);
   await expect(win.getByTestId('stats-overview')).toHaveCount(0);

@@ -120,9 +120,10 @@ export function message(verb, title, user, reason) {
 
 // Every guarded commit goes through here: guardChange, then one createCommitOnBranch on the head the checks used.
 // files: path -> current text of each post file the commit replaces or deletes (the guard's pre-image).
-export async function guardedCommit(env, c, msg, additions, deletions, files = {}) {
+// allow: what only one route may ask of the guard ({ categoriesEdit: true } from site-categories.js); nothing else is read from it.
+export async function guardedCommit(env, c, msg, additions, deletions, files = {}, allow = {}) {
   try {
-    guardChange(additions, deletions, { siteConfig: c.configText, categoriesText: c.categoriesText, files });
+    guardChange(additions, deletions, { siteConfig: c.configText, categoriesText: c.categoriesText, files, categoriesEdit: allow.categoriesEdit === true });
   } catch {
     throw error(422, 'blocked');
   }

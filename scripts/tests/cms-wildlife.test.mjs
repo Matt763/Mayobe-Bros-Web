@@ -196,12 +196,12 @@ test('checkFacts: the facts of an article, field by field', () => {
 
 // ---------- the routes ----------
 
-test('GET /v1/sites: the wildlife site has posts, and only posts', async () => {
+test('GET /v1/sites: the wildlife site has posts, its audience, its settings and its pictures (comments and subscribers only once their addresses are in SITES), and nothing else', async () => {
   const { env } = setup();
   const token = await member(env, 'owner@example.com', 'Olivia Owner', 'owner');
   const r = await call(env, 'GET', '/v1/sites', { token });
-  assert.deepEqual(r.json.sites.find((s) => s.id === 'wildlife').features, ['posts']);
-  for (const path of ['pages', 'comments/feed', 'stats/summary', 'readiness', 'site/settings', 'site/pictures', 'drafts/abc/media/x.webp']) {
+  assert.deepEqual(r.json.sites.find((s) => s.id === 'wildlife').features, ['posts', 'audience', 'settings', 'media', 'ai']);
+  for (const path of ['pages', 'stats/summary', 'readiness', 'site/pictures', 'drafts/abc/media/x.webp']) {
     const x = await call(env, path.startsWith('drafts') ? 'PUT' : 'GET', `${W}/${path}`, { token });
     assert.equal(x.status, 404, path);
   }

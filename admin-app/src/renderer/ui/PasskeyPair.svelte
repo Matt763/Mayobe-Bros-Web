@@ -67,7 +67,7 @@
 <style>
   .pk-wrap { container-type: inline-size; }
   .pk-pair { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1.5rem; align-items: start; }
-  .pk-qr img, .pk-qr-wait { display: block; width: 220px; height: 220px; border-radius: 8px; background: #ffffff; }
+  .pk-qr img, .pk-qr-wait { display: block; width: 220px; height: 220px; border-radius: var(--radius-sm); background: #ffffff; }
   .pk-qr-wait { background: var(--bg-alt); }
   .pk-lead { margin: 0 0 0.75rem; color: var(--text-2); }
   .pk-number-label { margin: 0; font-weight: 500; color: var(--text); }

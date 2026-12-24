@@ -209,6 +209,66 @@ describe('drafts of several websites (lib/sites.ts draftPrefix, set by stores.ts
     expect([...storage.m.keys()]).toEqual(['theme']);
   });
 
+  // An editor belongs to the website it was opened on, for as long as it lives. The person can change website while a save is
+  // still on its way, or while text waits on this computer; whatever that editor does afterwards must stay under ITS website.
+  it('an editor keeps writing and removing under the website it was opened on, whatever website is chosen later', async () => {
+    setDraftPrefix(draftPrefix('mayobe'));
+    let answer!: (r: CallResult) => void;
+    const save = vi.fn(() => new Promise<CallResult>((res) => (answer = res)));
+    const a = autosave('d1', { rev: 3, userId: 7, save, storage, online });
+    // the other website has text waiting under the same draft id, and a new post that was never saved
+    const theirs = JSON.stringify({ v: 1, userId: 7, rev: 1, at: 1, data: {}, body: 'second site' });
+    storage.setItem('mb-admin-draft@wildlife:d1', theirs);
+    storage.setItem('mb-admin-draft@wildlife:new', theirs);
+
+    a.change(snap('first site, typed'));
+    const flushed = a.flush();
+    setDraftPrefix(draftPrefix('wildlife')); // the person changed website while the save was on its way
+    a.change(snap('first site, typed again')); // (a late key press reaching the old editor)
+    expect(JSON.parse(storage.getItem('mb-admin-draft-d1')!).body).toBe('first site, typed again');
+    expect(storage.getItem('mb-admin-draft@wildlife:d1')).toBe(theirs);
+
+    answer({ ok: true, data: { rev: 4 } });
+    await flushed;
+    await vi.advanceTimersByTimeAsync(3000); // the newer text is sent in its turn
+    expect(save).toHaveBeenCalledTimes(2);
+    answer({ ok: true, data: { rev: 5 } });
+    await vi.advanceTimersByTimeAsync(0);
+    // saved: the first website's copy is gone, the other website's copies were never touched
+    expect(storage.getItem('mb-admin-draft-d1')).toBe(null);
+    expect(storage.getItem('mb-admin-draft@wildlife:d1')).toBe(theirs);
+    expect(storage.getItem('mb-admin-draft@wildlife:new')).toBe(theirs);
+    a.dispose();
+  });
+
+  it('a new post made on one website moves to its own key there, never to the other website\'s', async () => {
+    setDraftPrefix(draftPrefix('wildlife'));
+    const a = autosave(NEW_DRAFT, { rev: 0, userId: 7, save: async () => ({ ok: false, status: 0, error: 'network' }), storage, online, clientKey: 'k1' });
+    a.change(snap('a new wildlife post'));
+    setDraftPrefix(draftPrefix('mayobe'));
+    a.setId('w9');
+    expect([...storage.m.keys()]).toEqual(['mb-admin-draft@wildlife:w9']);
+    a.discard();
+    expect([...storage.m.keys()]).toEqual([]);
+    a.dispose();
+  });
+
+  it('once an editor is closed it sends nothing more: no save follows the one that was on its way', async () => {
+    setDraftPrefix(draftPrefix('mayobe'));
+    let answer!: (r: CallResult) => void;
+    const save = vi.fn(() => new Promise<CallResult>((res) => (answer = res)));
+    const a = autosave('d1', { rev: 3, userId: 7, save, storage, online });
+    a.change(snap('one'));
+    void a.flush();
+    a.change(snap('two')); // newer text while the first save is on its way
+    a.dispose(); // the editor is closed (the person left, or changed website)
+    answer({ ok: true, data: { rev: 4 } });
+    await vi.runAllTimersAsync();
+    expect(save).toHaveBeenCalledTimes(1);
+    // the newer text was not sent, and it is still kept on this computer for the next time this post is opened
+    expect(JSON.parse(storage.getItem('mb-admin-draft-d1')!).body).toBe('two');
+  });
+
   it('an odd prefix is not taken', () => {
     setDraftPrefix('mb-admin-theme');
     expect(storageKey('x')).toBe('mb-admin-draft-x');

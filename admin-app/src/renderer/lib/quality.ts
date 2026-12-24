@@ -115,13 +115,16 @@ export interface QualityCache {
 export const SAVE_EVERY_MS = 1000;
 
 /** The cache of one person (a stored copy of another person's is ignored and replaced). */
-export function createQualityCache(store: KeyStore | undefined, userId: number): QualityCache {
+/** `site`: lib/sites.ts siteKey ('' for the first website, whose key is the one from before there were several). Each
+ * website's report is kept under its own key and says which website it is of, so one is never shown or reused for another. */
+export function createQualityCache(store: KeyStore | undefined, userId: number, site = ''): QualityCache {
+  const key = site ? `${QUALITY_KEY}@${site}` : QUALITY_KEY;
   let entries: Record<string, Entry> = {};
   let meta: ReportMeta | null = null;
   try {
-    const raw = store?.getItem(QUALITY_KEY);
+    const raw = store?.getItem(key);
     const v = raw ? JSON.parse(raw) : null;
-    if (v && v.user === userId && v.entries && typeof v.entries === 'object') {
+    if (v && v.user === userId && (v.site ?? '') === site && v.entries && typeof v.entries === 'object') {
       entries = v.entries;
       meta = v.meta && typeof v.meta.at === 'number' && Array.isArray(v.meta.rows) ? { at: v.meta.at, complete: v.meta.complete === true, rows: v.meta.rows } : null;
     }
@@ -133,7 +136,7 @@ export function createQualityCache(store: KeyStore | undefined, userId: number):
     if (timer) clearTimeout(timer);
     timer = null;
     try {
-      store?.setItem(QUALITY_KEY, JSON.stringify({ user: userId, meta, entries }));
+      store?.setItem(key, JSON.stringify(site ? { user: userId, site, meta, entries } : { user: userId, meta, entries }));
     } catch {
       /* storage full or off: the report still shows, the next run reads everything again */
     }
@@ -156,12 +159,27 @@ export function createQualityCache(store: KeyStore | undefined, userId: number):
       entries = {};
       meta = null;
       try {
-        store?.removeItem(QUALITY_KEY);
+        store?.removeItem(key);
       } catch {
         /* nothing kept */
       }
     },
   };
+}
+
+/** Sign-out: every website's kept report goes (the first one's key and each `mb-admin-quality@<site>`). */
+export function clearQualityStore(store: { length: number; key(i: number): string | null; removeItem(k: string): void } | undefined): void {
+  if (!store) return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < store.length; i++) {
+      const k = store.key(i);
+      if (k && (k === QUALITY_KEY || k.startsWith(`${QUALITY_KEY}@`))) keys.push(k);
+    }
+    for (const k of keys) store.removeItem(k);
+  } catch {
+    /* storage off: nothing was kept */
+  }
 }
 
 // ---------- checking one post ----------
@@ -232,7 +250,8 @@ function pauseFor(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 /** Answers that mean "this post is not there or not yours": asking again cannot help. */
-const FINAL = new Set(['not_found', 'bad_answer', 'forbidden', 'unauthorized', 'session_expired', 'bad_arguments']);
+// site_changed: the person works on another website now (main refuses the call): the run is over, never "once more"
+const FINAL = new Set(['not_found', 'bad_answer', 'forbidden', 'unauthorized', 'session_expired', 'bad_arguments', 'site_changed']);
 
 /** A short stable hash (FNV-1a) of a text: the categories the checks read. */
 function hashOf(text: string): string {

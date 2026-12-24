@@ -3,8 +3,34 @@
 // sends one email OTP a minute per person: when the last one went out less than a minute ago the app shows the
 // countdown and these helpers wait for it, then press Resend.
 import { expect, type Page } from '@playwright/test';
+import { readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { codeMails, nextCode } from './mail';
 import { phoneCode } from './owner';
+
+/** What the test servers of this run wrote last in their audit logs (the newest database first), for a failure message:
+ * says whether a refused sign-in reached the server and why it was refused. Never throws. */
+function lastAudit(): string {
+  try {
+    const root = process.env.E2E_DIR;
+    if (!root) return 'no E2E_DIR';
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
+    const dbs = readdirSync(root)
+      .map((d) => join(root, d, 'cms.sqlite'))
+      .filter((f) => { try { return statSync(f).isFile(); } catch { return false; } })
+      .sort((x, y) => statSync(y).mtimeMs - statSync(x).mtimeMs)
+      .slice(0, 1);
+    return dbs.map((f) => {
+      const db = new DatabaseSync(f, { readOnly: true });
+      const rows = db.prepare('SELECT at, action, detail_json FROM audit ORDER BY id DESC LIMIT 6').all() as { at: number; action: string; detail_json: string }[];
+      db.close();
+      return `${f}: ${rows.map((r) => `${Date.now() - r.at}ms ago ${r.action} ${r.detail_json}`).join(' | ')}`;
+    }).join('\n') || 'no database';
+  } catch (e) {
+    return `audit unreadable: ${String(e)}`;
+  }
+}
 
 type Who = { secret: string; clock: { lastStep: number } };
 
@@ -25,7 +51,14 @@ export async function passwordAndTotp(win: Page, email: string, password: string
   await win.getByLabel('Username').fill(loginName);
   await win.getByLabel('Password', { exact: true }).fill(password);
   await win.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(win.getByRole('heading', { name: 'Authenticator OTP' })).toBeVisible({ timeout: 20_000 });
+  try {
+    await expect(win.getByRole('heading', { name: 'Authenticator OTP' })).toBeVisible({ timeout: 20_000 });
+  } catch (e) {
+    // a refused sign-in with the right password has been seen now and then: say what the form and the server know
+    const alert = await win.getByRole('alert').allInnerTexts().catch(() => []);
+    const typed = await win.getByLabel('Username').inputValue().catch(() => '?');
+    throw new Error(`${(e as Error).message}\n[sign-in] alert: ${JSON.stringify(alert)}; username field: ${JSON.stringify(typed)}; server audit: ${lastAudit()}`);
+  }
   await win.getByRole('textbox', { name: 'Authenticator OTP', exact: true }).fill(await phoneCode(who.secret, who.clock));
   await win.getByRole('button', { name: 'Continue', exact: true }).click();
 }

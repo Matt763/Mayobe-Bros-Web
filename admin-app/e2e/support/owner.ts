@@ -67,12 +67,12 @@ export async function setupOwner(server: DevServer, { password, name, bio }: { p
 export async function setupTeam(
   server: DevServer,
   o: { password: string; name: string; bio: string },
-  members: { email: string; name: string; role: 'admin' | 'publisher'; password: string }[],
+  members: { email: string; name: string; role: 'admin' | 'publisher'; password: string; sites?: 'all' | string[] }[],
 ) {
   const own = await acceptAndSetUp(server, OWNER_EMAIL, server.invite, o.password, o.name, o.bio);
   const out: Record<string, { secret: string; clock: { lastStep: number } }> = {};
   for (const m of members) {
-    const inv = await post(server.url, '/v1/team/invite', { email: m.email, name: m.name, role: m.role }, own.token);
+    const inv = await post(server.url, '/v1/team/invite', { email: m.email, name: m.name, role: m.role, ...(m.sites ? { sites: m.sites } : {}) }, own.token);
     if (inv.status !== 200) throw new Error(`invite ${m.email}: ${inv.status} ${JSON.stringify(inv.json)}`);
     const mine = await acceptAndSetUp(server, m.email, inv.json.code, m.password, m.name, o.bio);
     await post(server.url, '/v1/auth/logout', undefined, mine.token);

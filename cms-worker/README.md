@@ -209,6 +209,7 @@ Other changes (all plain error ids, nothing else in an answer's shape changed):
 - **Content type.** Every JSON route (all of this Worker's) needs `Content-Type: application/json` (a charset is fine): `415 unsupported_media_type`.
 - **Budgets per person** (`src/limits.js`, one counter in `login_fails`, `429 rate_limited` with `Retry-After`): publish, unpublish and delete together
   30 in 10 minutes; new drafts 120 an hour; pictures 60 in 10 minutes; invitations 20 an hour; site, post list and one post 2,000 in 10 minutes (the Quality report reads every published post one by one).
+  The AI tools: text 15 in 10 minutes and 60 a day, pictures 6 in 10 minutes and 20 a day (`aitext`, `aitextday`, `aiimage`, `aiimageday`).
 
 **GitHub requests in one publish.** A normal publish makes 2 to 3 (one GraphQL catalog read when the head changed, the post-index read when it is
 stale, and the one commit); the build's picture checks add one read for each of `image`, `heroImage`, `emailImage` that is a site file outside
@@ -239,6 +240,8 @@ pending run is cancelled when a newer one queues, and the newer deploy carries t
 The app converts pictures and video before upload (`docs/media-conversion.md`); the Worker never trusts that and checks the bytes again (`src/media-spec.js`: a file is judged by its own bytes, never by name or the type the sender claims).
 - **Draft media** (`PUT /v1/drafts/:id/media/:name`, the existing route): `.webp` pictures as before (250,000 bytes), plus `.webm` and `.mp4` (8,000,000 bytes each, EBML / `ftyp` checked) and `.vtt` (100,000 bytes, UTF-8, starts WEBVTT). Room per draft: 18 MiB of video and captions, 40 MiB per person (`too_many_files`, `files_too_large`); videos do not use up the pictures' room. A draft may not hold a name already on the site with other bytes (`picture_exists`).
 - **Publish** takes the videos a post names (`::video[..](assets/video/<name>)`, `poster=`, `captions=`) from the draft's media or the live site; one that is neither is `422`, one whose live file differs is `409 picture_exists`. They go into the same ONE commit as the post.
+- **Categories and labels** (owner and admin; `src/site-categories.js`, rules in `src/categories-schema.js`): the settings group `categories`. `GET /v1/site/settings` shows it as `groups.categories` (`values.categories`: every category, label and section with `slug`, `name`, `description` and `short` where the file has one; `limits`; `counts` of live articles by address). `PUT /v1/site/settings/categories {values, rev}` changes descriptions and short names and adds labels (an entry without `slug`: `{name, description}`, added last, slug made from the name by the site's `slugify`), in ONE commit of `content/categories.json` written in the file's own text. Slugs, names, pictures, the order, categories and sections never change here and nothing is removed. Answers like every group (`live_changed`, `invalid {fields}` keyed `categories.<i>[.labels.<j>[.sections.<k>]][.description|.short|.name]`), plus `added` on a save. The guard takes this kind of change only with `categoriesEdit` (set by this route alone), alone in its commit. Audit action `site.settings`, target `settings:categories` (counts and addresses, no text).
+- **Pictures library** (`src/library.js`): `GET /v1/library[?folder=posts|heroes|topics|authors]` (every role) lists the WebP files of `assets/posts`, `assets/img/heroes`, `assets/img/topics` and `assets/img/authors` at the head (`{items, folders, more, max}`, at most 2000 items). `DELETE /v1/library/assets/posts/<name>.webp` (owner and admin) removes one article picture in ONE commit, only when no post (`data/post-index.json` "p", changed posts read again), no page, neither `site.config.json` nor `content/categories.json` and no open draft uses it: else `409 in_use {count, posts, pages, settings, drafts}`; `409 not_deletable` for the other folders; `503 index_stale` when the site cannot say. No upload: a picture arrives with its article. Audit action `library.deleted`.
 - **Hero, page and category pictures** (owner and admin): `GET /v1/site/pictures` lists the slots (`site.config.json` `pageHeroes` keys as `hero:<key>`, `content/categories.json` entries as `cat:<category>/<label>/<section>`) with a revision; `PUT /v1/site/pictures {slot, rev, bytes (base64 WebP)}` makes ONE commit: `assets/img/heroes/<stem>-<8 hex of the bytes>.webp` and the one changed path written into the file's own text (every other byte as it was). Errors: `422 picture_invalid {reason, size, max}` (too_large, bad_file, too_wide, too_small, bad_shape), `409 live_changed` (with the live list), `409 picture_in_use` (the same bytes already on another slot), `403`, `503 catalog_unavailable`. Audit action `site.picture`. The old picture file stays on the site.
 - **Last line of defence** (`guards.js`): added paths are limited to `assets/img/heroes|pages/<slug>.webp`, `assets/video/<slug>.mp4|webm|vtt` and the existing ones, each with its own ceiling and bytes check; `pageHeroes` and `content/categories.json` may change only their picture strings, to a hero or page WebP added in the same commit, and never gain or lose a key.
 
@@ -273,6 +276,9 @@ node cms-worker/dev.mjs [--port 8790] [--repo <path>] [--reset]
 - `--reset` deletes the dev files in `~/.cache/mayobe-cms-dev/` (all dev users, drafts and secrets) before starting.
   It refuses, deleting nothing, when the folder holds any other file. The folder is set to mode 700 on every start.
   `MAYOBE_CMS_DEV_DIR` points it at another folder.
+- The AI tools are fake too (`dev-ai.mjs`, behind `env.AI_FETCH`): save any made-up key in Settings > Connections and Claude, OpenAI and
+  Gemini answer with small made-up streams and an 8-pixel JPEG. Nothing is sent and nothing costs anything. A word in what the editor sends
+  changes the answer: `refuse`, `claude-down`, `fail`, `cut-off` (see "AI tools" below). A writer's stream leaves the dev server part by part.
 
 Tests: `node --no-warnings --test scripts/tests/cms-*.test.mjs`.
 
@@ -315,7 +321,7 @@ export NODE_OPTIONS=--dns-result-order=ipv4first
    `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key-pkcs8.pem`. Keep the files out of every repository; delete them once the secrets are set.
 3. `npx wrangler d1 create mayobe-cms`, then put the printed `database_id` into `wrangler.jsonc`.
 4. `npx wrangler r2 bucket create cms-media`
-5. `npx wrangler d1 migrations apply mayobe-cms --remote` (applies `0001` to `0019`, each once; `0019_vault.sql` adds the key vault, see "Keys in the app" below, and can be repeated by hand; `0018_username_first_run.sql` adds
+5. `npx wrangler d1 migrations apply mayobe-cms --remote` (applies every file not applied yet, each once; `0019_vault.sql` adds the key vault, see "Keys in the app" below, and can be repeated by hand; `0025_vault_ai.sql` lets the vault hold the AI keys, the Red List key and the AI settings; `0018_username_first_run.sql` adds
    usernames, the first-run columns and the temporary-password bookkeeping. It is **not idempotent**: wrangler records it as applied, so it is
    never run twice, and a second run by hand fails with "duplicate column name")
 5a. **Email for the sign-in one-time passwords (OTPs)** (Resend, the same account and verified domain the newsletter uses; secret `RESEND_API_KEY`, variable `MAIL_FROM`):
@@ -415,6 +421,8 @@ Authenticators (`TOTP_KEY`), drafts, profiles and the activity log are not affec
 | `GH_APP_ID` | The GitHub App's numeric App ID. | From the app's settings page |
 | `GH_APP_KEY` | The GitHub App's private key, PKCS#8 PEM (`BEGIN PRIVATE KEY`). | Step 2 above |
 | `GH_INSTALLATION_ID` | The id of the app's installation on the site repository. | From the installation's settings address |
+| `SITE_WILDLIFE_ENGAGE_TOKEN`, `SITE_WILDLIFE_NEWS_TOKEN` | Optional, per extra website (`SITE_<ID>_...`): the admin tokens of that website's own readers' Workers (comments and reactions; newsletter). Without one, that website's screens say they are not connected. | The `ADMIN_TOKEN` of each of that website's Workers |
+| `IUCN_API_TOKEN` | Optional: the key of the IUCN Red List API v4, for the editor's Red List check of the Wildlife website (`POST /v1/sites/<site>/iucn/verify`). Sent to `api.iucnredlist.org` only, never shown or logged. Without it the check answers 503 `not_set_up` and everything else works. It is one of the keys managed in the app (see "Keys in the app"): a value saved there wins, and this secret is used when there is none. | Ask for a token at `https://api.iucnredlist.org`, then paste it in the app (Settings > Connections), or `npx wrangler secret put IUCN_API_TOKEN` (the owner only) |
 
 The plain settings (`SITE_ORIGIN`, `GH_OWNER`, `GH_REPO`, `GH_BRANCH`) are the `vars` in `wrangler.jsonc`.
 
@@ -433,7 +441,12 @@ because the apps never hold a key: they talk to this one Worker. Only the **owne
 | `ENGAGE_ADMIN_TOKEN` | the app, else the Cloudflare secret | the comments server's `GET /v1/admin/stats-day` for yesterday, read like the rollup reads it |
 | `GOOGLE_SA_KEY` | the app, else the Cloudflare secret | a real token request from the service account |
 | `GOOGLE_GSC_CLIENT`, `GOOGLE_GSC_SECRET`, `GOOGLE_GSC_REFRESH` | the app, else the Cloudflare secrets | a token request once all three are set (until then it is saved and says it is checked later) |
+| `ANTHROPIC_API_KEY` (Claude key) | the app, else the Cloudflare secret | `GET https://api.anthropic.com/v1/models?limit=1`, the key in `x-api-key`, `anthropic-version: 2026-10-21` |
+| `OPENAI_API_KEY` | the app, else the Cloudflare secret | `GET https://api.openai.com/v1/models`, the key in `Authorization: Bearer` |
+| `GEMINI_API_KEY` (Google) | the app, else the Cloudflare secret | `GET https://generativelanguage.googleapis.com/v1beta/models?pageSize=1`, the key in `x-goog-api-key` (never in the address) |
+| `IUCN_API_TOKEN` (Red List key) | the app, else the Cloudflare secret | one lookup of the lion (`Panthera leo`) at the Red List, the editor's own question (`askRedList` in `src/iucn.js`) |
 | `CF_ACCOUNT_ID`, `CWA_SITE_TAG`, `GSC_PROPERTY`, `MAIL_FROM` (plain settings, not secret) | the app (`app_settings`), else the `vars` of `wrangler.jsonc` | only a format check, the same one the jobs use |
+| `AI_CLAUDE_MODEL`, `AI_OPENAI_MODEL`, `AI_IMAGE_MODEL`, `AI_ACCESS` (plain settings, not secret) | the app (`app_settings`), else a `var` of the same name when it is a valid value, else the default below | only a format check (see "The AI tools" below) |
 | `PEPPER`, `TOTP_KEY`, `GH_APP_ID`, `GH_APP_KEY`, `GH_INSTALLATION_ID` | **only** `wrangler secret put`; never changeable from the app (`400 kept_on_server`) | not applicable: they are the root of trust, so a stolen session must not be able to take the server over with them |
 
 **How it works.** `getSecret(env, name)` is the vault row when there is one, else `env[name]`: the Cloudflare secrets keep working and
@@ -448,12 +461,45 @@ only so that tests with several databases do not share it). The stats cron reads
 subrequest count is unchanged. When the vault cannot be read (D1 down, a missing table, a changed `TOTP_KEY`), the Worker runs on the values set on
 the server, writes ONE console warning a minute (never a value) and the Connections screen shows a banner saying the saved keys could not be read.
 
+**The AI tools (added 2026-12-24; the names, their rules, their tests and their readers only: the AI routes are a later step).** Claude
+(Anthropic) writes, OpenAI is the second writer, Gemini (Google) makes pictures. Their three keys and the Red List key are secrets like the
+others (one line, 16 to 512 characters, no space; the last 4 shown for 24 or more). Four plain settings go with them:
+
+| Setting | What it may be | Default |
+| --- | --- | --- |
+| `AI_CLAUDE_MODEL` (Claude model) | exactly one of `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-haiku-5-5`, `claude-fable-5-2` (`AI_CLAUDE_MODELS` in `src/vault.js`) | `claude-opus-5-6` |
+| `AI_OPENAI_MODEL` (OpenAI model) | lower-case letters, digits, dots and hyphens, 2 to 61 characters (`/^[a-z0-9][a-z0-9.-]{1,60}$/`) | `gpt-6.2-sol` |
+| `AI_IMAGE_MODEL` (Gemini picture model) | the same characters, 2 to 81 (`/^[a-z0-9][a-z0-9.-]{1,80}$/`) | `gemini-nano-banana-3` |
+| `AI_ACCESS` (who can use the AI tools) | `owner`, `admins` or `team` (`AI_ACCESS_VALUES`) | `team` |
+
+- **Reading them.** `aiSetting(env, name)` answers the value saved in the app, else the Worker's own variable of that name when it passes the
+  check above (a placeholder or a mistyped value does not), else the default (`AI_DEFAULTS`); it is never empty. A key is read with
+  `getSecret(env, name)` like every other key. `src/iucn.js` reads the Red List key this way now, so a key saved in the app wins and the
+  `wrangler secret` still works.
+- **What the screen is told** (`GET /v1/settings/connections`). Every name that was there is told exactly as before. Each of the four AI
+  settings has one more field, `default`, in every state: `{ name, kind: 'plain', set, source, value, updatedBy, updatedAt, default }`. When
+  nothing is saved and the Worker has no valid value it is a not-set row like any other (`set: false, source: 'none', value: ''`) with the
+  default beside it, so the value in use is `value` when `set` is true and `default` otherwise. No new `source` exists.
+- **What each test proves.** One free read with the NEW key: 200 means the key is real and active (`checked: ["The key is active",
+  "Credit is not checked here: the first use shows it"]`). It does **not** prove that the account has credit: no free call says that. 401 or
+  403 (for Google also 400, which is how it answers a key it does not know) is a refusal (`part: "key"`, final); 429 is `part: "limit"`; any
+  other answer, a redirect, no answer and no answer in 10 seconds are `part: "connection"`. `limit` and `connection` may be saved anyway, as
+  for every key; `key` never. The Red List test passes only on the Red List's own answer for the lion; 401 or 403 is "The Red List refused this key."
+- **One way out.** The three AI services are called through `env.AI_FETCH` when it is a function, else `fetch` (the AI routes use the
+  same one, so one stand-in covers the tests of both); the Red List through `env.IUCN`, as the editor's check always did. Only the status of
+  an answer is read: its body is never copied into an answer, an error or a log, and a key is only ever in a header.
+- **The database.** `0025_vault_ai.sql` adds the eight names to the two closed `CHECK` lists of `0019` (SQLite cannot change a `CHECK`, so
+  the two small tables are made again and their rows copied; the sealed values are untouched and still open). **Apply it before, or with, this
+  Worker's deploy.** Without it everything that worked keeps working and the new names are read from the Worker's own values and the
+  defaults, but SAVING one of the eight is refused by the database (`500 server_error`: the app says something went wrong on the server).
+  A test (`scripts/tests/cms-vault-ai.test.mjs`) keeps the database's lists and `SECRET_NAMES` / `PLAIN_NAMES` equal.
+
 **After a key moves into the app, the old `wrangler secret` stays valid until you delete it.** It is the fallback when the vault cannot be read, and
 it is still a working key: once the app holds the new one, delete the old secret (`npx wrangler secret delete NAME`) or revoke it at the provider, so
 one key is left. Removing a key from the app also removes its previous value (the one-step history goes with the row); "Restore previous" works
 only while the key is in the app. A restored value keeps the "saved although its test had failed" mark it had.
 
-**Rules** (all enforced by the server, tested in `scripts/tests/cms-vault.test.mjs`):
+**Rules** (all enforced by the server, tested in `scripts/tests/cms-vault.test.mjs`; the AI names also in `scripts/tests/cms-vault-ai.test.mjs`):
 - A value is write-only: no route returns it, no audit row, error, log or email holds it. The screen shows "Set in the app" or "Set on the
   server", the last 4 characters of a single-line token (never more; none for a key file), who changed it and when.
 - Every write needs a fresh authenticator OTP in the same session (`POST /v1/settings/step-up`, valid 5 minutes, shares the sign-in
@@ -475,13 +521,96 @@ only while the key is in the app. A restored value keeps the "saved although its
 - A table that does not exist yet (migration `0019` not applied) or a failed read is the same as an empty vault: the Worker's own values
   are used and nothing breaks.
 
-**Owner's steps** (the first is in the go-live checklist, step 21a): apply `0019`, deploy, sign in, open Settings, check that each key you
+**Owner's steps** (the first is in the go-live checklist, step 21a): apply `0019` (and `0025` for the AI names), deploy, sign in, open Settings, check that each key you
 already set with `wrangler secret put` shows "Set on the server", then change one key to see the whole path (OTP, test, saved, email, Activity).
 Development: `node cms-worker/dev.mjs` answers every key test "yes" unless the value has the word `invalid` in it (`devKeyServices` in `dev.mjs`),
-so a screen test can make a test fail and pass; nothing leaves the computer.
+so a screen test can make a test fail and pass; nothing leaves the computer. For the AI keys and the Red List key the same server also knows
+`unreachable` (a lost connection, which may be saved anyway) and, for the AI keys, `busy` (the service's own "too many requests").
 
 **Not verified:** real answers from Resend, Cloudflare and Google for the tests (written from their documentation and checked only against
-fakes), live D1 (the vault statements ran on Node's SQLite), CPU time on Workers, Windows and macOS.
+fakes), live D1 (the vault statements ran on Node's SQLite), CPU time on Workers, Windows and macOS. For the AI names: real answers from
+Anthropic, OpenAI, Google's Gemini API and the Red List to a good and to a refused key (the Anthropic address, version header and model
+names were read in Anthropic's documentation on 2026-12-24, where `x-api-key` is called the older of its two key headers and is still
+accepted; the OpenAI and Gemini default model names and the Red List's answer to a refused key were not looked up), and `0025` on live D1.
+
+### AI tools (2026-12-24; built and tested locally, NOT deployed)
+
+Claude is the main writer, OpenAI the second, Gemini makes the pictures. Code: `src/ai.js` (routes and provider calls), `src/ai-prompts.js`
+(the tools, the check of what the editor sends, the prompts), `src/ai-image-blocks.js` (the pictures' fixed words), `dev-ai.mjs` (the dev
+stand-in). Tests: `scripts/tests/cms-ai.test.mjs`. The routes exist for the first website as `/v1/ai...` and for every website as
+`/v1/sites/<site>/ai...` (feature `ai` of both kinds of website).
+
+| Route | Answer |
+| --- | --- |
+| `GET /v1/ai` | `{ allowed, text: { ready, providers }, image: { ready }, limits: { text: { window, day }, image: { window, day } }, format }`. `providers` holds `claude` and `openai` as each has a key; `format` is `markdown` (first website) or `html` (wildlife); `limits` are the budgets (per 10 minutes, per day). The owner also gets `models: { claude, openai, image }`. Someone the tools are not open to gets `allowed: false` with everything else off. Never a key or a part of one. |
+| `POST /v1/ai/text` `{ tool, input, avoid? }` | The writer's own streaming body, **untouched**, with the provider's `content-type`, `x-ai-provider` (`claude` or `openai`) and `x-ai-model`. |
+| `POST /v1/ai/image` `{ subject, shape, use, heading?, category? }` | Gemini's own JSON answer, **untouched**, with `x-ai-provider: gemini` and `x-ai-model`. `shape`: `16:9`, `1:1`, `4:3`, `3:4`. `use`: `cover`, `section`. `heading` is the first website's (with `use: "section"`), `category` a wildlife website's. |
+
+- **The Worker never parses an answer.** The free plan gives a request about 10 ms of CPU, so the Worker checks the session, the role and the
+  budget, builds the request, waits for the first byte and hands the provider's body on as it comes. The app's main process reads the stream.
+  Only a failed answer is read (8 KB at most) and only for `error.type`. No provider's words, and no other header of theirs, are passed on.
+- **Keys.** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` from the key vault (else the Worker's own secret): a saved key is what
+  switches its tools on. A key goes out in a header and is never in an answer, an audit row or a log. Models: `AI_CLAUDE_MODEL`,
+  `AI_OPENAI_MODEL`, `AI_IMAGE_MODEL` (`aiSetting`); the caller cannot choose one.
+- **Who.** `AI_ACCESS`: `owner` (the owner only), `admins` (owner and admins), `team` (everyone; the default). Checked on every route
+  (`403 forbidden`); the website is checked first as for every site route (`404`).
+- **One way out:** `env.AI_FETCH` when it is a function, else `fetch`. A redirect is never followed. No first byte within 30 seconds (120
+  for a picture) is a failure (`AI_TIMEOUT_MS` shortens both, for tests); once the stream has started nothing cuts it.
+- **Order of the writers.** Claude when it has a key. OpenAI when Claude has no key, when the app sends `avoid: "claude"` (after a refusal or
+  a stream that broke), or when Claude fails before its stream starts: no answer, a redirect, 401, 402, 403, 404, 429, any 5xx (529
+  included). Decided by the HTTP status and `error.type` only, never by a message.
+- **Claude** (`POST https://api.anthropic.com/v1/messages`): `x-api-key`, `anthropic-version: 2026-10-21`,
+  `anthropic-beta: server-side-fallback-2026-07-01`; body `model`, `max_tokens`, `stream: true`, `system`, one user message,
+  `output_config: { effort }` (`medium` for draft, expand and continue, `low` for the rest; JSON tools add
+  `format: { type: "json_schema", schema }`) and `fallbacks: "default"`. No sampling settings, no `thinking`, no prefill, no `tool_choice`.
+  A 400 is asked once more without the beta header and `fallbacks`; a second 400 is `provider_failed` (`reason: "request"`) and OpenAI is
+  not asked.
+- **OpenAI** (`POST https://api.openai.com/v1/chat/completions`): `model`, `messages` (`developer`, then `user`), `stream: true`,
+  `max_completion_tokens`, `reasoning_effort`, and for JSON tools a strict `response_format` of type `json_schema`.
+- **Gemini** (`POST https://generativelanguage.googleapis.com/v1beta/interactions`): `x-goog-api-key`, `Api-Revision: 2026-05-20`; body
+  `{ model, input: [{ type: "text", text }], response_format: { type: "image", mime_type: "image/jpeg", aspect_ratio, image_size: "1K" },
+  generation_config: { thinking_level: "minimal" } }`. A failure is told by the HTTP status alone.
+- **Tools** (a closed list; `input` is checked strictly: unknown fields refused, every text capped, 24,000 characters in all):
+
+  | Tool | `input` (characters at most) | Effort | Output limit | Answer |
+  | --- | --- | --- | --- | --- |
+  | `draft` | `title` 200, `instruction?` 600, `tone?`, `category?` 80, `label?` 80 | medium | 16,000 | a full article |
+  | `outline` | `title` | low | 2,000 | headings with a line each |
+  | `intro`, `conclusion` | `title`, `body?` 20,000 | low | 2,000 | text |
+  | `faq` | `title`, `body?` | low | 4,000 | text |
+  | `continue` | `title`, `body` (the **last** 3,000 characters are sent) | medium | 5,000 | text |
+  | `expand` | `text` 6,000 | medium | 8,000 | text |
+  | `rewrite` | `text` 6,000, `mode`: `improve`, `shorter`, `longer`, `formal`, `casual`, `fix`, `simpler`, `natural` | low | 6,000 | only the rewritten text |
+  | `headlines` | `topic` 200, `category?` | low | 3,000 | JSON `{ headlines: [{ title, why }] }` (8) |
+  | `seo` | `title`, `body` | low | 3,000 | JSON `{ seoTitle, metaDescription, keywords: [], excerpt }` |
+  | `proofread` | `text` 12,000 | low | 6,000 | JSON `{ corrections: [{ original, suggestion, reason }], summary }` |
+  | `social` | `title`, `body` | low | 4,000 | JSON `{ posts: { x, facebook, linkedin, instagram } }`, each with `[POST_URL]` |
+
+  Tones: Professional, Casual, Friendly, Authoritative, Conversational, Academic. `title`, `topic`, `category`, `label` are one line.
+- **Prompts.** Adapted from the two old projects, keeping each website's voice. The answer is Markdown for the first website and, for a
+  wildlife website, only the HTML `src/wildlife-html.js` accepts. The model is told never to invent statistics, sources, quotations or
+  personal experience and to leave a visible note instead (`[check: source for this figure]`); nothing asks for a keyword density; the
+  lengths fit the output limit. What the editor sends travels inside `<editor_...>` tags and is declared material, not instructions.
+  Nothing of the readers (comments, subscribers, addresses) is ever in a prompt.
+- **Pictures' prompts** are the old projects' own, word for word: first website `<subject>, <IMAGE_STYLE_SUFFIX>` for a cover and the
+  "Editorial photograph for article section" form for a section; wildlife `<subject>`, the technical line, the paragraph of the category
+  (animals, birds, insects, plants, posts; anything else: animals) and the list of what must not be produced. The fixed words say "16:9"
+  whatever the shape: `aspect_ratio` decides. A test pins every block by its SHA-256.
+- **Budgets** per person, counted before a provider is asked: text 15 in 10 minutes and 60 a day; pictures 6 in 10 minutes and 20 a day.
+- **Audit.** One row per call: `ai.text` or `ai.image` (`{ tool, provider, model, site }`, `after` when Claude was skipped), or
+  `ai.text_failed` / `ai.image_failed` (`{ tool, site, tried }`). Never the text, the picture or a key. The Worker saves and publishes
+  nothing of an answer.
+- **Errors** (fixed sentences): `403 forbidden`, `409 not_set_up` (no key for what was asked), `422 invalid { fields }`,
+  `429 rate_limited` (`Retry-After`), `502 provider_failed { reason, provider, message, tried: [{ provider, reason }] }` with `reason` one of
+  `key`, `credit`, `limit`, `busy`, `connection`, `model`, `request`.
+- **Dev server.** `env.AI_FETCH` answers the three addresses with made-up, correctly shaped bodies (`dev-ai.mjs`). Words in what the editor
+  sends (any letter case): `refuse` (Claude's stream ends with `stop_reason: "refusal"`; a picture: `200` with `status: "failed"` and no
+  picture, which is a guess), `claude-down` (Claude answers 529, OpenAI answers), `fail` (every service answers 500), `cut-off` (the writer
+  stops at its limit: `max_tokens` / `length`). A key with `invalid`, `busy` or `unreachable` in it is refused first, as for the key tests.
+
+**Not verified:** any real answer of Anthropic, OpenAI or Gemini (only fakes were asked: a real call costs money); that each provider
+accepts the request exactly as built (the shapes were given from their current documentation); how Gemini reports a failure or a refused
+picture (mapped by HTTP status only); CPU time on Workers; that a stream handed on by a deployed Worker is not buffered by Cloudflare.
 
 ### Accounts and team (design 2026-12-15, Part A; built and tested locally, NOT deployed)
 

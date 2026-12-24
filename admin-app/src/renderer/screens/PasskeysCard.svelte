@@ -298,7 +298,7 @@
 
 <style>
   .items { margin: 0.5rem 0 0.75rem; padding: 0; list-style: none; display: grid; gap: 0.5rem; }
-  .items li { display: grid; gap: 0.25rem; padding: 0.75rem 0.75rem; border: 1px solid var(--line-soft); border-radius: 8px; justify-items: start; }
+  .items li { display: grid; gap: 0.25rem; padding: 0.75rem 0.75rem; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); justify-items: start; }
   .dev { font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
   .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.25rem; }
   .act { margin-top: 0.75rem; }

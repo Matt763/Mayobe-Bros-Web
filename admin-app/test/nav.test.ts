@@ -1,3 +1,4 @@
+import type { SiteInfo } from '../src/renderer/lib/sites';
 import { describe, it, expect } from 'vitest';
 import { navFor, BUILT } from '../src/renderer/shell/nav';
 import { mayOpen, PAGES, DEFAULT_PAGE, type Page } from '../src/renderer/lib/pages';
@@ -48,12 +49,13 @@ describe('navFor: the menu', () => {
   it('publisher: no Team, Activity or readiness, and no empty section', () => {
     const n = navFor(publisher, ALL);
     const got = ids(publisher, ALL);
-    for (const p of ['team', 'activity', 'settings', 'readiness']) expect(got).not.toContain(p);
+    for (const p of ['team', 'activity', 'settings', 'readiness', 'subscribers']) expect(got).not.toContain(p);
     expect(n.map((s) => s.label)).not.toContain('Configuration');
     for (const s of n) expect(s.items.length).toBeGreaterThan(0);
   });
   it('admin: readiness yes, Configuration gone', () => {
     expect(ids(admin, ALL)).toContain('readiness');
+    expect(ids(admin, ALL)).not.toContain('subscribers'); // readers' addresses are the owner's alone
     expect(navFor(admin, ALL).map((s) => s.label)).not.toContain('Configuration');
   });
   it('only screens that exist are listed, in the same order, with no empty section', () => {
@@ -63,9 +65,45 @@ describe('navFor: the menu', () => {
     expect(ids(publisher)).toEqual(ids(publisher, ALL).filter((p) => BUILT.has(p)));
   });
   it('every item has an icon and every page has an item', () => {
-    const items = navFor(owner, ALL).flatMap((s) => s.items);
-    expect(items.map((i) => i.id).sort()).toEqual([...PAGES].sort());
-    for (const i of items) expect(i.icon).toBeTruthy();
+    // Subscribers needs a website whose server offers it (lib/sites.ts siteServes), so the list is taken on such a website
+    const site: SiteInfo = { id: 'mayobe', name: 'Mayobe Bros', origin: 'https://mayobebros.com', kind: 'mayobe', role: 'owner', features: ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'library', 'subscribers'] };
+    const items = navFor(owner, ALL, site).flatMap((s) => s.items);
+    expect(items.find((i) => i.id === 'subscribers')?.label).toBe('Subscribers');
+    expect(navFor(admin, ALL, site).flatMap((s) => s.items).map((i) => i.id)).not.toContain('subscribers');
+    // Pictures is the library of a website of the "wildlife" kind: taken from such a website below
+    const wild: SiteInfo = { id: 'wildlife', name: 'Wildlife Universe', origin: 'https://www.wildlifeuniverse.org', kind: 'wildlife', role: 'owner', features: ['posts', 'audience', 'comments', 'subscribers', 'settings', 'media'] };
+    const wildItems = navFor(owner, ALL, wild).flatMap((s) => s.items);
+    expect(wildItems.find((i) => i.id === 'media')).toMatchObject({ label: 'Pictures', icon: 'image' });
+    expect([...items, ...wildItems.filter((i) => i.id === 'media')].map((i) => i.id).sort()).toEqual([...PAGES].sort());
+    for (const i of [...items, ...wildItems]) expect(i.icon).toBeTruthy();
+  });
+  it('a "wildlife" website: Website and Pictures for its owner and admins, in Content, and neither for a publisher', () => {
+    const wild = (role: SiteInfo['role'], features: string[]): SiteInfo => ({ id: 'wildlife', name: 'Wildlife Universe', origin: 'https://www.wildlifeuniverse.org', kind: 'wildlife', role, features });
+    const full = ['posts', 'audience', 'comments', 'settings', 'media'];
+    const content = (m: Me, site: SiteInfo) => navFor(m, ALL, site).find((s) => s.label === 'Content')?.items.map((i) => i.label);
+    expect(content(owner, wild('owner', full))).toEqual(['Posts', 'Website', 'Pictures', 'Comments']);
+    expect(content(admin, wild('admin', full))).toEqual(['Posts', 'Website', 'Pictures', 'Comments']);
+    // the server offers a publisher neither feature; were it to, the app's own rule still hides them
+    expect(content(publisher, wild('publisher', ['posts']))).toEqual(['Posts']);
+    expect(content(publisher, wild('publisher', full))).toEqual(['Posts']);
+    // a website that does not offer the library has no Pictures, and neither has a server without a list of websites
+    expect(content(owner, wild('owner', ['posts', 'settings']))).toEqual(['Posts', 'Website']);
+    expect(ids(owner, ALL)).not.toContain('media');
+  });
+  it('the first website: its own Pictures (the library) for every role, and exactly one Pictures on every website', () => {
+    const site = (role: SiteInfo['role'], kind: string, features: string[]): SiteInfo => ({ id: kind, name: 'A Site', origin: 'https://mayobebros.com', kind, role, features });
+    const first = ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'library', 'subscribers'];
+    const pictures = (m: Me, s: SiteInfo | null) => navFor(m, ALL, s).flatMap((x) => x.items).filter((i) => i.label === 'Pictures').map((i) => i.id);
+    expect(pictures(owner, site('owner', 'mayobe', first))).toEqual(['library']);
+    expect(pictures(admin, site('admin', 'mayobe', first))).toEqual(['library']);
+    expect(pictures(publisher, site('publisher', 'mayobe', ['posts', 'stats', 'library']))).toEqual(['library']); // a publisher looks and copies
+    expect(pictures(owner, site('owner', 'wildlife', ['posts', 'settings', 'media']))).toEqual(['media']);
+    // a website that offered both keeps one; one that offers neither, and a server without a list of websites, has none
+    expect(pictures(owner, site('owner', 'wildlife', ['posts', 'media', 'library']))).toEqual(['media']);
+    expect(pictures(owner, site('owner', 'mayobe', ['posts', 'settings']))).toEqual([]);
+    expect(pictures(owner, null)).toEqual([]);
+    const content = navFor(owner, ALL, site('owner', 'mayobe', first)).find((x) => x.label === 'Content')?.items.map((i) => i.label);
+    expect(content).toEqual(['Posts', 'Website', 'Pictures', 'Pages', 'Comments', 'Subscribers']);
   });
   it('Stats: built, first in Insight for owner, admin and publisher, with the chart-line icon', () => {
     expect(BUILT.has('stats')).toBe(true);

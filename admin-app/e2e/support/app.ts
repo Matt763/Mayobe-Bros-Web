@@ -53,10 +53,19 @@ export async function launch(dir = userDir(), cmsUrl = process.env.CMS_URL ?? ''
   // The post editor opens in Live view by default. Most specs type and read plain Markdown, so they start in Source;
   // e2e/editor-live.spec.ts asks for 'live' and the choice is also what a person's own saved choice does.
   const view = opts.editorView ?? 'source';
+  // A test that asks the server "as the page" uses window.e2eCall(name, params, body). The page's own bridge adds the turn of
+  // the website being worked on to every call (src/renderer/lib/cms.ts), and main refuses a call for a website's address
+  // without it; e2eCall does the same for a test: it reads the turn from main and sends it along.
+  const helper = () => {
+    const w = window as unknown as { cms?: { call(...a: unknown[]): Promise<unknown>; site: { current(): Promise<{ turn: number }> } }; e2eCall?: unknown };
+    w.e2eCall = (name: string, params?: unknown, body?: unknown) => w.cms!.site.current().then((s) => w.cms!.call(name, params, body, s.turn));
+  };
+  await app.context().addInitScript(helper).catch(() => {});
   void app
     .firstWindow()
     .then(async (w) => {
       await w.waitForLoadState('domcontentloaded');
+      await w.evaluate(helper);
       await w.evaluate((v) => localStorage.setItem('mb-admin-editor-view', v), view);
     })
     .catch(() => {});

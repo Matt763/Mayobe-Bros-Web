@@ -144,7 +144,7 @@ test('owner: a theme choice survives a reload (main is the one source of truth):
     await expect(radio(pref === 'light' ? 'Light' : 'Dark')).toBeChecked();
     expect(await win.evaluate(() => [localStorage.getItem('mb-admin-theme'), (window as unknown as { mayobe: { theme: string } }).mayobe.theme])).toEqual([pref, pref]);
     expect(readFileSync(file, 'utf8')).toBe(JSON.stringify({ pref }));
-    expect(await native()).toEqual({ source: pref, bg: pref === 'dark' ? '#070d2b' : '#f4f7fc' });
+    expect(await native()).toEqual({ source: pref, bg: pref === 'dark' ? '#11100e' : '#f6f3ed' });
   }
   // the default menu (Reload, the developer tools) is gone on Windows and Linux
   expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu() === null)).toBe(process.platform !== 'darwin');

@@ -36,8 +36,15 @@ test('packaged: passkeys say Not available yet while off, and Settings > Connect
     }
     await nav('Settings').click();
     await expect(win.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
-    await expect(win.getByRole('heading', { name: 'Connections', level: 2 })).toBeVisible();
-    for (const g of ['Email', 'Cloudflare', 'Comments and reads server', 'Google Search Console']) await expect(win.getByRole('heading', { name: g, level: 3 })).toBeVisible();
+    // the sections are tabs: AI tools is open first, the others open one at a time
+    await expect(win.getByRole('tab')).toHaveText(['AI tools', 'Email', 'Statistics', 'Readers', 'Kept on the server']);
+    for (const g of ['Claude', 'OpenAI', 'Gemini', 'Access']) await expect(win.getByRole('heading', { name: g, level: 3, exact: true })).toBeVisible();
+    for (const [t, groups] of [['Email', ['Email']], ['Statistics', ['Cloudflare', 'Google Search Console']], ['Readers', ['Comments and reads server', 'IUCN Red List']]] as const) {
+      await win.getByRole('tab', { name: t }).click();
+      for (const g of groups) await expect(win.getByRole('heading', { name: g, level: 3 })).toBeVisible();
+    }
+    await win.getByRole('tab', { name: 'AI tools' }).click();
+    await expect(win.getByRole('heading', { name: 'Claude', level: 3, exact: true })).toBeVisible();
     if (SHOTS) await win.screenshot({ path: join(SHOTS, 'packaged-settings-connections.png') });
     expect(errors, errors.join('\n')).toEqual([]);
   } finally {

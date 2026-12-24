@@ -4,8 +4,9 @@
   // text; the buttons approve, mark as spam, delete (after a question that names the post) or reply as the team. The commenter's
   // name and address are never sent to the app. After any action the main process is asked for the new counts (bell, sidebar).
   import { onMount, onDestroy } from 'svelte';
-  import { cms, safe } from '../lib/cms';
+  import { siteCms, safe } from '../lib/cms';
   import { SITE_ORIGIN } from '../lib/publish';
+  import { currentSite } from '../lib/sites';
   import {
     COMMENT_TEXT as T, VIEWS, REPLY_MAX, asList, ago, checkReply, failureText, isOff, leavesView, doneText, waiting,
     type CommentRow, type CommentView, type Fail,
@@ -16,6 +17,8 @@
   import Icon from '../ui/Icon.svelte';
   import Loader from '../ui/Loader.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   type Verb = 'approve' | 'spam' | 'delete';
   let view = $state<CommentView>('pending');
@@ -156,7 +159,7 @@
   }
 
   function openPost(row: CommentRow) {
-    if (row.postPath) window.open(`${SITE_ORIGIN}${row.postPath}`, '_blank', 'noopener,noreferrer');
+    if (row.postPath) window.open(`${$currentSite?.origin ?? SITE_ORIGIN}${row.postPath}`, '_blank', 'noopener,noreferrer');
   }
 
   const chip = (r: CommentRow): { text: string; tone: 'warn' | 'ok' | 'bad' | 'muted' } =>
@@ -222,7 +225,7 @@
               <Button size="sm" variant="secondary" icon="reply" disabled={busy !== null} aria-expanded={replyFor === row.id} onclick={() => (replyFor === row.id ? (replyFor = null) : startReply(row))}>{T.reply}</Button>
             {/if}
             {#if row.status !== 'deleted'}
-              <Button size="sm" variant="danger" icon="trash-2" disabled={busy !== null} onclick={() => askDelete(row)}>{T.delete}</Button>
+              <Button size="sm" variant="ghost" icon="trash-2" disabled={busy !== null} onclick={() => askDelete(row)}>{T.delete}</Button>
             {/if}
           </div>
           {#if replyFor === row.id}
@@ -257,8 +260,8 @@
   .cm-page > :global(.ph) { margin-bottom: 0; }
   .tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .tab {
-    display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; padding: 0.5rem 1rem; border-radius: 8px;
-    border: 1px solid var(--t-border); background: var(--t-surface-strong); color: var(--t-text); font: inherit; font-weight: 500; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; padding: 0.5rem 1rem; border-radius: 999px;
+    border: 1px solid var(--t-hairline); background: var(--t-surface-strong); color: var(--t-text); font: inherit; font-weight: 500; cursor: pointer;
   }
   .tab:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .tab[aria-current='page'] { background: var(--t-accent-fill); color: var(--t-accent-text); border-color: transparent; }

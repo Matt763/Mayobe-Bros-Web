@@ -6,9 +6,20 @@ import { CAPS, BODY_MAX, FIELD_MAX, REQUEST_MAX } from '../shared/caps';
 import { isReservedName } from '../shared/reserved';
 import { VIDEO_MAX_BYTES } from '../shared/media';
 import { VAULT_SECRETS, VAULT_PLAIN, VAULT_KEPT } from '../shared/vault';
+import { AI_CAPS, AI_TONES, AI_REWRITE_MODES, AI_SHAPES, AI_USES } from '../shared/ai';
 import { z } from 'zod';
 
 const MEDIA_MAX = 250 * 1024; // the server's picture limit (drafts.js PICTURE_MAX)
+/** One picture of the pictures library of a "wildlife" website (cms-worker/src/wildlife-media.js MEDIA_MAX). */
+export const LIBRARY_MAX = 1_500_000;
+/** The groups of settings a save may name: the first website's (settings-schema.js) and the "wildlife" kind's (wildlife-site.js). */
+export const SITE_GROUPS = Object.freeze(['details', 'contact', 'home', 'construction', 'switches', 'social', 'slides', 'videos', 'categories'] as const);
+/** The settings that are one whole list (a "wildlife" website's videos, categories and slides; the first website's categories
+ * with their labels and sections): longer than one field. */
+const LIST_VALUES = new Set(['videos', 'categories', 'slides']);
+/** The folders of the first website's pictures library (cms-worker/src/library.js LIBRARY_FOLDERS). */
+export const ASSET_FOLDERS = Object.freeze(['posts', 'heroes', 'topics', 'authors'] as const);
+const LIST_VALUE_MAX = 120_000; // the server reads at most 128 KiB of a settings save (wildlife-site.js BODY_MAX)
 const VIDEO_MAX = VIDEO_MAX_BYTES; // the server's video limit (media-spec.js MEDIA_KINDS)
 const PHOTO_MAX = 120 * 1024; // the server's photo limit (profile.js PHOTO_MAX)
 
@@ -61,9 +72,16 @@ const P = {
   status: z.strictObject({ oid: pid(/^[0-9a-f]{40}$/), slug: SLUG.optional() }),
   commentId: z.strictObject({ id: pid(/^[0-9]{1,15}$/) }),
   commentFeed: z.strictObject({ since: pid(/^[0-9]{1,15}$/).optional() }),
+  subscriberList: z.strictObject({ status: z.enum(['active', 'pending', 'unsubscribed']).optional(), cursor: pid(/^[0-9]{1,15}$/).optional(), limit: pid(/^(?:[1-9][0-9]?|100)$/).optional(), q: z.string().max(100).regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u).optional() }),
   commentList: z.strictObject({ status: z.enum(['pending', 'needs_reply', 'all']).optional(), cursor: pid(/^[0-9]{1,15}$/).optional() }),
   pageSlug: z.strictObject({ slug: z.string().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) }),
-  siteGroup: z.strictObject({ group: z.enum(['details', 'contact', 'home', 'construction', 'switches']) }),
+  siteGroup: z.strictObject({ group: z.enum(SITE_GROUPS) }),
+  // a picture of the library: a WebP is added; one of the site's older pictures (jpg, png, avif) can be removed too
+  libraryPut: z.strictObject({ name: z.string().min(6).max(100).regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*\.webp$/) }),
+  libraryName: z.strictObject({ name: z.string().min(5).max(100).regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*\.(?:webp|jpg|jpeg|png|avif)$/) }),
+  // the first website's pictures (cms-worker/src/library.js): one folder or all of them; and an article picture by its file name
+  assetsList: z.strictObject({ folder: z.enum(ASSET_FOLDERS).optional() }),
+  assetName: z.strictObject({ name: z.string().min(6).max(125).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/).refine((v) => !isReservedName(v), 'reserved_name') }),
 };
 
 const key = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
@@ -81,6 +99,8 @@ const reason = z.strictObject({ reason: str(2000).nullable().optional() }).optio
 // What visitors see at an unpublished post's address (cms-worker publish.js UNPUBLISH_MODES): a notice (updating, review) or nothing (removed).
 const unpublish = z.strictObject({ reason: str(2000).nullable().optional(), mode: z.enum(['updating', 'review', 'removed']).optional(), note: str(140).nullable().optional() }).optional();
 const role = z.enum(['admin', 'publisher']);
+/** The websites the owner gives a person: every one, or a list of site ids (the server checks them against its own list). */
+const memberSites = z.union([z.literal('all'), z.array(z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/)).min(1).max(20)]);
 // Sizes (Electron review M3): the editor body is at most 1 MB, a front-matter value at most 20,000 characters, a whole
 // request at most 1.2 MB, all checked in main before anything is sent.
 export { BODY_MAX, FIELD_MAX, REQUEST_MAX };
@@ -93,6 +113,18 @@ const wholeRequest = (v: unknown) => {
 };
 const fieldValue = z.unknown().refine((v) => (typeof v === 'string' ? v.length <= FIELD_MAX : JSON.stringify(v ?? null).length <= FIELD_MAX), 'field too long');
 const data = z.record(z.string().max(100), fieldValue);
+// The values of one settings group: each at most a field's length, but for the three whole lists of a "wildlife" website.
+const settingsValues = z.record(z.string().max(100), z.unknown()).superRefine((v, ctx) => {
+  for (const [k, x] of Object.entries(v)) {
+    let n = Infinity;
+    try {
+      n = typeof x === 'string' ? x.length : JSON.stringify(x ?? null).length;
+    } catch {
+      /* not JSON: refused below */
+    }
+    if (n > (LIST_VALUES.has(k) ? LIST_VALUE_MAX : FIELD_MAX)) ctx.addIssue({ code: 'custom', message: 'field too long', path: [k] });
+  }
+});
 const webp = (max: number) => z.instanceof(Uint8Array).refine((b) => b.byteLength > 0 && b.byteLength <= max, 'picture too big');
 // A social link: https only, no user name, no port, and the service's own host (the same list the server and the profile form use).
 const socialLink = (hosts: string[]) =>
@@ -115,6 +147,36 @@ const social = z.strictObject({
   linkedin: socialLink(['linkedin.com']),
 });
 
+// The AI tools (cms-worker/src/ai-prompts.js TOOLS and IMAGE_FIELDS, copied: test/ai.test.ts reads that file). Every field is text
+// the editor holds; a field the tool does not use is refused (strictObject). The server refuses a character that hides or
+// reorders text and, in a one-line field, a line break or a tab: the same is refused here before anything is sent.
+const AI_HIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/;
+const aiText = (max: number) => z.string().max(max).refine((v) => !AI_HIDDEN.test(v), 'hidden characters');
+const aiLine = (max: number) => aiText(max).refine((v) => !/[\r\n\t]/.test(v), 'one line');
+const aiTitle = aiLine(AI_CAPS.title).min(1);
+const aiBody = aiText(AI_CAPS.body);
+const aiTool = <T extends string, I extends z.ZodType>(tool: T, input: I) => z.strictObject({ tool: z.literal(tool), input, avoid: z.literal('claude').optional() });
+const aiTotal = (v: { input: Record<string, unknown> }) => Object.values(v.input).reduce((n: number, x) => n + (typeof x === 'string' ? x.length : 0), 0) <= AI_CAPS.total;
+/** What POST /v1/ai/text takes: one tool, its own fields, and `avoid: 'claude'` to ask the second writer. */
+export const AI_TEXT_BODY = z.union([
+  aiTool('draft', z.strictObject({ title: aiTitle, instruction: aiText(AI_CAPS.instruction).optional(), tone: z.enum(AI_TONES).optional(), category: aiLine(AI_CAPS.line).optional(), label: aiLine(AI_CAPS.line).optional() })),
+  aiTool('outline', z.strictObject({ title: aiTitle })),
+  aiTool('intro', z.strictObject({ title: aiTitle, body: aiBody.optional() })),
+  aiTool('conclusion', z.strictObject({ title: aiTitle, body: aiBody.optional() })),
+  aiTool('faq', z.strictObject({ title: aiTitle, body: aiBody.optional() })),
+  aiTool('continue', z.strictObject({ title: aiTitle, body: aiBody.min(1) })),
+  aiTool('expand', z.strictObject({ text: aiText(AI_CAPS.text).min(1) })),
+  aiTool('rewrite', z.strictObject({ text: aiText(AI_CAPS.text).min(1), mode: z.enum(AI_REWRITE_MODES) })),
+  aiTool('headlines', z.strictObject({ topic: aiTitle, category: aiLine(AI_CAPS.line).optional() })),
+  aiTool('seo', z.strictObject({ title: aiTitle, body: aiBody.min(1) })),
+  aiTool('proofread', z.strictObject({ text: aiText(AI_CAPS.proofread).min(1) })),
+  aiTool('social', z.strictObject({ title: aiTitle, body: aiBody.min(1) })),
+]).refine(aiTotal, 'too long together');
+/** What POST /v1/ai/image takes. `heading` goes with a section picture of the first website, `category` with a "wildlife" website. */
+export const AI_IMAGE_BODY = z.strictObject({
+  subject: aiLine(AI_CAPS.subject).min(1), shape: z.enum(AI_SHAPES), use: z.enum(AI_USES), heading: aiLine(AI_CAPS.heading).optional(), category: aiLine(AI_CAPS.category).optional(),
+});
+
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface RouteDef {
@@ -132,6 +194,8 @@ export interface RouteDef {
   bytes?: boolean;
   /** The renderer sends `password`; main swaps it for the derived `key`. */
   passwordKey?: boolean;
+  /** An AI answer: the body is a provider's own, read by main's job runner (ai.ts) through api.stream(), never by call(). Always internal. */
+  stream?: 'text' | 'image';
 }
 
 const r = (method: Method, path: string, params: z.ZodType, extra: Partial<RouteDef> = {}): RouteDef =>
@@ -201,7 +265,7 @@ export const ROUTES = Object.freeze({
   'me.authorPage': r('PUT', '/v1/me/author-page', P.none, { body: z.strictObject({ authorSlug: str(200) }) }),
   // Website settings (Phase B): the allowed parts of site.config.json, one group per save, one commit
   'site.get': r('GET', '/v1/site/settings', P.none),
-  'site.put': r('PUT', '/v1/site/settings/:group', P.siteGroup, { body: z.strictObject({ rev: str(64), values: data }) }),
+  'site.put': r('PUT', '/v1/site/settings/:group', P.siteGroup, { body: z.strictObject({ rev: str(64), values: settingsValues }) }),
   // Hero, page and category pictures (Phase D): the slots, and ONE commit holding the new WebP (base64, at most 400,000 characters
   // = about 250 KB of picture) and the one changed picture path
   'site.pictures': r('GET', '/v1/site/pictures', P.none),
@@ -228,10 +292,20 @@ export const ROUTES = Object.freeze({
   'comments.spam': r('POST', '/v1/comments/:id/spam', P.commentId, { body: z.strictObject({ slug: SLUG.optional() }).optional() }),
   'comments.delete': r('POST', '/v1/comments/:id/delete', P.commentId, { body: z.strictObject({ slug: SLUG.optional() }).optional() }),
   'comments.reply': r('POST', '/v1/comments/:id/reply', P.commentId, { body: z.strictObject({ body: str(6000) }) }),
+  // The newsletter's subscribers (the owner only; the server refuses everyone else). The notifier in main (subscriberWatch.ts)
+  // asks subscribers.feed itself. An add takes 1 to 50 addresses; with the "you are subscribed" message at most 5.
+  'subscribers.feed': r('GET', '/v1/subscribers/feed', P.commentFeed),
+  'subscribers.list': r('GET', '/v1/subscribers', P.subscriberList),
+  'subscribers.add': r('POST', '/v1/subscribers/add', P.none, {
+    body: z.strictObject({ emails: z.array(z.string().min(1).max(254)).min(1).max(50), welcome: z.boolean(), source: z.enum(['manual', 'import']), again: z.boolean().optional() })
+      .refine((b) => !b.welcome || b.emails.length <= 5, 'too many for the message'),
+  }),
+  'subscribers.unsubscribe': r('POST', '/v1/subscribers/:id/unsubscribe', P.commentId),
+  'subscribers.remove': r('POST', '/v1/subscribers/:id/remove', P.commentId),
   // team (owner)
   'team.list': r('GET', '/v1/team', P.none),
-  'team.invite': r('POST', '/v1/team/invite', P.none, { body: z.strictObject({ email, name: str(200), role, username: str(CAPS.username).optional() }) }),
-  'team.patch': r('PATCH', '/v1/team/:userId', P.userId, { body: z.strictObject({ role: role.optional(), active: z.boolean().optional() }) }),
+  'team.invite': r('POST', '/v1/team/invite', P.none, { body: z.strictObject({ email, name: str(200), role, username: str(CAPS.username).optional(), sites: memberSites.optional() }) }),
+  'team.patch': r('PATCH', '/v1/team/:userId', P.userId, { body: z.strictObject({ role: role.optional(), active: z.boolean().optional(), sites: memberSites.optional() }) }),
   'team.reset': r('POST', '/v1/team/:userId/reset', P.userId),
   // the owner over a member (step-up first): details, the member's authenticator, and a permanent delete (deactivated, nothing published)
   'team.identity': r('PATCH', '/v1/team/:userId/identity', P.userId, {
@@ -272,7 +346,9 @@ export const ROUTES = Object.freeze({
   'settings.test': r('POST', '/v1/settings/secrets/:secret/test', P.secret, { body: z.strictObject({ value: str(CAPS.secretValue).optional() }).optional() }),
   'settings.delete': r('DELETE', '/v1/settings/secrets/:secret', P.secret),
   'settings.restore': r('POST', '/v1/settings/secrets/:secret/restore', P.secret),
-  'settings.putPlain': r('PUT', '/v1/settings/plain/:plain', P.plain, { body: z.strictObject({ value: str(CAPS.plainValue) }) }),
+  // a plain setting: the name is one of the closed list (the four AI settings are in it: the two models, the picture model and who
+  // may use the tools); the value is capped here and checked per name by the screen (shared/vault.ts plainValueOk) and by the server
+  'settings.putPlain': r('PUT', '/v1/settings/plain/:plain', P.plain, { body: z.strictObject({ value: str(CAPS.plainValue).min(1) }) }),
   'settings.deletePlain': r('DELETE', '/v1/settings/plain/:plain', P.plain),
   // site, posts, drafts
   site: r('GET', '/v1/site', P.none),
@@ -308,6 +384,26 @@ export const ROUTES = Object.freeze({
   'readiness.get': r('GET', '/v1/readiness', P.none),
   // Stats (every role signs in; the server's stats/scope.js answers 403 stats_forbidden to a publisher on all but
   // posts and post, and limits those to their own posts)
+  // the audience of a website without a counter of its own (Cloudflare Web Analytics, asked live)
+  audience: r('GET', '/v1/audience', z.strictObject({ range: z.enum(['week', 'month']).optional() })),
+  // what readers left on its posts: comments and reactions per post (owner and admin; cms-worker/src/wildlife-reactions.js)
+  'audience.reactions': r('GET', '/v1/audience/reactions', P.none),
+  // The pictures library of a "wildlife" website (owner and admin; cms-worker/src/wildlife-media.js): the files its articles show
+  // as /media/inline/<name>. An upload is one WebP of at most 1,500,000 bytes under a free name.
+  'library.list': r('GET', '/v1/media', P.none),
+  'library.put': r('PUT', '/v1/media/:name', P.libraryPut, { raw: 'image/webp', body: webp(LIBRARY_MAX) }),
+  'library.delete': r('DELETE', '/v1/media/:name', P.libraryName),
+  // The pictures library of the first website (everyone who writes sees it; owner and admin delete; cms-worker/src/library.js).
+  // Only an article picture (assets/posts/<name>) can be removed, so the address is built here from the file name alone.
+  'assets.list': r('GET', '/v1/library', P.assetsList),
+  'assets.delete': r('DELETE', '/v1/library/assets/posts/:name', P.assetName),
+  // the editor's Red List check (everyone who works on the website; cms-worker/src/iucn.js)
+  'iucn.verify': r('POST', '/v1/iucn/verify', P.none, { body: z.strictObject({ scientific: z.string().min(1).max(200) }) }),
+  // The AI tools of the editor (cms-worker/src/ai.js). ai.get says what is switched on for this person: no key, no text. The two
+  // that answer a provider's own body are main's alone (internal): the window starts a job (cms.ai, main/ai.ts) and gets text.
+  'ai.get': r('GET', '/v1/ai', P.none),
+  'ai.text': r('POST', '/v1/ai/text', P.none, { internal: true, stream: 'text', body: AI_TEXT_BODY }),
+  'ai.image': r('POST', '/v1/ai/image', P.none, { internal: true, stream: 'image', body: AI_IMAGE_BODY }),
   'stats.overview': r('GET', '/v1/stats/overview', S.range),
   'stats.realtime': r('GET', '/v1/stats/realtime', P.none),
   'stats.posts': r('GET', '/v1/stats/posts', S.posts),

@@ -1,8 +1,10 @@
 // The "wildlife" kind of website in the app (src/renderer/lib/wildlife.ts): the facts of an article, the address it will have,
 // what a publish still needs, and the safe preview of its HTML body. The server checks everything again (cms-worker/src/wildlife.js).
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
-  IUCN_NAMES, text, listOf, faqOf, slugFromTitle, bodyStats, articlePath, missingForPublish, previewHtml, cleanFacts, splitList, SNIPPETS, labelNameOf, liveKey, olderLiveKeys, insertSnippet,
+  IUCN_NAMES, text, listOf, faqOf, slugFromTitle, bodyStats, articlePath, missingForPublish, previewHtml, coverShown, PICTURE_ORIGINS, COVER_HOSTS, cleanFacts, splitList, SNIPPETS, labelNameOf, liveKey, olderLiveKeys, insertSnippet,
 } from '../src/renderer/lib/wildlife';
 import type { Site } from '../src/renderer/lib/posts';
 
@@ -132,6 +134,32 @@ describe('previewHtml', () => {
     const out = previewHtml('<figure class="inline-figure"><img src="/media/inline/lion-pride.webp" alt="A pride &amp; cubs" width="800" height="450"><figcaption>Credit</figcaption></figure>');
     expect(out).toBe('<figure class="inline-figure"><span class="pv-pic">Picture: A pride &amp; cubs (lion-pride.webp)</span><figcaption>Credit</figcaption></figure>');
     expect(previewHtml('<img src="https://evil.example/x.png" alt="x">')).not.toMatch(/src|evil/);
+  });
+
+  it('with the site named, a picture kept on the site is loaded from it and nothing else is', () => {
+    const W = 'https://www.wildlifeuniverse.org';
+    expect(previewHtml('<img src="/media/inline/lion-pride.webp" alt="A pride &amp; cubs" width="800" height="450">', W))
+      .toBe('<img class="pv-img" src="https://www.wildlifeuniverse.org/media/inline/lion-pride.webp" alt="A pride &amp; cubs" loading="lazy" decoding="async">');
+    for (const src of ['https://evil.example/x.png', '//evil.example/x.png', '/media/inline/../x.png', '/media/inline/a.png?x=1', 'data:image/png;base64,AA']) {
+      expect(previewHtml(`<img src="${src}" alt="x">`, W), src).not.toMatch(/<img|evil|data:/);
+    }
+    // a website the app does not show pictures of: named, as before
+    expect(previewHtml('<img src="/media/inline/a.webp" alt="x">', 'https://evil.example')).not.toMatch(/<img|evil/);
+  });
+
+  it('a cover is shown only from where covers are kept, and the window policy names the same places', () => {
+    expect(coverShown('https://upload.wikimedia.org/wikipedia/commons/a/ab/Lion.jpg')).toBe('https://upload.wikimedia.org/wikipedia/commons/a/ab/Lion.jpg');
+    expect(coverShown('https://live.staticflickr.com/1/2_b.jpg')).not.toBeNull();
+    for (const bad of ['', 'http://upload.wikimedia.org/a.jpg', 'https://evil.example/a.jpg', 'https://upload.wikimedia.org.evil.example/a.jpg',
+      'https://user@upload.wikimedia.org/a.jpg', 'https://upload.wikimedia.org:8443/a.jpg', 'https://upload.wikimedia.org/a b.jpg', 'https://upload.wikimedia.org/a".jpg']) {
+      expect(coverShown(bad), bad).toBeNull();
+    }
+    const html = readFileSync(fileURLToPath(new URL('../src/renderer/index.html', import.meta.url)), 'utf8');
+    const img = /img-src ([^;]+);/.exec(html)![1].split(' ');
+    for (const o of PICTURE_ORIGINS) expect(img).toContain(o);
+    for (const h of COVER_HOSTS) expect(img).toContain(`https://${h}`);
+    // and nothing more than those, the first website and the app's own files
+    expect(img.filter((x) => x.startsWith('https://')).sort()).toEqual([...new Set(['https://mayobebros.com', ...COVER_HOSTS.map((h) => `https://${h}`), ...PICTURE_ORIGINS])].sort());
   });
 
   it('quotes inside an attribute cannot break out', () => {

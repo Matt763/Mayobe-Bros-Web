@@ -22,6 +22,7 @@ import { gh, ghFetch, graphql, nowMs } from './github.js';
 import { textAddition, withRetry, message, site as fromGit } from './publish.js';
 import { statusRoute } from './status.js';
 import { checkHtml } from './wildlife-html.js';
+import { audienceRoute } from './audience.js';
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SLUG_MAX = 100;
@@ -63,7 +64,7 @@ export function resetWildlifeCache() {
 }
 
 /** The label's slug as the site's build makes it (src/lib/data.mjs there: labelSlug). */
-const labelSlugOf = (name) => String(name).toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+export const labelSlugOf = (name) => String(name).toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
 const labelsOf = (categories, cat) => {
   const c = categories.find((x) => x && x.slug === cat);
   return c && Array.isArray(c.labels) ? c.labels.filter((l) => l && typeof l.name === 'string') : [];
@@ -107,6 +108,7 @@ async function categories(env) {
 
 /** slug -> { t: title, u: path, c: category slug, l: label slug or null } from the deployed search index (5 minutes in memory;
  * an empty map when it cannot be read, and that is not kept). */
+export const wildlifeTitles = (env) => liveTitles(env);
 async function liveTitles(env) {
   if (indexCache && indexCache.origin === env.SITE_ORIGIN && nowMs() - indexCache.at < CACHE_MS) return indexCache.titles;
   const titles = new Map();
@@ -129,7 +131,7 @@ async function liveTitles(env) {
 }
 
 /** slug -> the blob id of its body, for every article file in the repository. */
-async function bodyFiles(env) {
+export async function bodyFiles(env) {
   const entries = (await gh(env).tree('content/posts')) ?? [];
   const out = new Map();
   for (const e of entries) if (e.type === 'blob' && e.name.endsWith('.html') && SLUG_RE.test(e.name.slice(0, -5))) out.set(e.name.slice(0, -5), e.oid);
@@ -175,7 +177,7 @@ const Q_BLOBS = (n) => {
   return `query Blobs($owner: String!, $name: String!${vars}) { repository(owner: $owner, name: $name) { ${fields} } }`;
 };
 /** Several small files of one commit (or the branch) in one request: [{ oid, text } | null, ...]. */
-async function blobs(env, ref, paths) {
+export async function blobs(env, ref, paths) {
   const vars = { owner: env.GH_OWNER, name: env.GH_REPO };
   paths.forEach((p, i) => { vars[`e${i}`] = `${ref}:${p}`; });
   const d = await graphql(env, Q_BLOBS(paths.length), vars);
@@ -193,6 +195,10 @@ const parseEntry = (text, slug) => {
     return null;
   }
 };
+/** A facts file that says the post was taken off the site ({slug, removed: true}): the site's build leaves the post out. */
+const isRemoved = (entry) => entry?.removed === true;
+/** posts.json names this slug (slugs are a-z, 0-9 and hyphens: nothing to escape). */
+const namedIn = (raw, slug) => typeof raw === 'string' && new RegExp(`"slug"\\s*:\\s*"${slug}"`).test(raw);
 
 /** The live article at `ref`: { body, oid, entry } (entry: the CMS's own file when there is one, else its entry of posts.json,
  * else null), or null when it has no body file. At most 2 requests. */
@@ -200,6 +206,7 @@ async function liveArticle(env, slug, ref = env.GH_BRANCH) {
   const [body, own] = await blobs(env, ref, [`content/posts/${slug}.html`, `content/cms/${slug}.json`]);
   if (!body) return null;
   let entry = own ? parseEntry(own.text, slug) : null;
+  if (isRemoved(entry)) entry = null;
   if (!entry) entry = entryOf(await gh(env).raw('content/posts.json', ref), slug);
   return { body: body.text, oid: body.oid, entry };
 }
@@ -624,9 +631,11 @@ async function publishOnce(env, user, row, ack, asNew) {
   let base = null; // the article's entry as the site has it now
   const baseEntry = async () => {
     const own = ownFile ? parseEntry(ownFile.text, slug) : null;
-    if (own) return own;
+    if (own && !isRemoved(own)) return own;
     const raw = await fromGit(() => api.raw('content/posts.json', headOid));
     const found = entryOf(raw, slug);
+    // a post that was taken off and is not in the site's own list: its first date and FAQ flag are in the facts file
+    if (!found && own && isRemoved(own) && typeof own.published === 'string') return { published: own.published, ...(typeof own.faqOk === 'boolean' ? { faqOk: own.faqOk } : {}) };
     // the file names this post but its entry could not be cut out (the file is written another way now): refuse, or the
     // post's first date and flags would be lost without a word
     if (!found && typeof raw === 'string' && new RegExp(`"slug"\\s*:\\s*${JSON.stringify(slug).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(raw)) throw error(503, 'catalog_unavailable');
@@ -649,7 +658,9 @@ async function publishOnce(env, user, row, ack, asNew) {
     if (liveOid !== row.base_blob) {
       throw json({ error: 'live_changed', live: bodyNow ? { data: editable(base), body: bodyNow.text, oid: bodyNow.oid } : null, draft: { data: facts, body: row.body } }, 409);
     }
-  } else if (bodyNow || ownFile) throw slugUsed(); // a new article: its slug is free on the site as it is now
+  } else if (bodyNow || (ownFile && !isRemoved(parseEntry(ownFile.text, slug)))) throw slugUsed(); // a new article: its slug is free on the site as it is now
+  // a post that was taken off the site and comes back keeps what the site's list has for it (its first date among them)
+  else if (ownFile) base = await baseEntry();
 
   // 2. the facts and the body, as every save checked them, and what a published article must have
   const fields = checkFacts(facts, cats);
@@ -727,6 +738,86 @@ async function publishRoute(request, m, env) {
   return json({ commit: done.commit, url: done.url });
 }
 
+// ---------- taking a post off the site ----------
+// The site's build reads content/posts.json (never written here) and lays content/cms/<slug>.json over it. A post that is in
+// posts.json is taken off with a facts file that says so ({slug, removed: true}); a post the CMS made loses its facts file.
+// The text file goes in the same commit. Unpublish keeps the text as a draft first; delete does not.
+
+async function removeOnce(env, user, slug, keep) {
+  const site = env.SITE_ID;
+  const api = gh(env);
+  const headOid = await fromGit(() => api.headOid());
+  const [bodyNow, ownFile] = await fromGit(() => blobs(env, headOid, [`content/posts/${slug}.html`, `content/cms/${slug}.json`]));
+  if (!bodyNow) throw error(404, 'not_found');
+  const raw = await fromGit(() => api.raw('content/posts.json', headOid));
+  if (typeof raw !== 'string') throw error(503, 'catalog_unavailable');
+  const listed = entryOf(raw, slug);
+  const named = Boolean(listed) || namedIn(raw, slug);
+  const own = ownFile ? parseEntry(ownFile.text, slug) : null;
+  const entry = (own && !isRemoved(own) ? own : null) ?? listed;
+  const title = typeof entry?.title === 'string' && entry.title ? entry.title : slug;
+
+  // Unpublish keeps the text here: as a new draft, or in the draft that is already open on the post when that one still
+  // holds the site's text. An open draft with other text would be the only copy left, and not of what the site shows:
+  // refused, so nothing is lost without a word (publish or discard that draft first, or delete the post).
+  let madeId = null;
+  if (keep) {
+    const open = await env.DB.prepare(OPEN_FOR_LIVE).bind(site, slug).first();
+    if (open && open.body !== bodyNow.text) throw error(409, 'draft_differs');
+    if (!open) {
+      madeId = randomToken(16);
+      try {
+        await env.DB.batch([
+          env.DB.prepare(`INSERT INTO site_drafts (id, site, slug, author_id, data_json, body, base_blob, live_slug, status, rev, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', 1, ?)`)
+            .bind(madeId, site, slug, user.id, JSON.stringify(editable(entry)), bodyNow.text, bodyNow.oid, slug, Date.now()),
+          env.DB.prepare('INSERT INTO site_draft_versions (draft_id, n, data_json, body, saved_at, saved_by) SELECT id, 1, data_json, body, updated_at, ?1 FROM site_drafts WHERE id = ?2').bind(user.id, madeId),
+        ]);
+      } catch (e) {
+        if (!isUnique(e)) throw e;
+        throw error(409, 'try_again'); // someone opened the post at this very moment: asked again, their draft is looked at
+      }
+    }
+  }
+
+  // The post leaves the site in one commit: its text file goes, and a facts file says it was taken off. An unpublished post
+  // keeps its first date and its FAQ flag in that file, so publishing the draft later brings it back as the same post. A
+  // deleted post that the site's own list does not name leaves no file at all.
+  const mark = { slug, removed: true, title, removedAt: new Date().toISOString() };
+  if (keep && typeof entry?.published === 'string') mark.published = entry.published;
+  if (keep && typeof entry?.faqOk === 'boolean') mark.faqOk = entry.faqOk;
+  const deletions = [`content/posts/${slug}.html`];
+  const additions = [];
+  if (named || keep) additions.push(textAddition(`content/cms/${slug}.json`, `${JSON.stringify(mark, null, 2)}\n`));
+  else if (ownFile) deletions.push(`content/cms/${slug}.json`);
+  try {
+    const commit = await fromGit(() => api.commit({ ...message(keep ? 'Unpublish' : 'Delete', title, user, ''), additions, deletions, expectedHeadOid: headOid }));
+    return { commit, title };
+  } catch (e) {
+    // the post is still on the site: the draft made a moment ago is taken back, so nothing stands in anyone's way
+    if (madeId) {
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM site_draft_versions WHERE draft_id = ?').bind(madeId),
+        env.DB.prepare('DELETE FROM site_drafts WHERE id = ? AND site = ?').bind(madeId, site),
+      ]);
+    }
+    throw e;
+  }
+}
+
+const removeRoute = (keep) => async (request, m, env) => {
+  const { user } = await requireSession(env, request, { roles: PRIVILEGED });
+  await limit(env, user, 'publish');
+  const slug = m[1];
+  if (slug.length > SLUG_MAX || !SLUG_RE.test(slug)) return error(404, 'not_found');
+  const site = env.SITE_ID;
+  const done = await withRetry(() => removeOnce(env, user, slug, keep));
+  // the drafts that were on this post are plain drafts now (publishing one makes the post again)
+  await env.DB.prepare("UPDATE site_drafts SET live_slug = NULL, base_blob = NULL WHERE site = ? AND live_slug = ? AND status = 'draft'").bind(site, slug).run();
+  resetWildlifeCache();
+  await audit(env, user.id, keep ? 'post.unpublished' : 'post.deleted', `${site}:post:${slug}`, { commit: done.commit, slug, site });
+  return json({ commit: done.commit });
+};
+
 /** The routes of this kind of website, with the first website's addresses (src/sites.js sends /v1/sites/<site>/<rest> here as /v1/<rest>). */
 export const WILDLIFE_ROUTES = [
   ['GET', /^\/v1\/site$/, siteRoute],
@@ -738,5 +829,8 @@ export const WILDLIFE_ROUTES = [
   ['GET', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/versions$/, versionsRoute],
   ['POST', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/restore\/([0-9]{1,9})$/, restoreRoute],
   ['POST', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/publish$/, publishRoute],
+  ['POST', /^\/v1\/posts\/([^/]{1,200})\/unpublish$/, removeRoute(true)],
+  ['DELETE', /^\/v1\/posts\/([^/]{1,200})$/, removeRoute(false)],
+  ['GET', /^\/v1\/audience$/, audienceRoute],
   ['GET', /^\/v1\/status\/([^/]{1,100})$/, statusRoute],
 ];

@@ -18,6 +18,7 @@ import { countDaily } from './challenge.js';
 import { limit } from './limits.js';
 import { NOT_LAST_OWNER } from './owner-guard.js';
 import { endPasskeys } from './passkey-guard.js';
+import { DEFAULT_SITE, maySite, sitesChoiceOf, storedSites } from './sites.js';
 
 const JSON_LIMIT = 64 * 1024; // same as JSON_LIMIT in index.js (not imported: index.js imports this file)
 const TEAM_ROLES = ['admin', 'publisher']; // the roles the owner can give; never a second owner
@@ -45,9 +46,9 @@ const userById = (env, id) => env.DB.prepare('SELECT * FROM users WHERE id = ?')
 
 // One team entry. lastSeen: the newest seen_at of the user's sessions, or null. locked: the account lockout is running
 // (login_fails 'acct:<email>' until in the future) or the lock after 100 wrong OTPs is set: the owner's Unlock clears both.
-function entryOf(u, lastSeen, acctUntil, now) {
+function entryOf(env, u, lastSeen, acctUntil, now) {
   const locked = u.otp_locked_at != null || (acctUntil != null && acctUntil > now);
-  return { id: u.id, email: u.email, username: u.username ?? null, name: u.name, role: u.role, active: u.active === 1, setupDone: setupDone(u), lastSeen: lastSeen ?? null, deviceCount: u.device_count ?? 0, locked };
+  return { id: u.id, email: u.email, username: u.username ?? null, name: u.name, role: u.role, active: u.active === 1, setupDone: setupDone(u), lastSeen: lastSeen ?? null, deviceCount: u.device_count ?? 0, locked, sites: sitesChoiceOf(env, u) };
 }
 
 const LOCK_UNTIL = "(SELECT f.until FROM login_fails f WHERE f.key = 'acct:' || lower(trim(u.email)))";
@@ -56,7 +57,7 @@ export async function entry(env, id) {
   const u = await env.DB.prepare(
     `SELECT u.*, (SELECT MAX(seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen, (SELECT COUNT(*) FROM devices dv WHERE dv.user_id = u.id AND dv.removed_at IS NULL) AS device_count, ${LOCK_UNTIL} AS acct_until FROM users u WHERE u.id = ?`,
   ).bind(Number(id)).first();
-  return entryOf(u, u.last_seen, u.acct_until, Date.now());
+  return entryOf(env, u, u.last_seen, u.acct_until, Date.now());
 }
 
 // GET /v1/team -> [{id, email, username, name, role, active, setupDone, lastSeen, deviceCount, locked}] (deviceCount: remembered devices, a count only) (username: null when none)
@@ -66,7 +67,7 @@ export async function teamListRoute(request, _m, env) {
     `SELECT u.*, (SELECT MAX(seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen, (SELECT COUNT(*) FROM devices dv WHERE dv.user_id = u.id AND dv.removed_at IS NULL) AS device_count, ${LOCK_UNTIL} AS acct_until FROM users u ORDER BY u.id`,
   ).all();
   const now = Date.now();
-  return json(results.map((u) => entryOf(u, u.last_seen, u.acct_until, now)));
+  return json(results.map((u) => entryOf(env, u, u.last_seen, u.acct_until, now)));
 }
 
 // POST /v1/team/invite {email, name, role: admin|publisher, username?} -> {code, linksTo?} (the invitation key, shown once; only
@@ -80,7 +81,11 @@ export async function inviteRoute(request, _m, env) {
   const { user } = await owner(env, request);
   await limit(env, user, 'invite');
   const body = await readJson(request, JSON_LIMIT);
-  if (!Object.keys(body).every((k) => ['email', 'name', 'role', 'username'].includes(k))) return error(400, 'bad_request');
+  if (!Object.keys(body).every((k) => ['email', 'name', 'role', 'username', 'sites'].includes(k))) return error(400, 'bad_request');
+  // the websites this person will work on: 'all' (also when nothing is sent) or a list of site ids
+  const sites = storedSites(env, own(body, 'sites') ? body.sites : 'all');
+  if (sites === undefined) return error(400, 'bad_request');
+  const onFirst = maySite({ role: body.role, sites }, DEFAULT_SITE);
   if (typeof body.email !== 'string' || typeof body.name !== 'string' || typeof body.role !== 'string') return error(400, 'bad_request');
   if (own(body, 'username') && typeof body.username !== 'string') return error(400, 'bad_request');
 
@@ -118,7 +123,8 @@ export async function inviteRoute(request, _m, env) {
   const listed = authors.filter((a) => a && typeof a === 'object' && typeof a.name === 'string' && typeof a.slug === 'string');
   const hasEmail = (a) => typeof a.email === 'string' && a.email.trim() !== '';
   const byEmail = listed.find((a) => hasEmail(a) && normEmail(a.email) === email);
-  const link = byEmail
+  // an author page belongs to the first website: someone who does not work there is linked to none
+  const link = !onFirst ? null : byEmail
     ? (held.has(byEmail.slug) ? null : byEmail)
     : listed.find((a) => !hasEmail(a) && !held.has(a.slug) && nameKey(a.name) === key) || null;
   const taken = new Set(authors.filter((a) => a && typeof a.name === 'string' && a !== link).map((a) => nameKey(a.name)));
@@ -127,7 +133,7 @@ export async function inviteRoute(request, _m, env) {
 
   let code;
   try {
-    code = await createInvite(env, { email, name, role: body.role }, { nameKey: key, onlyNew: true, username });
+    code = await createInvite(env, { email, name, role: body.role }, { nameKey: key, onlyNew: true, username, sites });
   } catch (e) {
     if (e?.code === 'user_exists') return error(409, 'user_exists');
     const msg = String(e?.message);
@@ -137,7 +143,7 @@ export async function inviteRoute(request, _m, env) {
     throw e;
   }
   const u = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
-  await audit(env, user.id, 'team.invite', target(u.id), link ? { email, role: body.role, linksTo: link.slug } : { email, role: body.role });
+  await audit(env, user.id, 'team.invite', target(u.id), { email, role: body.role, sites: sites === null ? 'all' : JSON.parse(sites), ...(link ? { linksTo: link.slug } : {}) });
   return json(link ? { code, linksTo: link.slug } : { code });
 }
 
@@ -156,7 +162,9 @@ export async function patchRoute(request, m, env) {
   const { user } = await owner(env, request);
   const body = await readJson(request, JSON_LIMIT);
   const keys = Object.keys(body);
-  if (!keys.length || !keys.every((k) => k === 'role' || k === 'active')) return error(400, 'bad_request');
+  if (!keys.length || !keys.every((k) => k === 'role' || k === 'active' || k === 'sites')) return error(400, 'bad_request');
+  const sites = own(body, 'sites') ? storedSites(env, body.sites) : undefined;
+  if (own(body, 'sites') && sites === undefined) return error(400, 'bad_request');
   if (own(body, 'role') && typeof body.role !== 'string') return error(400, 'bad_request');
   if (own(body, 'active') && typeof body.active !== 'boolean') return error(400, 'bad_request');
   if (own(body, 'role') && !TEAM_ROLES.includes(body.role)) return invalid({ role: 'Role must be admin or publisher.' });
@@ -168,6 +176,29 @@ export async function patchRoute(request, m, env) {
     steps.push(env.DB.prepare(`UPDATE users SET role = ? WHERE id = ? AND role != 'owner' AND ${NOT_LAST_OWNER}`).bind(body.role, u.id));
     notes.push(['team.role', { from: u.role, to: body.role }]);
   }
+  // the websites: only the owner reaches this route. The person is signed out, so their app starts again on what they have now.
+  let movedSites = false;
+  if (own(body, 'sites') && (sites ?? null) !== (u.sites ?? null)) {
+    // someone who comes to the first website: their profile was saved without a look at its authors (profile.js reads
+    // nothing of that website for an outsider), so the name and the address are compared now. Refused when either belongs
+    // to an author they are not linked to; they change it in Author profile first.
+    if (!maySite(u, DEFAULT_SITE) && maySite({ role: u.role, sites }, DEFAULT_SITE)) {
+      let authors;
+      try {
+        authors = (await catalog(env)).authors.filter((a) => a && typeof a === 'object');
+      } catch {
+        return error(503, 'catalog_unavailable');
+      }
+      const key = u.name_key || nameKey(u.name);
+      // their own author entry (the one stored, or the one with their email) is theirs; a name alone never makes it theirs here
+      const mine = u.author_slug ?? authors.find((a) => typeof a.email === 'string' && a.email.trim().toLowerCase() === u.email)?.slug ?? null;
+      const clash = authors.some((a) => a.slug !== mine && ((u.slug && a.slug === u.slug) || (typeof a.name === 'string' && nameKey(a.name) === key)));
+      if (clash) return error(409, 'profile_conflict');
+    }
+    steps.push(env.DB.prepare(`UPDATE users SET sites = ? WHERE id = ? AND role != 'owner'`).bind(sites, u.id));
+    notes.push(['team.sites', { from: sitesChoiceOf(env, u), to: sites === null ? 'all' : JSON.parse(sites) }]);
+    movedSites = true;
+  }
   const active = own(body, 'active') ? (body.active ? 1 : 0) : u.active;
   if (active !== u.active) {
     steps.push(env.DB.prepare(`UPDATE users SET active = ? WHERE id = ? AND role != 'owner' AND ${NOT_LAST_OWNER}`).bind(active, u.id));
@@ -175,7 +206,7 @@ export async function patchRoute(request, m, env) {
   }
   // a deactivated person's app is told why (account_off); a role change only signs out
   if (active === 0) steps.push(...recordEnds(env, 'deactivated', 'user_id = ?', [u.id]), ...endPasskeys(env, u.id)); // passkeys end with the account's access
-  if (notes.some(([a]) => a === 'team.role') || active === 0) steps.push(env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id));
+  if (notes.some(([a]) => a === 'team.role') || movedSites || active === 0) steps.push(env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id));
   // deactivation forgets the person's devices too, so a sign-in after reactivation alerts again
   if (active === 0) steps.push(env.DB.prepare('UPDATE devices SET removed_at = ? WHERE user_id = ? AND removed_at IS NULL').bind(Date.now(), u.id));
   if (steps.length) await env.DB.batch(steps);

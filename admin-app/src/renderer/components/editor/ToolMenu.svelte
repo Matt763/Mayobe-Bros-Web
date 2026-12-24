@@ -126,14 +126,14 @@
   .tm { position: relative; display: inline-flex; flex: none; }
   .tm-btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem; min-width: 2.25rem; height: 2.25rem; padding: 0 0.5rem; font: inherit; font-size: 0.875rem;
-    color: var(--t-text); background: transparent; border: 1px solid transparent; border-radius: 8px; cursor: pointer;
+    color: var(--t-text); background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer;
   }
   .tm-btn.has-text { min-width: 8.25rem; justify-content: space-between; border-color: var(--t-hairline); }
   .tm-btn:hover, .tm-btn[aria-expanded='true'] { background: var(--t-hover); }
   .tm-btn:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 1px; }
   .tm-list {
     position: absolute; top: calc(100% + 4px); left: 0; z-index: 70; display: grid; min-width: 13rem; padding: 4px;
-    background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: 12px; box-shadow: var(--t-shadow-lg);
+    background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: var(--radius); box-shadow: var(--t-shadow-lg);
   }
   @media (prefers-reduced-motion: no-preference) { .tm-list { animation: ed-pop 120ms ease-out; } }
   @keyframes ed-pop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
@@ -141,7 +141,7 @@
   .tm-list.up { top: auto; bottom: calc(100% + 4px); }
   .tm-list button {
     display: grid; grid-template-columns: 1.25rem minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; min-height: 2.25rem; padding: 0 0.5rem; font: inherit; font-size: 0.875rem;
-    text-align: left; color: var(--t-text); background: none; border: 0; border-radius: 8px; cursor: pointer;
+    text-align: left; color: var(--t-text); background: none; border: 0; border-radius: var(--radius-sm); cursor: pointer;
   }
   .tm-list button:hover, .tm-list button:focus-visible { background: var(--t-hover); outline: none; }
   .tm-list button:focus-visible { box-shadow: inset 0 0 0 2px var(--t-focus); }

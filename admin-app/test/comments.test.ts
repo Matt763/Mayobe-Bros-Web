@@ -17,6 +17,8 @@ describe('reading answers', () => {
     expect(asRow({ ...row, status: 'weird' })).toBeNull();
     expect(asRow({ ...row, postPath: 'https://evil.example/x' })?.postPath).toBe('');
     expect(asRow({ ...row, postPath: '/post//x' })?.postPath).toBe('');
+    expect(asRow({ ...row, postPath: '//evil.example/x' })?.postPath).toBe('');
+    expect(asRow({ ...row, postPath: '/animals/mammals/lion/' })?.postPath).toBe('/animals/mammals/lion/'); // the second website's addresses
   });
   it('lists, counts and cursors', () => {
     expect(asList('x')).toBeNull();

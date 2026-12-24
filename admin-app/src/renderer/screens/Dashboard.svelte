@@ -6,16 +6,17 @@
   // their own drafts and work; the activity log stays the owner's.
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import { cms, safe } from '../lib/cms';
+  import { siteCms, safe } from '../lib/cms';
   import type { PostWant } from '../lib/postsLoader';
   import { me, posts, postRows, postsState, type Page } from '../lib/stores';
   import { asStatus, type Stage } from '../lib/publish';
-  import { readLastPublish, readLastLive, clearLastPublish, failedAlert, publishAlert, type LastPublish } from '../lib/lastPublish';
+  import { readLastPublish, readLastLive, clearLastPublish, failedAlert, publishAlert, publishOwner, type LastPublish } from '../lib/lastPublish';
   import { stats, recentPosts, ownActivity } from '../lib/dashboard';
   import { monthGrid, eventsFor, monthTitle, dayName, WEEKDAYS, type CalEvent } from '../lib/calendar';
   import { today, statusChip, STATUS_TEXT, type PostRow } from '../lib/posts';
-  import { asAudit, actionLabel, when, type AuditItem } from '../lib/team';
+  import { asAudit, actionLabel, auditForSite, when, type AuditItem } from '../lib/team';
   import { quality, hydrateQuality } from '../lib/qualityRun';
+  import { siteNow, siteServes, siteKey } from '../lib/sites';
   import { liveTotals } from '../lib/quality';
   import EXAMS from '../data/exam-dates.json';
   import { createAnswerGuard } from '../lib/freshAnswer';
@@ -30,6 +31,8 @@
   import { waitFlag } from '../lib/loading';
   import { commentCounts } from '../lib/commentStore';
   import { waiting as commentsWaiting, waitingLine } from '../lib/comments';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let { onGo, onNewPost, onOpenPost }: { onGo: (p: Page) => void; onNewPost: () => void; onOpenPost: (want: PostWant) => void } = $props();
 
@@ -59,8 +62,10 @@
 
   const statusGuard = createAnswerGuard(() => get(me)?.id);
   async function checkLastPublish() {
-    const id = get(me)?.id;
-    if (id == null) return;
+    const user = get(me)?.id;
+    if (user == null) return;
+    // the last publish of THIS website (the one this screen was made on): never the other website's post or commit
+    const id = publishOwner(user, siteKey(here?.id));
     const stillMine = statusGuard.begin();
     last = readLastPublish(id);
     lastLive = readLastLive(id);
@@ -99,7 +104,14 @@
     call: (route, args) => safe(() => cms.call(route as 'stats.overview', args as never)) as never,
     user: () => get(me)?.id,
   });
-  const loadSite = () => siteStats.load(get(me)?.role, (s) => (siteSet = s));
+  // what the website being worked on has (the screen starts again when the website changes): its own counter, a calendar
+  // screen, a quality report. A website without one is not asked for it and is not offered it.
+  const here = siteNow();
+  const hasCounter = !here || here.features.includes('stats');
+  const hasCalendar = siteServes(here, 'calendar');
+  const hasQuality = siteServes(here, 'quality');
+  const hasComments = siteServes(here, 'comments'); // the counts are of this website only (main/commentWatch.ts); a website without comments shows none
+  const loadSite = () => (hasCounter ? siteStats.load(get(me)?.role, (s) => (siteSet = s)) : Promise.resolve());
   const site = $derived(dashboardCards(role, siteSet));
   const siteRetry = $derived(site.qualityFailed || site.cards.some((c) => c.retry));
 
@@ -107,10 +119,12 @@
   let audit = $state<AuditItem[]>([]);
   let auditError = $state(false);
   async function loadAudit() {
-    const r = await safe(() => cms.call('audit', { limit: '6' }));
+    // The log is the whole account's. This is ONE website's Dashboard: it shows what happened on this website and what is
+    // about no website (sign-ins, the team), never a post of another website. More are asked than shown, so six are left.
+    const r = await safe(() => cms.call('audit', { limit: '60' }));
     const a = r.ok ? asAudit(r.data) : null;
     auditError = !a;
-    audit = a ? a.items.slice(0, 6) : [];
+    audit = a ? auditForSite(a.items, siteKey(here?.id)).slice(0, 6) : [];
   }
 
   // ---------- this month ----------
@@ -118,7 +132,7 @@
   const year = Number(now.slice(0, 4));
   const month0 = Number(now.slice(5, 7)) - 1;
   const cells = monthGrid(year, month0, 1);
-  const events = $derived(eventsFor($postRows, $me, EXAMS, cells.map((c) => c.date)));
+  const events = $derived(eventsFor($postRows, $me, hasCalendar ? EXAMS : [], cells.map((c) => c.date)));
   const kinds = (list: CalEvent[] | undefined) => new Set((list ?? []).map((e) => e.kind));
   function daySummary(list: CalEvent[] | undefined): string {
     if (!list?.length) return '';
@@ -154,13 +168,13 @@
       <section class="qa" aria-label="Quick actions">
         <Button variant="primary" icon="plus" onclick={onNewPost}>New post</Button>
         <Button onclick={() => onGo('posts')}>Posts</Button>
-        <Button onclick={() => onGo('calendar')}>Calendar</Button>
-        <Button onclick={() => onGo('quality')}>Quality report</Button>
+        {#if hasCalendar}<Button onclick={() => onGo('calendar')}>Calendar</Button>{/if}
+        {#if hasQuality}<Button onclick={() => onGo('quality')}>Quality report</Button>{/if}
       </section>
     {/snippet}
   </PageHeader>
 
-  {#if $commentCounts.state === 'ok' && commentsWaiting($commentCounts) > 0 && (role === 'owner' || role === 'admin')}
+  {#if hasComments && $commentCounts.state === 'ok' && commentsWaiting($commentCounts) > 0 && (role === 'owner' || role === 'admin')}
     <section class="needs" aria-labelledby="needs-comments-title" data-testid="needs-comments">
       <h2 id="needs-comments-title"><Icon name="message-square" size={16} />Comments waiting</h2>
       <div class="need">
@@ -184,12 +198,12 @@
     <StatCard label="Published posts" value={shown ? counts.published : '–'} source="Posts on the site" />
     <StatCard label={role === 'publisher' ? 'Your drafts' : 'Drafts'} value={shown ? counts.drafts : '–'} source="CMS drafts" />
     <StatCard label={lastLabel} value={lastValue} source={lastSource} />
-    {#if qDone}
+    {#if qDone && hasQuality}
       <StatCard label="Quality warnings" value={qTotals.warnings} source={qSource} onclick={() => onGo('quality')} />
     {/if}
   </section>
 
-  {#if site.cards.length}
+  {#if hasCounter && site.cards.length}
     <section class="stats wide" aria-label="Site figures">
       {#each site.cards as c (c.id)}
         <StatCard size="lg" label={c.label} value={c.loading ? '–' : c.value} source="Counted by {c.source}" notes={c.notes} sparkText={c.sparkText}
@@ -197,7 +211,7 @@
       {/each}
     </section>
   {/if}
-  {#if siteRetry}
+  {#if hasCounter && siteRetry}
     <div class="err" data-testid="site-figures-error">
       <p class="muted">{site.qualityFailed ? 'The site figures could not be loaded.' : 'Some site figures could not be loaded.'}</p>
       <Button size="sm" icon="refresh-cw" onclick={() => loadSite()}>Try again</Button>
@@ -271,7 +285,7 @@
   <section class="card month" aria-labelledby="month-title">
     <div class="list-head">
       <h2 id="month-title">This month: {monthTitle(year, month0)}</h2>
-      <button type="button" class="link" onclick={() => onGo('calendar')}>Open calendar</button>
+      {#if hasCalendar}<button type="button" class="link" onclick={() => onGo('calendar')}>Open calendar</button>{/if}
     </div>
     <table class="mini" aria-labelledby="month-title">
       <thead><tr>{#each WEEKDAYS as d (d)}<th scope="col" abbr={d}>{d.slice(0, 3)}</th>{/each}</tr></thead>
@@ -295,7 +309,7 @@
         {/each}
       </tbody>
     </table>
-    <p class="legend" aria-hidden="true"><span><span class="d pub" data-mark></span>Published</span><span><span class="d dra" data-mark></span>Draft</span><span><span class="d exa" data-mark></span>Exam season (approximate)</span></p>
+    <p class="legend" aria-hidden="true"><span><span class="d pub" data-mark></span>Published</span><span><span class="d dra" data-mark></span>Draft</span>{#if hasCalendar}<span><span class="d exa" data-mark></span>Exam season (approximate)</span>{/if}</p>
   </section>
 </div>
 

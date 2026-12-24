@@ -146,9 +146,10 @@ test('changing website: the menu, "Visit site" and the open screen follow, and i
   await expect(wlogo).toBeVisible();
   expect(await wlogo.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
   await expect(win.getByRole('link', { name: 'Visit site' })).toHaveAttribute('href', 'https://www.wildlifeuniverse.org/');
-  // this kind of website has posts and nothing else yet: the other items are gone, its own posts are on show, the heading focused
+  // this kind of website has posts and its audience (Stats): the other items are gone, its own posts are on show, the heading focused
   await expect(nav('Posts')).toHaveAttribute('aria-current', 'page');
-  await expect(nav('Stats')).toHaveCount(0);
+  await expect(nav('Stats')).toBeVisible();
+  await expect(nav('Quality')).toHaveCount(0);
   await expect(nav('Comments')).toHaveCount(0);
   await expect(nav('Team')).toBeVisible();
   await expect(nav('Account & Security')).toBeVisible();
@@ -163,15 +164,15 @@ test('changing website: the menu, "Visit site" and the open screen follow, and i
   }
   expect(await win.evaluate(() => (window as any).cms.site.current().then((s: any) => s.site))).toBe('wildlife');
   // a content call now goes to the chosen website: its own posts, and what this kind of website does not have is refused by the server
-  const r = await win.evaluate(() => (window as any).cms.call('posts.list'));
+  const r = await win.evaluate(() => (window as any).e2eCall('posts.list'));
   expect(r.ok && r.data.map((x: any) => x.slug).sort()).toEqual(['dev-baobab', 'dev-barn-owl', 'dev-lion']);
-  const c = await win.evaluate(() => (window as any).cms.call('comments.list', {}).catch((e: any) => ({ ok: false, status: 0, error: String(e) })));
+  const c = await win.evaluate(() => (window as any).e2eCall('comments.list', {}).catch((e: any) => ({ ok: false, status: 0, error: String(e) })));
   expect(c.ok).toBe(false);
   await shoot('sites-1440-wildlife');
   // a reload of the page: main still knows the website
   await win.reload();
   await expect(trigger()).toHaveAccessibleName('Website: Wildlife Universe. Choose a website', { timeout: 20_000 });
-  await expect(nav('Stats')).toHaveCount(0);
+  await expect(nav('Quality')).toHaveCount(0);
 });
 
 test('back to the first website: its posts load again', async () => {
@@ -181,7 +182,7 @@ test('back to the first website: its posts load again', async () => {
   await expect(nav('Posts')).toBeVisible();
   await nav('Posts').click();
   await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
-  const r = await win.evaluate(() => (window as any).cms.call('posts.list'));
+  const r = await win.evaluate(() => (window as any).e2eCall('posts.list'));
   expect(r.ok).toBe(true);
   expect(Array.isArray(r.data) && r.data.length > 0).toBe(true);
   // and the list on the screen shows them

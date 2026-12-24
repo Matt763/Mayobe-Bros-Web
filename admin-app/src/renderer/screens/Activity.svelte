@@ -6,8 +6,9 @@
   import { onMount } from 'svelte';
   import { cms, safe } from '../lib/cms';
   import { syncState } from '../lib/stores';
+  import { siteState } from '../lib/sites';
   import {
-    TEAM_TEXT, actionLabel, asAudit, asTeam, auditFacets, detailText, filterAudit, targetName, teamMessage, when,
+    TEAM_TEXT, actionLabel, asAudit, asTeam, auditFacets, auditSiteName, detailText, filterAudit, targetName, teamMessage, when,
     type AuditItem, type Member,
   } from '../lib/team';
   import PageHeader from '../ui/PageHeader.svelte';
@@ -157,6 +158,7 @@
                 <p class="meta">
                   <span class="who">{i.actorName ?? (i.actorId == null ? 'No one signed in' : `Person ${i.actorId}`)}</span>
                   {#if role}<span class="rtag">{ROLE_WORD[role]}</span>{/if}
+                  {#if auditSiteName(i, $siteState.sites)}<span class="onsite" data-testid="entry-site">{auditSiteName(i, $siteState.sites)}</span>{/if}
                   {#if detailText(i.detail)}<span class="detail">{detailText(i.detail)}</span>{/if}
                 </p>
               </div>
@@ -187,7 +189,7 @@
   .pills { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
   .pill {
     display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.25rem; padding: 0.25rem 0.75rem; font: inherit; font-size: 0.9rem;
-    font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: 8px;
+    font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-radius: var(--radius-sm);
     cursor: pointer;
   }
   .pill:hover { background: var(--t-accent-soft); }
@@ -210,7 +212,7 @@
   .entry::before { content: ''; position: absolute; left: calc(0.25rem + 1.25rem - 1px); top: 3.1rem; bottom: -0.8rem; width: 2px; background: var(--t-hairline); }
   .entry:last-child::before { display: none; }
   .dot {
-    position: relative; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 12px; color: var(--rc);
+    position: relative; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: var(--radius); color: var(--rc);
     background: color-mix(in srgb, var(--rc) 12%, var(--t-surface-strong)); border: 1px solid color-mix(in srgb, var(--rc) 45%, transparent);
   }
   .line { margin: 0.125rem 0 0.25rem; color: var(--t-text); font-weight: 500; overflow-wrap: anywhere; }
@@ -221,6 +223,8 @@
     padding: 0 0.5rem; border-radius: 6px; font-size: 0.75rem; font-weight: 500; color: var(--t-text);
     border: 1px solid color-mix(in srgb, var(--rc) 60%, transparent);
   }
+  /* the website a content entry is about (only when there is more than one website): a quiet hairline tag */
+  .onsite { padding: 0 0.5rem; border-radius: 6px; font-size: 0.75rem; font-weight: 500; color: var(--t-text-muted); border: 1px solid var(--t-hairline); white-space: nowrap; }
   .detail { overflow-wrap: anywhere; }
   .at { font-size: 0.8125rem; color: var(--t-text-muted); white-space: nowrap; padding-top: 0.125rem; }
   @media (max-width: 52rem) { .entry { grid-template-columns: 2.5rem minmax(0, 1fr); } .at { grid-column: 2; } }

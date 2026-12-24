@@ -112,14 +112,14 @@
     background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-left: 3px solid var(--t-danger);
   }
   .cv-head { display: flex; align-items: center; gap: 0.5rem; }
-  .cv-icon { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; flex: none; border-radius: 8px; color: var(--t-danger); background: var(--t-danger-bg); }
+  .cv-icon { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; flex: none; border-radius: var(--radius-sm); color: var(--t-danger); background: var(--t-danger-bg); }
   .table th[scope="row"] { text-transform: none; letter-spacing: 0; font-size: 0.875rem; color: var(--t-text); }
   h2 { margin: 0; font-size: 1.25rem; }
   h3 { margin: 0.75rem 0 0; font-size: 1rem; }
   .lead, .sum, .hint { margin: 0; color: var(--text-2); }
   .sum { font-weight: 500; color: var(--text); }
   .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-  .scroll { overflow: auto; max-height: 28rem; border: 1px solid var(--line-soft); border-radius: 8px; }
+  .scroll { overflow: auto; max-height: 28rem; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); }
   .table { width: 100%; }
   .table th[scope='row'] { white-space: nowrap; font-weight: 500; }
   .table td { overflow-wrap: anywhere; }

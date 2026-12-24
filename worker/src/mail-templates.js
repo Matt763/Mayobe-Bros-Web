@@ -588,6 +588,28 @@ export function welcomeEmail(data, site) {
   });
 }
 
+// For an address the team added to the list in the admin app (POST /v1/admin/newsletter/add with welcome: true). That address did
+// not go through the confirm step, so the email says who added it and how to stop. Fixed text only: nothing typed by anyone, and no
+// article list (so sending it needs no search.json).
+export function subscribedEmail(data, site) {
+  const d = pick(data, ['unsubscribeUrl']);
+  const { origin } = resolveSite(site);
+  const unsub = ownUrl(d.unsubscribeUrl, origin, `${origin}/contact/`);
+  const a = 'You are subscribed to the Mayobe Bros newsletter and will receive updates by email.';
+  const b = 'The Mayobe Bros team added this address to the list.';
+  const c = 'You can stop at any time with the unsubscribe link at the bottom of every email.'; // the welcome email's own sentence
+  return build({
+    site, subject: 'You are subscribed to Mayobe Bros',
+    preheader: 'The Mayobe Bros team added this address to the newsletter list. You can stop at any time with the unsubscribe link.',
+    kickerText: 'Newsletter', heading: H('You are subscribed', 'YOU ARE SUBSCRIBED'),
+    html: { before: p(esc(a)) + p(esc(b)), after: p(esc(c), { muted: true }) },
+    text: { before: [a, b], after: [c] },
+    buttonUrl: `${origin}/post/`, buttonLabel: 'Read the latest articles',
+    why: 'You got this email because the Mayobe Bros team added this address to the newsletter list of mayobebros.com.',
+    links: [['Unsubscribe', unsub], ...commonLinks(origin)],
+  });
+}
+
 // post = { title, url, excerpt?, category?, image?, imageAlt?, video?: { image, url } }. image and video.image are our
 // own email JPEGs (ownImage: https, /assets/email/, v=<hash>), never the share card. The picture is a full-bleed hero
 // above the card body (598 x 336, up to 620 px wide on a phone), linked to the article; for a video post it is the video picture (our cover with a

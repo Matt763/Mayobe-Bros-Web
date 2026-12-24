@@ -10,12 +10,22 @@
 //   ENGAGE_ADMIN_TOKEN  the comments and reads server's own admin route (stats-day, yesterday), what the rollup calls.
 //   GOOGLE_SA_KEY       a token request from the service account (Search Console scope).
 //   GOOGLE_GSC_*        a token request from the sign-in trio (refresh grant), the other two values taken from the vault or the Worker.
+//   ANTHROPIC_API_KEY   GET api.anthropic.com/v1/models?limit=1 (the list of models: free, and it writes nothing).
+//   OPENAI_API_KEY      GET api.openai.com/v1/models (the same kind of read).
+//   GEMINI_API_KEY      GET generativelanguage.googleapis.com/v1beta/models?pageSize=1, the key in the x-goog-api-key header
+//                       (never in the address, where a log could keep it).
+//                       These three prove that the key is real and active, NOT that the account has credit: no free call
+//                       says that, so the answer says in words that the first use will show it.
+//   IUCN_API_TOKEN      one lookup of the lion at the Red List, the very question the editor's Red List check asks (src/iucn.js).
 //
 // Answers: { passed: true, checked: [what was proven] }, { passed: true, pending: why it could not be run yet } or
 // { passed: false, part, message }. Written against the same test fakes as the stats jobs: env.MAIL_FETCH (Resend),
-// env.CLOUDFLARE (Cloudflare and the engage server), env.GOOGLE (Google).
+// env.CLOUDFLARE (Cloudflare and the engage server), env.GOOGLE (Google); the three AI keys go out through env.AI_FETCH (the
+// one fetch the AI routes use as well) and the Red List key through env.IUCN. The body of an AI or Red List answer is never
+// copied into an answer, an error or a log: only the status is read.
 import { sendMail, keyTestEmail } from './mail.js';
 import { getSecret, getSetting, normalizePlain } from './vault.js';
+import { askRedList, isTaxonAnswer } from './iucn.js';
 import { cfFetchText, engageFetchText, timedFetchText, CF_API, GRAPHQL_URL, ACCOUNT_REQUESTS_QUERY } from './stats/cf.js';
 import { googleToken, resetGoogleTokenCache, GSC_SCOPE } from './stats/google.js';
 import { engageRows } from './stats/rollup.js';
@@ -46,7 +56,21 @@ const MESSAGE = {
   googleSignIn: 'Google refused these sign-in values. Check all three of them.',
   googleDown: 'Google could not be reached or did not answer as expected. Try again in a minute.',
   trioPending: 'Saved without a test: it is checked once all three Google sign-in values are set.',
+  anthropicKey: 'Anthropic refused this key. Check that it is the right key and that it is still active.',
+  anthropicBusy: 'Anthropic says too many requests were made. Try again in a minute.',
+  anthropicDown: 'Anthropic could not be reached. Try again in a minute.',
+  openaiKey: 'OpenAI refused this key. Check that it is the right key and that it is still active.',
+  openaiBusy: 'OpenAI says too many requests were made. Try again in a minute.',
+  openaiDown: 'OpenAI could not be reached. Try again in a minute.',
+  geminiKey: 'Google refused this key. Check that it is a Gemini API key and that it is still active.',
+  geminiBusy: 'Google says too many requests were made. Try again in a minute.',
+  geminiDown: 'Google could not be reached. Try again in a minute.',
+  iucnKey: 'The Red List refused this key.',
+  iucnBusy: 'The Red List says too many requests were made. Try again in a minute.',
+  iucnDown: 'The Red List could not be reached. Try again in a minute.',
 };
+/** What a passing test of an AI key proves, and the one thing it cannot. */
+export const AI_KEY_CHECKED = Object.freeze(['The key is active', 'Credit is not checked here: the first use shows it']);
 
 const bearer = (token) => ({ Authorization: `Bearer ${token}`, 'User-Agent': 'mayobe-cms/1.0' });
 const json = (text) => {
@@ -189,6 +213,66 @@ async function testGoogleTrio(env, name, value) {
   }
 }
 
+// The free read of each AI service: where it is, how the key travels (always a header, never the address), which answers mean
+// "this key is refused" (final) and the three fixed sentences. Google answers 400 for a key it does not know.
+export const AI_KEY_CHECKS = Object.freeze({
+  ANTHROPIC_API_KEY: {
+    url: 'https://api.anthropic.com/v1/models?limit=1',
+    headers: (value) => ({ 'x-api-key': value, 'anthropic-version': '2026-10-21' }),
+    refused: [401, 403],
+    key: MESSAGE.anthropicKey, busy: MESSAGE.anthropicBusy, down: MESSAGE.anthropicDown,
+  },
+  OPENAI_API_KEY: {
+    url: 'https://api.openai.com/v1/models',
+    headers: (value) => ({ Authorization: `Bearer ${value}` }),
+    refused: [401, 403],
+    key: MESSAGE.openaiKey, busy: MESSAGE.openaiBusy, down: MESSAGE.openaiDown,
+  },
+  GEMINI_API_KEY: {
+    url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
+    headers: (value) => ({ 'x-goog-api-key': value }),
+    refused: [400, 401, 403],
+    key: MESSAGE.geminiKey, busy: MESSAGE.geminiBusy, down: MESSAGE.geminiDown,
+  },
+});
+
+// One GET with the new key through env.AI_FETCH (tests, the dev server; the real fetch otherwise), cut off by the same clock
+// as every other test and never following a redirect (timedFetchText). 200: the key is active. A refusal is final; "too many
+// requests", any other answer, no answer and no answer in time may be saved anyway. Only the status is looked at.
+async function testAiKey(env, name, value) {
+  const check = AI_KEY_CHECKS[name];
+  const doFetch = typeof env.AI_FETCH === 'function' ? env.AI_FETCH : fetch;
+  let status;
+  try {
+    ({ status } = await timedFetchText(env, doFetch, check.url, { method: 'GET', headers: check.headers(value) }, 'ai_failed'));
+  } catch {
+    return fixed('connection', check.down);
+  }
+  if (status === 200) return ok(...AI_KEY_CHECKED);
+  if (check.refused.includes(status)) return fixed('key', check.key);
+  if (status === 429) return fixed('limit', check.busy);
+  return fixed('connection', check.down);
+}
+
+/** The species the Red List key is tested with: every Red List has the lion. */
+export const IUCN_TEST_SPECIES = 'Panthera leo';
+
+// The editor's own question (src/iucn.js askRedList: the same address, header, 8 seconds and "no redirect"), asked with the new
+// key. 401 or 403 is read as "the Red List refuses this key" (not checked against the real service); anything else that is not
+// the agreed answer for the lion (another status, a page that is not the Red List's, no answer) is "could not be reached".
+async function testIucn(env, value) {
+  let res;
+  try {
+    res = await askRedList(env, value, IUCN_TEST_SPECIES);
+  } catch {
+    return fixed('connection', MESSAGE.iucnDown);
+  }
+  if (isTaxonAnswer(res)) return ok('The Red List accepted the key');
+  if (res.status === 401 || res.status === 403) return fixed('key', MESSAGE.iucnKey);
+  if (res.status === 429) return fixed('limit', MESSAGE.iucnBusy);
+  return fixed('connection', MESSAGE.iucnDown);
+}
+
 /**
  * Runs the check of secret `name` with `value` (already checked and trimmed by normalizeSecret). ctx: { user (the owner: the test
  * email goes to user.email), now }. Never throws and never returns or logs the value.
@@ -204,6 +288,10 @@ export async function testSecret(env, name, value, ctx = {}) {
       case 'GOOGLE_GSC_CLIENT':
       case 'GOOGLE_GSC_SECRET':
       case 'GOOGLE_GSC_REFRESH': return await testGoogleTrio(env, name, value);
+      case 'ANTHROPIC_API_KEY':
+      case 'OPENAI_API_KEY':
+      case 'GEMINI_API_KEY': return await testAiKey(env, name, value);
+      case 'IUCN_API_TOKEN': return await testIucn(env, value);
       default: return fixed('name', 'That key cannot be tested here.');
     }
   } catch {

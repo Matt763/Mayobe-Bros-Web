@@ -9,7 +9,7 @@
 // (cancelSignIn). The flow ends on success, a lockout, an expired step, cancel, lock or sign-out, or after FLOW_MS.
 // The server may also lock a session that was idle for over an hour (401 locked: the app locks, the password opens
 // it) and ends it 24 hours after the full sign-in (401 session_ended, reason daily).
-import { withSite, sitesAnswer, SITE_ID_RE, type SiteInfo, type SiteState } from './sitePaths';
+import { withSite, featureOfPath, sitesAnswer, SITE_ID_RE, type SiteInfo, type SiteState } from './sitePaths';
 import { CAPS, PASSWORD_UNITS, cpLen } from '../shared/caps';
 import { z } from 'zod';
 import { ROUTES, MEDIA_MAX, isRouteName, buildPath, type RouteName, type RouteDef } from './routes';
@@ -106,7 +106,8 @@ type Flow = {
   until: number;
 };
 
-const fail = (status: number, error: string): CallResult => ({ ok: false, status, error });
+type Fail = Extract<CallResult, { ok: false }>;
+const fail = (status: number, error: string): Fail => ({ ok: false, status, error });
 
 /** The CMS server origin: the build-time CMS_URL; in development (not packaged) an env CMS_URL may override it.
  * Only https, or http on localhost / 127.0.0.1; no user name or password. Null when none is usable. */
@@ -218,6 +219,24 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
   let add: { id: string; poll: string } | null = null; // the pairing of a passkey being ADDED (Account): its poll secret stays here too
   let site: string | null = null; // the website the person works on (sitePaths.ts); null while the server has given no list
   let sites: SiteInfo[] = []; // what GET /v1/sites last answered: the only ids that can be chosen
+  let home: string | null = null; // the server's first website (its drafts, cursors and keys are the ones from before there were several)
+  // Two websites, never mixed. `turn` goes up every time the website changes (or is forgotten). A call is addressed to the website
+  // chosen when it was MADE, a call made for an earlier turn is refused before anything is sent, and an answer that arrives after the
+  // turn moved is not handed over (test/siteTurn.test.ts). No screen can get around this: it is decided here.
+  let turn = 0;
+  // Whether the server has been asked which websites this sign-in has, and answered (a list, or "no list" from an older
+  // server). Until then NOTHING is sent to a website's own address: the app does not know yet whether this person works on the
+  // first website at all, or was last on another one.
+  let listed = false;
+  // Goes up at every sign-out. An answer to a question asked before a sign-out belongs to the person before and is thrown away
+  // (the list of websites above all: it must never reach the next person on this computer).
+  let era = 0;
+  const setSite = (next: string | null, list: SiteInfo[]) => {
+    if (next !== site) turn += 1;
+    site = next;
+    sites = list;
+  };
+  const siteChanged = (): Fail => fail(0, 'site_changed');
   let gen = 0; // bumped by every end of a flow (cancel, lock, sign-out): a derivation started earlier is dropped
 
   /** Ends the open flow (its key and challenge leave memory) and anything still on its way to start one. */
@@ -262,12 +281,14 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
 
   /** `tell`: the event for the windows (signedOut, or why the session ended), or false for none. */
   async function forget(tell: AppEvent | false) {
+    era += 1;
     token = null;
     locked = false;
     account = null;
     add = null;
-    site = null;
-    sites = [];
+    setSite(null, []);
+    home = null;
+    listed = false;
     endFlow();
     await vault.clear().catch(() => {});
     if (tell) emit(tell);
@@ -280,8 +301,9 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
   }
 
   /** One request for a checked route. Never throws: every problem is an answer. */
-  /** `tok`: the session to use (default the current one). A 401 signs out only while that session is still current. */
-  async function send(name: RouteName, params: Record<string, unknown>, body: unknown, tok: string | null = token): Promise<CallResult> {
+  /** `tok`: the session to use (default the current one). A 401 signs out only while that session is still current.
+   * `at`: the website the call is for (default the one chosen now); `call` passes the one chosen when the call was made. */
+  async function send(name: RouteName, params: Record<string, unknown>, body: unknown, tok: string | null = token, at: string | null = site): Promise<CallResult> {
     const def: RouteDef = ROUTES[name];
     if (!baseUrl) return fail(0, 'no_server');
     if (def.auth && !tok) return fail(401, 'signed_out');
@@ -306,7 +328,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     }
     let res: Response;
     try {
-      res = await fetch(baseUrl + buildPath(withSite(def.path, site), params), {
+      res = await fetch(baseUrl + buildPath(withSite(def.path, at), params), {
         method: def.method,
         headers,
         body: payload,
@@ -342,6 +364,12 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       return { ok: true, data: cleanData(data) };
     }
 
+    return refusal(def, res, bytes, tok);
+  }
+
+  /** A refused answer (not 2xx) as what the caller gets: the server's error id and what it said, made safe to show. A 401 that
+   * means the session is gone signs the app out (or locks it), as long as that session is still the current one. */
+  async function refusal(def: RouteDef, res: Response, bytes: Uint8Array, tok: string | null): Promise<Fail> {
     let answer: Record<string, unknown> = {};
     try {
       const v = parseJson(bytes);
@@ -368,7 +396,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     // the two versions of a post in a 409 live_changed answer are real text (line breaks matter): they are cleaned like a success answer
     const cleanRest: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(rest)) cleanRest[cleanText(k).slice(0, 60)] = POST_TEXT_KEYS.has(k) ? cleanData(v) : cleanDeep(v);
-    const out: CallResult = { ...cleanRest, ok: false, status: res.status, error: cleanText(error) };
+    const out: Fail = { ...cleanRest, ok: false, status: res.status, error: cleanText(error) };
     // Retry-After (whole seconds, 1 to 86,400) when the answer's own body did not say: a 429 tells the person how long to wait
     const header = Number(res.headers.get('retry-after'));
     if (typeof out.retryAfter !== 'number' && Number.isInteger(header) && header >= 1 && header <= 86_400) out.retryAfter = header;
@@ -536,11 +564,19 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
   }
 
   return {
-    /** The renderer's call: any non-internal route. THROWS for an unknown route or bad params/body (nothing is sent). */
-    async call(name: RouteName, params?: unknown, body?: unknown): Promise<CallResult> {
+    /** The renderer's call: any non-internal route. THROWS for an unknown route or bad params/body (nothing is sent).
+     * `madeFor`: the turn the caller believes it is in (see `turn` above). A call for a website's own address made for another
+     * turn answers site_changed and sends nothing; without it (main's own callers) only the late-answer rule applies. */
+    async call(name: RouteName, params?: unknown, body?: unknown, madeFor?: number): Promise<CallResult> {
       if (!isRouteName(name)) throw new Error('unknown_route');
       const def: RouteDef = ROUTES[name];
       if (def.internal) throw new Error('internal_route');
+      if (madeFor !== undefined && !(Number.isSafeInteger(madeFor) && madeFor >= -1)) throw new Error('bad_arguments: turn');
+      // read NOW, before anything is awaited: the website this call is for
+      const here = site;
+      const was = turn;
+      const scoped = featureOfPath(def.path) !== null;
+      const late = (r: CallResult): CallResult => (scoped && turn !== was ? siteChanged() : r);
       const p = check(def.params, params ?? {}, 'params') as Record<string, unknown>;
       let b: unknown;
       if (def.body) b = check(def.body, body, 'body');
@@ -548,6 +584,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       if (name === 'media.put' && String(p.name).endsWith('.webp') && (b as Uint8Array).byteLength > MEDIA_MAX) throw new Error('bad_body: picture too big');
       if (name === 'auth.logout') return signOut(); // the one call allowed while locked; always forgets locally
       if (locked) return fail(423, 'locked');
+      if (scoped && (!listed || (madeFor !== undefined && madeFor !== was))) return siteChanged();
       if (name === 'passkey.poll') {
         // the pairing's id and poll secret are kept here; the screen asks with nothing and learns only the status
         if (!add) return fail(0, 'flow_gone');
@@ -576,10 +613,55 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
           if ('fail' in me) return me.fail;
           const k = await keyFor(me.email, pw);
           if ('fail' in k) return k.fail;
-          return keepAdd(name, await renew(await send(name, p, { ...restBody, key: k.key })));
+          return late(keepAdd(name, await renew(await send(name, p, { ...restBody, key: k.key }, token, here))));
         });
       }
-      return keepAdd(name, await renew(await send(name, p, b)));
+      return late(keepAdd(name, await renew(await send(name, p, b, token, here))));
+    },
+
+    /** An AI answer, for main's job runner alone (ai.ts; no IPC channel reaches this): the request of a `stream` route, and the
+     * provider's body handed over UNREAD when the server said yes. THROWS for another route or a bad body (nothing is sent).
+     * Like call(): addressed to the website chosen when it was made, refused for another turn, and `stale()` says, at any later
+     * moment, that the answer is no longer this person's on this website (the website changed, the app locked, the session
+     * ended): the runner then drops it. A refusal is read here (at most 64 KB) and answered as any refused call. */
+    async stream(name: RouteName, body: unknown, madeFor: number, signal: AbortSignal): Promise<{ ok: true; res: Response; stale: () => boolean } | Fail> {
+      if (!isRouteName(name) || !ROUTES[name].stream) throw new Error('unknown_route');
+      const def: RouteDef = ROUTES[name];
+      const here = site;
+      const was = turn;
+      const tok = token;
+      const b = check(def.body!, body, 'body');
+      if (locked) return fail(423, 'locked');
+      if (!listed || madeFor !== was) return siteChanged();
+      if (!baseUrl) return fail(0, 'no_server');
+      if (!tok) return fail(401, 'signed_out');
+      const stale = () => turn !== was || locked || token !== tok;
+      let res: Response;
+      try {
+        res = await fetch(baseUrl + buildPath(withSite(def.path, here), {}), {
+          method: def.method,
+          headers: new Headers({ accept: def.stream === 'image' ? 'application/json' : 'text/event-stream, application/json', authorization: `Bearer ${tok}`, 'content-type': 'application/json' }),
+          body: JSON.stringify(b),
+          redirect: 'error',
+          credentials: 'omit',
+          cache: 'no-store',
+          signal,
+        });
+      } catch {
+        return fail(0, signal.aborted ? 'aborted' : 'network');
+      }
+      if (stale()) {
+        await res.body?.cancel().catch(() => {});
+        return turn !== was ? siteChanged() : fail(locked ? 423 : 401, locked ? 'locked' : 'signed_out');
+      }
+      if (res.ok) return { ok: true, res, stale };
+      let bytes: Uint8Array | null;
+      try {
+        bytes = await readCapped(res, 64 * 1024);
+      } catch {
+        return fail(res.status, 'network');
+      }
+      return refusal(def, res, bytes ?? new Uint8Array(0), tok);
     },
 
     /** Sign-in, step 1: answers {step:'totp', email, emailNext}, {step:'email', ...} (no authenticator yet), {me}
@@ -771,27 +853,56 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
     /** The website the person works on. The renderer never names a site in a call: it chooses one here and main adds it to the
      * address of every content route (sitePaths.ts), so a screen cannot send one site's post to another. */
     site: {
-      current: (): SiteState => ({ site, sites }),
+      current: (): SiteState => ({ site, sites, turn }),
+      /** For the comment watcher (commentWatch.ts): the website whose comments are asked about now ('' for the first or only
+       * one, so its cursors keep the keys they had), whether that website has comments at all, and the turn. */
+      watching: (): { key: string; on: boolean; turn: number } => ({
+        key: site && site !== home ? site : '',
+        on: listed && (!site || !!sites.find((x) => x.id === site)?.features.includes('comments')),
+        turn,
+      }),
+      /** For the subscriber watcher (subscriberWatch.ts): the same, for the website's subscribers. They exist only on a
+       * server that lists its websites and offers this person the feature (the owner), and the website's name goes in the notice. */
+      watchingSubscribers: (): { key: string; on: boolean; turn: number; name: string } => {
+        const now = site ? sites.find((x) => x.id === site) : undefined;
+        return { key: site && site !== home ? site : '', on: listed && !!now?.features.includes('subscribers'), turn, name: now?.name ?? '' };
+      },
       /** Asks the server for the list. `preferred`: the site chosen last time on this computer, kept when it is still listed.
-       * A server without a list (an older one answers 404) or a list that is not as agreed leaves the app on its one site. */
+       * A server without a list (an older one answers 404) or a list that is not as agreed leaves the app on its one site.
+       * No answer at all (no network, a server error, too many requests, a session that just ended) is NOT "one site": the
+       * answer then says `pending` and nothing changes, and the page asks again before it shows any screen of a website. */
       async load(preferred?: string | null): Promise<SiteState> {
+        const asked = era;
         const r = await send('sites.list', {}, undefined);
+        if (era !== asked) return { site, sites, turn, pending: true }; // signed out meanwhile: not this person's answer
+        if (!r.ok && r.status === 403 && r.error === 'no_site') {
+          // An answer, and a clear one: this person works on no website (none was given, or the one they had is gone). A
+          // website kept from before is forgotten, and nothing goes to any website's address until a list arrives. The
+          // page says so and offers to ask again or to sign out; it does not ask again by itself.
+          setSite(null, []);
+          home = null;
+          listed = false;
+          return { site, sites, turn, pending: true, none: true };
+        }
+        if (!r.ok && r.status !== 404) return { site, sites, turn, pending: true };
+        listed = true;
         const a = r.ok ? sitesAnswer.safeParse(r.data) : null;
         if (!a?.success) {
-          site = null;
-          sites = [];
-          return { site, sites };
+          setSite(null, []);
+          home = null;
+          return { site, sites, turn };
         }
-        sites = a.data.sites;
-        const keep = [site, preferred, a.data.default].find((id) => typeof id === 'string' && sites.some((x) => x.id === id));
-        site = keep ?? sites[0].id;
-        return { site, sites };
+        const list = a.data.sites;
+        const keep = [site, preferred, a.data.default].find((id) => typeof id === 'string' && list.some((x) => x.id === id));
+        home = list.some((x) => x.id === a.data.default) ? a.data.default : list[0].id;
+        setSite(keep ?? list[0].id, list);
+        return { site, sites, turn };
       },
       /** THROWS unknown_site for anything the server did not list. */
       choose(id: unknown): SiteState {
         if (typeof id !== 'string' || !SITE_ID_RE.test(id) || !sites.some((x) => x.id === id)) throw new Error('unknown_site');
-        site = id;
-        return { site, sites };
+        setSite(id, sites);
+        return { site, sites, turn };
       },
     },
 

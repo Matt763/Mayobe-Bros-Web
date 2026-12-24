@@ -21,6 +21,7 @@ import { test, expect, type Page, type ElectronApplication } from '@playwright/t
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { launch, userDir } from './support/app';
 import { signInApp } from './support/signin';
 import { outboxOf } from './support/mail';
@@ -81,6 +82,15 @@ async function size(app: ElectronApplication, width: number, height: number) {
 }
 
 async function start(email: string, password: string, who: { secret: string; clock: { lastStep: number } }) {
+  // every start is a new computer, so each one asks for an email OTP, and the server sends a person five an hour: this file
+  // signs the owner in more often than that, so the count of sent ones starts again here (the limit has its own tests)
+  const d = new DatabaseSync(join(server.dataDir, 'cms.sqlite'));
+  try {
+    d.exec('PRAGMA busy_timeout = 5000');
+    d.exec("DELETE FROM mail_log WHERE kind = 'code'");
+  } finally {
+    d.close();
+  }
   const app = await launch(userDir(), server.url);
   apps.push(app);
   const win = await app.firstWindow();

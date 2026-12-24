@@ -24,7 +24,7 @@ describe('preload', () => {
   it('exposes only window.cms (and the app version) and nothing else', () => {
     expect([...exposed.keys()].sort()).toEqual(['cms', 'mayobe']);
     const cms = exposed.get('cms');
-    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'call', 'cancelSignIn', 'changePassword', 'commentCounts', 'copyText', 'createPassword', 'deriveAndLogin', 'on', 'passkey', 'pickPhoto', 'resendCode', 'saveText', 'setThemePref', 'site', 'state', 'submitCodes', 'unlock', 'update', 'video']);
+    expect(Object.keys(cms).sort()).toEqual(['acceptInvite', 'ai', 'call', 'cancelSignIn', 'changePassword', 'commentCounts', 'copyText', 'createPassword', 'deriveAndLogin', 'on', 'passkey', 'pickPhoto', 'resendCode', 'saveText', 'setThemePref', 'site', 'state', 'submitCodes', 'subscriberCounts', 'unlock', 'update', 'video']);
     expect(Object.isFrozen(cms)).toBe(true);
     expect(Object.keys(exposed.get('mayobe'))).toEqual(['version', 'theme']);
     expect(Object.isFrozen(exposed.get('mayobe'))).toBe(true);
@@ -46,10 +46,17 @@ describe('preload', () => {
     const cms = exposed.get('cms');
     await cms.site.load();
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.site, 'load');
+    // the AI job: always the op, what to start (or null) and the turn (-1 when the page does not know it: never a turn)
+    await cms.ai('status');
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.ai, 'status', null, -1);
+    await cms.ai('start', { kind: 'text', tool: 'outline', input: { title: 'T' } }, 4);
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.ai, 'start', { kind: 'text', tool: 'outline', input: { title: 'T' } }, 4);
     await cms.site.choose('wildlife');
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.site, 'choose', 'wildlife');
     expect(await cms.call('me.get')).toBe('answer');
-    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.call, 'me.get', undefined, undefined);
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.call, 'me.get', undefined, undefined, undefined);
+    await cms.call('posts.list', {}, undefined, 4); // the turn: which choice of website the page made this call for
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.call, 'posts.list', {}, undefined, 4);
     await cms.deriveAndLogin('a@b.co', 'pw');
     expect(invoke).toHaveBeenLastCalledWith(CHANNELS.login, 'a@b.co', 'pw');
     await cms.submitCodes({ totp: '123456' });

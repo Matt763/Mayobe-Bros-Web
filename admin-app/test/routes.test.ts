@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { ROUTES, STATS_RANGES, STATS_SORTS, STATS_DIMS, STATS_SEARCH_BY, type RouteName } from '../src/main/routes';
+import { ROUTES, SITE_GROUPS, STATS_RANGES, STATS_SORTS, STATS_DIMS, STATS_SEARCH_BY, type RouteName } from '../src/main/routes';
 import { createApi, cmsBaseUrl, MAX_RESPONSE } from '../src/main/api';
 
 const TOKEN = 'T'.repeat(42) + 'A';
@@ -33,6 +33,12 @@ function setup(answer: (c: Call) => Response | Promise<Response> = () => jsonRes
 async function signedIn(answer?: (c: Call) => Response | Promise<Response>) {
   const s = setup(answer);
   await s.api.restore({ lock: false }); // loads TOKEN from the vault
+  // As the app does after every sign-in: which websites are there? Nothing goes to a website's own address before that has an
+  // answer (test/siteTurn.test.ts). Here an older server answers "no list": one website, the addresses as they always were.
+  s.fetch.mockImplementationOnce(async () => jsonRes({ error: 'not_found' }, 404));
+  await s.api.site.load();
+  s.fetch.mockClear();
+  s.calls.length = 0;
   return s;
 }
 
@@ -42,12 +48,26 @@ describe('ROUTES matches the server route table', () => {
   const SAMPLE: Record<string, string> = {
     userId: '12', deviceId: '7', draftId: 'abcDEF_-12', sessionId: 'sess_ID-1', slug: 'my-post', name: 'cover.webp', n: '3', oid: 'a'.repeat(40), dim: 'country', secret: 'RESEND_API_KEY', plain: 'MAIL_FROM', passkeyId: '5', group: 'details', id: '12',
   };
+  // routes only a website of another kind has (its own table: site/cms-worker/src/wildlife.js), reached as /v1/sites/<site>/...
+  const ONLY_OTHER_KIND = new Set(['audience', 'library.list', 'library.put', 'library.delete']);
+  const wild = readFileSync(fileURLToPath(new URL('../site/cms-worker/src/wildlife.js', import.meta.url)), 'utf8');
+  // ...and its pictures library, whose routes are in a file of their own (site/cms-worker/src/wildlife-media.js)
+  const wildMedia = readFileSync(fileURLToPath(new URL('../site/cms-worker/src/wildlife-media.js', import.meta.url)), 'utf8');
+  const otherKind = [...`${wild}\n${wildMedia}`.matchAll(/\['(GET|POST|PUT|PATCH|DELETE)',\s*\/(.+?)\/,\s*[\w()]+\]/g)].map(([, method, re]) => ({ method, re: new RegExp(re) }));
   const fill = (path: string) => path.replace(/:(\w+)/g, (_m, k: string) => SAMPLE[k] ?? `MISSING_${k}`);
 
   it('parses the server list', () => {
     expect(server.length).toBeGreaterThan(30);
     // every route regex literal in the file was understood (a route written in another form fails here)
     expect(server.length).toBe(src.match(/\/\^\\\/v1\\\//g)?.length);
+  });
+  it('the pictures library of the other kind of website has an entry for each of its three routes', () => {
+    const media = [...wildMedia.matchAll(/\['(GET|PUT|DELETE)',\s*\/(.+?)\/,\s*\w+\]/g)].map(([, method, re]) => ({ method, re: new RegExp(re) }));
+    expect(media).toHaveLength(3);
+    for (const s of media) {
+      const hits = Object.entries(ROUTES).filter(([, r]) => r.method === s.method && s.re.test(fill(r.path)));
+      expect(hits.map(([n]) => n), `${s.method} ${s.re}`).toHaveLength(1);
+    }
   });
   it('every server route has exactly one entry', () => {
     for (const s of server) {
@@ -58,7 +78,7 @@ describe('ROUTES matches the server route table', () => {
   it('every entry is a server route', () => {
     for (const [name, r] of Object.entries(ROUTES)) {
       expect(fill(r.path), name).not.toMatch(/MISSING_/);
-      const hits = server.filter((s) => s.method === r.method && s.re.test(fill(r.path)));
+      const hits = (ONLY_OTHER_KIND.has(name) ? otherKind : server).filter((s) => s.method === r.method && s.re.test(fill(r.path)));
       expect(hits, name).toHaveLength(1);
     }
   });
@@ -153,15 +173,47 @@ describe('call', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('the first website\'s pictures: the list (one folder or all) and the removal of one article picture by its file name', async () => {
+    const { api, calls, fetch } = await signedIn();
+    await api.call('assets.list', {});
+    await api.call('assets.list', { folder: 'heroes' });
+    await api.call('assets.delete', { name: 'old-cover-2.webp' });
+    expect(calls.map((c) => `${c.init.method} ${c.url.slice(BASE.length)}`)).toEqual(['GET /v1/library', 'GET /v1/library?folder=heroes', 'DELETE /v1/library/assets/posts/old-cover-2.webp']);
+    fetch.mockClear();
+    await expect(api.call('assets.list', { folder: 'logos' })).rejects.toThrow();
+    await expect(api.call('assets.list', { site: 'wildlife' })).rejects.toThrow();
+    for (const name of ['', '..', 'a/b.webp', '../x.webp', 'a.png', 'A.webp', 'a--b.webp', 'a.b.webp', 'con.webp', `${'x'.repeat(121)}.webp`]) await expect(api.call('assets.delete', { name }), name).rejects.toThrow();
+    await expect(api.call('assets.delete', { name: 'a.webp' }, {})).rejects.toThrow(); // no body is expected
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('a save of the first website\'s categories carries the whole list (longer than one field), up to the server\'s limit', async () => {
+    const { api, fetch } = await signedIn();
+    const d = 'A description of about sixty characters, like the real ones are. ';
+    const list = Array.from({ length: 7 }, (_c, i) => ({ slug: `cat-${i}`, description: d.repeat(3), labels: Array.from({ length: 6 }, (_l, j) => ({ slug: `l-${i}-${j}`, description: d.repeat(3), sections: Array.from({ length: 6 }, (_s, k) => ({ slug: `s-${i}-${j}-${k}`, description: d })) })) }));
+    expect(JSON.stringify(list).length).toBeGreaterThan(20_000); // more than one field may hold
+    expect(JSON.stringify(list).length).toBeLessThan(64 * 1024); // what the server reads of a settings save (site-settings.js BODY_MAX)
+    fetch.mockResolvedValueOnce(jsonRes({ state: 'unchanged', group: 'categories' }));
+    expect((await api.call('site.put', { group: 'categories' }, { rev: 'a'.repeat(32), values: { categories: list } })).ok).toBe(true);
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body)).values.categories).toHaveLength(7);
+    await expect(api.call('site.put', { group: 'categories' }, { rev: 'a'.repeat(32), values: { categories: 'x'.repeat(120_001) } })).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('a website settings save accepts every group the server knows, and no other', async () => {
     const { api, fetch } = await signedIn();
-    for (const group of ['details', 'contact', 'home', 'construction', 'switches']) {
+    // the first website's groups (settings-schema.js) and the "wildlife" kind's (wildlife-site.js WILDLIFE_GROUPS)
+    const wildGroups = Object.keys((await import(fileURLToPath(new URL('../site/cms-worker/src/wildlife-site.js', import.meta.url))) as { WILDLIFE_GROUPS: Record<string, unknown> }).WILDLIFE_GROUPS);
+    expect(wildGroups).toEqual(['details', 'social', 'home', 'slides', 'videos', 'categories']);
+    const groups = [...new Set(['details', 'contact', 'home', 'construction', 'switches', ...wildGroups])];
+    expect([...SITE_GROUPS].sort()).toEqual([...groups].sort());
+    for (const group of groups) {
       fetch.mockResolvedValueOnce(jsonRes({ state: 'unchanged', group }));
       await api.call('site.put', { group }, { rev: 'a'.repeat(16), values: {} });
     }
-    expect(fetch).toHaveBeenCalledTimes(5);
-    await expect(api.call('site.put', { group: 'adsense' }, { rev: 'a'.repeat(16), values: {} })).rejects.toThrow();
-    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(fetch).toHaveBeenCalledTimes(groups.length);
+    for (const group of ['adsense', 'media', '', '../details', 'Details']) await expect(api.call('site.put', { group }, { rev: 'a'.repeat(16), values: {} })).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(groups.length);
   });
 
   it('refuses slugs that are not the site slug shape, before any request', async () => {

@@ -172,7 +172,7 @@
     overflow-y: auto; border: 1px solid var(--t-hairline); border-radius: 10px; background: var(--t-surface); box-shadow: var(--t-shadow-lg);
   }
   .menu button {
-    display: flex; align-items: center; gap: 0.625rem; width: 100%; min-height: 2.75rem; padding: 0.375rem 0.5rem; border: 0; border-radius: 8px;
+    display: flex; align-items: center; gap: 0.625rem; width: 100%; min-height: 2.75rem; padding: 0.375rem 0.5rem; border: 0; border-radius: var(--radius-sm);
     background: none; color: var(--t-text); font: inherit; text-align: left; cursor: pointer;
   }
   .menu button:hover, .menu button:focus-visible { background: var(--t-hover); }
@@ -185,7 +185,7 @@
   .sw.rail .menu { position: fixed; right: auto; width: 16rem; max-width: calc(100vw - 5.5rem); }
 
   @media (prefers-reduced-motion: no-preference) {
-    .menu { animation: sw-in 0.12s var(--ease) backwards; }
-    @keyframes sw-in { from { opacity: 0; transform: translateY(-4px); } }
+    .menu { animation: sw-in var(--dur-small) var(--spring-soft) backwards; transform-origin: top left; }
+    @keyframes sw-in { from { opacity: 0; transform: translateY(-6px) scale(0.97); } }
   }
 </style>

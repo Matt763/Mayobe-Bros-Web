@@ -13,7 +13,7 @@
   display: grid; place-items: center; width: 4rem; height: 4rem; margin-bottom: 0.5rem; border-radius: 50%;
   color: var(--t-accent-text); background: var(--t-accent-fill);
 }
-.auth-head .brand { margin: 0; color: var(--t-text); font-size: 1.5rem; font-weight: 500; line-height: 1.2; letter-spacing: -0.01em; }
+.auth-head .brand { margin: 0; color: var(--t-text); font-family: var(--font-display); font-size: 1.75rem; font-weight: 500; line-height: 1.15; letter-spacing: -0.015em; }
 .auth-sub { margin: 0; color: var(--t-text-muted); font-size: 0.9375rem; }
 .auth-card {
   width: min(28rem, 100%);
@@ -21,6 +21,7 @@
   background: var(--t-surface);
   border: 1px solid var(--t-hairline);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-raised);
 }
 @media (prefers-reduced-motion: no-preference) {
   .auth-head, .auth-card { animation: auth-rise var(--dur-enter) var(--ease) backwards; }
@@ -44,9 +45,11 @@
 }
 .auth-card h1, .setup h1 {
   margin: 0 0 0.5rem;
-  font-size: 1.6rem;
-  line-height: 1.2;
-  letter-spacing: -0.01em;
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
 }
 .lead {
   margin: 0 0 1.5rem;
@@ -76,9 +79,9 @@ input[type='text'], input[type='email'], input[type='password'], input[type='url
   padding: 0.5rem 0.75rem;
   font: inherit;
   color: var(--text);
-  background: var(--bg);
+  background: var(--t-surface-strong);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 textarea { min-height: 8rem; resize: vertical; line-height: 1.5; }
 select {
@@ -86,9 +89,9 @@ select {
   padding: 0.5rem 0.75rem;
   font: inherit;
   color: var(--text);
-  background: var(--bg);
+  background: var(--t-surface-strong);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 select:disabled { opacity: 0.6; cursor: not-allowed; }
 select:focus-visible { outline: 2px solid var(--text); outline-offset: 0; border-color: var(--text); }
@@ -115,12 +118,13 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, input[type='che
   font: inherit;
   font-weight: 500;
   line-height: 1.2;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   cursor: pointer;
-  transition: background-color 0.18s, color 0.18s, border-color 0.18s, transform 0.2s; /* colour fades are feedback (at most 200 ms); the press movement 200 ms (Task 9 ruling) */
+  transition: background-color var(--dur-fast) var(--ease-move), color var(--dur-fast) var(--ease-move), border-color var(--dur-fast) var(--ease-move), box-shadow var(--dur-fast) var(--ease-move), transform var(--dur-press) var(--ease-move); /* colours fade, the button gives a little under the pointer */
 }
-.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn-primary { box-shadow: var(--shadow-rest); }
 .btn-primary { background: var(--t-accent-fill); color: var(--t-accent-text); }
 .btn-primary:hover:not(:disabled) { background: var(--t-accent-hover); }
 .btn-secondary { background: var(--t-surface-strong); color: var(--t-text); border-color: var(--t-border); }
@@ -144,8 +148,8 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, input[type='che
   padding: 0.75rem 0.75rem;
   font-weight: 500;
   color: var(--err);
-  background: var(--bg-alt);
-  border-radius: 8px;
+  background: var(--t-danger-bg);
+  border-radius: var(--radius-sm);
 }
 .status { margin: 0; font-size: 0.875rem; color: var(--ok); font-weight: 500; }
 .check { display: flex; gap: 0.5rem; align-items: center; font-weight: 500; }

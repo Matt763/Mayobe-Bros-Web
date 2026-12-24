@@ -104,12 +104,12 @@ test('settings: an admin sees three groups, the owner four, a publisher none', a
   const pub = await member(env, 'pub@example.com', 'Pia Pub', 'publisher');
   let r = await get(env, admin);
   assert.equal(r.status, 200);
-  assert.deepEqual(Object.keys(r.json.groups).sort(), ['construction', 'contact', 'details', 'home']);
+  assert.deepEqual(Object.keys(r.json.groups).sort(), ['categories', 'construction', 'contact', 'details', 'home']); // categories: scripts/tests/cms-categories.test.mjs
   assert.equal(r.json.groups.details.values.heroBadge, 'Knowledge & Insights');
   assert.equal(r.json.options.posts.length, 3);
   assert.deepEqual(r.json.options.categories, [{ slug: 'educational', name: 'Education' }]);
   r = await get(env, owner);
-  assert.deepEqual(Object.keys(r.json.groups).sort(), ['construction', 'contact', 'details', 'home', 'switches']);
+  assert.deepEqual(Object.keys(r.json.groups).sort(), ['categories', 'construction', 'contact', 'details', 'home', 'switches']);
   r = await get(env, pub);
   assert.equal(r.status, 403);
   assert.equal((await call(env, 'GET', '/v1/site/settings', {})).status, 401);

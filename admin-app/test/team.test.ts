@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  usernameProblem, resetResult, emailedLine, TEAM_TEXT, actionLabel, filterAudit, auditFacets, targetName, detailText, inviteMessage, teamMessage, when, day, asTeam, asAudit,
+  usernameProblem, resetResult, emailedLine, TEAM_TEXT, actionLabel, filterAudit, auditFacets, targetName, detailText, inviteMessage, teamMessage, when, day, asTeam, asAudit, auditSite, auditForSite, auditSiteName,
   type AuditItem, type Member,
 } from '../src/renderer/lib/team';
 import { MESSAGES } from '../src/renderer/lib/forms';
@@ -138,5 +138,61 @@ describe("usernames and the CEO's reset (spec 2026-12-14)", () => {
   it('an entry of the team list carries the username (or null)', () => {
     const t = asTeam([{ id: 1, email: 'a@x.co', username: 'ana.writer', name: 'Ana', role: 'publisher', active: true, setupDone: true, lastSeen: null }]);
     expect(t?.[0].username).toBe('ana.writer');
+  });
+});
+
+describe('the activity log and several websites', () => {
+  const row = (action: string, target: string | null = null, detail: Record<string, unknown> = {}, id = 1): AuditItem => ({ id, at: id, actorId: 1, actorName: 'Ann', action, target, detail });
+
+  it('an entry about a website says which one; an entry about an account, the team or a connection says none', () => {
+    // the first website: no name in front (its entries are written as they always were)
+    expect(auditSite(row('post.published', 'post:my-post', { commit: 'a'.repeat(40) }))).toBe('');
+    expect(auditSite(row('draft.create', 'draft:abc', { slug: 'x' }))).toBe('');
+    expect(auditSite(row('media.add', 'draft:abc', { name: 'cover.webp' }))).toBe('');
+    expect(auditSite(row('page.updated', 'page:privacy-policy'))).toBe('');
+    expect(auditSite(row('comment.replied', 'comment:7'))).toBe('');
+    expect(auditSite(row('site.settings', null))).toBe('');
+    expect(auditSite(row('subscriber.added', 'subscribers', { added: 2 }))).toBe('');
+    expect(auditSite(row('subscriber.added', 'wildlife:subscribers', { added: 2 }))).toBe('wildlife');
+    expect(auditSite(row('subscriber.removed', 'wildlife:subscriber:4', { id: 4 }))).toBe('wildlife');
+    expect(auditSite(row('comment.approved', 'wildlife:comment:4', { id: 4 }))).toBe('wildlife');
+    expect(auditSite(row('profile.published', 'user:3'))).toBe(''); // the author pages are on the first website
+    expect(auditSite(row('profile.linked', 'user:3'))).toBe('');
+    // another website: named in the detail, or in front of the target
+    expect(auditSite(row('post.published', 'wildlife:post:dev-lion', { site: 'wildlife', slug: 'dev-lion' }))).toBe('wildlife');
+    expect(auditSite(row('post.deleted', 'wildlife:post:dev-owl', {}))).toBe('wildlife');
+    expect(auditSite(row('draft.create', 'wildlife:draft:abc', { slug: 'x' }))).toBe('wildlife');
+    expect(auditSite(row('post.published', 'mayobe:post:a', { site: 'mayobe' }))).toBe(''); // the first website by its own name
+    // no website
+    for (const a of ['auth.login', 'team.invite', 'team.sites', 'vault.put', 'device.new', 'profile.saved', 'mail.fail', 'passkey.added']) expect(auditSite(row(a, 'user:5', { site: 'wildlife' })), a).toBe(null);
+    // what is not a website's name is not taken for one
+    expect(auditSite(row('post.published', '../x:post:a', { site: 'NOT A SITE' }))).toBe('');
+    expect(auditSite(row('post.published', null, { site: 7 }))).toBe('');
+  });
+
+  it('the Dashboard of a website: its own entries and the account’s, never another website’s', () => {
+    const items = [
+      row('post.published', 'wildlife:post:dev-lion', { site: 'wildlife' }, 6),
+      row('auth.login', null, {}, 5),
+      row('post.published', 'post:study-tips', {}, 4),
+      row('draft.create', 'wildlife:draft:abc', {}, 3),
+      row('team.sites', 'user:5', { to: ['wildlife'] }, 2),
+      row('media.add', 'draft:d1', {}, 1),
+    ];
+    expect(auditForSite(items, '').map((i) => i.id)).toEqual([5, 4, 2, 1]);
+    expect(auditForSite(items, 'wildlife').map((i) => i.id)).toEqual([6, 5, 3, 2]);
+    expect(auditForSite(items, 'another').map((i) => i.id)).toEqual([5, 2]);
+  });
+
+  it('the website’s name for an entry, only when there is more than one website to tell apart', () => {
+    const sites = [{ id: 'mayobe', name: 'Mayobe Bros' }, { id: 'wildlife', name: 'Wildlife Universe' }];
+    expect(auditSiteName(row('post.published', 'post:a'), sites)).toBe('Mayobe Bros');
+    expect(auditSiteName(row('post.published', 'wildlife:post:a', { site: 'wildlife' }), sites)).toBe('Wildlife Universe');
+    expect(auditSiteName(row('auth.login'), sites)).toBe('');
+    // one website (or a server without a list): nothing to tell apart, nothing is added
+    expect(auditSiteName(row('post.published', 'post:a'), [sites[0]])).toBe('');
+    expect(auditSiteName(row('post.published', 'post:a'), [])).toBe('');
+    // a website this person no longer has in the list is still named, by its id
+    expect(auditSiteName(row('post.published', 'old-site:post:a'), sites)).toBe('old-site');
   });
 });

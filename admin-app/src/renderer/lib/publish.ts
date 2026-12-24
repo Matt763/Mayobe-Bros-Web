@@ -68,6 +68,9 @@ export const PUBLISH_TEXT = Object.freeze({
   unpublishConfirm: 'Unpublish',
   deleteTitle: (t: string) => `Delete “${t}”?`,
   // deleteRoute removes the post file and only the pictures named after the post that no other post or draft shows
+  // a website whose posts are plain files (Wildlife Universe): no notice page, no pictures of its own
+  wildUnpublishText: 'It leaves the site and stays here as a draft. Publishing the draft puts it back at the same address.',
+  wildDeleteText: 'This removes the post from the site. Its text is not kept as a draft.',
   deleteText: 'This removes the post file from the site. Its own pictures go too, unless another post or draft shows them.',
 });
 
@@ -417,6 +420,7 @@ export function removeProblem(error: string): string {
   switch (error) {
     case 'not_found': return 'The post is no longer on the site.';
     case 'not_live': return 'The post is already a draft.';
+    case 'draft_differs': return 'This post has an open draft with other text. Publish or discard that draft first, or delete the post.';
     case 'read_only': return 'Results and past papers pages are made by the site.';
     case 'try_again': return 'The site changed meanwhile. Try again.';
     case 'catalog_unavailable': return 'GitHub could not be reached. Try again.';

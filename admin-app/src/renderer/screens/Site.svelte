@@ -4,7 +4,7 @@
   // and counter switches (owner only) ask for the authenticator OTP first. A group that changed on the website after the form
   // was opened is shown with the live values (nothing is overwritten without a choice).
   import { onMount, onDestroy } from 'svelte';
-  import { cms, safe } from '../lib/cms';
+  import { siteCms, safe } from '../lib/cms';
   import { SITE_ORIGIN } from '../lib/publish';
   import {
     GROUP_ORDER, SITE_SETTINGS_TEXT as T, DETAIL_FIELDS, SOCIAL_FIELDS, CONTACT_FIELDS, asSiteSettings, asSaved, saveFailure, changeCount, detailProblem,
@@ -19,12 +19,21 @@
   import ConfirmDialog from './ConfirmDialog.svelte';
   import ConstructionForm from './ConstructionForm.svelte';
   import SitePictures from './SitePictures.svelte';
+  import SiteCategories from './SiteCategories.svelte';
+  import { asCategoriesGroup, CATEGORIES_TEXT, type CategoriesGroup } from '../lib/siteCategories';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   type Draft = Record<string, any>;
   let data = $state<SiteSettings | null>(null);
   let loading = $state(true);
   let loadError = $state('');
-  let active = $state<GroupName | 'pictures'>('details');
+  let active = $state<GroupName | 'pictures' | 'categories'>('details');
+  // Categories and labels (content/categories.json): a form of its own (SiteCategories), made once the tab is first opened and
+  // kept while other tabs are looked at, so what was typed there is not lost.
+  let categories = $state<CategoriesGroup | null>(null);
+  let categoriesOpened = $state(false);
+  let categoriesDirty = $state(0);
   let drafts = $state<Partial<Record<GroupName, Draft>>>({});
   let revs = $state<Partial<Record<GroupName, string>>>({});
   let saving = $state<GroupName | null>(null);
@@ -61,7 +70,7 @@
       drafts[g] = structuredClone(x.values) as Draft;
       revs[g] = x.rev;
     }
-    if (!groups.includes(active) && GROUP_ORDER.find((g) => s.groups[g])) active = GROUP_ORDER.find((g) => s.groups[g])!;
+    if (active !== 'pictures' && active !== 'categories' && !groups.includes(active) && GROUP_ORDER.find((g) => s.groups[g])) active = GROUP_ORDER.find((g) => s.groups[g])!;
   }
 
   async function load(only?: GroupName) {
@@ -76,6 +85,7 @@
       return;
     }
     take(s, only);
+    if (!only) categories = asCategoriesGroup(r.data);
   }
   onMount(() => void load());
 
@@ -152,8 +162,17 @@
           {T.tabs[g]}{#if dirty(g)}<span class="dot" title={T.changes(dirty(g))}></span><span class="visually-hidden"> ({T.changes(dirty(g))})</span>{/if}
         </button>
       {/each}
+      {#if categories}
+        <button type="button" class="tab" aria-current={active === 'categories' ? 'page' : undefined} onclick={() => { active = 'categories'; categoriesOpened = true; }} data-testid="tab-categories">
+          {CATEGORIES_TEXT.tab}{#if categoriesDirty}<span class="dot" title={T.changes(categoriesDirty)}></span><span class="visually-hidden"> ({T.changes(categoriesDirty)})</span>{/if}
+        </button>
+      {/if}
       <button type="button" class="tab" aria-current={active === 'pictures' ? 'page' : undefined} onclick={() => (active = 'pictures')} data-testid="tab-pictures">Pictures</button>
     </nav>
+
+    {#if categories && categoriesOpened}
+      <div hidden={active !== 'categories'}><SiteCategories group={categories} onDirty={(n) => (categoriesDirty = n)} /></div>
+    {/if}
 
     {#if active === 'pictures'}
       <SitePictures />
@@ -330,7 +349,7 @@
   .site-page > :global(.ph) { margin-bottom: 0; }
   .tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .tab {
-    display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.5rem; padding: 0.5rem 1rem; border-radius: 8px;
+    display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.5rem; padding: 0.5rem 1rem; border-radius: var(--radius-sm);
     border: 1px solid var(--t-border); background: var(--t-surface-strong); color: var(--t-text); font: inherit; font-weight: 500; cursor: pointer;
   }
   .tab[aria-current='page'] { background: var(--t-accent-fill); color: var(--t-accent-text); border-color: transparent; }
@@ -339,7 +358,7 @@
   .card h3 { margin: 1.25rem 0 0.25rem; font-size: 0.9375rem; }
   .narrow { max-width: 22rem; }
   .grid { display: grid; gap: 0 1rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
-  .path { border: 1px solid var(--t-border); border-radius: 12px; padding: 1rem; margin: 0 0 1rem; display: grid; gap: 0.25rem; }
+  .path { border: 1px solid var(--t-border); border-radius: var(--radius); padding: 1rem; margin: 0 0 1rem; display: grid; gap: 0.25rem; }
   .path legend { padding: 0 0.5rem; font-weight: 500; }
   .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
   .row select { flex: 1 1 14rem; min-width: 0; }

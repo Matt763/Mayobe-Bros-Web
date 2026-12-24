@@ -9,9 +9,10 @@
 //   runNewsletter(env, ctx, opts)  the Cron Trigger job (six runs each morning): seed guard, one email per new article per subscriber, clean-up
 //   GET  /v1/admin/newsletter/announce?what=solutions   (admin) what the solutions announcement would say and who would get it; changes nothing
 //   POST /v1/admin/newsletter/announce  { what: "solutions" }  (admin) queues it, once ever -> 200 { queued: true, ... } | 409 with the reason
+//   newsletterAdmin(...)           the routes under /v1/admin/newsletter (admin token): the command line's and the admin app's; listed above it
 
 import { sendMail, validEmail, CAPS } from './mail.js';
-import { confirmSubscriptionEmail, welcomeEmail, farewellEmail, newPostEmail, resultsDigestEmail, guidesDigestEmail, papersDigestEmail, solutionsDigestEmail, SOLUTIONS_SUBJECT, oneLine } from './mail-templates.js';
+import { confirmSubscriptionEmail, welcomeEmail, subscribedEmail, farewellEmail, newPostEmail, resultsDigestEmail, guidesDigestEmail, papersDigestEmail, solutionsDigestEmail, SOLUTIONS_SUBJECT, oneLine } from './mail-templates.js';
 import { SOLUTIONS_KEY, liveSolutions, solutionsMailPosts } from './solutions.js';
 import { SLUG_RE, TOKEN_RE, now, reply, fail, sha, ipHash, newToken, hit, readJson, siteOrigin, siteOf, canonicalEmail, utcDay, DAY_TTL, later, humanCheck } from './util.js';
 
@@ -69,8 +70,9 @@ async function startSubscription(env, ctx, address) {
   // (a still-pending address is never overwritten by a later sign-up with the same inbox key: otherwise a stranger could redirect someone else's confirmation)
   const day = utcDay();
   // 1 confirmation a day per address, so the form cannot be used to fill someone's inbox. The one exception is the sign-up that revives an unsubscribed
-  // address: that row exists only because the owner of the inbox pressed Unsubscribe (the link is in their mailbox), so a stranger gets at most one extra
-  // mail per unsubscribe the person made themselves, and a person who unsubscribed by mistake on the day they subscribed (their one mail for today is
+  // address: that row exists only because the owner of the inbox pressed Unsubscribe (the link is in their mailbox) or, since 2026-12-23, because the
+  // team unsubscribed it in the admin app (POST /v1/admin/newsletter/people/:id), so a stranger gets at most one extra
+  // mail per unsubscribe, and a person who unsubscribed by mistake on the day they subscribed (their one mail for today is
   // already used) can still come back, as the goodbye email promises. The slot is still counted, so the now-pending address gets no second mail today.
   const room = await hit(env, ctx, `nlem:${(await sha(`${key}|${env.HASH_SALT || 'mayobe'}`)).slice(0, 32)}:${day}`, 1, DAY_TTL);
   if (!room && !revived) return;
@@ -567,6 +569,24 @@ async function sendRun(env, ctx, report, list, { t, dry, mode, sleep, meter }) {
 
 // ---- owner tools (behind isAdmin in index.js) ----
 // Few D1 calls each: the Free plan allows 50 per invocation, and a db.batch counts as one.
+//
+// For the command line (scripts/newsletter.mjs):
+//   GET  /v1/admin/newsletter?status=&limit=&offset=   GET /v1/admin/newsletter/count
+//   POST /v1/admin/newsletter/remove { email }         POST /v1/admin/newsletter/run { mode: 'dry' | 'seed' }
+// For the admin app (through the CMS Worker); the table column `source` (migration 0012) says how a row reached the list:
+//   GET  /v1/admin/newsletter/people?view=active|pending|unsubscribed|all&q=&before=<id>&limit=<1..100, 50 unless given>
+//        -> { view, rows: [{ id, email, status, source, at, confirmedAt, unsubscribedAt }], next, counts: { active, pending, unsubscribed } }
+//        newest first; `next` is the id to give as `before` for the next page, or null; q is a part of the address (at most 100
+//        characters, else 400), any letter case, every character taken as itself; an unknown view answers as 'active'
+//   GET  /v1/admin/newsletter/feed?since=<ms>          -> { latest, fresh, total, counts }
+//        latest = now - 10 s. fresh = readers who confirmed on the site (source 'site', still active) after `since` and up to
+//        `latest`; without `since` it is 0 (a baseline). The caller keeps `latest` and gives it as the next `since`.
+//        `since` must be a whole number of 0 to Number.MAX_SAFE_INTEGER in digits, once: anything else (also an empty one) is a 400
+//   POST /v1/admin/newsletter/add { emails: [1..50 strings], welcome: boolean, source: 'manual' | 'import', again?: boolean }
+//        -> { results: [{ email, outcome, mail }], mailed, notMailed }   one result per address given, in the order given
+//        outcome: added | confirmed | already | invalid | unsubscribed | resubscribed | suppressed    mail: sent | skipped | none
+//        (addPeople below has the rules). 400 for any other body, and for more than 5 addresses with welcome on
+//   POST /v1/admin/newsletter/people/:id { action: 'unsubscribe' | 'remove' }   -> { ok: true } | 404 | 400
 const NL_STATUSES = ['active', 'pending', 'unsubscribed'];
 
 // The solutions announcement, as the owner sees it: GET is the preview (writes nothing), POST queues it. Both read the live file.
@@ -602,10 +622,206 @@ async function announceSolutions(request, env, url, cors) {
   if (put?.meta?.changes !== 1) { const other = await announcementRow(DB); return fail(other ? already(other) : 'It could not be queued. Nothing was changed.', 409, cors); }
   return reply({ ...facts, queued: true, queuedAt: t }, 200, cors);
 }
+const PEOPLE_VIEWS = [...NL_STATUSES, 'all'];
+const PEOPLE_PAGE = 50;
+const PEOPLE_MAX = 100;
+const Q_MAX = 100;
+const FEED_LAG_MS = 10000; // a confirmation is stamped a moment before its row is written: the feed stops 10 s short of now so none is missed
+const ADD_MAX = 50; // addresses in one request
+const ADD_MAIL_MAX = 5; // ... when each gets an email (they are sent inside the request, so the answer can say what was sent)
+const ADD_LENGTH = 320; // characters one given address may have (longer is a malformed request; an address itself stops at 254)
+const ADD_BODY = 20000; // characters: 50 addresses of 320 and the JSON around them
+const ADD_SOURCES = ['manual', 'import'];
+const ADD_ROWS = 40; // new rows per INSERT: 2 values each and 2 shared, under D1's 100 bound values a statement
+const NO_PERSON = 'No such subscriber.';
+const COUNTS_SQL = 'SELECT status, COUNT(*) AS n FROM newsletter_subscribers GROUP BY status';
+const countsOf = (res) => {
+  const c = Object.fromEntries((res?.results || []).map((r) => [r.status, Number(r.n) || 0]));
+  return { active: c.active || 0, pending: c.pending || 0, unsubscribed: c.unsubscribed || 0 };
+};
+const msOrNull = (v) => (v === null || v === undefined ? null : Number(v));
+const personOf = (r) => ({ id: Number(r.id), email: String(r.email), status: String(r.status), source: String(r.source || 'site'), at: Number(r.created) || 0, confirmedAt: msOrNull(r.confirmed), unsubscribedAt: msOrNull(r.unsubscribed) });
+// A whole number from the address, kept inside min..max; `def` when it is missing or not a whole number (as src/comment-feed.js reads its own).
+const intOf = (v, def, min, max) => {
+  const n = v === null || v === '' ? NaN : Number(v);
+  return Number.isInteger(n) ? Math.min(max, Math.max(min, n)) : def;
+};
+const marks = (n) => Array(n).fill('?').join(', ');
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// The "you are subscribed" email for an address the team added. True when Resend took it; never throws. The key carries the time
+// of the change: one row can be added, leave and be added back on the same day, and Resend refuses a reused key that comes with
+// another body (each mail has its own unsubscribe link).
+async function sendSubscribed(env, ctx, id, address, t) {
+  if (!env.RESEND_API_KEY) return false; // mail is off: make no link for a mail that cannot go
+  try {
+    const kit = await unsubscribeKit(env, id);
+    const m = subscribedEmail({ unsubscribeUrl: kit.pageUrl }, siteOf(env));
+    const r = await sendMail(env, ctx, { kind: 'news', to: address, ...m, headers: kit.headers, key: `nl-added-${id}-${t}` });
+    return r.ok === true;
+  } catch (err) {
+    console.error('newsletter: the subscribed email failed', err && err.message ? err.message : err);
+    return false;
+  }
+}
+
+// POST /v1/admin/newsletter/add: the team puts addresses on the list by hand, with no confirm step. Each given address is cleaned
+// like the public form's (cleanAddress) and is one inbox by the same key (canonicalEmail):
+//   not an address                -> 'invalid' (answered with the given text cut to 254 characters), nothing stored
+//   the same inbox twice          -> 'already' for the repeat
+//   on the do-not-email list      -> 'suppressed' (the address given, or the address stored on its row), nothing stored or changed
+//   not on the list               -> 'added': active at once, confirmed = created = now, source as given
+//   pending                       -> 'confirmed': active, confirmed = now, its confirm links deleted, source kept
+//   active                        -> 'already', nothing changes
+//   unsubscribed                  -> 'unsubscribed' and nothing changes; only with again: true 'resubscribed': active again, confirmed =
+//                                    now, unsubscribed and the goodbye flag cleared, source as given, its old links deleted
+// confirmed = now is what keeps old articles away: the daily sender mails an article only to rows with confirmed <= the time the
+// article was queued, so a row added here never gets one announced before it was added.
+// welcome: true sends each added / confirmed / resubscribed address one subscribedEmail (kind 'news', so the daily budget applies),
+// to the address stored on the row; mail is 'sent' or, when the send was skipped or failed, 'skipped' (it is not retried: the next
+// add finds the row active). D1 calls: one batch to read the rows and the do-not-email list, one batch to write; then, per mail,
+// the link, sendMail's own do-not-email check and the budget. A write that lost a race (the row changed between the read and the
+// write, for example the reader confirmed at that moment) changes nothing and is answered 'already'.
+async function addPeople(request, env, ctx, cors) {
+  const b = await readJson(request, ADD_BODY);
+  const given = b.emails;
+  if (Array.isArray(b) || !Array.isArray(given) || given.length < 1 || given.length > ADD_MAX || !given.every((e) => typeof e === 'string' && e.length <= ADD_LENGTH)) return fail(`emails must be a list of 1 to ${ADD_MAX} addresses.`, 400, cors);
+  if (!ADD_SOURCES.includes(b.source)) return fail('source must be "manual" or "import".', 400, cors);
+  if (typeof b.welcome !== 'boolean') return fail('welcome must be true or false.', 400, cors);
+  if (b.again !== undefined && typeof b.again !== 'boolean') return fail('again must be true or false.', 400, cors);
+  if (b.welcome && given.length > ADD_MAIL_MAX) return fail(`With welcome on, give at most ${ADD_MAIL_MAX} addresses.`, 400, cors);
+  const DB = env.DB;
+  const t = now();
+  const seen = new Set();
+  // one item per address given, in the order given; `key` only on those still to be looked up
+  const items = given.map((raw) => {
+    const email = cleanAddress(raw);
+    if (!email) return { email: raw.slice(0, 254), outcome: 'invalid' };
+    const key = canonicalEmail(email);
+    if (seen.has(key)) return { email, outcome: 'already' };
+    seen.add(key);
+    return { email, key, to: email };
+  });
+  const asked = items.filter((x) => x.key);
+  if (asked.length) {
+    const [have, stopped] = await DB.batch([
+      DB.prepare(`SELECT s.id, s.email, s.email_key, s.status, EXISTS (SELECT 1 FROM suppressed x WHERE x.email = s.email) AS sup FROM newsletter_subscribers s WHERE s.email_key IN (${marks(asked.length)})`).bind(...asked.map((x) => x.key)),
+      DB.prepare(`SELECT email FROM suppressed WHERE email IN (${marks(asked.length)})`).bind(...asked.map((x) => x.email)),
+    ]);
+    const rowOf = new Map((have.results || []).map((r) => [r.email_key, r]));
+    const noMail = new Set((stopped.results || []).map((r) => r.email));
+    for (const x of asked) {
+      const row = rowOf.get(x.key);
+      if (row) { x.id = row.id; x.to = row.email; } // mail goes to the address on the row, never to a typed variant
+      if (noMail.has(x.email) || row?.sup) x.outcome = 'suppressed';
+      else if (!row) x.plan = 'added';
+      else if (row.status === 'pending') x.plan = 'confirmed';
+      else if (row.status === 'active') x.outcome = 'already';
+      else if (b.again === true) x.plan = 'resubscribed';
+      else x.outcome = 'unsubscribed';
+    }
+    const planned = (plan) => asked.filter((x) => x.plan === plan);
+    const ids = (list) => list.map((x) => x.id);
+    // One batch (one transaction). Every statement applies only to rows still in the state that was read, and RETURNING says which did.
+    const writes = [];
+    const fresh = planned('added');
+    for (let i = 0; i < fresh.length; i += ADD_ROWS) {
+      const part = fresh.slice(i, i + ADD_ROWS);
+      writes.push(DB.prepare(`INSERT INTO newsletter_subscribers(email, email_key, status, created, confirmed, source) VALUES ${part.map((_, n) => `(?${2 * n + 3}, ?${2 * n + 4}, 'active', ?1, ?1, ?2)`).join(', ')} ON CONFLICT(email_key) DO NOTHING RETURNING id, email_key`)
+        .bind(t, b.source, ...part.flatMap((x) => [x.email, x.key])));
+    }
+    const waiting = planned('confirmed');
+    if (waiting.length) {
+      writes.push(DB.prepare(`DELETE FROM newsletter_tokens WHERE kind = 'confirm' AND subscriber_id IN (SELECT id FROM newsletter_subscribers WHERE status = 'pending' AND id IN (${marks(waiting.length)}))`).bind(...ids(waiting)));
+      writes.push(DB.prepare(`UPDATE newsletter_subscribers SET status = 'active', confirmed = ? WHERE status = 'pending' AND id IN (${marks(waiting.length)}) RETURNING id, email_key`).bind(t, ...ids(waiting)));
+    }
+    const back = planned('resubscribed');
+    if (back.length) {
+      writes.push(DB.prepare(`DELETE FROM newsletter_tokens WHERE subscriber_id IN (SELECT id FROM newsletter_subscribers WHERE status = 'unsubscribed' AND id IN (${marks(back.length)}))`).bind(...ids(back)));
+      writes.push(DB.prepare(`UPDATE newsletter_subscribers SET status = 'active', confirmed = ?, unsubscribed = NULL, farewell_sent = 0, source = ? WHERE status = 'unsubscribed' AND id IN (${marks(back.length)}) RETURNING id, email_key`).bind(t, b.source, ...ids(back)));
+    }
+    const changed = new Map(); // email_key -> id, for every row this request really wrote
+    if (writes.length) for (const res of await DB.batch(writes)) for (const r of res?.results || []) if (r.email_key) changed.set(r.email_key, r.id);
+    for (const x of asked) {
+      if (!x.plan) continue;
+      if (changed.has(x.key)) { x.outcome = x.plan; x.id = changed.get(x.key); } else x.outcome = 'already';
+    }
+  }
+  let mails = 0;
+  for (const x of items) {
+    x.mail = 'none';
+    if (!b.welcome || !['added', 'confirmed', 'resubscribed'].includes(x.outcome)) continue;
+    if (mails++ > 0) await pause(GAP_MS); // the daily sender's pace, under Resend's limit
+    x.mail = (await sendSubscribed(env, ctx, x.id, x.to, t)) ? 'sent' : 'skipped';
+  }
+  return reply({
+    results: items.map((x) => ({ email: x.email, outcome: x.outcome, mail: x.mail })),
+    mailed: items.filter((x) => x.mail === 'sent').length,
+    notMailed: items.filter((x) => x.mail === 'skipped').length,
+  }, 200, cors);
+}
+
 export async function newsletterAdmin(request, env, ctx, path, url, cors) {
   const method = request.method;
   if (!path.startsWith('/v1/admin/newsletter')) return null;
   const DB = env.DB;
+  if (method === 'GET' && path === '/v1/admin/newsletter/people') {
+    const v = url.searchParams.get('view');
+    const view = PEOPLE_VIEWS.includes(v) ? v : 'active';
+    const typed = url.searchParams.get('q') || '';
+    if (typed.length > Q_MAX) return fail(`q must be at most ${Q_MAX} characters.`, 400, cors);
+    const q = typed.trim().toLowerCase();
+    const limit = intOf(url.searchParams.get('limit'), PEOPLE_PAGE, 1, PEOPLE_MAX);
+    const before = intOf(url.searchParams.get('before'), Number.MAX_SAFE_INTEGER, 1, Number.MAX_SAFE_INTEGER);
+    const where = ['id < ?'];
+    const args = [before];
+    if (view !== 'all') { where.push('status = ?'); args.push(view); }
+    // instr, not LIKE: the text is looked for as it is (% and _ are plain characters) and D1's 50-byte limit on a LIKE pattern
+    // does not apply. Addresses are stored in lower case.
+    if (q) { where.push('instr(lower(email), ?) > 0'); args.push(q); }
+    const [page, byStatus] = await DB.batch([
+      DB.prepare(`SELECT id, email, status, source, created, confirmed, unsubscribed FROM newsletter_subscribers WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ?`).bind(...args, limit + 1),
+      DB.prepare(COUNTS_SQL),
+    ]);
+    const rows = (page.results || []).slice(0, limit).map(personOf);
+    return reply({ view, rows, next: (page.results || []).length > limit ? rows.at(-1).id : null, counts: countsOf(byStatus) }, 200, cors);
+  }
+  if (method === 'GET' && path === '/v1/admin/newsletter/feed') {
+    const given = url.searchParams.getAll('since');
+    const baseline = given.length === 0;
+    if (!baseline && !(given.length === 1 && /^\d{1,16}$/.test(given[0]) && Number.isSafeInteger(Number(given[0])))) return fail('since must be a time in milliseconds.', 400, cors);
+    const latest = now() - FEED_LAG_MS;
+    const [byStatus, fresh] = await DB.batch([
+      DB.prepare(COUNTS_SQL),
+      ...(baseline ? [] : [DB.prepare("SELECT COUNT(*) AS n FROM newsletter_subscribers WHERE status = 'active' AND source = 'site' AND confirmed > ? AND confirmed <= ?").bind(Number(given[0]), latest)]),
+    ]);
+    const counts = countsOf(byStatus);
+    return reply({ latest, fresh: Number(fresh?.results?.[0]?.n) || 0, total: counts.active, counts }, 200, cors);
+  }
+  if (method === 'POST' && path === '/v1/admin/newsletter/add') return addPeople(request, env, ctx, cors);
+  const one = /^\/v1\/admin\/newsletter\/people\/(\d+)$/.exec(path);
+  if (method === 'POST' && one) {
+    const b = await readJson(request);
+    if (b.action !== 'unsubscribe' && b.action !== 'remove') return fail('Unknown action.', 400, cors);
+    const id = Number(one[1]);
+    if (!Number.isSafeInteger(id) || id < 1) return fail(NO_PERSON, 404, cors);
+    // One batch each; the last statement's RETURNING says whether the row exists.
+    const out = await DB.batch(b.action === 'remove'
+      ? [
+        // the same three as remove-by-email below
+        DB.prepare('DELETE FROM newsletter_tokens WHERE subscriber_id = ?').bind(id),
+        DB.prepare('DELETE FROM newsletter_deliveries WHERE subscriber_id = ?').bind(id),
+        DB.prepare('DELETE FROM newsletter_subscribers WHERE id = ? RETURNING id').bind(id),
+      ]
+      : [
+        DB.prepare("DELETE FROM newsletter_tokens WHERE subscriber_id = ? AND kind = 'confirm'").bind(id),
+        // farewell_sent = 1 is what keeps the goodbye email from ever going out for this row (sendFarewell claims it only while 0).
+        // A row that was already unsubscribed keeps its own time: the 30 days to deletion (cleanUp) count from it.
+        DB.prepare("UPDATE newsletter_subscribers SET unsubscribed = CASE WHEN status = 'unsubscribed' AND unsubscribed IS NOT NULL THEN unsubscribed ELSE ? END, status = 'unsubscribed', farewell_sent = 1 WHERE id = ? RETURNING id").bind(now(), id),
+      ]);
+    if (!(out.at(-1)?.results || []).length) return fail(NO_PERSON, 404, cors);
+    return reply({ ok: true }, 200, cors);
+  }
   if (method === 'GET' && path === '/v1/admin/newsletter') {
     const s = url.searchParams.get('status');
     const status = NL_STATUSES.includes(s) ? s : s === 'all' || !s ? 'all' : 'active';

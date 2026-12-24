@@ -58,13 +58,13 @@
   /* one row of 40 px: the cover is chosen in the Cover picture card of the side panel, which this row opens in place */
   .cover {
     position: relative; display: inline-flex; align-items: center; gap: 0.5rem; width: max-content; max-width: 100%; min-height: 2.5rem; padding: 0 0.75rem 0 0.5rem;
-    font: inherit; font-size: 0.875rem; color: var(--t-text-muted); background: transparent; border: 0; border-radius: 8px; cursor: pointer;
+    font: inherit; font-size: 0.875rem; color: var(--t-text-muted); background: transparent; border: 0; border-radius: var(--radius-sm); cursor: pointer;
   }
   .cover:hover { background: var(--t-hover); color: var(--t-text); }
   .cover.dragging { outline: 2px dashed var(--t-focus); outline-offset: 2px; }
   .drop-tag {
     position: absolute; inset: auto 0 calc(100% + 0.25rem); z-index: 1; width: max-content; margin: 0 auto; padding: 0.25rem 0.75rem; font-size: 0.875rem;
-    font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: 8px;
+    font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: var(--radius-sm);
   }
   .cover:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .thumb { flex: none; width: 4rem; height: 2.25rem; overflow: hidden; border-radius: 4px; background: var(--t-surface-strong); border: 1px solid var(--t-hairline); }

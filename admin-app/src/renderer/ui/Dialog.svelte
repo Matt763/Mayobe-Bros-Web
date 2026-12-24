@@ -92,13 +92,16 @@
 <style>
   .ui-dialog {
     width: min(28rem, calc(100vw - 2rem)); padding: 1.5rem; color: var(--t-text); background: var(--t-surface-strong);
-    border: 1px solid var(--t-hairline); border-radius: var(--radius-lg); box-shadow: var(--t-shadow-lg);
+    border: 1px solid var(--t-hairline); border-radius: var(--radius-lg); box-shadow: var(--shadow-float);
   }
   .ui-dialog::backdrop { background: var(--t-scrim); }
-  h2 { margin: 0 0 0.75rem; font-size: 1.125rem; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+  h2 { margin: 0 0 0.75rem; font-family: var(--font-display); font-size: 1.375rem; font-weight: 500; line-height: 1.2; letter-spacing: -0.01em; overflow-wrap: anywhere; }
   .row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.75rem; margin-top: 1.5rem; }
   @media (prefers-reduced-motion: no-preference) {
-    .ui-dialog[open] { animation: ui-dialog-in var(--dur-enter) var(--ease); }
+    /* the dialog settles into place (a small spring on its size and place); the page behind dims at the same time */
+    .ui-dialog[open] { animation: ui-dialog-in var(--dur-enter) var(--spring-soft); }
+    .ui-dialog[open]::backdrop { animation: ui-dialog-dim var(--dur-enter) var(--ease-move); }
   }
-  @keyframes ui-dialog-in { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes ui-dialog-in { from { opacity: 0; transform: translateY(12px) scale(0.96); } }
+  @keyframes ui-dialog-dim { from { opacity: 0; } }
 </style>

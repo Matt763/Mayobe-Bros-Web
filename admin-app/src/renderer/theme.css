@@ -2,10 +2,50 @@
    (with data-role and data-mode). This file only reads them. Change colours in tokens.ts (test/theme.test.ts checks
    their contrast), never here.
 
-   The look (2026-12-16): flat neutral surfaces, hairlines instead of shadows, the role accent only on the primary
-   action, the selection, links and focus. No mesh, no glass, no blur. */
+   The look (2026-12-23, "calm editorial"): warm paper and warm ink, a serif for titles and figures (Newsreader) with a
+   quiet sans for everything you press or read in a row (Instrument Sans), hairlines with one soft warm shadow under
+   cards, and motion that eases out like a page being set down. The role accent stays where it was: the primary action,
+   the selection, links and focus. Still no glass and no blur: text never sits on a picture or a see-through panel.
+
+   Everything a screen needs for type, depth and motion is a custom property below: use them, do not type new sizes,
+   shadows or curves into a screen. */
+
+/* The two families, bundled (no request ever leaves the app for a font). Both are SIL Open Font License 1.1: the licence
+   texts are beside the files in assets/fonts. Variable files: one per style carries every weight. */
+@font-face {
+  font-family: 'Instrument Sans';
+  src: url('./assets/fonts/InstrumentSans.woff2') format('woff2');
+  font-weight: 400 700;
+  font-stretch: 75% 100%;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Instrument Sans';
+  src: url('./assets/fonts/InstrumentSans-Italic.woff2') format('woff2');
+  font-weight: 400 700;
+  font-stretch: 75% 100%;
+  font-style: italic;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Newsreader';
+  src: url('./assets/fonts/Newsreader.woff2') format('woff2');
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Newsreader';
+  src: url('./assets/fonts/Newsreader-Italic.woff2') format('woff2');
+  font-weight: 200 800;
+  font-style: italic;
+  font-display: block;
+}
+
 :root {
   --topbar-h: 56px; /* the top bar's height: the sidebar and sticky bars sit under it (TopBar, Sidebar, Editor) */
+  --assistant-w: 26rem; /* the editor's assistant: a sheet at the right edge; the editor moves over by as much while it is open */
   /* the names the screens used before the role themes: kept, mapped to the tokens */
   --bg: var(--t-page);
   --bg-alt: var(--t-surface-strong);
@@ -22,16 +62,55 @@
   --soft: var(--t-accent-soft);
   --ok: var(--t-ok);
   --err: var(--t-danger);
-  /* radii: controls 8 to 10, cards 12, panels and dialogs 16 */
-  --radius: 12px;
-  --radius-lg: 16px;
-  /* one easing curve and the durations (feedback, enter) */
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --dur-fast: 150ms;
+
+  /* ---- type ---- */
+  --font-ui: 'Instrument Sans', system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, sans-serif;
+  --font-display: 'Newsreader', 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  /* the scale (rem of 16 px): caption, small, body of controls and rows, reading text, section title, page title, figure */
+  --fs-caption: 0.75rem;
+  --fs-small: 0.8125rem;
+  --fs-body: 0.9375rem;
+  --fs-read: 1rem;
+  --fs-section: 1.0625rem;
+  --fs-title: 1.875rem;
+  --fs-figure: 2.125rem;
+  --lh-tight: 1.15;
+  --lh-snug: 1.3;
+  --lh-body: 1.5;
+
+  /* ---- shape: controls, cards, panels and dialogs ---- */
+  --radius-sm: 10px;
+  --radius: 14px;
+  --radius-lg: 20px;
+
+  /* ---- depth: one light from above, warm, never black. Rest (cards), raised (menus, the bell), floating (dialogs) ---- */
+  --t-shade: 62, 44, 20; /* the shadow's colour as r, g, b */
+  --shadow-rest: 0 1px 1px rgba(var(--t-shade), 0.04), 0 6px 16px -10px rgba(var(--t-shade), 0.14);
+  --shadow-raised: 0 1px 2px rgba(var(--t-shade), 0.06), 0 12px 28px -12px rgba(var(--t-shade), 0.22);
+  --shadow-float: 0 2px 4px rgba(var(--t-shade), 0.06), 0 28px 56px -20px rgba(var(--t-shade), 0.32);
+  --t-shadow-lg: var(--shadow-raised); /* the older name */
+  --t-scrim: rgba(28, 22, 12, 0.44);
+
+  /* ---- motion ----
+     Durations: press and hover 120 ms, small things (menus, chips, rows) 200 ms, panels and dialogs 280 ms, a page or
+     a moment worth noticing 480 ms. Leaving is quicker than arriving (--dur-exit).
+     Curves: --ease settles like paper set down (for anything arriving); --ease-move for something that travels from one
+     place to another; --ease-exit for leaving; --spring overshoots a little and comes back, for position and size only
+     (never for colour or opacity). Transform and opacity only. Reduced motion: the block at the end of this file. */
+  --dur-press: 120ms;
+  --dur-fast: 160ms;
+  --dur-small: 200ms;
   --dur-enter: 280ms;
-  /* behind dialogs and the drawer, and the one soft neutral shadow of floating things (menus, dialogs, toasts) */
-  --t-scrim: rgba(0, 0, 0, 0.5);
-  --t-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.12);
+  --dur-exit: 180ms;
+  --dur-page: 480ms;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-move: cubic-bezier(0.2, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
+  --spring-soft: linear(0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%, 0.849 31.5%, 0.937 38.1%, 0.968 41.8%, 0.991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001 85.9%, 1);
+  --step: 36ms; /* the delay between neighbours that arrive one after another */
+
   /* the top bar and the sidebar are the page colour; a hairline separates them */
   --t-bar: var(--t-page);
   --t-side: var(--t-page);
@@ -43,8 +122,11 @@
 :root[data-mode='light'] { color-scheme: light; }
 :root[data-mode='dark'] {
   color-scheme: dark;
+  --t-shade: 0, 0, 0;
+  --shadow-rest: 0 1px 1px rgba(var(--t-shade), 0.3), 0 8px 18px -10px rgba(var(--t-shade), 0.55);
+  --shadow-raised: 0 1px 2px rgba(var(--t-shade), 0.35), 0 14px 32px -12px rgba(var(--t-shade), 0.7);
+  --shadow-float: 0 2px 4px rgba(var(--t-shade), 0.4), 0 30px 60px -20px rgba(var(--t-shade), 0.8);
   --t-scrim: rgba(0, 0, 0, 0.62);
-  --t-shadow-lg: 0 8px 28px rgba(0, 0, 0, 0.5);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -53,15 +135,60 @@ body {
   min-height: 100vh;
   background-color: var(--t-page);
   color: var(--t-text);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+  font-family: var(--font-ui);
   font-size: 16px;
-  line-height: 1.5;
+  line-height: var(--lh-body);
+  font-optical-sizing: auto;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
 }
+button, input, select, textarea { font-family: inherit; }
 a { color: var(--t-nav-active); }
 :focus-visible { outline-color: var(--t-focus); }
+::selection { background: var(--t-accent-soft); color: var(--t-text); }
 
-/* A flat card: the card colour and a hairline. (".glass" is the older class name; screens still use it.) */
+/* Titles and big figures wear the serif. `.display` is for a screen that wants it on something else. */
+.display, .figure { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.012em; }
+.figure { font-variant-numeric: tabular-nums lining-nums; }
+
+/* A card: the card colour, a hairline and the resting shadow. (".glass" and ".flat" are older class names; screens still use them.) */
 .glass, .flat {
   background: var(--t-surface);
   border: 1px solid var(--t-hairline);
+  box-shadow: var(--shadow-rest);
 }
+
+/* ---- motion that every screen shares ---- */
+@media (prefers-reduced-motion: no-preference) {
+  /* what you press answers at once: colours fade, the surface gives a little under the pointer */
+  button, [role='button'], [role='tab'], [role='menuitem'], [role='option'], a, input, select, textarea, summary {
+    transition: background-color var(--dur-fast) var(--ease-move), border-color var(--dur-fast) var(--ease-move),
+      color var(--dur-fast) var(--ease-move), box-shadow var(--dur-fast) var(--ease-move), opacity var(--dur-fast) var(--ease-move),
+      transform var(--dur-press) var(--ease-move);
+  }
+  /* arriving one after another: give the parent .cascade; each child rises in turn (at most the first 12 are staggered) */
+  .cascade > * { animation: mbx-rise var(--dur-enter) var(--ease) backwards; animation-delay: calc(min(sibling-index(), 12) * var(--step)); }
+  .rise { animation: mbx-rise var(--dur-enter) var(--ease) backwards; }
+  .pop { animation: mbx-pop var(--dur-enter) var(--spring-soft) backwards; }
+  .fade { animation: mbx-fade var(--dur-small) var(--ease-move) backwards; }
+}
+@keyframes mbx-rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes mbx-pop { from { opacity: 0; transform: scale(0.94); } }
+@keyframes mbx-fade { from { opacity: 0; } }
+@keyframes mbx-leave { to { opacity: 0; transform: translateY(-6px); } }
+
+/* The keyboard's focus ring is there at once, never faded in: it says where you are. */
+:focus-visible { transition-duration: 0s !important; }
+
+/* While the theme changes (light, dark, another role) nothing fades: every colour is the new one in the same frame
+   (theme/apply.ts sets data-switching for two frames). */
+:root[data-switching] *, :root[data-switching] *::before, :root[data-switching] *::after { transition: none !important; }
+
+/* Reduced motion: nothing moves. Colour changes stay instant; things simply appear. */
+@media (prefers-reduced-motion: reduce) {
+  .cascade > *, .rise, .pop, .fade { animation: none; }
+}
+
+/* scrollbars: thin, quiet, no track */
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--t-text-muted) 45%, transparent) transparent; }

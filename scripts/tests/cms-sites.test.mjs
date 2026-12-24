@@ -66,7 +66,7 @@ test('sites: more sites come from the SITES variable; a bad entry is left out an
   ];
   const env = makeEnv({ SITES: JSON.stringify([WILDLIFE, ...bad, { ...WILDLIFE, name: 'Again' }]) });
   assert.deepEqual(sitesOf(env).map((s) => s.id), [DEFAULT_SITE, 'wildlife']);
-  assert.deepEqual(siteById(env, 'wildlife'), WILDLIFE);
+  assert.deepEqual(siteById(env, 'wildlife'), { ...WILDLIFE, cwaSiteTag: '', engageOrigin: '', newsOrigin: '' }); // no audience tag given: it is looked up by host name
   for (const broken of ['{', '{}', '"x"', '']) assert.equal(sitesOf(makeEnv({ SITES: broken })).length, 1);
   assert.ok(SITE_KINDS.includes('mayobe') && SITE_KINDS.includes('wildlife'));
 });

@@ -9,7 +9,7 @@
   // timer (Google's figures change once a day).
   import { get } from 'svelte/store';
   import { me } from '../../lib/stores';
-  import { cms, safe } from '../../lib/cms';
+  import { siteCms, safe } from '../../lib/cms';
   import { createAnswerGuard } from '../../lib/freshAnswer';
   import { loadedOf, failedCard, NOT_COLLECTED, type Loaded } from '../../lib/stats';
   import { googleState, googleCards, googleTop, googleIndexed, googleNotes, googleOverviewIntro, GOOGLE_SOURCE, GOOGLE_NOT_CONNECTED, GOOGLE_EMPTY } from '../../lib/statsGoogle';
@@ -21,6 +21,8 @@
   import Figure from './Figure.svelte';
   import StatStrip from './StatStrip.svelte';
   import Info from './Info.svelte';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let { range }: { range: StatsRange } = $props();
 

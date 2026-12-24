@@ -77,7 +77,7 @@
   .item {
     display: grid; gap: 0.125rem; width: 100%; text-align: left; padding: 0.5rem 0.75rem; font: inherit; font-size: 0.875rem;
     color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); border-left: 3px solid var(--t-danger);
-    border-radius: 8px; cursor: pointer; overflow-wrap: anywhere;
+    border-radius: var(--radius-sm); cursor: pointer; overflow-wrap: anywhere;
   }
   .item:hover:not(:disabled) { background: var(--t-accent-soft); }
   .item:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }

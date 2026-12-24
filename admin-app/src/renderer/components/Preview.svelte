@@ -98,12 +98,12 @@
   .bar h2 { margin: 0 !important; font-size: 1rem !important; }
   .close {
     display: grid; place-items: center; width: 2.25rem; height: 2.25rem; color: var(--t-text); background: transparent;
-    border: 1px solid transparent; border-radius: 8px; cursor: pointer;
+    border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer;
   }
   .close:hover { background: var(--t-accent-soft); }
   .close:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .toggles { grid-column: 1 / -1; display: flex; gap: 0.5rem; flex-wrap: wrap; }
-  .seg { display: inline-flex; border: 1px solid var(--t-border); border-radius: 8px; overflow: hidden; }
+  .seg { display: inline-flex; border: 1px solid var(--t-border); border-radius: var(--radius-sm); overflow: hidden; }
   .seg button {
     display: inline-flex; align-items: center; gap: 0.25rem; min-height: 2rem; padding: 0.25rem 0.75rem; font: inherit; font-size: 0.8125rem;
     font-weight: 500; color: var(--t-text); background: var(--t-surface-strong); border: 0; cursor: pointer; white-space: nowrap;

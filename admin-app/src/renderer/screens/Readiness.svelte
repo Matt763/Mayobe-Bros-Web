@@ -6,7 +6,7 @@
   // of the site (opened in the browser through the app's external-link rule: https on the site's own host only). The
   // summary never says "Ready" while a line fails or is not known (lib/readiness.ts).
   import { onMount } from 'svelte';
-  import { cms, safe } from '../lib/cms';
+  import { siteCms, safe } from '../lib/cms';
   import { quality, hydrateQuality, qualityView } from '../lib/qualityRun';
   import { asFacts, asIndexing, readinessLines, readinessSummary, approvalText, type ReadinessFacts, type IndexingFacts, type ReadyLine, type ReadyState } from '../lib/readiness';
   import { when } from '../lib/team';
@@ -17,6 +17,8 @@
   import Loader from '../ui/Loader.svelte';
   import { waitFlag } from '../lib/loading';
   import type { IconName } from '../ui/icons';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let { onGo }: { onGo: (p: Page) => void } = $props();
 

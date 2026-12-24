@@ -8,7 +8,9 @@ import { open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CHANNELS, UPDATE_OPS, type SiteOp, type AppState, type CallResult, type CommentCounts, type PhotoPick, type SaveResult, type ThemePref, type UpdateOp, type UpdateState } from '../shared/ipc';
+import { CHANNELS, UPDATE_OPS, type SiteOp, type AppState, type CallResult, type CommentCounts, type SubscriberCounts, type SubscriberOp, SUBSCRIBER_OPS, type PhotoPick, type SaveResult, type ThemePref, type UpdateOp, type UpdateState } from '../shared/ipc';
+import { AI_CAPS, type AiOp, type AiStart } from '../shared/ai';
+import { AI_TEXT_BODY, AI_IMAGE_BODY } from './routes';
 import { MAX_PHOTO_PICK, PHOTO_EXT, isWebp, checkPhoto } from '../shared/photo';
 export { MAX_PHOTO_PICK, MAX_PHOTO_SIDE, MAX_PHOTO_PIXELS, imageSize } from '../shared/photo';
 
@@ -42,7 +44,7 @@ export function senderCheck({ rendererFile, devUrl }: { rendererFile: string; de
 }
 
 export interface IpcApi {
-  call(name: never, params?: unknown, body?: unknown): Promise<CallResult>;
+  call(name: never, params?: unknown, body?: unknown, turn?: number): Promise<CallResult>;
   login(email: unknown, password: unknown): Promise<CallResult>;
   acceptInvite(email: unknown, code: unknown, password: unknown): Promise<CallResult>;
   submitCodes(codes: unknown): Promise<CallResult>;
@@ -71,8 +73,12 @@ export interface IpcDeps {
   themeNow: () => ThemePref | null;
   /** The comment notifier's counts; `refresh` asks the server again first (after an action on the Comments screen). */
   commentCounts?: (refresh: boolean) => Promise<CommentCounts>;
+  /** The subscriber notifier's numbers; 'refresh' asks the server again first, 'seen' says the list was looked at. */
+  subscriberCounts?: (op?: SubscriberOp) => Promise<SubscriberCounts>;
   /** Video for a post (video.ts). Answers plain data; `take` answers the made files. */
   video?: (event: IpcMainInvokeEvent | EventLike, op: string, arg?: { height: 720 | 480; keepSound: boolean }) => Promise<unknown>;
+  /** The editor's AI tools (ai.ts): the op, what to start (checked) and the turn of the screen that asks. */
+  ai?: (op: AiOp, arg: AiStart | null, turn: number) => unknown;
   /** App updates (updater.ts): the op asked for; answers the whole state. */
   update?: (op: UpdateOp) => UpdateState | Promise<UpdateState>;
   /** The website the person works on: the op asked for; answers { site, sites }. `choose` THROWS for an id the server did not list. */
@@ -84,8 +90,18 @@ const s = (max: number) => z.string().max(max);
 // a password: at most CAPS.password code points (NFC), and never more UTF-16 units than that many code points can need
 const pwd = z.string().max(PASSWORD_UNITS).refine((v) => cpLen(v) <= CAPS.password, 'password_too_long');
 const opt = (max: number) => z.string().max(max).optional().nullable().transform((v) => v ?? undefined);
+// What an AI job may be started with: a text tool with its own fields and nothing else (the route's own check, routes.ts), or a
+// picture. `avoid` is not here: asking the second writer is main's decision, never the window's.
+const aiStart = z.union([
+  z.strictObject({ kind: z.literal('text'), tool: z.string().max(20), input: z.record(z.string().max(20), z.string().max(AI_CAPS.body)) })
+    .refine((v) => AI_TEXT_BODY.safeParse({ tool: v.tool, input: v.input }).success, 'bad_tool'),
+  AI_IMAGE_BODY.extend({ kind: z.literal('image') }),
+]);
+const turnArg = z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER);
 const ARGS = {
-  call: z.tuple([s(64), z.unknown().optional(), z.unknown().optional()]),
+  ai: z.union([z.tuple([z.enum(['status', 'cancel', 'take', 'clear']), z.null(), turnArg]), z.tuple([z.literal('start'), aiStart, turnArg])]),
+  // the 4th: the turn the page believes it is in (api.ts `turn`); a call for a website's own address without the right one is refused
+  call: z.tuple([s(64), z.unknown().optional(), z.unknown().optional(), z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional()]),
   login: z.tuple([s(254), pwd]),
   accept: z.tuple([s(254), s(CAPS.invitationKey), pwd]),
   codes: z.tuple([z.strictObject({ emailOtp: s(CAPS.otp).optional(), totp: s(CAPS.otp).optional(), backup: s(CAPS.backupOtp).optional() })]),
@@ -101,6 +117,7 @@ const ARGS = {
   state: z.tuple([]),
   site: z.union([z.tuple([z.enum(['current', 'load'])]), z.tuple([z.literal('choose'), z.string().regex(/^[a-z0-9-]{1,40}$/)])]),
   commentCounts: z.union([z.tuple([]), z.tuple([z.boolean()])]),
+  subscriberCounts: z.union([z.tuple([]), z.tuple([z.enum(SUBSCRIBER_OPS)])]),
   video: z.union([
     z.tuple([z.enum(['tools', 'pick', 'status', 'take', 'cancel', 'discard'])]),
     z.tuple([z.literal('start'), z.strictObject({ height: z.union([z.literal(720), z.literal(480)]), keepSound: z.boolean() })]),
@@ -115,18 +132,23 @@ function args<T>(schema: z.ZodType<T>, a: unknown[]): T {
   return r.data;
 }
 
-export function registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setThemePref, themeNow, commentCounts, video, update, site, isTrusted }: IpcDeps): void {
+export function registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setThemePref, themeNow, commentCounts, subscriberCounts, video, ai, update, site, isTrusted }: IpcDeps): void {
   const guard = (fn: (event: IpcMainInvokeEvent | EventLike, a: unknown[]) => unknown): Handler => (event, ...a) => {
     if (!isTrusted(event as EventLike)) throw new Error('forbidden');
     return fn(event, a);
   };
   ipcMain.handle(CHANNELS.call, guard((_e, a) => {
-    const [name, params, body] = args(ARGS.call, a);
-    return api.call(name as never, params, body);
+    const [name, params, body, turn] = args(ARGS.call, a);
+    // a page that does not say its turn gets -1, which is never the turn: its calls for a website's own address are refused
+    return api.call(name as never, params, body, turn ?? -1);
   }));
   ipcMain.handle(CHANNELS.video, guard((e, a) => {
     const [op, arg] = args(ARGS.video, a);
     return video ? video(e, op, arg as { height: 720 | 480; keepSound: boolean } | undefined) : { error: 'no_ffmpeg' };
+  }));
+  ipcMain.handle(CHANNELS.ai, guard((_e, a) => {
+    const [op, arg, turn] = args(ARGS.ai, a);
+    return ai ? ai(op, arg as AiStart | null, turn) : { state: 'idle' };
   }));
   ipcMain.handle(CHANNELS.update, guard((_e, a) => {
     const [op] = args(ARGS.update, a);
@@ -176,8 +198,12 @@ export function registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, setTh
   }));
   ipcMain.handle(CHANNELS.site, guard((_e, a) => {
     const [op, id] = args(ARGS.site, a) as [SiteOp, string?];
-    if (!site) return { site: null, sites: [] };
+    if (!site) return { site: null, sites: [], turn: 0 };
     return site(op, id);
+  }));
+  ipcMain.handle(CHANNELS.subscriberCounts, guard(async (_e, a) => {
+    const [op] = args(ARGS.subscriberCounts, a);
+    return subscriberCounts ? subscriberCounts(op) : { state: 'none', fresh: 0, total: 0, arrived: 0, seq: 0 };
   }));
   ipcMain.handle(CHANNELS.commentCounts, guard(async (_e, a) => {
     const [refresh] = args(ARGS.commentCounts, a);

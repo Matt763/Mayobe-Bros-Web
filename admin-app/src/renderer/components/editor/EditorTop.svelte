@@ -27,6 +27,10 @@
     reviewNote,
     onBack,
     previewButton = $bindable(),
+    assistant = false,
+    assistantOpen = false,
+    onAssistant,
+    assistantButton = $bindable(),
   }: {
     heading: string;
     words: number;
@@ -49,6 +53,11 @@
     reviewNote: string;
     onBack: () => void;
     previewButton?: HTMLButtonElement;
+    /** The AI tools are open to this person here: the Assistant entry shows (the server decides, GET ai). */
+    assistant?: boolean;
+    assistantOpen?: boolean;
+    onAssistant?: () => void;
+    assistantButton?: HTMLButtonElement;
   } = $props();
 </script>
 
@@ -63,6 +72,10 @@
   </div>
   {#if showActions}
     <div class="actions">
+      {#if assistant}
+        <Button size="sm" icon="sparkles" bind:el={assistantButton} onclick={() => onAssistant?.()} aria-expanded={assistantOpen} aria-controls="assistant" data-testid="assistant-open"
+          title="Writing help and pictures">Assistant</Button>
+      {/if}
       <Button size="sm" icon={panelOpen ? 'panel-right-close' : 'panel-right-open'} onclick={onTogglePanel}
         aria-expanded={panelOpen} aria-controls="side-panel" title="{panelOpen ? 'Hide' : 'Show'} the settings panel ({shortcutHint('panel')})">
         {panelOpen ? 'Hide panel' : 'Show panel'}
@@ -85,7 +98,7 @@
   .top { display: flex; align-items: center; gap: 0.75rem 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
   .back {
     flex: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; color: var(--t-text); background: transparent;
-    border: 1px solid transparent; border-radius: 8px; cursor: pointer;
+    border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer;
   }
   .back:hover { background: var(--t-accent-soft); }
   .back:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }

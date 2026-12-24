@@ -73,17 +73,40 @@ describe('which addresses belong to a site', () => {
 });
 
 describe('the site the person works on', () => {
-  it('before the list is known nothing is added: an older server keeps working', async () => {
+  it('before the list has been asked nothing is sent to a website\'s address; the account\'s own addresses work', async () => {
     const { api, calls } = await signedIn();
+    // the app does not know yet whether this person works on the first website at all, or was last on another one
+    expect(await api.call('posts.list' as RouteName, {})).toEqual({ ok: false, status: 0, error: 'site_changed' });
+    expect(await api.call('drafts.save' as RouteName, { draftId: 'd1' }, { data: {}, body: 'x', rev: 1 })).toEqual({ ok: false, status: 0, error: 'site_changed' });
+    expect(calls).toEqual([]);
+    expect((await api.call('me.get' as RouteName, {})).ok).toBe(true);
+    expect(calls.at(-1)).toEqual({ method: 'GET', path: '/v1/me' });
+    expect(api.site.current()).toEqual({ site: null, sites: [], turn: 0 });
+  });
+
+  it('an older server has no list (404): that is an answer, and the old addresses are used from then on', async () => {
+    const { api, calls } = await signedIn({ '/v1/sites': { status: 404, body: { error: 'not_found' } } });
+    await api.site.load();
     await api.call('posts.list' as RouteName, {});
     expect(calls.at(-1)).toEqual({ method: 'GET', path: '/v1/posts' });
-    expect(api.site.current()).toEqual({ site: null, sites: [] });
+  });
+
+  it('after a sign-out the next person starts from "not asked" again', async () => {
+    const { api, calls } = await signedIn();
+    await api.site.load();
+    expect((await api.call('posts.list' as RouteName, {})).ok).toBe(true);
+    await api.call('auth.logout' as RouteName, {});
+    const sent = calls.length;
+    await api.restore({ lock: false }); // (the vault of this test still answers a session: the next sign-in)
+    expect(await api.call('posts.list' as RouteName, {})).toEqual({ ok: false, status: 0, error: 'site_changed' });
+    expect(calls.length).toBe(sent);
+    expect(api.site.watching().on).toBe(false); // and the comment watcher asks nothing either
   });
 
   it('the list comes from the server; the first use picks the server\'s first site', async () => {
     const { api, calls } = await signedIn();
     const r = await api.site.load();
-    expect(r).toEqual({ site: 'mayobe', sites: SITES.sites });
+    expect(r).toEqual({ site: 'mayobe', sites: SITES.sites, turn: 1 });
     expect(calls.at(-1)).toEqual({ method: 'GET', path: '/v1/sites' });
     await api.call('posts.list' as RouteName, {});
     expect(calls.at(-1)?.path).toBe('/v1/sites/mayobe/posts');
@@ -94,7 +117,7 @@ describe('the site the person works on', () => {
   it('choosing a site sends every later content call to it', async () => {
     const { api, calls } = await signedIn();
     await api.site.load();
-    expect(api.site.choose('wildlife')).toEqual({ site: 'wildlife', sites: SITES.sites });
+    expect(api.site.choose('wildlife')).toEqual({ site: 'wildlife', sites: SITES.sites, turn: 2 });
     await api.call('posts.list' as RouteName, {});
     expect(calls.at(-1)?.path).toBe('/v1/sites/wildlife/posts');
     await api.call('comments.feed' as RouteName, {}).catch(() => {});
@@ -117,7 +140,7 @@ describe('the site the person works on', () => {
 
   it('a server without a list of sites (404) leaves the app on its one site', async () => {
     const { api, calls } = await signedIn({ '/v1/sites': { status: 404, body: { error: 'not_found' } } });
-    expect(await api.site.load()).toEqual({ site: null, sites: [] });
+    expect(await api.site.load()).toEqual({ site: null, sites: [], turn: 0 });
     await api.call('posts.list' as RouteName, {});
     expect(calls.at(-1)?.path).toBe('/v1/posts');
   });
@@ -125,14 +148,14 @@ describe('the site the person works on', () => {
   it('a list that is not what was agreed is not trusted', async () => {
     const bad = { default: 'mayobe', sites: [{ id: '../x', name: 'X', origin: 'https://x.example', kind: 'mayobe', role: 'owner', features: [] }] };
     const { api } = await signedIn({ '/v1/sites': { status: 200, body: bad } });
-    expect(await api.site.load()).toEqual({ site: null, sites: [] });
+    expect(await api.site.load()).toEqual({ site: null, sites: [], turn: 0 });
   });
 
   it('signing out forgets the site', async () => {
     const { api } = await signedIn();
     await api.site.load();
     await api.call('auth.logout' as RouteName, {});
-    expect(api.site.current()).toEqual({ site: null, sites: [] });
+    expect(api.site.current()).toEqual({ site: null, sites: [], turn: 2 });
   });
 
   it('the renderer cannot name a site in a call: the route table has no site parameter', () => {

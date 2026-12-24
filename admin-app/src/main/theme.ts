@@ -14,7 +14,7 @@ export const isThemePref = (v: unknown): v is ThemePref => v === 'light' || v ==
 
 /** The window's colour before the page paints: the splash's own (brand/splash.css, the window shows it first). */
 export function windowBackground(dark: boolean): string {
-  return dark ? '#070d2b' : '#f4f7fc';
+  return dark ? '#11100e' : '#f6f3ed';
 }
 
 /** The saved choice, or null when there is none: a missing, unreadable, oversized or unknown file. */

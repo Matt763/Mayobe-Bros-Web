@@ -406,7 +406,7 @@ test('a lost phone: a backup OTP and the email OTP sign in; Account & Security s
     backupOtps = (await win.getByTestId('recovery-codes').locator('li').allInnerTexts()).map((s) => s.trim());
     await win.getByLabel('I saved them').check();
     await win.getByRole('button', { name: 'Continue' }).click();
-    await expect(win.getByText('The new authenticator is on. The old one no longer works.')).toBeVisible({ timeout: 20_000 });
+    await expect(win.getByText('The new authenticator is on. The old one no longer works', { exact: false })).toBeVisible({ timeout: 20_000 });
     await expect(win.getByTestId('backup-left')).toHaveText(/Backup OTPs left: 10/);
     await expect(win.getByText('You signed in with a backup OTP.', { exact: false })).toHaveCount(0);
   } finally {

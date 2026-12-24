@@ -99,7 +99,7 @@ const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** One row, rebuilt field by field; null when it is not a row. The post path is kept only when it is an address on the site's own post pages. */
 export function asRow(v: unknown): CommentRow | null {
   if (!isObj(v) || !whole(v.id) || v.id < 1 || typeof v.slug !== 'string' || !SLUG.test(v.slug) || !STATUSES.includes(v.status as string) || !whole(v.at)) return null;
-  const path = typeof v.postPath === 'string' && /^\/post\/[a-z0-9/-]*$/.test(v.postPath) && !v.postPath.includes('//') ? v.postPath : '';
+  const path = typeof v.postPath === 'string' && /^\/[a-z0-9-]+\/[a-z0-9/-]*$/.test(v.postPath) && !v.postPath.includes('//') ? v.postPath : '';
   return {
     id: v.id,
     slug: v.slug,

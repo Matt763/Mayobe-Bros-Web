@@ -275,6 +275,18 @@ test('a refresh with the list already there keeps it: back from the editor shows
 
 test('"Opening the draft" keeps its minimum time; the editor waits unseen under it, then rises in', async () => {
   test.setTimeout(60_000);
+  // A post with an open draft: opening it reads the draft (a published post with none opens from its copy, with no read
+  // to wait for; a copy that was never saved is not a draft since 2026-12-16, so this one is saved once).
+  const list = await win.evaluate(() => (window as any).e2eCall('posts.list'));
+  const post = (list.data as { slug: string; title: string; status: string }[]).find((r) => r.status === 'live' && r.title)!;
+  const copy = await win.evaluate((s) => (window as any).e2eCall('drafts.create', {}, { fromLive: s }), post.slug);
+  expect(copy.ok, JSON.stringify(copy)).toBe(true);
+  const kept = await win.evaluate((d) => (window as any).e2eCall('drafts.save', { draftId: d.id }, { data: d.data, body: `${d.body}\n\nOne more line.`, rev: d.rev }), copy.data);
+  expect(kept.ok, JSON.stringify(kept)).toBe(true);
+  await nav('Dashboard').click();
+  await expect(dashboardHeading(win)).toBeVisible();
+  await nav('Posts').click();
+  await expect(win.getByRole('table', { name: 'Posts' })).toBeVisible({ timeout: 20_000 });
   await delay(300, '/v1/drafts/'); // the draft's own read (not the create)
   await watch('Opening the draft', '.editor .body');
   await win.evaluate(() => {
@@ -289,7 +301,7 @@ test('"Opening the draft" keeps its minimum time; the editor waits unseen under 
     });
     obs.observe(document.body, { subtree: true, childList: true });
   });
-  await win.locator('table[aria-label="Posts"] tbody tr').first().getByRole('button', { name: /^Edit / }).click();
+  await win.getByRole('table', { name: 'Posts' }).getByRole('button', { name: `Edit ${post.title}`, exact: true }).first().click();
   await expect(win.getByRole('heading', { name: 'Edit post', level: 1 })).toBeVisible({ timeout: 20_000 });
   await expect(win.locator('.editor .body')).toBeVisible({ timeout: 20_000 });
   await expect(win.locator('.editor .body')).not.toHaveClass(/held/);

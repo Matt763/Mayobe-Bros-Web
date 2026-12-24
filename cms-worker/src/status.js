@@ -65,9 +65,12 @@ const isJob = (j, name) => String(j.name ?? '').toLowerCase().startsWith(name);
 
 // When this CMS made the commit (its audit row), in ms, or null when unknown.
 async function commitTime(env, oid) {
+  // another website's rows carry its id ("site":"<id>"); the first website's carry none. Each website sees its own only.
+  const other = env.SITE_ID && env.SITE_ID !== 'mayobe' ? `"site":"${env.SITE_ID}"` : null;
   const row = await env.DB.prepare(
-    "SELECT at FROM audit WHERE action IN ('post.published', 'post.unpublished', 'post.deleted', 'profile.published', 'site.settings', 'page.updated') AND instr(detail_json, ?) > 0 ORDER BY id DESC LIMIT 1",
-  ).bind(oid).first();
+    `SELECT at FROM audit WHERE action IN ('post.published', 'post.unpublished', 'post.deleted', 'profile.published', 'site.settings', 'page.updated') AND instr(detail_json, ?1) > 0
+      AND ${other ? 'instr(detail_json, ?2) > 0' : "instr(detail_json, '\"site\":') = 0 AND ?2 = ''"} ORDER BY id DESC LIMIT 1`,
+  ).bind(oid, other ?? '').first();
   return row ? row.at : null;
 }
 

@@ -1,5 +1,5 @@
 // FakeGitHub: an in-memory stand-in for the parts of GitHub the CMS Worker uses (tests and the local dev server).
-// Answers through .fetch(url, init), chosen by URL, method and the GraphQL operation name (Head, Tree, File, Catalog, Commit):
+// Answers through .fetch(url, init), chosen by URL, method and the GraphQL operation name (Head, Tree, Trees, File, Catalog, Commit):
 //   POST /app/installations/{id}/access_tokens (needs a JWT), POST /graphql (also Blobs: many files in one query,
 //   variables e0, e1, ... answered as f0, f1, ...), GET /repos/{o}/{r}/actions/..., GET /repos/{o}/{r}/compare/{base}...{head}
 //   (from the commit history: identical, ahead, behind or diverged),
@@ -172,6 +172,15 @@ export class FakeGitHub {
       for (const [k, v] of Object.entries(vars)) {
         const m = /^e(\d+)$/.exec(k);
         if (m) repository[`f${m[1]}`] = blob(this.#resolve(v));
+      }
+      return json({ data: { repository } });
+    }
+    // Trees: many folders in one query (variables e0, e1, ... answered as f0, f1, ...), as the pictures library asks
+    if (op === 'Trees') {
+      const repository = {};
+      for (const [k, v] of Object.entries(vars)) {
+        const m = /^e(\d+)$/.exec(k);
+        if (m) repository[`f${m[1]}`] = tree(this.#resolve(v));
       }
       return json({ data: { repository } });
     }

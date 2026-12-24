@@ -144,7 +144,7 @@
 </script>
 
 <h2 id="step-title" tabindex="-1">Your author profile</h2>
-<p class="lead">This is how readers see you on every article you publish and on your author page.</p>
+<p class="lead">{#if me.authorPage === false}Your name and a few words about you, as the team sees them in this app.{:else}This is how readers see you on every article you publish and on your author page.{/if}</p>
 
 <div class="profile">
   <form novalidate onsubmit={save} aria-describedby={formError ? 'pf-form-error' : undefined}>
@@ -158,14 +158,14 @@
       <div class="label-row"><label for="pf-slug">Slug</label><span class="count">{slug.length} / {LIMITS.slug[1]}</span></div>
       <input id="pf-slug" type="text" spellcheck="false" bind:value={slug} oninput={() => (slugEdited = true)}
         aria-invalid={errors.slug ? 'true' : undefined} aria-describedby={describedBy('pf-slug-hint', errors.slug && 'pf-slug-error')} />
-      <p class="hint" id="pf-slug-hint">Your author page: mayobebros.com/author/{slug || 'slug'}/</p>
+      <p class="hint" id="pf-slug-hint">{#if me.authorPage === false}A short form of your name: lower-case letters, digits and hyphens.{:else}Your author page: mayobebros.com/author/{slug || 'slug'}/{/if}</p>
       {#if errors.slug}<p class="field-error" id="pf-slug-error">{errors.slug}</p>{/if}
     </div>
     <div class="field">
       <div class="label-row"><label for="pf-roleLine">Role line</label><span class="count" class:over={len(roleLine) > LIMITS.roleLine[1]}>{len(roleLine)} / {LIMITS.roleLine[1]}</span></div>
       <input id="pf-roleLine" type="text" bind:value={roleLine}
         aria-invalid={errors.roleLine ? 'true' : undefined} aria-describedby={describedBy('pf-roleLine-hint', errors.roleLine && 'pf-roleLine-error')} />
-      <p class="hint" id="pf-roleLine-hint">For example: Writer and editor, Mayobe Bros. {LIMITS.roleLine[0]} to {LIMITS.roleLine[1]} characters.</p>
+      <p class="hint" id="pf-roleLine-hint">For example: Writer and editor{me.authorPage === false ? '' : ', Mayobe Bros'}. {LIMITS.roleLine[0]} to {LIMITS.roleLine[1]} characters.</p>
       {#if errors.roleLine}<p class="field-error" id="pf-roleLine-error">{errors.roleLine}</p>{/if}
     </div>
     <div class="field">

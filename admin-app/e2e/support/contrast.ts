@@ -417,7 +417,15 @@ export async function checkContrast(win: Page, root: string, what: string, opts:
     if (opts.heading !== false) await expect(win.locator(`${root} :is(h1, h2)`).first()).toBeVisible(); // a dialog has an h2
     else await expect(win.locator(root).first()).toBeVisible();
     await win.keyboard.press('Shift'); // keyboard modality, so the focus rings are the ones a keyboard user sees
-    const own = await lowContrast(win, root);
+    // Measured still: the check moves the focus from one control to the next, and a colour that is fading back on the one
+    // it left (0.18 s) would be read half way (Chromium gives such a value as oklab(), which is no colour to compare).
+    await win.evaluate(() => {
+      const st = document.createElement('style');
+      st.id = 'look-rest';
+      st.textContent = '*, *::before, *::after { transition: none !important; }';
+      document.head.append(st);
+    });
+    const own = await lowContrast(win, root).finally(() => win.evaluate(() => document.getElementById('look-rest')?.remove()).catch(() => {}));
     report(`${what} (${scheme})`, own.low, own.counts);
     for (const role of opts.roles ?? []) {
       const saved = await win.evaluate(() => [document.documentElement.getAttribute('style'), document.documentElement.dataset.role] as const);

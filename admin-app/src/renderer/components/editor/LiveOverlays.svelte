@@ -231,21 +231,21 @@
 <style>
   .bubble {
     position: fixed; z-index: 65; display: flex; align-items: center; gap: 2px; height: 2.75rem; padding: 0.25rem; background: var(--t-surface-strong);
-    border: 1px solid var(--t-border); border-radius: 12px; box-shadow: var(--t-shadow-lg);
+    border: 1px solid var(--t-border); border-radius: var(--radius); box-shadow: var(--t-shadow-lg);
   }
   .bubble > button {
-    display: grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; color: var(--t-text); background: transparent; border: 0; border-radius: 8px; cursor: pointer;
+    display: grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; color: var(--t-text); background: transparent; border: 0; border-radius: var(--radius-sm); cursor: pointer;
   }
   .bubble > button:hover { background: var(--t-hover); }
   .bubble > button:focus-visible { outline: 2px solid var(--t-focus); outline-offset: -2px; }
   .slash {
     position: fixed; z-index: 66; width: 18.5rem; max-height: 20rem; overflow: auto; padding: 4px; background: var(--t-surface-strong);
-    border: 1px solid var(--t-border); border-radius: 12px; box-shadow: var(--t-shadow-lg);
+    border: 1px solid var(--t-border); border-radius: var(--radius); box-shadow: var(--t-shadow-lg);
   }
   .slash-search { width: 100%; min-height: 2.25rem; margin: 0 0 4px; padding: 0 0.5rem; font: inherit; font-size: 0.875rem; color: var(--t-text); background: var(--t-page); border: 1px solid var(--t-border); border-radius: 6px; }
   .slash-search:focus { outline: 2px solid var(--t-focus); outline-offset: 0; }
   .slash ul { list-style: none; margin: 0; padding: 0; }
-  .slash li { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; min-height: 2.25rem; padding: 0 0.5rem; border-radius: 8px; cursor: pointer; font-size: 0.875rem; color: var(--t-text); }
+  .slash li { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; min-height: 2.25rem; padding: 0 0.5rem; border-radius: var(--radius-sm); cursor: pointer; font-size: 0.875rem; color: var(--t-text); }
   .slash li.on { background: var(--t-selected); }
   .slash .ico { color: var(--t-text-muted); display: grid; place-items: center; }
   .slash .grp { font-size: 0.75rem; color: var(--t-text-muted); }

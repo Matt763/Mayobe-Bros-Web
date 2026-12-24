@@ -10,6 +10,7 @@ import type { Me } from './forms';
 import type { PostRow } from './posts';
 import { BUILT, type Page } from './pages';
 import { navFor } from '../shell/nav';
+import type { SiteInfo } from './sites';
 import type { Pref } from '../theme/tokens';
 import type { IconName } from '../ui/icons';
 
@@ -45,10 +46,17 @@ function mayList(_m: Me, r: PostRow): boolean {
   return !r.readOnly;
 }
 
-/** Every command this person may run. `built`: the screens that exist (the app's own list unless a test passes one). */
-export function commandsFor(m: Me | null, rows: PostRow[], act: PaletteActions, built: ReadonlySet<Page> = BUILT): Command[] {
+/** Every command this person may run. `built`: the screens that exist (the app's own list unless a test passes one).
+ * `site`: the website being worked on; "Go to" offers only the screens it has, and no search word names another website. */
+export function commandsFor(m: Me | null, rows: PostRow[], act: PaletteActions, built: ReadonlySet<Page> = BUILT, site: SiteInfo | null = null): Command[] {
   if (!m) return [];
-  const go: Command[] = navFor(m, built).flatMap((s) =>
+  let host = 'mayobebros.com';
+  try {
+    if (site) host = new URL(site.origin).host.replace(/^www\./, '');
+  } catch {
+    /* an origin that is not one: the plain words still find the command */
+  }
+  const go: Command[] = navFor(m, built, site).flatMap((s) =>
     s.items.map((i) => ({ id: `go-${i.id}`, label: i.label, group: 'Go to' as const, keywords: s.label, icon: i.icon, run: () => act.open(i.id) })),
   );
   const actions: Command[] = [
@@ -56,7 +64,7 @@ export function commandsFor(m: Me | null, rows: PostRow[], act: PaletteActions, 
     { id: 'act-light', label: 'Light theme', group: 'Actions', icon: 'sun', keywords: 'mode appearance', run: () => act.setTheme('light') },
     { id: 'act-dark', label: 'Dark theme', group: 'Actions', icon: 'moon', keywords: 'mode appearance night', run: () => act.setTheme('dark') },
     { id: 'act-system', label: 'System theme', group: 'Actions', icon: 'monitor', keywords: 'mode appearance auto', run: () => act.setTheme('system') },
-    { id: 'act-site', label: 'Visit site', group: 'Actions', icon: 'house', keywords: 'mayobebros.com open website', run: () => act.visitSite() },
+    { id: 'act-site', label: 'Visit site', group: 'Actions', icon: 'house', keywords: `${host} open website`, run: () => act.visitSite() },
     { id: 'act-keys', label: 'Keyboard shortcuts', group: 'Actions', icon: 'keyboard', keywords: 'keys help', run: () => act.shortcuts() },
     { id: 'act-signout', label: 'Sign out', group: 'Actions', icon: 'log-out', keywords: 'log out leave', run: () => act.signOut() },
   ];

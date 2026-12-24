@@ -26,6 +26,12 @@ let server: DevServer;
 let app: ElectronApplication;
 let win: Page;
 
+// The pictures the app may show come from the website and from where its covers are kept. Here every one of those is answered
+// on this computer with a 1 x 1 picture, anything else on the internet is cut off, and each address asked for is noted.
+const PICTURE_HOSTS = /^https:\/\/(www\.wildlifeuniverse\.org|upload\.wikimedia\.org|live\.staticflickr\.com|inaturalist-open-data\.s3\.amazonaws\.com)\//;
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+const asked: string[] = [];
+
 const nav = (name: string) => win.getByRole('navigation', { name: 'Main' }).getByRole('button', { name, exact: true });
 const trigger = () => win.getByTestId('site-switcher').getByRole('button', { name: /^Website: / });
 const editor = () => win.getByTestId('wild-editor');
@@ -69,6 +75,11 @@ test.beforeAll(async () => {
   server = await startDevServer(join(process.env.E2E_DIR!, 'cms-wildlife'), { DEV_SITES: JSON.stringify([WILD]) });
   const team = await setupTeam(server, { password: OWNER_PW, name: 'Dev Owner', bio: BIO }, []);
   app = await launch(userDir(), server.url);
+  await app.context().route(/^https:\/\//, (r) => {
+    const url = r.request().url();
+    asked.push(url);
+    return PICTURE_HOSTS.test(url) ? r.fulfill({ status: 200, contentType: 'image/png', body: PNG }) : r.abort();
+  });
   win = await app.firstWindow();
   await expect(win.getByRole('heading', { name: 'Sign in' })).toBeVisible({ timeout: 20_000 });
   await size(1440, 900);
@@ -95,7 +106,8 @@ test('the list of the wildlife website: its own posts, with what this kind of we
   // what the server does not offer for this kind of website is not on the row
   await expect(win.getByRole('button', { name: /^Stats for / })).toHaveCount(0);
   await expect(win.getByRole('button', { name: /^Share pack for / })).toHaveCount(0);
-  await expect(win.getByRole('button', { name: /^More actions for / })).toHaveCount(0);
+  // the owner may unpublish or delete a live post here too (e2e/site-access.spec.ts does it)
+  await expect(win.getByRole('button', { name: /^More actions for / })).toHaveCount(3);
   await fits();
   await shoot('wild-1440-list');
 });
@@ -117,13 +129,13 @@ test('a published post opens as it is on the site, and opening it changes nothin
   // nothing to save, nothing to publish yet; and no draft was made on the server
   await expect(win.getByRole('button', { name: 'Save draft' })).toBeDisabled();
   await expect(win.getByRole('button', { name: 'Re-publish' })).toBeDisabled();
-  const list = await win.evaluate(() => (window as any).cms.call('posts.list'));
+  const list = await win.evaluate(() => (window as any).e2eCall('posts.list'));
   expect(list.data.find((r: any) => r.slug === 'dev-lion').status).toBe('live');
   await fits();
   await shoot('wild-1440-editor');
 });
 
-test('writing: a block from the row goes in at the cursor, the change is saved, the preview loads nothing', async () => {
+test('writing: a block from the row goes in at the cursor, the change is saved, the preview shows the cover and loads nothing else', async () => {
   await body().focus();
   await win.keyboard.press('Control+End');
   await win.getByRole('toolbar', { name: 'Insert a block' }).getByRole('button', { name: 'Fun fact' }).click();
@@ -133,7 +145,7 @@ test('writing: a block from the row goes in at the cursor, the change is saved, 
   await win.getByLabel('Excerpt').fill('A made-up lion, now with a new excerpt.');
   await expect(saved()).toHaveText('Saved', { timeout: 15_000 });
   // the first save made the draft from the live post; the row says so
-  const list = await win.evaluate(() => (window as any).cms.call('posts.list'));
+  const list = await win.evaluate(() => (window as any).e2eCall('posts.list'));
   expect(list.data.find((r: any) => r.slug === 'dev-lion').status).toBe('live+draft');
   await expect(win.getByRole('button', { name: 'Update', exact: true })).toBeEnabled();
 
@@ -143,9 +155,16 @@ test('writing: a block from the row goes in at the cursor, the change is saved, 
   await expect(pv).toContainText('A made-up lion, now with a new excerpt.');
   await expect(pv.locator('blockquote.wu-funfact').last()).toHaveText('A pride rests most of the day.');
   await expect(pv.locator('table.wu-table th').first()).toHaveText('Fact');
-  // a link shows its address and is not a link to follow; nothing in the preview loads from the internet
+  // a link shows its address and is not a link to follow; the cover is shown from where covers are kept, and a picture kept on
+  // the website is shown from the website; nothing else is asked of the internet
   await expect(pv.locator('a.pv-link')).toHaveAttribute('title', 'https://www.iucnredlist.org/');
-  expect(await pv.locator('a[href], img, script, iframe, link, style').count()).toBe(0);
+  expect(await pv.locator('a[href], script, iframe, link, style').count()).toBe(0);
+  const cover = pv.getByTestId('wild-preview-cover');
+  await expect(cover).toHaveAttribute('src', 'https://upload.wikimedia.org/wikipedia/commons/dev/dev-lion.jpg');
+  await expect.poll(() => cover.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+  expect(await pv.locator('img').count()).toBe(1);
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.filter((u) => !PICTURE_HOSTS.test(u))).toEqual([]);
   await fits();
   await shoot('wild-1440-preview');
   await win.getByRole('button', { name: 'Preview' }).click();
@@ -251,7 +270,7 @@ test('the smallest window (960 x 640): everything is still in reach, then the ne
 
   const before = (await commits()).length;
   await win.getByRole('button', { name: 'Publish', exact: true }).click();
-  const dlg = win.getByRole('dialog');
+  const dlg = win.getByRole('dialog', { name: /^Publish / }); // by name: the closed drawer is a dialog too while it slides away
   await expect(dlg).toContainText('Nothing is missing.');
   await fits();
   await shoot('wild-960-publish');
@@ -316,6 +335,6 @@ test('back on the first website: its own editor and its own posts, nothing of th
   await expect(editor()).toHaveCount(0);
   await expect(win.locator('#body-editor')).toBeVisible();
   // no draft of the wildlife website is listed here
-  const list = await win.evaluate(() => (window as any).cms.call('posts.list'));
+  const list = await win.evaluate(() => (window as any).e2eCall('posts.list'));
   expect(list.data.some((r: any) => /^dev-(lion|otter|barn|baobab)/.test(r.slug))).toBe(false);
 });

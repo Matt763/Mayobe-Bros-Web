@@ -18,6 +18,7 @@
   import PasskeysCard from './PasskeysCard.svelte';
   import UpdatesCard from './UpdatesCard.svelte';
   import { OPT_OUT_URL, OPT_OUT_LINE, OPT_OUT_LABEL } from '../lib/optOut';
+  import { currentSite } from '../lib/sites';
   import { TEAM_TEXT, asList, teamMessage, when, type Session, type Device } from '../lib/team';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import RecoveryStep from './setup/RecoveryStep.svelte';
@@ -35,6 +36,9 @@
   }
   import Icon from '../ui/Icon.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
+
+  /** Whether the website being worked on has the visit counter (no list of websites: the one website has it). */
+  const hasCounter = $derived(!$currentSite || $currentSite.features.includes('stats'));
 
   let sessions = $state<Session[]>([]);
   let devices = $state<Device[]>([]);
@@ -517,12 +521,15 @@
 
       <UpdatesCard />
 
+      <!-- the visit counter is the first website's: someone working on a website without it is not told about it -->
+      {#if hasCounter}
       <section class="card" aria-labelledby="oo-title" data-testid="opt-out">
         <h2 id="oo-title">Your own visits</h2>
         <p class="muted">To keep your own visits out of the site&rsquo;s counter, switch it off in this browser on the privacy page.</p>
         <p><a class="btn btn-secondary" href={OPT_OUT_URL} target="_blank" rel="noopener noreferrer">{OPT_OUT_LABEL}<span class="visually-hidden"> (opens the privacy page in the browser)</span></a></p>
         <p class="muted">{OPT_OUT_LINE}</p>
       </section>
+      {/if}
 
       <section class="card" aria-labelledby="pw-title">
         <h2 id="pw-title">Change password</h2>
@@ -686,7 +693,7 @@
   .intro { margin: -0.75rem 0 0; max-width: 60rem; }
   .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; align-items: start; }
   .items { margin: 0.5rem 0 0; padding: 0; list-style: none; display: grid; gap: 0.5rem; }
-  .items li { display: grid; gap: 0.25rem; padding: 0.75rem 0.75rem; border: 1px solid var(--line-soft); border-radius: 8px; justify-items: start; }
+  .items li { display: grid; gap: 0.25rem; padding: 0.75rem 0.75rem; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); justify-items: start; }
   .dev { font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
   .card .muted { margin: 0 0 0.75rem; }
   .card .status { margin-top: 0.75rem; }
@@ -698,7 +705,7 @@
   .left.low { color: var(--t-warn); }
   .callout {
     display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.75rem 1rem;
-    color: var(--text); background: var(--t-warn-bg); border: 1px solid var(--t-warn); border-radius: 8px;
+    color: var(--text); background: var(--t-warn-bg); border: 1px solid var(--t-warn); border-radius: var(--radius-sm);
   }
   .callout p { margin: 0; flex: 1 1 20rem; font-weight: 500; }
   .callout :global(.icon) { color: var(--t-warn); }

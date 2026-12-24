@@ -13,6 +13,7 @@ import { siteSyncRoute } from './site-sync.js';
 import { authorPagesRoute, authorLinkRoute } from './author-link.js';
 import { getSettingsRoute, putSettingsRoute } from './site-settings.js';
 import { getPicturesRoute, putPicturesRoute } from './site-pictures.js';
+import { listLibraryRoute, deleteLibraryRoute } from './library.js';
 import { listPagesRoute, getPageRoute, putPageRoute } from './pages.js';
 import { totpStartRoute, totpConfirmRoute, profileRoute, photoPutRoute, photoGetRoute, recoveryAckRoute, recoveryRegenerateRoute, myRecoveryRoute } from './profile.js';
 import {
@@ -27,9 +28,15 @@ import {
   teamIdentityRoute, teamEmailConfirmRoute, teamAuthenticatorResetRoute, teamDeleteRoute, purgeAccount,
 } from './account.js';
 import { withVault } from './vault.js';
-import { sitesRoute, routeSite } from './sites.js';
+import { sitesRoute, routeSite, guardFirstSite } from './sites.js';
 import { WILDLIFE_ROUTES } from './wildlife.js';
+import { WILDLIFE_SITE_ROUTES } from './wildlife-site.js';
+import { WILDLIFE_MEDIA_ROUTES } from './wildlife-media.js';
+import { reactionsRoute } from './wildlife-reactions.js';
+import { iucnVerifyRoute } from './iucn.js';
+import { aiRoute, aiTextRoute, aiImageRoute } from './ai.js';
 import { feedRoute as commentsFeedRoute, listRoute as commentsListRoute, approveRoute as commentApproveRoute, spamRoute as commentSpamRoute, deleteRoute as commentDeleteRoute, replyRoute as commentReplyRoute } from './comments.js';
+import { listRoute as subscribersListRoute, feedRoute as subscribersFeedRoute, addRoute as subscribersAddRoute, unsubscribeRoute as subscriberUnsubscribeRoute, removeRoute as subscriberRemoveRoute } from './subscribers.js';
 import {
   connectionsRoute, stepUpRoute, putSecretRoute, testSecretRoute, deleteSecretRoute, restoreSecretRoute, putPlainRoute, deletePlainRoute,
 } from './settings.js';
@@ -67,6 +74,32 @@ const searchRoute = vaulted(statsRoutes.searchRoute);
 const indexingRoute = vaulted(statsRoutes.indexingRoute);
 const speedRoute = vaulted(statsRoutes.speedRoute);
 const cloudflareDimsRoute = vaulted(statsRoutes.cloudflareDimsRoute);
+
+// What readers left on a website, the same for every kind of website: each request goes to that website's own readers'
+// Worker (src/upstream.js), never to another website's.
+const READER_ROUTES = [
+  // Comments from the website (owner and admin, enforced in comments.js): a proxy of the engage Worker's admin routes.
+  ['GET', /^\/v1\/comments\/feed$/, commentsFeedRoute],
+  ['GET', /^\/v1\/comments$/, commentsListRoute],
+  ['POST', /^\/v1\/comments\/([0-9]{1,15})\/approve$/, commentApproveRoute],
+  ['POST', /^\/v1\/comments\/([0-9]{1,15})\/spam$/, commentSpamRoute],
+  ['POST', /^\/v1\/comments\/([0-9]{1,15})\/delete$/, commentDeleteRoute],
+  ['POST', /^\/v1\/comments\/([0-9]{1,15})\/reply$/, commentReplyRoute],
+  // The newsletter's subscribers (the owner only, enforced in subscribers.js).
+  ['GET', /^\/v1\/subscribers\/feed$/, subscribersFeedRoute],
+  ['GET', /^\/v1\/subscribers$/, subscribersListRoute],
+  ['POST', /^\/v1\/subscribers\/add$/, subscribersAddRoute],
+  ['POST', /^\/v1\/subscribers\/([0-9]{1,15})\/unsubscribe$/, subscriberUnsubscribeRoute],
+  ['POST', /^\/v1\/subscribers\/([0-9]{1,15})\/remove$/, subscriberRemoveRoute],
+];
+
+// The AI tools of the editor, the same for every kind of website (src/ai.js): what is ready, a writer's stream handed on
+// untouched, a picture. Who may use them is the setting AI_ACCESS, enforced in ai.js.
+const AI_ROUTES = [
+  ['GET', /^\/v1\/ai$/, aiRoute],
+  ['POST', /^\/v1\/ai\/text$/, aiTextRoute],
+  ['POST', /^\/v1\/ai\/image$/, aiImageRoute],
+];
 
 // [method, path RegExp, handler(request, match, env, ctx)]
 // Every route that needs a session calls requireSession(), which also applies the first-login setup gate.
@@ -121,6 +154,9 @@ const ROUTES = [
   ['PUT', /^\/v1\/site\/settings\/([a-z]{1,20})$/, putSettingsRoute],
   ['GET', /^\/v1\/site\/pictures$/, getPicturesRoute],
   ['PUT', /^\/v1\/site\/pictures$/, putPicturesRoute],
+  // The pictures library of the first website (src/library.js): the list, and the removal of an article picture nothing uses.
+  ['GET', /^\/v1\/library$/, listLibraryRoute],
+  ['DELETE', /^\/v1\/library\/(.{1,200})$/, deleteLibraryRoute],
   ['GET', /^\/v1\/pages$/, listPagesRoute],
   ['GET', /^\/v1\/pages\/([a-z0-9-]{1,80})$/, getPageRoute],
   ['PUT', /^\/v1\/pages\/([a-z0-9-]{1,80})$/, putPageRoute],
@@ -158,13 +194,8 @@ const ROUTES = [
   ['POST', /^\/v1\/drafts\/([A-Za-z0-9_-]{1,64})\/publish$/, publishRoute],
   ['GET', /^\/v1\/status\/([^/]{1,100})$/, statusRoute],
   ['GET', /^\/v1\/readiness$/, readinessRoute],
-  // Comments from the website (owner and admin, enforced in comments.js): a proxy of the engage Worker's admin routes.
-  ['GET', /^\/v1\/comments\/feed$/, commentsFeedRoute],
-  ['GET', /^\/v1\/comments$/, commentsListRoute],
-  ['POST', /^\/v1\/comments\/([0-9]{1,15})\/approve$/, commentApproveRoute],
-  ['POST', /^\/v1\/comments\/([0-9]{1,15})\/spam$/, commentSpamRoute],
-  ['POST', /^\/v1\/comments\/([0-9]{1,15})\/delete$/, commentDeleteRoute],
-  ['POST', /^\/v1\/comments\/([0-9]{1,15})\/reply$/, commentReplyRoute],
+  ...READER_ROUTES,
+  ...AI_ROUTES,
   // Settings > Connections (owner only, enforced in settings.js): the key vault.
   ['GET', /^\/v1\/settings\/connections$/, connectionsRoute],
   ['POST', /^\/v1\/settings\/step-up$/, stepUpRoute],
@@ -191,10 +222,21 @@ const ROUTES = [
   ['GET', /^\/v1\/stats\/cloudflare\/dims$/, cloudflareDimsRoute],
 ];
 
+// What only the second kind of website has beside its posts: its settings (a few keys of three files of its repository), the
+// pictures library of /media/inline, the readers' reactions and the Red List check of the editor.
+const WILDLIFE_MORE = [
+  ...WILDLIFE_SITE_ROUTES,
+  ...WILDLIFE_MEDIA_ROUTES,
+  ['GET', /^\/v1\/audience\/reactions$/, reactionsRoute],
+  ['POST', /^\/v1\/iucn\/verify$/, iucnVerifyRoute],
+];
+
+const SITE_TABLES = { mayobe: ROUTES, wildlife: [...WILDLIFE_ROUTES, ...WILDLIFE_MORE, ...READER_ROUTES, ...AI_ROUTES] };
+
 export default {
   async fetch(request, env, ctx) {
     try {
-      return (await routeSite({ mayobe: ROUTES, wildlife: WILDLIFE_ROUTES }, request, env, ctx)) ?? (await route(ROUTES, request, env, ctx));
+      return (await routeSite(SITE_TABLES, request, env, ctx)) ?? (await guardFirstSite(request, env)) ?? (await route(ROUTES, request, env, ctx));
     } catch {
       return error(500, 'server_error');
     }

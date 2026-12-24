@@ -75,7 +75,7 @@
   .note { margin: 0 0 1rem; font-size: 0.875rem; color: var(--t-text-muted); }
   .field { display: grid; gap: 0.25rem; margin-bottom: 0.75rem; }
   .field label { font-size: 0.8125rem; font-weight: 500; color: var(--t-text-muted); }
-  .field input { min-height: 2.5rem; padding: 0.5rem 0.75rem; font: inherit; color: var(--t-text); background: var(--t-page); border: 1px solid var(--t-border); border-radius: 8px; }
+  .field input { min-height: 2.5rem; padding: 0.5rem 0.75rem; font: inherit; color: var(--t-text); background: var(--t-page); border: 1px solid var(--t-border); border-radius: var(--radius-sm); }
   .field input:focus { outline: 2px solid var(--t-focus); outline-offset: 0; }
   .err { margin: 0; font-size: 0.875rem; font-weight: 500; color: var(--t-danger); }
 </style>

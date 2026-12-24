@@ -34,6 +34,7 @@ let ownerWin: Page;
 
 const db = (run: (d: DatabaseSync) => void) => {
   const d = new DatabaseSync(join(server.dataDir, 'cms.sqlite'));
+  d.exec('PRAGMA busy_timeout = 5000'); // the server may be writing at this moment
   try {
     run(d);
   } finally {

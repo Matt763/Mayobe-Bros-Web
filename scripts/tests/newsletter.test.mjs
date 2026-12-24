@@ -2118,3 +2118,510 @@ test('solutions announcement: with real limits (50 D1 calls and fetches a run) e
   const keys = sent.map((m) => m.headers['Idempotency-Key']);
   assert.equal(new Set(keys).size, keys.length);
 });
+
+// ---- subscriber routes for the admin app (2026-12-23): people, feed, add, people/:id ----
+const SUBSCRIBED = 'You are subscribed to Mayobe Bros';
+const SUBSCRIBED_LINES = ['You are subscribed to the Mayobe Bros newsletter and will receive updates by email.', 'The Mayobe Bros team added this address to the list.',
+  'You can stop at any time with the unsubscribe link at the bottom of every email.'];
+const NOON = Date.UTC(2026, 11, 23, 12, 5); // a fixed time for the tests that pin the clock
+const subRow = (email) => rows('SELECT * FROM newsletter_subscribers WHERE email = ?', email)[0];
+const add = (emails, over = {}) => admin('/v1/admin/newsletter/add', { method: 'POST', body: { emails, welcome: false, source: 'manual', ...over } });
+const person = (id, action) => admin(`/v1/admin/newsletter/people/${id}`, { method: 'POST', body: { action } });
+const nlSnap = () => JSON.stringify(['newsletter_subscribers', 'newsletter_tokens', 'newsletter_deliveries', 'mail_budget'].map((t) => rows(`SELECT * FROM ${t}`)));
+const setSource = (id, source) => env.DB.raw.prepare('UPDATE newsletter_subscribers SET source = ? WHERE id = ?').run(source, id);
+// env.DB with a count of D1 calls (each first/all/run, each batch) and the most values bound to one statement (D1 allows 100)
+function watchedDB() {
+  const base = env.DB;
+  const seen = { calls: 0, maxParams: 0 };
+  const wrap = (st) => ({
+    inner: st,
+    bind: (...a) => { seen.maxParams = Math.max(seen.maxParams, a.length); return wrap(st.bind(...a)); },
+    first: (...a) => { seen.calls++; return st.first(...a); },
+    all: (...a) => { seen.calls++; return st.all(...a); },
+    run: (...a) => { seen.calls++; return st.run(...a); },
+  });
+  return { db: { prepare: (sql) => wrap(base.prepare(sql)), batch: (l) => { seen.calls++; return base.batch(l.map((x) => x.inner || x)); }, raw: base.raw }, seen, base };
+}
+
+test('the admin app routes are 401 without the token and change nothing', async () => {
+  const id = addSub('victim@example.com');
+  const before = nlSnap();
+  const routes = [['GET', '/v1/admin/newsletter/people'], ['GET', '/v1/admin/newsletter/feed'],
+    ['POST', '/v1/admin/newsletter/add', { emails: ['new@example.com'], welcome: true, source: 'manual' }], ['POST', `/v1/admin/newsletter/people/${id}`, { action: 'remove' }]];
+  for (const [method, p, body] of routes) {
+    for (const token of [null, 'wrong-token-wrong-token']) assert.deepEqual(await admin(p, { method, body, token }), { status: 401, json: { error: 'Unauthorized.' } }, p);
+  }
+  assert.equal(nlSnap(), before);
+  assert.equal(sent.length, 0);
+});
+
+test('people: newest first, seven fields a row and nothing else, the view filter, and the counts of the whole list', async () => {
+  const t = Date.now();
+  const a = addSub('a@example.com', { created: t - 5000, confirmed: t - 4000 });
+  const p = addSub('p@example.com', { status: 'pending', created: t - 3000 });
+  const u = addSub('u@example.com', { status: 'unsubscribed', created: t - 9000, confirmed: t - 8000, unsubscribed: t - 1000 });
+  const m = addSub('m@example.com', { created: t - 500, confirmed: t - 500 });
+  setSource(m, 'manual');
+  await unsubscribeKit(env, a);
+  const counts = { active: 2, pending: 1, unsubscribed: 1 };
+  const all = await admin('/v1/admin/newsletter/people?view=all');
+  assert.equal(all.status, 200);
+  assert.deepEqual(all.json, { view: 'all', rows: [
+    { id: m, email: 'm@example.com', status: 'active', source: 'manual', at: t - 500, confirmedAt: t - 500, unsubscribedAt: null },
+    { id: u, email: 'u@example.com', status: 'unsubscribed', source: 'site', at: t - 9000, confirmedAt: t - 8000, unsubscribedAt: t - 1000 },
+    { id: p, email: 'p@example.com', status: 'pending', source: 'site', at: t - 3000, confirmedAt: null, unsubscribedAt: null },
+    { id: a, email: 'a@example.com', status: 'active', source: 'site', at: t - 5000, confirmedAt: t - 4000, unsubscribedAt: null },
+  ], next: null, counts });
+  assert.ok(!/hash|token|email_key/i.test(JSON.stringify(all.json)));
+  const list = async (query) => { const r = (await admin(`/v1/admin/newsletter/people${query}`)).json; return [r.view, r.rows.map((x) => x.email), r.counts]; };
+  const actives = ['m@example.com', 'a@example.com'];
+  assert.deepEqual(await list(''), ['active', actives, counts], 'no view is the active list');
+  assert.deepEqual(await list('?view=active'), ['active', actives, counts]);
+  assert.deepEqual(await list('?view=pending'), ['pending', ['p@example.com'], counts]);
+  assert.deepEqual(await list('?view=unsubscribed'), ['unsubscribed', ['u@example.com'], counts]);
+  assert.deepEqual(await list('?view=deleted'), ['active', actives, counts], 'an unknown view answers as active');
+});
+
+test('people: pages joined by `next` and `before` reach every row once; limit is 50 unless given and stops at 100', async () => {
+  const ids = [];
+  for (let i = 0; i < 120; i++) ids.push(addSub(`r${i}@example.com`));
+  const get = async (query = '') => (await admin(`/v1/admin/newsletter/people${query}`)).json;
+  const first = await get();
+  assert.equal(first.rows.length, 50);
+  assert.equal(first.next, first.rows.at(-1).id);
+  assert.equal((await get('?limit=1000')).rows.length, 100);
+  assert.equal((await get('?limit=0')).rows.length, 1);
+  assert.equal((await get('?limit=abc')).rows.length, 50);
+  assert.deepEqual((await get('?before=abc&limit=2')).rows.map((x) => x.id), [ids[119], ids[118]], 'a before that is not a number is ignored');
+  const seen = [];
+  let before = null;
+  let pages = 0;
+  do {
+    const r = await get(`?limit=25${before ? `&before=${before}` : ''}`);
+    seen.push(...r.rows.map((x) => x.id));
+    before = r.next;
+    pages++;
+  } while (before !== null && pages < 20);
+  assert.equal(pages, 5);
+  assert.deepEqual(seen, [...ids].reverse());
+  const p1 = await get('?limit=60');
+  const p2 = await get(`?limit=60&before=${p1.next}`);
+  assert.deepEqual([p1.rows.length, p2.rows.length, p2.next], [60, 60, null], 'a last page that is exactly full has no next');
+});
+
+test('people: q finds a part of the address in any letter case, takes % and _ as plain characters, and is refused over 100 characters', async () => {
+  for (const e of ['asha.juma@example.com', 'juma_k@example.org', 'jumak@example.org', 'jumaxk@example.org', '100%sure@example.com', 'other@example.net']) addSub(e);
+  addSub('juma.waiting@example.com', { status: 'pending' });
+  const find = async (q, more = '') => (await admin(`/v1/admin/newsletter/people?q=${encodeURIComponent(q)}${more}`)).json.rows.map((x) => x.email).sort();
+  assert.deepEqual(await find('JUMA'), ['asha.juma@example.com', 'juma_k@example.org', 'jumak@example.org', 'jumaxk@example.org']);
+  assert.deepEqual(await find('juma', '&view=all'), ['asha.juma@example.com', 'juma.waiting@example.com', 'juma_k@example.org', 'jumak@example.org', 'jumaxk@example.org']);
+  assert.deepEqual(await find('juma', '&view=pending'), ['juma.waiting@example.com']);
+  assert.deepEqual(await find('juma_k'), ['juma_k@example.org'], '_ is not "any one character"');
+  assert.deepEqual(await find('%'), ['100%sure@example.com'], '% is not "anything"');
+  assert.deepEqual(await find('0%s'), ['100%sure@example.com']);
+  assert.deepEqual(await find('a%m'), []);
+  assert.deepEqual(await find('@example.org'), ['juma_k@example.org', 'jumak@example.org', 'jumaxk@example.org']);
+  assert.deepEqual(await find('  Example.NET '), ['other@example.net'], 'spaces around the text are dropped');
+  for (const none of ['nobody', "' OR 1=1 --", '\\', '\\%', '*']) assert.deepEqual(await find(none), [], none);
+  assert.deepEqual(await find(''), (await find('', '&view=active')), 'an empty q filters nothing');
+  const r = await admin('/v1/admin/newsletter/people?q=juma&limit=1');
+  assert.deepEqual([r.json.rows.length, typeof r.json.next, r.json.counts], [1, 'number', { active: 6, pending: 1, unsubscribed: 0 }], 'q pages like any list; the counts are those of the whole list');
+  assert.equal((await admin(`/v1/admin/newsletter/people?q=${'a'.repeat(100)}`)).status, 200);
+  const long = await admin(`/v1/admin/newsletter/people?q=${'a'.repeat(101)}`);
+  assert.equal(long.status, 400);
+  assert.equal(typeof long.json.error, 'string');
+});
+
+test('feed: no since is a baseline; with since it counts the readers who confirmed on the site after it, up to 10 seconds ago', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON });
+  addSub('old@example.com', { confirmed: NOON - 60000 });
+  addSub('new1@example.com', { confirmed: NOON - 30000 });
+  addSub('new2@example.com', { confirmed: NOON - 10000 }); // exactly 10 seconds ago: counted
+  addSub('justnow@example.com', { confirmed: NOON - 9999 }); // inside the last 10 seconds: left for the next call
+  addSub('waiting@example.com', { status: 'pending' });
+  addSub('gone@example.com', { status: 'unsubscribed', confirmed: NOON - 20000, unsubscribed: NOON - 15000 });
+  setSource(addSub('byhand@example.com', { confirmed: NOON - 20000 }), 'manual');
+  setSource(addSub('imported@example.com', { confirmed: NOON - 20000 }), 'import');
+  const counts = { active: 6, pending: 1, unsubscribed: 1 };
+  assert.deepEqual(await admin('/v1/admin/newsletter/feed'), { status: 200, json: { latest: NOON - 10000, fresh: 0, total: 6, counts } });
+  const r = await admin(`/v1/admin/newsletter/feed?since=${NOON - 45000}`);
+  assert.deepEqual(r, { status: 200, json: { latest: NOON - 10000, fresh: 2, total: 6, counts } }, 'not the pending, unsubscribed, hand-added or imported rows');
+  assert.equal((await admin(`/v1/admin/newsletter/feed?since=${NOON - 30000}`)).json.fresh, 1, 'a reader confirmed exactly at since was counted by the call before');
+  assert.equal((await admin(`/v1/admin/newsletter/feed?since=${r.json.latest}`)).json.fresh, 0);
+  assert.equal((await admin('/v1/admin/newsletter/feed?since=0')).json.fresh, 3);
+  t.mock.timers.setTime(NOON + 5000);
+  const later = await admin(`/v1/admin/newsletter/feed?since=${r.json.latest}`);
+  assert.deepEqual([later.json.latest, later.json.fresh], [NOON - 5000, 1], 'the reader of the last 10 seconds is counted by the next call, once');
+  assert.equal((await admin(`/v1/admin/newsletter/feed?since=${later.json.latest}`)).json.fresh, 0);
+});
+
+test('feed: a since that is not a whole number from 0 to Number.MAX_SAFE_INTEGER is a 400', async () => {
+  addSub('a@example.com');
+  for (const bad of ['', 'abc', '-1', '1.5', '1e3', ' 5', '+5', '0x10', '9007199254740992', '99999999999999999999', 'null', 'undefined']) {
+    const r = await admin(`/v1/admin/newsletter/feed?since=${encodeURIComponent(bad)}`);
+    assert.equal(r.status, 400, JSON.stringify(bad));
+    assert.equal(typeof r.json.error, 'string');
+  }
+  assert.equal((await admin('/v1/admin/newsletter/feed?since=1&since=2')).status, 400, 'two values');
+  for (const ok of ['0', '7', String(Number.MAX_SAFE_INTEGER)]) assert.equal((await admin(`/v1/admin/newsletter/feed?since=${ok}`)).status, 200, ok);
+});
+
+test('add: a new address is active at once, with confirmed = created = now and the source given; no mail unless asked', async () => {
+  const t0 = Date.now();
+  const r = await add(['  Reader@Example.COM '], { source: 'import' });
+  const t1 = Date.now();
+  assert.deepEqual(r, { status: 200, json: { results: [{ email: 'reader@example.com', outcome: 'added', mail: 'none' }], mailed: 0, notMailed: 0 } });
+  const s = subRow('reader@example.com');
+  assert.deepEqual([s.status, s.source, s.email_key, s.unsubscribed, s.farewell_sent], ['active', 'import', 'reader@example.com', null, 0]);
+  assert.equal(s.created, s.confirmed);
+  assert.ok(s.confirmed >= t0 && s.confirmed <= t1, `${t0} <= ${s.confirmed} <= ${t1}`);
+  assert.equal(sent.length, 0);
+  assert.equal(count('newsletter_tokens'), 0);
+  assert.equal(count('mail_budget'), 0);
+  assert.equal(subRow((await add(['typed@example.com'], { source: 'manual' })).json.results[0].email).source, 'manual');
+  await sub('formreader@example.com');
+  assert.equal(subRow('formreader@example.com').source, 'site', 'the public form keeps the default');
+});
+
+test('add: every address is cleaned like the public form; an invalid one and a repeat of the same inbox are reported and not stored', async () => {
+  const long = `${'x'.repeat(300)}@example.com`;
+  const r = await add(['Foo.Bar+news@gmail.com', 'foobar@googlemail.com', 'not an address', '', long, 'ok@example.com', 'OK@example.com ', 'bad\u0007@example.com']);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.results, [
+    { email: 'foo.bar+news@gmail.com', outcome: 'added', mail: 'none' },
+    { email: 'foobar@googlemail.com', outcome: 'already', mail: 'none' },
+    { email: 'not an address', outcome: 'invalid', mail: 'none' },
+    { email: '', outcome: 'invalid', mail: 'none' },
+    { email: long.slice(0, 254), outcome: 'invalid', mail: 'none' },
+    { email: 'ok@example.com', outcome: 'added', mail: 'none' },
+    { email: 'ok@example.com', outcome: 'already', mail: 'none' },
+    { email: 'bad\u0007@example.com', outcome: 'invalid', mail: 'none' },
+  ]);
+  assert.deepEqual(rows('SELECT email, email_key FROM newsletter_subscribers ORDER BY id').map((x) => [x.email, x.email_key]), [['foo.bar+news@gmail.com', 'foobar@gmail.com'], ['ok@example.com', 'ok@example.com']]);
+  const none = await add(['nope', 'still nope']);
+  assert.deepEqual(none.json.results.map((x) => x.outcome), ['invalid', 'invalid'], 'a request with no usable address is answered, not refused');
+  assert.equal(count('newsletter_subscribers'), 2);
+});
+
+test('add: an address on the do-not-email list is refused, also when it is the stored address of a row; nothing is stored or changed', async () => {
+  env.DB.raw.exec("INSERT INTO suppressed(email, reason, created) VALUES('bounced@example.com', 'bounce', 1), ('held@example.com', 'complaint', 1)");
+  addSub('held@example.com', { status: 'pending' });
+  const before = nlSnap();
+  const refused = await add(['Bounced@example.com', 'held+x@example.com'], { welcome: true, again: true });
+  assert.deepEqual(refused.json, { results: [{ email: 'bounced@example.com', outcome: 'suppressed', mail: 'none' }, { email: 'held+x@example.com', outcome: 'suppressed', mail: 'none' }], mailed: 0, notMailed: 0 });
+  assert.equal(nlSnap(), before);
+  assert.equal(sent.length, 0);
+  const mixed = await add(['bounced@example.com', 'fine@example.com'], { welcome: true });
+  assert.deepEqual(mixed.json.results.map((x) => [x.email, x.outcome, x.mail]), [['bounced@example.com', 'suppressed', 'none'], ['fine@example.com', 'added', 'sent']]);
+  assert.deepEqual(sent.map(to), ['fine@example.com']);
+  assert.equal(subRow('held@example.com').status, 'pending');
+});
+
+test('add: a pending address becomes active (confirmed now, source kept) and its emailed confirm link is dead', async () => {
+  await sub('waiting@example.com');
+  const token = tokenFrom(sent[0], 'newsletter/#c=');
+  sent.length = 0;
+  const was = subRow('waiting@example.com');
+  const t0 = Date.now();
+  const r = await add(['Waiting@example.com'], { source: 'manual' });
+  assert.deepEqual(r.json, { results: [{ email: 'waiting@example.com', outcome: 'confirmed', mail: 'none' }], mailed: 0, notMailed: 0 });
+  const s = subRow('waiting@example.com');
+  assert.deepEqual([s.id, s.status, s.source, s.created], [was.id, 'active', 'site', was.created]);
+  assert.ok(s.confirmed >= t0 && s.confirmed <= Date.now());
+  assert.equal(count('newsletter_tokens'), 0, 'the confirm token is deleted');
+  assert.deepEqual(await call('/v1/newsletter/confirm', { body: { token } }), { status: 404, json: { error: 'Link is invalid or expired.' } });
+  assert.equal(sent.length, 0, 'and the dead link sends no welcome');
+});
+
+test('add: an address already on the list is left exactly as it is, with no mail', async () => {
+  const id = addSub('here@example.com');
+  await unsubscribeKit(env, id);
+  const before = nlSnap();
+  const r = await add(['here@example.com', 'HERE+tag@example.com'], { welcome: true, source: 'import', again: true });
+  assert.deepEqual(r.json, { results: [{ email: 'here@example.com', outcome: 'already', mail: 'none' }, { email: 'here+tag@example.com', outcome: 'already', mail: 'none' }], mailed: 0, notMailed: 0 });
+  assert.deepEqual((await add(['here+other@example.com'], { welcome: true })).json.results, [{ email: 'here+other@example.com', outcome: 'already', mail: 'none' }], 'another spelling of the same inbox');
+  assert.equal(nlSnap(), before);
+  assert.equal(sent.length, 0);
+});
+
+test('add: an unsubscribed address stays unsubscribed unless again is exactly true; then it is active again and its old tokens are gone', async () => {
+  const t = Date.now();
+  const id = addSub('left@example.com', { status: 'unsubscribed', confirmed: t - 9000, unsubscribed: t - 5000 });
+  env.DB.raw.prepare('UPDATE newsletter_subscribers SET farewell_sent = 1 WHERE id = ?').run(id);
+  await unsubscribeKit(env, id); // the unsubscribe link of an earlier email
+  env.DB.raw.exec(`INSERT INTO newsletter_deliveries(slug, subscriber_id, status, at) VALUES('old-post', ${id}, 'sent', 1)`);
+  const before = nlSnap();
+  for (const over of [{}, { again: false }, { welcome: true }, { welcome: true, again: false, source: 'import' }]) {
+    assert.deepEqual((await add(['left@example.com'], over)).json, { results: [{ email: 'left@example.com', outcome: 'unsubscribed', mail: 'none' }], mailed: 0, notMailed: 0 }, JSON.stringify(over));
+  }
+  for (const again of ['true', 1, null, 'yes']) assert.equal((await add(['left@example.com'], { again })).status, 400, `again: ${JSON.stringify(again)}`);
+  assert.equal(nlSnap(), before, 'nothing changed');
+  assert.equal(sent.length, 0);
+  const t0 = Date.now();
+  const r = await add(['left@example.com'], { again: true, source: 'import' });
+  assert.deepEqual(r.json, { results: [{ email: 'left@example.com', outcome: 'resubscribed', mail: 'none' }], mailed: 0, notMailed: 0 });
+  const s = subRow('left@example.com');
+  assert.deepEqual([s.id, s.status, s.unsubscribed, s.farewell_sent, s.source], [id, 'active', null, 0, 'import']);
+  assert.ok(s.confirmed >= t0 && s.confirmed <= Date.now());
+  assert.equal(count('newsletter_tokens'), 0, 'the old tokens are deleted');
+  assert.equal(count('newsletter_deliveries'), 1, 'what was sent before stays recorded, so no article goes out twice');
+});
+
+test('add with welcome: each added or confirmed address gets one "you are subscribed" email with its own unsubscribe link; the others get none', async () => {
+  addSub('waiting@example.com', { status: 'pending' });
+  addSub('here@example.com');
+  addSub('left@example.com', { status: 'unsubscribed', unsubscribed: Date.now() - 1000 });
+  env.DB.raw.exec("INSERT INTO suppressed(email, reason, created) VALUES('bounced@example.com', 'bounce', 1)");
+  const r = await add(['new@example.com', 'waiting+x@example.com', 'here@example.com', 'left@example.com', 'bounced@example.com'], { welcome: true });
+  assert.deepEqual(r.json, { results: [
+    { email: 'new@example.com', outcome: 'added', mail: 'sent' },
+    { email: 'waiting+x@example.com', outcome: 'confirmed', mail: 'sent' },
+    { email: 'here@example.com', outcome: 'already', mail: 'none' },
+    { email: 'left@example.com', outcome: 'unsubscribed', mail: 'none' },
+    { email: 'bounced@example.com', outcome: 'suppressed', mail: 'none' },
+  ], mailed: 2, notMailed: 0 });
+  assert.deepEqual(sent.map(to), ['new@example.com', 'waiting@example.com'], 'the mail goes to the address on the row, never to a typed variant');
+  for (const m of sent) {
+    assert.equal(m.body.subject, SUBSCRIBED);
+    for (const line of SUBSCRIBED_LINES) assert.ok(m.body.text.includes(line) && m.body.html.includes(line), line);
+    const owner = subRow(to(m));
+    const u = tokenFrom(m, 'newsletter/#u=');
+    assert.equal(rows("SELECT subscriber_id FROM newsletter_tokens WHERE hash = ? AND kind = 'unsub'", sha(u))[0].subscriber_id, owner.id);
+    assert.deepEqual(unsubAnchors(m.body.html), [`https://mayobebros.com/newsletter/#u=${u}`]);
+    assert.ok(m.body.text.includes(`Unsubscribe: https://mayobebros.com/newsletter/#u=${u}`));
+    assert.equal(m.body.headers['List-Unsubscribe'], `<https://worker.test/v1/newsletter/one-click?t=${u}>`);
+    assert.equal(m.body.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+    assert.match(m.headers['Idempotency-Key'], new RegExp(`^nl-added-${owner.id}-\\d+$`));
+    assert.ok(!/\+x|waiting|new@/.test(m.body.html + m.body.text), 'no address and nothing typed is in the mail');
+  }
+  assert.equal(new Set(sent.map((m) => m.headers['Idempotency-Key'])).size, 2);
+  assert.equal(rows("SELECT n FROM mail_budget WHERE kind = 'news'")[0].n, 2, 'they use the news slice');
+  // the link in the mail really unsubscribes that reader
+  const u = tokenFrom(sent[0], 'newsletter/#u=');
+  assert.equal((await call('/v1/newsletter/unsubscribe', { body: { token: u } })).status, 200);
+  assert.equal(subRow('new@example.com').status, 'unsubscribed');
+});
+
+test('add with welcome and again: a reader who was added, left and is added back gets the email again under a new key', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON });
+  assert.deepEqual((await add(['back@example.com'], { welcome: true })).json.results, [{ email: 'back@example.com', outcome: 'added', mail: 'sent' }]);
+  const id = subRow('back@example.com').id;
+  t.mock.timers.setTime(NOON + 60000);
+  assert.equal((await person(id, 'unsubscribe')).status, 200);
+  t.mock.timers.setTime(NOON + 120000);
+  assert.deepEqual((await add(['back@example.com'], { welcome: true, again: true })).json, { results: [{ email: 'back@example.com', outcome: 'resubscribed', mail: 'sent' }], mailed: 1, notMailed: 0 });
+  assert.deepEqual(sent.map((m) => [m.body.subject, to(m), m.headers['Idempotency-Key']]), [[SUBSCRIBED, 'back@example.com', `nl-added-${id}-${NOON}`], [SUBSCRIBED, 'back@example.com', `nl-added-${id}-${NOON + 120000}`]]);
+  assert.equal(subRow('back@example.com').confirmed, NOON + 120000);
+});
+
+test('add with welcome: a full news slice, a Resend failure or no mail key still adds the address and says the mail was skipped; it is not retried', async () => {
+  env.MAIL_TEST_DAY = '2030-03-01';
+  for (let i = 0; i < 34; i++) assert.equal(await takeBudget(env, 'news'), true);
+  let r = await add(['one@example.com', 'two@example.com'], { welcome: true }); // one unit is left
+  assert.deepEqual(r.json, { results: [{ email: 'one@example.com', outcome: 'added', mail: 'sent' }, { email: 'two@example.com', outcome: 'added', mail: 'skipped' }], mailed: 1, notMailed: 1 });
+  assert.equal(subRow('two@example.com').status, 'active');
+  env.MAIL_TEST_DAY = '2030-03-02';
+  resendFn = () => new Response('{"message":"boom"}', { status: 500 });
+  r = await add(['three@example.com'], { welcome: true });
+  assert.deepEqual(r.json, { results: [{ email: 'three@example.com', outcome: 'added', mail: 'skipped' }], mailed: 0, notMailed: 1 });
+  resendFn = () => { throw new Error('network down'); };
+  r = await add(['four@example.com'], { welcome: true });
+  assert.deepEqual(r.json.results, [{ email: 'four@example.com', outcome: 'added', mail: 'skipped' }]);
+  assert.equal(rows("SELECT n FROM mail_budget WHERE day = '2030-03-02' AND kind = 'news'")[0].n, 0, 'a send Resend did not take gives its unit back');
+  resendFn = null;
+  delete env.RESEND_API_KEY;
+  const before = sent.length;
+  r = await add(['five@example.com'], { welcome: true });
+  assert.deepEqual(r.json, { results: [{ email: 'five@example.com', outcome: 'added', mail: 'skipped' }], mailed: 0, notMailed: 1 });
+  assert.equal(sent.length, before);
+  assert.equal(rows('SELECT 1 FROM newsletter_tokens WHERE subscriber_id = ?', subRow('five@example.com').id).length, 0, 'no link is made for a mail that cannot go');
+  env.RESEND_API_KEY = 're_test_key';
+  r = await add(['two@example.com', 'five@example.com'], { welcome: true });
+  assert.deepEqual(r.json, { results: [{ email: 'two@example.com', outcome: 'already', mail: 'none' }, { email: 'five@example.com', outcome: 'already', mail: 'none' }], mailed: 0, notMailed: 0 });
+  assert.equal(sent.length, before);
+});
+
+test('add: more than 5 addresses with welcome on, more than 50 in all, or a malformed body is a 400 and stores nothing; 5 with welcome is allowed', async () => {
+  const six = Array.from({ length: 6 }, (_, i) => `w${i}@example.com`);
+  const one = ['a@example.com'];
+  const bad = [
+    { emails: six, welcome: true, source: 'manual' },
+    { emails: Array.from({ length: 51 }, (_, i) => `m${i}@example.com`), welcome: false, source: 'import' },
+    { emails: [], welcome: false, source: 'manual' },
+    { emails: 'a@example.com', welcome: false, source: 'manual' },
+    { emails: { 0: 'a@example.com', length: 1 }, welcome: false, source: 'manual' },
+    { emails: ['a@example.com', 5], welcome: false, source: 'manual' },
+    { emails: ['a@example.com', null], welcome: false, source: 'manual' },
+    { emails: ['a@example.com', ['b@example.com']], welcome: false, source: 'manual' },
+    { emails: [`${'x'.repeat(309)}@example.com`], welcome: false, source: 'manual' }, // 321 characters
+    { welcome: false, source: 'manual' },
+    { emails: one, welcome: false },
+    { emails: one, welcome: false, source: 'site' },
+    { emails: one, welcome: false, source: 'MANUAL' },
+    { emails: one, welcome: false, source: ['manual'] },
+    { emails: one, source: 'manual' },
+    { emails: one, welcome: 'true', source: 'manual' },
+    { emails: one, welcome: 1, source: 'manual' },
+    { emails: one, welcome: null, source: 'manual' },
+    [{ emails: one, welcome: false, source: 'manual' }],
+  ];
+  for (const body of bad) {
+    const r = await admin('/v1/admin/newsletter/add', { method: 'POST', body });
+    assert.equal(r.status, 400, JSON.stringify(body).slice(0, 90));
+    assert.equal(typeof r.json.error, 'string');
+  }
+  assert.equal(count('newsletter_subscribers'), 0);
+  assert.equal(sent.length, 0);
+  assert.equal((await add([`${'x'.repeat(308)}@example.com`])).json.results[0].outcome, 'invalid', '320 characters is read (and is not an address)');
+  const five = await add(six.slice(0, 5), { welcome: true });
+  assert.deepEqual([five.status, five.json.mailed, five.json.notMailed, sent.length], [200, 5, 0, 5]);
+});
+
+test('add: 50 addresses in one request (a body far over 4,000 characters) cost one D1 read and one D1 write, each statement under 100 bound values', async () => {
+  addSub('reader003@sub.example.com', { status: 'pending' });
+  const left = addSub('reader007@sub.example.com', { status: 'unsubscribed', unsubscribed: Date.now() - 1000 });
+  await unsubscribeKit(env, left);
+  env.DB.raw.exec("INSERT INTO suppressed(email, reason, created) VALUES('reader011@sub.example.com', 'bounce', 1)");
+  const emails = Array.from({ length: 50 }, (_, i) => `reader${String(i).padStart(3, '0')}@${i === 3 || i === 7 || i === 11 ? '' : 'a-long-department-name.a-long-faculty-name.a-long-university-name.'}sub.example.com`);
+  assert.ok(JSON.stringify({ emails }).length > 4000);
+  const { db, seen, base } = watchedDB();
+  env.DB = db;
+  const r = await add(emails, { source: 'import', again: true });
+  env.DB = base;
+  assert.equal(r.status, 200);
+  const outcomes = r.json.results.map((x) => x.outcome);
+  assert.deepEqual([outcomes[3], outcomes[7], outcomes[11]], ['confirmed', 'resubscribed', 'suppressed']);
+  assert.equal(outcomes.filter((x) => x === 'added').length, 47);
+  assert.deepEqual(r.json.results.map((x) => x.email), emails, 'one answer per address, in the order given');
+  assert.equal(rows("SELECT COUNT(*) AS n FROM newsletter_subscribers WHERE status = 'active'")[0].n, 49);
+  assert.equal(rows("SELECT COUNT(*) AS n FROM newsletter_subscribers WHERE source = 'import'")[0].n, 48, 'the 47 new rows and the one added back');
+  assert.equal(count('newsletter_tokens'), 0);
+  // 2 for the admin limits, 1 read, 1 write (hit() adds a clean-up about once in fifty calls)
+  assert.ok(seen.calls <= 5, `D1 calls: ${seen.calls}`);
+  assert.ok(seen.maxParams <= 100, `bound values in one statement: ${seen.maxParams}`);
+});
+
+test('add with welcome on 5 addresses, and each other new route, stays far under the 50 subrequests of one invocation', async () => {
+  const id = addSub('someone@example.com');
+  let fetches = 0;
+  const cost = async (job) => {
+    const { db, seen, base } = watchedDB();
+    env.DB = db; fetches = 0; onFetch = () => { fetches++; };
+    const r = await job();
+    env.DB = base; onFetch = null;
+    assert.equal(r.status, 200);
+    return seen.calls + fetches;
+  };
+  const five = await cost(() => add(Array.from({ length: 5 }, (_, i) => `n${i}@example.com`), { welcome: true }));
+  assert.equal(sent.length, 5);
+  assert.ok(five <= 26, `add with 5 mails: ${five}`); // 2 limits + read + write + 5 x (link, do-not-email check, budget, Resend), and a rare clean-up
+  for (const [what, job] of [['people', () => admin('/v1/admin/newsletter/people?q=example&view=all')], ['feed', () => admin('/v1/admin/newsletter/feed?since=0')],
+    ['unsubscribe', () => person(id, 'unsubscribe')], ['remove', () => person(id, 'remove')]]) {
+    const n = await cost(job);
+    assert.ok(n <= 4, `${what}: ${n}`); // 2 limits + one batch
+  }
+});
+
+test('an address added by the team never gets an article announced before it was added, and gets the next one', async () => {
+  await seeded();
+  sendOn();
+  for (let i = 1; i <= 3; i++) addSub(`early${i}@example.com`);
+  searchList = [...OLD_LIST, entry('before-post', dayOf(-1))];
+  await run({ subrequestLimit: 14, now: Date.now() - 60000 }); // announced a minute ago; a short run, so it is still going out
+  const n = postMails().length;
+  assert.ok(n >= 1 && n < 3, `sent ${n}`);
+  assert.equal(rows("SELECT sent_at FROM newsletter_sent WHERE slug = 'before-post'")[0].sent_at, null, 'still being sent');
+  addSub('waiting@example.com', { status: 'pending' });
+  addSub('left@example.com', { status: 'unsubscribed', unsubscribed: Date.now() - 3 * 86400000 });
+  const r = await add(['late@example.com', 'late2@example.com', 'waiting@example.com', 'left@example.com'], { source: 'import', again: true });
+  assert.deepEqual(r.json.results.map((x) => x.outcome), ['added', 'added', 'confirmed', 'resubscribed']);
+  assert.deepEqual((await admin('/v1/admin/newsletter/count')).json.queue, [{ slug: 'before-post', sent: n, left: 3 - n }], 'the new addresses are not waiting for it');
+  await runAll();
+  assert.deepEqual(postMails().map(to).sort(), ['early1@example.com', 'early2@example.com', 'early3@example.com']);
+  assert.ok(rows("SELECT sent_at FROM newsletter_sent WHERE slug = 'before-post'")[0].sent_at > 0, 'finished without them');
+  assert.equal(rows("SELECT COUNT(*) AS n FROM newsletter_deliveries WHERE slug = 'before-post'")[0].n, 3);
+  sent.length = 0;
+  searchList = [...searchList, entry('after-post', dayOf(0))];
+  await runAll();
+  assert.deepEqual(postMails().map((m) => m.body.subject), Array(7).fill('New article: Title after-post'));
+  assert.deepEqual(postMails().map(to).sort(), ['early1@example.com', 'early2@example.com', 'early3@example.com', 'late2@example.com', 'late@example.com', 'left@example.com', 'waiting@example.com']);
+});
+
+test('people/:id unsubscribe: unsubscribed now with no goodbye email, now or later; a second call is a 200 that keeps the first time', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON });
+  const id = addSub('reader@example.com');
+  addSub('other@example.com');
+  const u = /#u=(.+)$/.exec((await unsubscribeKit(env, id)).pageUrl)[1]; // the link of an email this reader already has
+  assert.deepEqual(await person(id, 'unsubscribe'), { status: 200, json: { ok: true } });
+  let s = subRow('reader@example.com');
+  assert.deepEqual([s.status, s.unsubscribed, s.farewell_sent], ['unsubscribed', NOON, 1]);
+  assert.equal(subRow('other@example.com').status, 'active');
+  assert.equal(sent.length, 0, 'no goodbye email');
+  t.mock.timers.setTime(NOON + 60000);
+  assert.deepEqual(await person(id, 'unsubscribe'), { status: 200, json: { ok: true } });
+  s = subRow('reader@example.com');
+  assert.deepEqual([s.status, s.unsubscribed, s.farewell_sent], ['unsubscribed', NOON, 1], 'the first time stays: the 30 days to deletion count from it');
+  // the reader's own link still answers and still sends no goodbye
+  assert.equal((await call('/v1/newsletter/unsubscribe', { body: { token: u } })).status, 200);
+  assert.equal(sent.length, 0);
+  assert.equal(subRow('other@example.com').farewell_sent, 0);
+});
+
+test('people/:id unsubscribe: a pending address loses its confirm link, and the daily sender sends an unsubscribed address nothing', async () => {
+  await sub('waiting@example.com');
+  const token = tokenFrom(sent[0], 'newsletter/#c=');
+  sent.length = 0;
+  const waiting = subRow('waiting@example.com').id;
+  assert.equal((await person(waiting, 'unsubscribe')).status, 200);
+  assert.equal(subRow('waiting@example.com').status, 'unsubscribed');
+  assert.equal(rows('SELECT 1 FROM newsletter_tokens WHERE subscriber_id = ?', waiting).length, 0);
+  assert.equal((await call('/v1/newsletter/confirm', { body: { token } })).status, 404);
+  await seeded();
+  sendOn();
+  const gone = addSub('gone@example.com');
+  addSub('stay@example.com');
+  await unsubscribeKit(env, gone);
+  assert.equal((await person(gone, 'unsubscribe')).status, 200);
+  assert.equal(rows("SELECT 1 FROM newsletter_tokens WHERE subscriber_id = ? AND kind = 'unsub'", gone).length, 1, 'only confirm links are deleted');
+  searchList = [...OLD_LIST, entry('fresh-post', dayOf(0))];
+  await runAll();
+  assert.deepEqual(sent.map((m) => [m.body.subject, to(m)]), [['New article: Title fresh-post', 'stay@example.com']]);
+});
+
+test("people/:id remove erases the row, its tokens and its send record and nobody else's; an unknown id is 404 and a bad action 400", async () => {
+  const id = addSub('bye@example.com');
+  const other = addSub('keep@example.com');
+  await unsubscribeKit(env, id); await unsubscribeKit(env, other);
+  env.DB.raw.exec(`INSERT INTO newsletter_deliveries(slug, subscriber_id, status, at) VALUES('x', ${id}, 'sent', 1), ('x', ${other}, 'sent', 1)`);
+  const before = nlSnap();
+  for (const body of [{}, { action: 'delete' }, { action: 'Remove' }, { action: ['remove'] }, { action: null }]) {
+    const r = await admin(`/v1/admin/newsletter/people/${id}`, { method: 'POST', body });
+    assert.equal(r.status, 400, JSON.stringify(body));
+    assert.equal(typeof r.json.error, 'string');
+  }
+  for (const missing of [id + 100, 0, '99999999999999999999']) {
+    for (const action of ['remove', 'unsubscribe']) assert.deepEqual(await person(missing, action), { status: 404, json: { error: 'No such subscriber.' } }, `${action} ${missing}`);
+  }
+  for (const odd of ['abc', '-1', `${id}/x`]) assert.equal((await person(odd, 'remove')).status, 404, odd);
+  assert.equal((await admin(`/v1/admin/newsletter/people/${id}`)).status, 404, 'there is no GET for one row');
+  assert.equal(nlSnap(), before, 'nothing changed so far');
+  assert.deepEqual(await person(id, 'remove'), { status: 200, json: { ok: true } });
+  assert.equal(rows('SELECT 1 FROM newsletter_subscribers WHERE id = ?', id).length, 0);
+  assert.equal(rows('SELECT 1 FROM newsletter_tokens WHERE subscriber_id = ?', id).length, 0);
+  assert.equal(rows('SELECT 1 FROM newsletter_deliveries WHERE subscriber_id = ?', id).length, 0);
+  assert.equal(rows('SELECT 1 FROM newsletter_subscribers WHERE id = ?', other).length, 1, 'others untouched');
+  assert.equal(rows('SELECT 1 FROM newsletter_tokens WHERE subscriber_id = ?', other).length, 1);
+  assert.equal(rows('SELECT 1 FROM newsletter_deliveries WHERE subscriber_id = ?', other).length, 1);
+  assert.equal((await person(id, 'remove')).status, 404, 'a second remove finds nothing');
+  assert.equal(sent.length, 0);
+});
+
+test('the routes the command line uses still answer as before, and its list still has no source field', async () => {
+  const id = addSub('cli@example.com');
+  setSource(id, 'manual');
+  const list = await admin('/v1/admin/newsletter?status=all');
+  assert.deepEqual(list.json.subscribers.map((s) => Object.keys(s).sort()), [['confirmed', 'created', 'email', 'id', 'status', 'unsubscribed']]);
+  const c = (await admin('/v1/admin/newsletter/count')).json;
+  assert.deepEqual([c.active, c.pending, c.unsubscribed], [1, 0, 0]);
+  assert.deepEqual((await admin('/v1/admin/newsletter/remove', { method: 'POST', body: { email: 'cli@example.com' } })).json, { removed: 1 });
+});

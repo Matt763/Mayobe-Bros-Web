@@ -17,9 +17,9 @@ import { json, error, readJson, safeText } from './http.js';
 import { requireSession } from './session.js';
 import { limit } from './limits.js';
 import { audit } from './audit.js';
-import { getSecret } from './vault.js';
-import { timedFetchText } from './stats/cf.js';
 import { liveTitles } from './catalog.js';
+import { wildlifeTitles } from './wildlife.js';
+import { askUpstream, auditTarget, siteKeyOf } from './upstream.js';
 
 export const REPLY_MIN = 2;
 export const REPLY_MAX = 1500; // the engage Worker's own limit for a team reply
@@ -32,58 +32,26 @@ const CACHE_MS = 15_000; // the feed is shared by every signed-in person's app f
 const off = () => error(503, 'comments_off', 'Comments are not connected yet.');
 const unavailable = () => error(502, 'comments_unavailable', 'The comments server did not answer.');
 
-let feedCache = new Map(); // "since|limit" -> { at, body }
+let feedCache = new Map(); // "<site>|since|limit" -> { at, body }
 export function resetCommentsCache() {
   feedCache = new Map();
 }
 
-// The engage Worker's address and the token, checked. THROWS 503 comments_off when either is missing or malformed.
-async function target(env) {
-  const raw = typeof env.ENGAGE_ORIGIN === 'string' ? env.ENGAGE_ORIGIN.trim().replace(/\/+$/, '') : '';
-  const token = (await getSecret(env, 'ENGAGE_ADMIN_TOKEN')).trim();
-  let url;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw off();
-  }
-  const local = url.hostname === '127.0.0.1' || url.hostname === 'localhost';
-  if (url.origin !== raw || !(url.protocol === 'https:' || (local && url.protocol === 'http:'))) throw off();
-  if (!token || /\s/.test(token)) throw off();
-  return { origin: url.origin, token };
-}
-
-// One call of the engage Worker. Returns { status, body } with body parsed (null when it is not JSON). THROWS 503 / 502.
-async function engage(env, path, { method = 'GET', body } = {}) {
-  const { origin, token } = await target(env);
-  const f = env.ENGAGE?.fetch ? env.ENGAGE.fetch.bind(env.ENGAGE) : fetch;
-  let res;
-  try {
-    res = await timedFetchText(env, f, `${origin}${path}`, {
-      method,
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'User-Agent': 'mayobe-cms', ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    }, 'comments_unavailable');
-  } catch {
-    throw unavailable();
-  }
-  let parsed = null;
-  try {
-    parsed = JSON.parse(res.text);
-  } catch {
-    parsed = null;
-  }
-  return { status: res.status, body: parsed };
-}
+// One call of the readers' Worker of the website in `env` (upstream.js: each website its own, never another's). Returns
+// { status, body } with body parsed (null when it is not JSON). THROWS 503 / 502.
+const engage = (env, path, init) => askUpstream(env, 'comments', path, init, { off, unavailable, label: 'comments_unavailable' });
 
 const whole = (v, max = Number.MAX_SAFE_INTEGER) => Number.isInteger(v) && v >= 0 && v <= max;
 
 // One row of the engage answer, rebuilt; null for a row that is not what it should be.
-function readRow(r, titles) {
+// A post's address as each kind of website writes it: /post/... on the first, /<category>/[<label>/]<slug>/ on the second.
+const PATH_RE = { mayobe: /^\/post\/[a-z0-9/-]*$/, wildlife: /^\/[a-z0-9-]+(?:\/[a-z0-9-]+){1,2}\/$/ };
+
+function readRow(r, titles, pathRe) {
   if (!r || typeof r !== 'object' || !whole(r.id) || r.id < 1 || typeof r.slug !== 'string' || r.slug.length > 200 || !SLUG_RE.test(r.slug)) return null;
   if (!STATUSES.includes(r.status) || !whole(r.at) || !Array.isArray(r.reasons)) return null;
   const post = titles.get(r.slug);
-  const path = typeof post?.u === 'string' && /^\/post\/[a-z0-9/-]*$/.test(post.u) && post.u.length <= 300 && !post.u.includes('//') ? post.u : '';
+  const path = typeof post?.u === 'string' && pathRe.test(post.u) && post.u.length <= 300 && !post.u.includes('//') ? post.u : '';
   return {
     id: r.id,
     slug: r.slug,
@@ -106,11 +74,11 @@ async function readList(env, status, body) {
   if (status !== 200 || !body || typeof body !== 'object' || !Array.isArray(body.rows) || body.rows.length > 50) throw unavailable();
   let titles = new Map();
   try {
-    titles = await liveTitles(env);
+    titles = env.SITE_KIND === 'wildlife' ? await wildlifeTitles(env) : await liveTitles(env);
   } catch {
     titles = new Map(); // a title is a nicety: the slug stands in
   }
-  return { rows: body.rows.map((r) => readRow(r, titles)).filter(Boolean), counts: readCounts(body.counts), body };
+  return { rows: body.rows.map((r) => readRow(r, titles, PATH_RE[env.SITE_KIND] ?? PATH_RE.mayobe)).filter(Boolean), counts: readCounts(body.counts), body };
 }
 
 async function reader(env, request) {
@@ -128,14 +96,15 @@ export async function feedRoute(request, _m, env) {
     q = `?since=${raw}&limit=50`;
   }
   const ttl = Number.isFinite(env.COMMENTS_CACHE_MS) ? env.COMMENTS_CACHE_MS : CACHE_MS;
-  const hit = feedCache.get(q);
+  const key = `${siteKeyOf(env)}|${q}`; // kept per website: one website's answer is never given for another
+  const hit = feedCache.get(key);
   if (hit && ttl > 0 && Date.now() - hit.at < ttl) return json(hit.body);
   const { status, body } = await engage(env, `/v1/admin/comments/feed${q}`);
   const list = await readList(env, status, body);
   const latest = whole(body.latest) ? body.latest : 0;
   const out = { rows: list.rows, latest, more: body.more === true, counts: list.counts };
-  if (feedCache.size >= 8) feedCache.delete(feedCache.keys().next().value);
-  feedCache.set(q, { at: Date.now(), body: out });
+  if (feedCache.size >= 16) feedCache.delete(feedCache.keys().next().value);
+  feedCache.set(key, { at: Date.now(), body: out });
   return json(out);
 }
 
@@ -173,7 +142,7 @@ async function actionRoute(request, m, env) {
   const { status } = await engage(env, `/v1/admin/comments/${id}`, { method: 'POST', body: { action: verb } });
   if (status !== 200) return refused(status);
   feedCache = new Map();
-  await audit(env, user.id, `comment.${ACTIONS[verb]}`, `comment:${id}`, { id, ...(slug ? { slug } : {}) });
+  await audit(env, user.id, `comment.${ACTIONS[verb]}`, auditTarget(env, `comment:${id}`), { id, ...(slug ? { slug } : {}) });
   return json({ ok: true });
 }
 
@@ -206,6 +175,6 @@ export async function replyRoute(request, m, env) {
   if (status !== 201 && status !== 200) return refused(status);
   const replyId = whole(body?.comment?.id) ? body.comment.id : null;
   feedCache = new Map();
-  await audit(env, user.id, 'comment.replied', `comment:${id}`, { id, replyId, by: user.name });
+  await audit(env, user.id, 'comment.replied', auditTarget(env, `comment:${id}`), { id, replyId, by: user.name });
   return json({ ok: true, replyId });
 }

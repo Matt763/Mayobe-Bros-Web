@@ -70,24 +70,25 @@
   .menu { position: relative; display: inline-flex; }
   .more {
     display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; color: var(--t-text-muted); background: none;
-    border: 1px solid transparent; border-radius: 8px; cursor: pointer;
+    border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer;
   }
   .more:hover, .more[aria-expanded='true'] { color: var(--t-text); background: var(--t-hover); }
   .more:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .list {
     position: absolute; top: calc(100% + 4px); right: 0; z-index: 20; display: grid; min-width: 12rem; padding: 4px;
-    background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: 8px; box-shadow: var(--t-shadow-lg);
+    background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: var(--radius-sm); box-shadow: var(--t-shadow-lg);
   }
   .list :global([role='menuitem']) {
     display: flex; align-items: center; min-height: 2.5rem; padding: 0 0.75rem; font: inherit; font-size: 0.875rem; text-align: left; white-space: nowrap;
     color: var(--t-text); background: none; border: 0; border-radius: 6px; cursor: pointer;
   }
-  .list :global([role='menuitem']:hover), .list :global([role='menuitem']:focus-visible) { background: var(--t-hover); outline: none; }
-  .list :global([role='menuitem']:focus-visible) { box-shadow: inset 0 0 0 2px var(--t-focus); }
+  .list :global([role='menuitem']:hover) { background: var(--t-hover); }
+  /* the keyboard's place is the ring alone: a faint fill next to it is not an indicator anyone can see (WCAG 1.4.11) */
+  .list :global([role='menuitem']:focus-visible) { outline: 2px solid var(--t-focus); outline-offset: -2px; }
   .list :global([role='menuitem'].danger) { color: var(--t-danger); }
   .list :global([role='menuitem']:disabled) { opacity: 0.55; cursor: not-allowed; }
   @media (prefers-reduced-motion: no-preference) {
-    .list { animation: menu-in 150ms var(--ease); transform-origin: top right; }
+    .list { animation: menu-in var(--dur-small) var(--spring-soft); transform-origin: top right; }
   }
-  @keyframes menu-in { from { opacity: 0; transform: translateY(-4px); } }
+  @keyframes menu-in { from { opacity: 0; transform: translateY(-6px) scale(0.96); } }
 </style>

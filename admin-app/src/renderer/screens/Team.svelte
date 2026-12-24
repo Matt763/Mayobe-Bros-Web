@@ -25,6 +25,8 @@
   import { waitFlag } from '../lib/loading';
   import type { IconName } from '../ui/icons';
   import { ROLE_THEMES, type Role } from '../theme/tokens';
+  import { siteState } from '../lib/sites';
+  import { asSitesChoice, choiceFrom, sameChoice, sitesLine, TEAM_SITES_TEXT as WS } from '../lib/teamSites';
 
   // The role hierarchy (old panel's Team Management cards): what each role may do in this app (the main spec's roles),
   // each card in its role's colour whatever the signed-in theme.
@@ -49,6 +51,18 @@
   let username = $state('');
   let name = $state('');
   let role = $state<'publisher' | 'admin'>('publisher');
+  // The websites: only when there is more than one. The owner gives a person every website or the ticked ones; the server
+  // keeps the choice and refuses everything else for that person (the app only shows it).
+  const sites = $derived($siteState.sites);
+  const manySites = $derived(sites.length > 1);
+  let invAll = $state(true);
+  let invPicked = $state<string[]>([]);
+  let newAll = $state(true);
+  let newPicked = $state<string[]>([]);
+  const newChoice = $derived(choiceFrom(newAll, newPicked, sites));
+  function tick1(list: string[], id: string, on: boolean): string[] {
+    return on ? [...list.filter((x) => x !== id), id] : list.filter((x) => x !== id);
+  }
   let errors = $state<Record<string, string>>({});
   let formError = $state('');
   let inviting = $state(false);
@@ -73,12 +87,12 @@
 
   const open = $derived(team.find((m) => m.id === openId) ?? null);
   const self = $derived(open != null && open.id === $me?.id);
-  const ORDER = ['email', 'username', 'name', 'role'];
-  const idOf = (k: string) => `ti-${k}`;
+  const ORDER = ['email', 'username', 'name', 'role', 'sites'];
+  const idOf = (k: string) => (k === 'sites' ? 'ti-sites-all' : `ti-${k}`);
 
   async function failed(r: Fail): Promise<string> {
     await syncState(); // a 401 has signed out already; anything else stays here
-    return (r.status === 409 && r.error === 'inactive') || r.status === 404 ? teamMessage(r) : accountMessage(r);
+    return (r.status === 409 && (r.error === 'inactive' || r.error === 'profile_conflict')) || r.status === 404 ? teamMessage(r) : accountMessage(r);
   }
 
   // a change of a person's details needs a fresh authenticator OTP of the owner (5 minutes); the change is tried again after it
@@ -125,6 +139,9 @@
     }
     openId = m.id;
     newRole = m.role === 'admin' ? 'admin' : 'publisher';
+    const has = asSitesChoice(m.sites);
+    newAll = has === 'all';
+    newPicked = has === 'all' ? [] : [...has];
     status = '';
     actError = '';
     sessions = [];
@@ -145,10 +162,12 @@
     if (up) next.username = up;
     const n = name.trim();
     if ([...n].length < 2 || [...n].length > 60) next.name = TEAM_TEXT.nameRequired;
+    const where = manySites ? choiceFrom(invAll, invPicked, sites) : 'all';
+    if (where === null) next.sites = WS.pickOne;
     errors = next;
     if (Object.keys(next).length) return focusFirstError(next, ORDER, idOf);
     inviting = true;
-    const r = await safe(() => cms.call('team.invite', {}, { email: email.trim(), name: n, role, username: username.trim().toLowerCase() }));
+    const r = await safe(() => cms.call('team.invite', {}, { email: email.trim(), name: n, role, username: username.trim().toLowerCase(), ...(manySites && where ? { sites: where } : {}) }));
     inviting = false;
     if (!r.ok) {
       const m = inviteMessage(r);
@@ -170,6 +189,8 @@
     username = '';
     name = '';
     role = 'publisher';
+    invAll = true;
+    invPicked = [];
     await load();
   }
 
@@ -255,6 +276,12 @@
   }
 
   const uid = () => ({ userId: String(openId) });
+
+  function saveSites() {
+    const to = newChoice;
+    if (!to) return;
+    void act(() => cms.call('team.patch', uid(), { sites: to }), WS.saved);
+  }
 
   function saveRole() {
     void act(() => cms.call('team.patch', uid(), { role: newRole }), TEAM_TEXT.roleSaved);
@@ -497,7 +524,7 @@
       {:else}
         <table class="table">
           <thead>
-            <tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Setup</th><th scope="col">Last seen</th><th scope="col">Computers</th><th scope="col">Account</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr>
+            <tr><th scope="col">Name</th><th scope="col">Role</th>{#if manySites}<th scope="col">Websites</th>{/if}<th scope="col">Setup</th><th scope="col">Last seen</th><th scope="col">Computers</th><th scope="col">Account</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr>
           </thead>
           <tbody use:reveal>
             {#each team as m (m.id)}
@@ -505,6 +532,7 @@
                 <td><span class="name" title={m.name}>{m.name}</span>{#if m.username}<span class="muted uname" data-testid="member-username">{m.username}</span>{/if}<span class="muted email">{emailHead(m.email)}<wbr />{emailTail(m.email)}</span></td>
                 <td class="cap nowrap"><span class="role role-{roleOf(m.role)}" style:--rc-l={ROLE_THEMES[roleOf(m.role)].light.focus}
                   style:--rc-d={ROLE_THEMES[roleOf(m.role)].dark.focus}><Icon name={ROLE_ICON[roleOf(m.role)]} size={16} />{m.role}</span></td>
+                {#if manySites}<td data-testid="member-sites">{m.role === 'owner' ? WS.all : sitesLine(asSitesChoice(m.sites), sites)}</td>{/if}
                 <td class="nowrap">{m.setupDone ? 'Done' : 'Not yet'}</td>
                 <td class="nowrap" title={m.lastSeen == null ? undefined : when(m.lastSeen)}>{day(m.lastSeen)}</td>
                 <td class="nowrap" data-testid="device-count">{m.deviceCount ?? 0}</td>
@@ -562,6 +590,18 @@
           <p class="hint" id="ti-role-hint">Publishers write drafts. Admins also publish and unpublish.</p>
           {#if errors.role}<p class="field-error" id="ti-role-error">{errors.role}</p>{/if}
         </div>
+        {#if manySites}
+          <fieldset class="sites" id="ti-sites" aria-describedby={describedBy('ti-sites-hint', errors.sites && 'ti-sites-error')}>
+            <legend>{WS.legend}</legend>
+            <label class="check"><input type="checkbox" id="ti-sites-all" bind:checked={invAll} /> <span>{WS.all}</span></label>
+            {#each sites as s (s.id)}
+              <label class="check sub"><input type="checkbox" data-site={s.id} disabled={invAll} checked={invAll || invPicked.includes(s.id)}
+                onchange={(e) => (invPicked = tick1(invPicked, s.id, e.currentTarget.checked))} /> <span>{s.name}</span></label>
+            {/each}
+            <p class="hint" id="ti-sites-hint">{invAll ? WS.allHint : WS.hint}</p>
+            {#if errors.sites}<p class="field-error" id="ti-sites-error">{errors.sites}</p>{/if}
+          </fieldset>
+        {/if}
         <button class="btn btn-primary btn-block" type="submit" disabled={inviting}>{#if inviting}<Loader label="Inviting…" size="sm" inline status={false} />{:else}Invite{/if}</button>
         {#if formError}<p class="form-error" id="ti-form-error" role="alert">{formError}</p>{/if}
       </form>
@@ -587,6 +627,20 @@
             </div>
             <button type="button" class="btn btn-secondary" disabled={acting || newRole === open.role} onclick={saveRole}>Save role</button>
           </div>
+          {#if manySites}
+            <div class="row">
+              <fieldset class="sites inline" data-testid="person-sites">
+                <legend>{WS.legend}</legend>
+                <label class="check"><input type="checkbox" bind:checked={newAll} /> <span>{WS.all}</span></label>
+                {#each sites as s (s.id)}
+                  <label class="check sub"><input type="checkbox" data-site={s.id} disabled={newAll} checked={newAll || newPicked.includes(s.id)}
+                    onchange={(e) => (newPicked = tick1(newPicked, s.id, e.currentTarget.checked))} /> <span>{s.name}</span></label>
+                {/each}
+                <p class="hint">{newAll ? WS.allHint : newChoice ? WS.hint : WS.pickOne}</p>
+              </fieldset>
+              <button type="button" class="btn btn-secondary" disabled={acting || !newChoice || sameChoice(newChoice, asSitesChoice(open.sites))} onclick={saveSites}>{WS.save}</button>
+            </div>
+          {/if}
           <div class="row">
             {#if open.active}
               <button type="button" class="btn btn-danger" disabled={acting} onclick={switchOff}>Switch off</button>
@@ -739,7 +793,7 @@
   @keyframes team-card-in { from { opacity: 0; transform: translateY(14px); } }
   .rtop { display: flex; align-items: center; gap: 0.75rem; }
   .rtile {
-    display: grid; place-items: center; width: 2.6rem; height: 2.6rem; flex: none; border-radius: 12px; color: var(--rc);
+    display: grid; place-items: center; width: 2.6rem; height: 2.6rem; flex: none; border-radius: var(--radius); color: var(--rc);
     background: color-mix(in srgb, var(--rc) 12%, transparent); border: 1px solid color-mix(in srgb, var(--rc) 45%, transparent);
   }
   .rname { min-width: 0; }
@@ -773,13 +827,21 @@
   .rows { display: grid; gap: 0.75rem; margin: 1rem 0 1.5rem; }
   .row { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
   .field.inline { margin: 0; min-width: 12rem; }
+  .sites { border: 0; padding: 0; margin: 0 0 1rem; min-width: 0; display: grid; gap: 0.25rem; }
+  .sites.inline { margin: 0; min-width: 12rem; }
+  .sites legend { padding: 0; margin-bottom: 0.25rem; font-size: 0.875rem; font-weight: 500; color: var(--t-text); }
+  .check { display: flex; align-items: center; gap: 0.5rem; min-height: 2rem; font-size: 0.9375rem; color: var(--t-text); cursor: pointer; }
+  .check.sub { padding-left: 1.5rem; }
+  .check input { width: 1rem; height: 1rem; flex: none; accent-color: var(--link); }
+  .check input:disabled + span { color: var(--t-text-muted); }
+  .sites .hint { margin: 0.25rem 0 0; }
   /* a button that is only advised against keeps readable colours (4.5:1); the dashed edge and the reason beside it say it will not act */
   .btn[aria-disabled='true'] { border-style: dashed; cursor: not-allowed; }
   .edit { display: grid; gap: 0.25rem; max-width: 34rem; margin-top: 0.5rem; }
   .del-text { margin: 0 0 1rem; color: var(--t-text); overflow-wrap: anywhere; }
   .lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem; }
   .items { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.5rem; }
-  .items li { display: grid; gap: 0.25rem; padding: 0.75rem 0.75rem; border: 1px solid var(--line-soft); border-radius: 8px; justify-items: start; }
+  .items li { display: grid; gap: 0.25rem; padding: 0.75rem 0.75rem; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); justify-items: start; }
   .dev { font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
   /* by the page's own width (the sidebar takes 256 px): at 1280 px the people table was squeezed beside the invite form,
      a name and a date one word a line (look pass of Plan 1b Task 9) */

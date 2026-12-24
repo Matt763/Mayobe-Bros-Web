@@ -4,13 +4,15 @@
   // late), shows the loader until one has arrived, and hands everything to SearchView. Nothing is requested on a timer:
   // Google's figures change once a day.
   import { me } from '../../lib/stores';
-  import { cms, safe } from '../../lib/cms';
+  import { siteCms, safe } from '../../lib/cms';
   import { waitFlag } from '../../lib/loading';
   import { reveal } from '../../lib/reveal';
   import { createGoogleController, type GoogleBy, type GoogleLoad } from '../../lib/statsGoogle';
   import type { StatsRange } from '../../lib/statsView';
   import Loader from '../../ui/Loader.svelte';
   import SearchView from './SearchView.svelte';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let { range }: { range: StatsRange } = $props();
 

@@ -2,6 +2,7 @@
 //
 //   GET /v1/site/settings            -> { groups: { <name>: { label, values, rev, stepUp, canEdit } }, options, stepUp }
 //   PUT /v1/site/settings/:group     {values, rev} -> { state: 'published', commit } | { state: 'unchanged' }
+//   (the group "categories" is content/categories.json, not a key of site.config.json: site-categories.js)
 //
 // A group is a few keys of site.config.json (settings-schema.js GROUPS). A save is ONE guarded commit on main, made like a
 // post's: the values are checked for the group (checkGroup), written into the file's own text with setKeys (every other
@@ -22,6 +23,7 @@ import { setKeys } from './guards.js';
 import { GROUPS, GROUP_NAMES, readGroup, checkGroup } from './settings-schema.js';
 import { guardedCommit, site, withRetry, textAddition, message } from './publish.js';
 import { needStepUp } from './settings.js';
+import { CATEGORIES_GROUP, CATEGORIES_ROLES, categoriesView, putCategories } from './site-categories.js';
 
 const BODY_MAX = 64 * 1024;
 
@@ -48,6 +50,8 @@ async function view(env, user, c) {
     categories: (Array.isArray(c.categories) ? c.categories : []).filter((x) => x && typeof x.slug === 'string').map((x) => ({ slug: x.slug, name: String(x.name ?? x.slug) })),
     commentsApi: Boolean(c.config.commentsApi),
   };
+  // the one group that is not in site.config.json: the texts and labels of content/categories.json (site-categories.js)
+  if (CATEGORIES_ROLES.includes(user.role)) groups[CATEGORIES_GROUP] = await categoriesView(c);
   return { groups, options };
 }
 
@@ -82,6 +86,13 @@ async function attempt(env, user, group, input, rev) {
 
 export async function putSettingsRoute(request, m, env) {
   const group = m[1];
+  if (group === CATEGORIES_GROUP) {
+    const { user } = await requireSession(env, request, { roles: CATEGORIES_ROLES });
+    const b = await readJson(request, BODY_MAX);
+    if (typeof b.rev !== 'string' || b.rev.length > 64 || !b.values || typeof b.values !== 'object' || Array.isArray(b.values)) return error(400, 'bad_request');
+    await limit(env, user, 'publish');
+    return putCategories(env, user, b.values, b.rev);
+  }
   if (!GROUP_NAMES.includes(group) || GROUPS[group].own) return error(400, 'bad_group');
   const { user, session } = await requireSession(env, request, { roles: ['owner', 'admin'] });
   if (!may(user, group)) return error(403, 'forbidden');

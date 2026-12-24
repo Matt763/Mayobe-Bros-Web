@@ -4,7 +4,7 @@
   // and range, none on a timer. Rising and Falling on All time ask nothing (no earlier period) and say so. A title
   // opens that post's own numbers (PostStats). A request that failed says so with Retry; the server's refusal has no Retry.
   import { me } from '../../lib/stores';
-  import { cms, safe } from '../../lib/cms';
+  import { siteCms, safe } from '../../lib/cms';
   import { waitFlag } from '../../lib/loading';
   import { reveal } from '../../lib/reveal';
   import { failedCard, eatDay, effectiveRangeLabel, clampedNote, sourceLabel, type Loaded } from '../../lib/stats';
@@ -15,6 +15,8 @@
   import Loader from '../../ui/Loader.svelte';
   import Button from '../../ui/Button.svelte';
   import Info from './Info.svelte';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let { range, slug = null, onopen, onback }: { range: StatsRange; slug?: string | null; onopen: (slug: string) => void; onback: () => void } = $props();
 
@@ -125,7 +127,7 @@
   .sub:focus { outline: none; }
   [role='tab'] {
     min-height: 2rem; padding: 0.25rem 0.7rem; font: inherit; font-size: 0.875rem; font-weight: 400; color: var(--t-text-muted);
-    background: none; border: 1px solid transparent; border-radius: 8px; cursor: pointer;
+    background: none; border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer;
     transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
   }
   [role='tab']:hover { color: var(--t-text); background: var(--t-hover); }

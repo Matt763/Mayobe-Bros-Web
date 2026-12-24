@@ -6,12 +6,15 @@
   // starts another 15). Each step says its state in words; the step under way is announced once in a live region.
   import { onMount, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
-  import { cms, safe } from '../lib/cms';
+  import { siteCms, safe } from '../lib/cms';
   import { me } from '../lib/stores';
-  import { rememberPublish, readLastPublish, clearLastPublish, failedAlert, publishAlert } from '../lib/lastPublish';
+  import { rememberPublish, readLastPublish, clearLastPublish, failedAlert, publishAlert, publishOwner } from '../lib/lastPublish';
+  import { siteNow, siteKey } from '../lib/sites';
   import Button from '../ui/Button.svelte';
   import Loader from '../ui/Loader.svelte';
   import { STEPS, PUBLISH_TEXT, POLL_MS, GIVE_UP_MS, stepStates, stageLine, etaText, asStatus, type Stage, type StepState } from '../lib/publish';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let {
     commit,
@@ -88,9 +91,12 @@
   }
 
   /** The end of this publish's build, for the alert: only while it is still this person's last publish. */
+  // this publish belongs to the website this line was made on, for as long as it lives (never the one chosen later)
+  const onSite = siteKey(siteNow()?.id);
   function settle(s: NonNullable<ReturnType<typeof asStatus>>) {
-    const id = get(me)?.id;
-    if (kind !== 'publish' || id == null) return;
+    const user = get(me)?.id;
+    if (kind !== 'publish' || user == null) return;
+    const id = publishOwner(user, onSite);
     const last = readLastPublish(id);
     if (!last || last.oid !== commit) return;
     if (s.stage === 'live') {
@@ -102,9 +108,9 @@
   }
 
   onMount(() => {
-    const id = get(me)?.id;
-    if (kind === 'publish' && id != null) {
-      rememberPublish(id, { oid: commit, title, slug: slug ?? '', at: Date.now() });
+    const user = get(me)?.id;
+    if (kind === 'publish' && user != null) {
+      rememberPublish(publishOwner(user, onSite), { oid: commit, title, slug: slug ?? '', at: Date.now() });
       publishAlert.set(null); // a new publish replaces the one that failed
     }
     void poll();
@@ -151,7 +157,7 @@
   .build { display: grid; gap: 0.5rem; max-width: 40rem; }
   h2 { margin: 0; font-size: 1.25rem; overflow-wrap: anywhere; }
   .steps { list-style: none; margin: 0.25rem 0; padding: 0; display: grid; gap: 0.5rem; }
-  .steps li { display: grid; grid-template-columns: 1rem 1fr auto; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; border-radius: 8px; color: var(--t-text-muted); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); }
+  .steps li { display: grid; grid-template-columns: 1rem 1fr auto; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; border-radius: var(--radius-sm); color: var(--t-text-muted); background: var(--t-surface-strong); border: 1px solid var(--t-hairline); }
   .steps li.now { border-color: color-mix(in srgb, var(--t-accent) 55%, transparent); color: var(--t-text); }
   .dot { width: 0.85rem; height: 0.85rem; border-radius: 50%; border: 2px solid var(--t-border); }
   .name { font-weight: 500; }

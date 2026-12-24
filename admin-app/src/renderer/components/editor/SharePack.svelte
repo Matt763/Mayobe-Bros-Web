@@ -4,11 +4,13 @@
   // pictures). Copy only: nothing is posted or sent. The text goes to the clipboard through the bridge's copyText
   // (main's clipboard; the sandboxed renderer has none of its own), then a toast says "Copied.". Used in the editor's
   // right panel and in the Posts row's Share pack dialog.
-  import { cms } from '../../lib/cms';
+  import { siteCms } from '../../lib/cms';
   import { shareText, shareImage, type SharePost, type ShareWhere } from '../../lib/share';
   import { toast } from '../../ui/toast';
   import Button from '../../ui/Button.svelte';
   import Icon from '../../ui/Icon.svelte';
+  // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
+  const cms = siteCms();
 
   let { post, idPrefix = 'sp', note = '' }: {
     post: SharePost;
@@ -75,12 +77,12 @@
   h3 { margin: 0; font-size: 0.875rem; font-weight: 500; color: var(--t-text); }
   .text {
     margin: 0; padding: 0.5rem 0.75rem; font-size: 0.8125rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere;
-    color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: 8px;
+    color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: var(--radius-sm);
     user-select: text;
   }
   .text:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .pic { display: grid; gap: 0.5rem; min-width: 0; }
-  img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; border-radius: 8px; border: 1px solid var(--t-border); }
+  img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; border-radius: var(--radius-sm); border: 1px solid var(--t-border); }
   .missing { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-size: 0.8125rem; color: var(--t-text); }
   .open { display: inline-flex; align-items: center; gap: 0.25rem; min-height: 1.5rem; justify-self: start; font-size: 0.8125rem; font-weight: 500; color: var(--t-text); text-decoration: underline; text-underline-offset: 3px; }
   .open:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; border-radius: 4px; }

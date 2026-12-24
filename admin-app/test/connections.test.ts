@@ -1,9 +1,9 @@
 // Settings > Connections, the pure parts: reading the server's answer (never a value of a secret), the groups on screen, the status
 // words, the step-up clock, and the sentence for each refusal. No DOM.
 import { describe, it, expect } from 'vitest';
-import { VAULT_SECRETS, VAULT_PLAIN, VAULT_KEPT } from '../src/shared/vault';
+import { VAULT_SECRETS, VAULT_PLAIN, VAULT_KEPT, AI_CLAUDE_MODELS, AI_ACCESS_VALUES, plainChoices, plainValueOk } from '../src/shared/vault';
 import {
-  asConnections, GROUPS, LABEL, KEPT_LABEL, statusOf, sourceText, hintText, changedText, stepUpLeft, outcomeOf, describeTest, fileProblem, CONN_TEXT,
+  asConnections, GROUPS, SECTIONS, HELP, CHOICE_LABEL, choicesOf, inUse, valueText, plainSource, providerState, sectionOf, labelIn, LABEL, KEPT_LABEL, statusOf, sourceText, hintText, changedText, stepUpLeft, outcomeOf, describeTest, fileProblem, CONN_TEXT,
 } from '../src/renderer/lib/connections';
 import { OTP_TEXT } from '../src/renderer/lib/otp';
 
@@ -63,6 +63,97 @@ describe('asConnections', () => {
     }))!;
     expect(c.secrets.every((s) => s.source === 'none')).toBe(true);
     expect(c.settings.every((s) => s.value === 'ab c')).toBe(true);
+  });
+});
+
+describe('the sections and the AI tools', () => {
+  it('are AI tools, Email, Statistics, Readers and Kept on the server, in that order; an unknown id opens the first', () => {
+    expect(SECTIONS.map((s) => s.title)).toEqual(['AI tools', 'Email', 'Statistics', 'Readers', 'Kept on the server']);
+    expect(SECTIONS.at(-1)!.groups).toEqual([]);
+    expect(GROUPS).toEqual(SECTIONS.flatMap((s) => s.groups));
+    expect(new Set(GROUPS.map((g) => g.id)).size).toBe(GROUPS.length);
+    expect(sectionOf('stats').title).toBe('Statistics');
+    expect(sectionOf('nowhere').id).toBe('ai');
+    const names = (id: string) => SECTIONS.find((s) => s.id === id)!.groups.flatMap((g) => [...g.secrets, ...g.settings]);
+    expect(names('email')).toEqual(['RESEND_API_KEY', 'MAIL_FROM']);
+    expect(names('stats')).toEqual(['CF_API_TOKEN', 'CF_ACCOUNT_ID', 'CWA_SITE_TAG', 'GOOGLE_SA_KEY', 'GOOGLE_GSC_CLIENT', 'GOOGLE_GSC_SECRET', 'GOOGLE_GSC_REFRESH', 'GSC_PROPERTY']);
+    expect(names('readers')).toEqual(['ENGAGE_ADMIN_TOKEN', 'IUCN_API_TOKEN']);
+    expect(SECTIONS.find((s) => s.id === 'readers')!.groups[1].text).toContain('Wildlife Universe');
+  });
+  it('the AI section is three services, each with its key and its model, then who can use them', () => {
+    const ai = SECTIONS[0].groups;
+    expect(ai.map((g) => [g.title, g.text, g.provider, ...g.settings])).toEqual([
+      ['Claude', 'Main writer', 'ANTHROPIC_API_KEY', 'AI_CLAUDE_MODEL'],
+      ['OpenAI', 'Second writer, used when Claude cannot answer', 'OPENAI_API_KEY', 'AI_OPENAI_MODEL'],
+      ['Gemini', 'Pictures', 'GEMINI_API_KEY', 'AI_IMAGE_MODEL'],
+      ['Access', '', undefined, 'AI_ACCESS'],
+    ]);
+    for (const g of ai) if (g.provider) expect(g.secrets).toEqual([g.provider]);
+    expect(GROUPS.filter((g) => g.provider).length).toBe(3);
+    // one line says a key switches the tools on and where each key is made
+    for (const w of ['switches its tools on', 'Claude Console', 'OpenAI platform', 'Google AI Studio']) expect(SECTIONS[0].lead).toContain(w);
+    expect(SECTIONS[0].lead.length).toBeLessThan(130);
+    expect(LABEL.ANTHROPIC_API_KEY).toBe('Claude key (Anthropic)');
+    expect(LABEL.OPENAI_API_KEY).toBe('OpenAI key');
+    expect(LABEL.GEMINI_API_KEY).toBe('Gemini key (Google)');
+    expect(LABEL.IUCN_API_TOKEN).toBe('IUCN Red List key');
+    expect(LABEL.AI_ACCESS).toBe('Who can use the AI tools');
+    expect(labelIn('AI_ACCESS')).toBe('who can use the AI tools');
+    expect(labelIn('AI_CLAUDE_MODEL')).toBe('Claude model');
+    for (const n of [...VAULT_SECRETS, ...VAULT_PLAIN]) expect(HELP[n].length, n).toBeLessThan(70);
+  });
+  it('an AI service is On with a key, Not set up without one, and Needs attention when its key does', () => {
+    expect(providerState({ source: 'vault', set: true })).toEqual({ text: 'On', tone: 'ok' });
+    expect(providerState({ source: 'cloudflare', set: true })).toEqual({ text: 'On', tone: 'ok' });
+    expect(providerState({ source: 'none', set: false })).toEqual({ text: 'Not set up', tone: 'none' });
+    expect(providerState({ source: 'vault', set: true, forced: true })).toEqual({ text: 'Needs attention', tone: 'attention' });
+    expect(providerState({ source: 'vault', set: true, unreadable: true }).tone).toBe('attention');
+  });
+  it('the choices have plain names: the four Claude models and the three answers to who can use the tools', () => {
+    expect(choicesOf('AI_CLAUDE_MODEL')).toEqual([
+      { value: 'claude-opus-5-6', label: 'Opus 5.6 (best writing)' },
+      { value: 'claude-sonnet-5-6', label: 'Sonnet 5.6 (faster, cheaper)' },
+      { value: 'claude-haiku-5-5', label: 'Haiku 5.5 (fastest, cheapest)' },
+      { value: 'claude-fable-5-2', label: 'Fable 5.2 (most capable, costs most)' },
+    ]);
+    expect(choicesOf('AI_ACCESS')).toEqual([{ value: 'owner', label: 'Only me' }, { value: 'admins', label: 'Me and admins' }, { value: 'team', label: 'Everyone who writes' }]);
+    expect(choicesOf('AI_OPENAI_MODEL')).toBeNull();
+    expect(choicesOf('MAIL_FROM')).toBeNull();
+    for (const v of [...AI_CLAUDE_MODELS, ...AI_ACCESS_VALUES]) expect(CHOICE_LABEL[v], v).toBeTruthy();
+    expect(plainChoices('AI_IMAGE_MODEL')).toBeNull();
+  });
+  it('a setting with a default shows the default as the value in use when nothing is saved, and says Default', () => {
+    const c = asConnections(answer({ settings: VAULT_PLAIN.map((n) => plain(n, n === 'AI_CLAUDE_MODEL' ? { default: 'claude-opus-5-6' } : n === 'AI_ACCESS' ? { set: true, source: 'vault', value: 'admins', default: 'team' } : {})) }))!;
+    const model = c.settings.find((r) => r.name === 'AI_CLAUDE_MODEL')!;
+    expect(model).toMatchObject({ set: false, source: 'none', value: '', default: 'claude-opus-5-6' });
+    expect(inUse(model)).toBe('claude-opus-5-6');
+    expect(valueText('AI_CLAUDE_MODEL', inUse(model))).toBe('Opus 5.6 (best writing)');
+    expect(plainSource(model)).toBe('Default');
+    const who = c.settings.find((r) => r.name === 'AI_ACCESS')!;
+    expect(valueText('AI_ACCESS', inUse(who))).toBe('Me and admins');
+    expect(plainSource(who)).toBe('Set in the app');
+    // a setting without a default has none, and nothing in use until it is set
+    const mail = c.settings.find((r) => r.name === 'MAIL_FROM')!;
+    expect(mail.default).toBe('');
+    expect(inUse(mail)).toBe('');
+    expect(plainSource(mail)).toBe('');
+    // a model name is shown as it is; a default that is not text is dropped, and one with hidden characters is cleaned
+    expect(valueText('AI_OPENAI_MODEL', 'gpt-6.2-sol')).toBe('gpt-6.2-sol');
+    expect(valueText('AI_OPENAI_MODEL', 'owner')).toBe('owner');
+    const odd = asConnections(answer({ settings: VAULT_PLAIN.map((n) => plain(n, { default: n === 'AI_ACCESS' ? 7 : `a\u202Eb` })) }))!;
+    expect(odd.settings.find((r) => r.name === 'AI_ACCESS')!.default).toBe('');
+    expect(odd.settings.find((r) => r.name === 'AI_OPENAI_MODEL')!.default).toBe('ab');
+  });
+  it('an AI value the server would refuse is refused first: a model outside the list, a wrong shape; the other settings are left to the server', () => {
+    for (const v of AI_CLAUDE_MODELS) expect(plainValueOk('AI_CLAUDE_MODEL', v)).toBe(true);
+    for (const v of ['claude-opus-4', 'Claude-Opus-5-6', '']) expect(plainValueOk('AI_CLAUDE_MODEL', v), v).toBe(false);
+    for (const v of AI_ACCESS_VALUES) expect(plainValueOk('AI_ACCESS', v)).toBe(true);
+    expect(plainValueOk('AI_ACCESS', 'everyone')).toBe(false);
+    expect(plainValueOk('AI_OPENAI_MODEL', ' gpt-6.2-sol ')).toBe(true);
+    for (const v of ['GPT-6', 'a', '-gpt', 'gpt 6', 'gpt_6', `g${'x'.repeat(61)}`]) expect(plainValueOk('AI_OPENAI_MODEL', v), v).toBe(false);
+    expect(plainValueOk('AI_IMAGE_MODEL', `g${'x'.repeat(80)}`)).toBe(true);
+    expect(plainValueOk('AI_IMAGE_MODEL', `g${'x'.repeat(81)}`)).toBe(false);
+    expect(plainValueOk('MAIL_FROM', 'anything at all')).toBe(true);
   });
 });
 

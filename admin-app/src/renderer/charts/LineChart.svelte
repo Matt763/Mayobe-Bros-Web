@@ -357,7 +357,7 @@
 <style>
   .line-chart { position: relative; min-width: 0; }
   .empty { margin: 0; padding: 1.5rem 0; color: var(--t-text-muted); font-size: 0.875rem; }
-  .plot { position: relative; border-radius: 8px; outline: none; }
+  .plot { position: relative; border-radius: var(--radius-sm); outline: none; }
   .plot:focus-visible { box-shadow: 0 0 0 2px var(--t-focus); }
   .svg { display: block; overflow: hidden; animation: mbc-in 0.32s ease-out both; }
   .grid { stroke: var(--t-grid); stroke-width: 1; }
@@ -386,7 +386,7 @@
   .crosshair { stroke: var(--t-axis); stroke-width: 1; }
   .tip {
     position: absolute; top: 0.25rem; transform: translateX(0.75rem); z-index: 2; display: grid; gap: 0.15rem;
-    min-width: 9rem; max-width: 16rem; padding: 0.5rem 0.65rem; border-radius: 8px; pointer-events: none;
+    min-width: 9rem; max-width: 16rem; padding: 0.5rem 0.65rem; border-radius: var(--radius-sm); pointer-events: none;
     background: var(--t-surface-strong); color: var(--t-text); border: 1px solid var(--t-border); font-size: 0.8125rem;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
   }

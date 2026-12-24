@@ -111,12 +111,13 @@ const CHART: Record<Mode, Pick<Theme, Chart>> = {
   },
 };
 
-/** The one neutral ramp (graphite, no hue) every role and both modes share. Borders are the input and control edges (3:1 on
+/** The one neutral ramp every role and both modes share: warm paper and warm ink (2026-12-23, the calm editorial look;
+ * before it a graphite ramp with no hue). Borders are the input and control edges (3:1 on
  * the page and on both cards); the hairlines of cards are drawn from the text colour in theme.css. */
 type Neutral = 'page' | 'surface' | 'surfaceStrong' | 'border' | 'text' | 'textMuted';
 const NEUTRAL: Record<Mode, Pick<Theme, Neutral>> = {
-  light: { page: '#f6f6f7', surface: '#ffffff', surfaceStrong: '#ffffff', border: '#85858e', text: '#17171a', textMuted: '#585860' },
-  dark: { page: '#0f0f11', surface: '#161618', surfaceStrong: '#1e1e21', border: '#6c6c75', text: '#ececee', textMuted: '#9b9ba3' },
+  light: { page: '#f6f3ed', surface: '#fdfcf9', surfaceStrong: '#ffffff', border: '#8a857b', text: '#1c1a17', textMuted: '#5d5850' },
+  dark: { page: '#11100e', surface: '#181715', surfaceStrong: '#201e1b', border: '#746f66', text: '#ece8e0', textMuted: '#a39d92' },
 };
 
 export const ROLE_THEMES: Record<Role, Record<Mode, Theme>> = {
@@ -255,8 +256,8 @@ export const BRAND: Record<Mode, Theme> = {
     ...CHART.dark,
   },
   light: {
-    page: '#f6f6f7',
-    surface: '#ffffff',
+    page: '#f6f3ed', // the same warm paper as the role themes
+    surface: '#fdfcf9',
     surfaceStrong: '#ffffff',
     border: '#6b7090',
     text: '#070d2b',

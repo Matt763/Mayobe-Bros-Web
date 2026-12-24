@@ -150,9 +150,9 @@ test('an admin cannot change a policy page: it is read-only on screen and the se
   await expect(win.getByTestId('page-publish')).toHaveCount(0);
   await shot('legal-readonly');
   const before = (await commits()).length;
-  const r = await win.evaluate(async () => (window as any).cms.call('pages.put', { slug: 'privacy-policy' }, { body: '<p>Changed by an admin.</p>', rev: 'a'.repeat(40), reason: 'Trying it as an admin' }));
+  const r = await win.evaluate(async () => (window as any).e2eCall('pages.put', { slug: 'privacy-policy' }, { body: '<p>Changed by an admin.</p>', rev: 'a'.repeat(40), reason: 'Trying it as an admin' }));
   expect(r).toMatchObject({ ok: false, status: 403, error: 'forbidden' });
-  const s = await win.evaluate(async () => (window as any).cms.call('pages.put', { slug: 'manage' }, { body: '<p>x</p>', rev: 'a'.repeat(40) }));
+  const s = await win.evaluate(async () => (window as any).e2eCall('pages.put', { slug: 'manage' }, { body: '<p>x</p>', rev: 'a'.repeat(40) }));
   expect(s).toMatchObject({ ok: false, status: 403, error: 'not_editable' });
   expect(await commits()).toHaveLength(before);
 });

@@ -19,6 +19,31 @@ export const IUCN_NAMES: Record<string, string> = {
   EX: 'Extinct',
 };
 
+// ---------- the Red List check (POST iucn/verify; the server side is site/cms-worker/src/iucn.js) ----------
+
+export interface RedList { status: string; year: number | null; url: string | null; scientific: string }
+
+/** The answer of the check, or null when it is not one (the status must be one the site writes). */
+export function asRedList(v: unknown): RedList | null {
+  const o = v as { status?: unknown; year?: unknown; url?: unknown; scientific?: unknown } | null;
+  if (!o || typeof o !== 'object' || typeof o.status !== 'string' || !o.status || !Object.hasOwn(IUCN_NAMES, o.status)) return null;
+  const year = typeof o.year === 'number' && Number.isInteger(o.year) && o.year >= 1950 && o.year <= 2200 ? o.year : null;
+  return { status: o.status, year, url: typeof o.url === 'string' && o.url.startsWith('https://www.iucnredlist.org/') ? o.url : null, scientific: typeof o.scientific === 'string' ? o.scientific.slice(0, 120) : '' };
+}
+
+/** "Checked against the IUCN Red List: Vulnerable (2023)." */
+export const redListLine = (r: Pick<RedList, 'status' | 'year'>): string =>
+  `Checked against the IUCN Red List: ${IUCN_NAMES[r.status] ?? r.status}${r.year ? ` (${r.year})` : ''}.`;
+
+/** What to say when the check gave no status. */
+export function redListFailure(r: { status: number; error: string; fields?: Record<string, string> }): string {
+  if (r.error === 'not_found') return 'The Red List has no species with this name.';
+  if (r.error === 'not_set_up') return 'The Red List check is not set up on the server yet.';
+  if (r.error === 'invalid') return r.fields?.scientific ?? 'Write the scientific name as Genus species.';
+  if (r.status === 429) return 'Too many checks. Try again in a minute.';
+  return 'The Red List could not be reached. Try again in a moment.';
+}
+
 export interface Faq { q: string; a: string }
 type Facts = Record<string, unknown>;
 
@@ -162,10 +187,28 @@ const esc = (s: string) => s.replace(/</g, '&lt;').replace(/>/g, '&gt;');
 // an attribute value as written (entities and all), safe inside double quotes: it had no ", < or > to begin with
 const attr = (name: string, value: string) => ` ${name}="${value}"`;
 
-function openTag(name: string, attrs: Map<string, string>): string {
+/** The websites whose own pictures the app may show (the window's picture policy names the same: src/renderer/index.html). */
+export const PICTURE_ORIGINS: readonly string[] = ['https://www.wildlifeuniverse.org'];
+/** The hosts a cover may be shown from: where the site's covers are kept (Wikimedia Commons, Flickr, iNaturalist) and the site itself. */
+export const COVER_HOSTS: readonly string[] = ['www.wildlifeuniverse.org', 'upload.wikimedia.org', 'live.staticflickr.com', 'inaturalist-open-data.s3.amazonaws.com'];
+
+/** The cover's address when the app may show it (https, one of the hosts above, nothing odd in it), else null. */
+export function coverShown(address: string): string | null {
+  if (!httpsOk(address) || /["'<>\s\\]/.test(address)) return null;
+  try {
+    const u = new URL(address);
+    return u.protocol === 'https:' && !u.username && !u.password && !u.port && COVER_HOSTS.includes(u.hostname) ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function openTag(name: string, attrs: Map<string, string>, origin: string | null): string {
   if (name === 'img') {
     const file = /^\/media\/inline\/([a-z0-9]+(?:[._-][a-z0-9]+)*\.[a-z0-9]+)$/.exec(attrs.get('src') ?? '')?.[1];
     const alt = attrs.get('alt') ?? '';
+    // the site's own picture, from the site (its address is built here from the file name, never copied)
+    if (file && origin) return `<img class="pv-img"${attr('src', `${origin}/media/inline/${file}`)}${attr('alt', alt)} loading="lazy" decoding="async">`;
     return `<span class="pv-pic">Picture: ${alt || 'no description'}${file ? ` (${file})` : ''}</span>`;
   }
   if (name === 'a') {
@@ -185,9 +228,11 @@ function openTag(name: string, attrs: Map<string, string>): string {
 /**
  * The body as HTML that is safe to put on the page: only the tags, classes and attributes the site's articles are made of
  * come through, rebuilt from their names (never copied); everything else is shown as text. A picture is named and a link
- * shows its address, so the preview loads nothing and leads nowhere.
+ * shows its address. With `origin` (one of PICTURE_ORIGINS) a picture kept on the site is loaded from the site; without it,
+ * and for any other address, the preview loads nothing. It leads nowhere either way.
  */
-export function previewHtml(body: string): string {
+export function previewHtml(body: string, origin: string | null = null): string {
+  const from = origin && PICTURE_ORIGINS.includes(origin) ? origin : null;
   let out = '';
   let at = 0;
   TAG_RE.lastIndex = 0;
@@ -205,9 +250,35 @@ export function previewHtml(body: string): string {
     }
     const attrs = new Map<string, string>();
     for (const a of rest.matchAll(ATTR_RE)) attrs.set(a[1], a[2]);
-    out += openTag(name, attrs);
+    out += openTag(name, attrs, from);
   }
   return out + esc(body.slice(at));
+}
+
+/**
+ * A text from outside the editor (the assistant's answer) as HTML the preview above lets through whole: a tag that is not one
+ * of the site's, or not written the strict way, is taken out and its words stay; a lone "<" or ">" becomes text. `changed`
+ * says that something was taken out. The server checks the body again when it is saved (wildlife-html.js).
+ */
+export function acceptedHtml(html: string): { html: string; changed: boolean } {
+  let out = '';
+  let at = 0;
+  let changed = false;
+  const words = (s: string) => {
+    // whatever still looks like a tag here is not one the site takes
+    const kept = s.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/<\/?[A-Za-z][^<>]*>/g, '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    if (kept !== s) changed = true;
+    return kept;
+  };
+  TAG_RE.lastIndex = 0;
+  for (let m = TAG_RE.exec(html); m; m = TAG_RE.exec(html)) {
+    const [whole, , name] = m;
+    out += words(html.slice(at, m.index));
+    at = m.index + whole.length;
+    if (name === 'img' || name === 'a' || KEEP.has(name)) out += whole;
+    else changed = true;
+  }
+  return { html: out + words(html.slice(at)), changed };
 }
 
 // ---------- blocks the toolbar inserts ----------

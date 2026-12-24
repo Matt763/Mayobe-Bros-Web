@@ -53,6 +53,7 @@ const LONG = {
   contactVisitorEmail: { name: NAME, subject: EVIL + ' ' + 'subject '.repeat(30), type: 'general' },
   confirmSubscriptionEmail: { confirmUrl: U('newsletter/') + '#confirm' },
   welcomeEmail: { unsubscribeUrl: U('v1/newsletter/unsubscribe'), latestPosts: POSTS },
+  subscribedEmail: { unsubscribeUrl: U('v1/newsletter/unsubscribe') },
   newPostEmail: { post: { title: EVIL + ' ' + 'Long title '.repeat(12), url: U('post/x/y/'), excerpt: MSG.slice(0, 400), image: IMG('post', 'y'), imageAlt: EVIL, category: 'Educational', video: { image: IMG('video', 'y', '89abcdef'), url: U('post/x/y/') + '#video-1' } }, unsubscribeUrl: U('v1/newsletter/unsubscribe') },
   resultsDigestEmail: { posts: RESULT_POSTS.slice(0, 107), unsubscribeUrl: U('v1/newsletter/unsubscribe') },
   guidesDigestEmail: { posts: GUIDE_POSTS, unsubscribeUrl: U('v1/newsletter/unsubscribe') },
@@ -68,6 +69,7 @@ const SHORT = {
   contactVisitorEmail: { name: '', subject: '', type: 'technical' },
   confirmSubscriptionEmail: { confirmUrl: 'https://mayobebros.com/newsletter/#c' },
   welcomeEmail: { unsubscribeUrl: 'https://mayobebros.com/u', latestPosts: [{ title: 'Loans', url: 'https://mayobebros.com/post/a/', thumb: IMG('thumb', 'a') }] },
+  subscribedEmail: { unsubscribeUrl: 'https://mayobebros.com/u' },
   newPostEmail: { post: { title: 'Loans', url: 'https://mayobebros.com/post/a/', excerpt: '', image: IMG('post', 'a') }, unsubscribeUrl: 'https://mayobebros.com/u' },
   resultsDigestEmail: { posts: [resultsPost('csee', 2025)], unsubscribeUrl: 'https://mayobebros.com/u' },
   guidesDigestEmail: { posts: [{ title: 'Jobs for PCM', excerpt: '', url: 'https://mayobebros.com/post/a/', image: IMG('thumb', 'a') }], unsubscribeUrl: 'https://mayobebros.com/u' },
@@ -265,6 +267,7 @@ test('links that must be ours are dropped unless they are on the site origin', (
       T.ownerAlertEmail({ ...SHORT.ownerAlertEmail, postUrl: u }, SITE),
       T.confirmSubscriptionEmail({ confirmUrl: u }, SITE),
       T.welcomeEmail({ unsubscribeUrl: u, latestPosts: [{ title: 'T', url: u }] }, SITE),
+      T.subscribedEmail({ unsubscribeUrl: u }, SITE),
       T.newPostEmail({ post: { title: 'T', url: u, image: u }, unsubscribeUrl: u }, SITE),
       T.farewellEmail({ resubscribeUrl: u }, SITE),
     ];
@@ -283,6 +286,7 @@ test('links that must be ours are dropped unless they are on the site origin', (
       T.ownerAlertEmail({ ...SHORT.ownerAlertEmail, postUrl: u }, SITE),
       T.confirmSubscriptionEmail({ confirmUrl: u }, SITE),
       T.welcomeEmail({ unsubscribeUrl: u, latestPosts: [{ title: 'T', url: u }] }, SITE),
+      T.subscribedEmail({ unsubscribeUrl: u }, SITE),
       T.newPostEmail({ post: { title: 'T', url: u }, unsubscribeUrl: u }, SITE),
       T.farewellEmail({ resubscribeUrl: u }, SITE),
     ];
@@ -314,7 +318,7 @@ test('contact visitor email (unverified address) is fixed text: no name, subject
   assert.match(o.html, /If it needs a reply, we will write to the address you gave us\./);
 });
 test('newsletter emails never echo visitor fields even if a caller passes them', () => {
-  for (const name of ['confirmSubscriptionEmail', 'welcomeEmail', 'newPostEmail', 'farewellEmail']) {
+  for (const name of ['confirmSubscriptionEmail', 'welcomeEmail', 'subscribedEmail', 'newPostEmail', 'farewellEmail']) {
     assert.deepEqual(leaks(T[name]({ ...SHORT[name], ...MARK }, SITE)), [], name);
   }
 });
@@ -636,6 +640,38 @@ test('the confirm email says the button opens a page with one more button and of
   assert.match(o.html, /reply to this email and tell us\.<br><a class="mb-link" href="https:\/\/mayobebros\.com\/newsletter\/#c"/);
   assert.ok(o.text.indexOf('copy the link below') < o.text.indexOf('https://mayobebros.com/newsletter/#c'));
   assert.equal(o.subject, 'Please confirm your Mayobe Bros subscription');
+});
+
+// The email for an address the team added in the admin app (no confirm step): it must say who added the address and how to stop.
+test('the "you are subscribed" email carries its three fixed sentences in html and text, the reader\'s unsubscribe link, and nothing typed by anyone', () => {
+  const unsub = 'https://mayobebros.com/newsletter/#u=tok';
+  const o = T.subscribedEmail({ unsubscribeUrl: unsub }, SITE);
+  assert.equal(o.subject, 'You are subscribed to Mayobe Bros');
+  const lines = ['You are subscribed to the Mayobe Bros newsletter and will receive updates by email.', 'The Mayobe Bros team added this address to the list.',
+    'You can stop at any time with the unsubscribe link at the bottom of every email.'];
+  for (const [what, part] of [['html', o.html], ['text', o.text]]) {
+    const at = lines.map((l) => part.indexOf(l));
+    assert.ok(at.every((x) => x > 0) && at[0] < at[1] && at[1] < at[2], `${what}: the three sentences, in order (${at})`);
+    for (const l of lines) assert.equal(part.split(l).length - 1, 1, `${what}: once: ${l}`);
+  }
+  assert.ok(T.welcomeEmail(SHORT.welcomeEmail, SITE).text.includes(lines[2]), 'the unsubscribe sentence is the welcome email\'s own');
+  // the text part above the footer is exactly this
+  assert.equal(o.text.split('\n\n--\n')[0], ['YOU ARE SUBSCRIBED', lines[0], lines[1], 'Read the latest articles:\nhttps://mayobebros.com/post/', lines[2], 'The Mayobe Bros team'].join('\n\n'));
+  // the card body holds these three paragraphs of plain text and no other (the line under the button is a link, not prose)
+  const card = o.html.slice(o.html.indexOf('<h1'), o.html.indexOf('>The Mayobe Bros team</p>'));
+  assert.deepEqual([...card.matchAll(/<p class="mb-(?:body|muted)"[^>]*>([^<]+)<\/p>/g)].map((m) => m[1]), lines);
+  assert.ok(o.html.includes('>You are subscribed</h1>'));
+  // the reader's own unsubscribe link: once in the footer and in the text part
+  assert.deepEqual([...o.html.matchAll(/<a href="([^"]*)"[^>]*>Unsubscribe<\/a>/g)].map((m) => m[1]), [unsub]);
+  assert.ok(o.text.includes(`Unsubscribe: ${unsub}`));
+  // no article list (so sending it needs no search.json) and no picture but the logo
+  assert.equal((o.html.match(/<img\b/g) || []).length, 1);
+  assert.ok(!o.html.includes('LATEST ARTICLES') && !/<h2\b|<h3\b/.test(o.html));
+  assert.deepEqual(lint(o, {}, { name: 'subscribedEmail' }), []);
+  // whatever else a caller passes is ignored: the email is the same
+  assert.deepEqual(T.subscribedEmail({ unsubscribeUrl: unsub, email: 'someone@evil.example', name: 'NAMEMARK', note: 'NOTEMARK', latestPosts: POSTS }, SITE), o);
+  // without a usable unsubscribe link it falls back to the contact page, like the welcome email
+  assert.ok(T.subscribedEmail({}, SITE).text.includes('Unsubscribe: https://mayobebros.com/contact/'));
 });
 
 test('siteOf(env) gives the templates an https asset origin and the assets/email logo, also for a loopback SITE_ORIGIN', async () => {

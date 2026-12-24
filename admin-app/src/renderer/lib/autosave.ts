@@ -175,6 +175,11 @@ const OFFLINE_ERRORS = new Set(['network', 'timeout']);
 
 export function autosave(firstId: string, opts: AutosaveOptions): Autosave {
   let draftId = firstId;
+  // An editor belongs to the website it was opened on for as long as it lives: its keys are made from the prefix of THAT
+  // moment, never from the one of now. So a save that ends, or a key pressed, after the person changed website can neither
+  // write under the other website nor remove the other website's kept text (which may sit under the same draft id, or "new").
+  const prefix = prefixNow;
+  const keyOf = (id: string) => `${prefix}${id}`;
   const storage = opts.storage === undefined ? defaultStore() : opts.storage;
   const delay = opts.delay ?? 3000;
   const retryMs = opts.retryMs ?? 15_000;
@@ -196,14 +201,14 @@ export function autosave(firstId: string, opts: AutosaveOptions): Autosave {
     if (latest.slug !== undefined) s.slug = latest.slug;
     if (opts.clientKey) s.clientKey = opts.clientKey;
     try {
-      storage.setItem(storageKey(draftId), JSON.stringify(s));
+      storage.setItem(keyOf(draftId), JSON.stringify(s));
     } catch {
       /* storage full or refused: the server save still runs */
     }
   };
   const unstore = () => {
     try {
-      storage?.removeItem(storageKey(draftId));
+      storage?.removeItem(keyOf(draftId));
     } catch {
       /* nothing kept */
     }
@@ -282,11 +287,12 @@ export function autosave(firstId: string, opts: AutosaveOptions): Autosave {
     return false;
   }
 
-  /** One save at a time; a change during a save is sent right after it. */
+  /** One save at a time; a change during a save is sent right after it. A closed editor (dispose) sends nothing more: the
+   * save on its way ends, and text that came after it stays on this computer for the next time the post is opened. */
   function run(): Promise<boolean> {
     clearTimer();
-    if (blocked) return Promise.resolve(false);
-    if (inFlight) return inFlight.then(() => (latest && !blocked ? run() : !latest));
+    if (blocked || disposed) return Promise.resolve(false);
+    if (inFlight) return inFlight.then(() => (disposed ? !latest : latest && !blocked ? run() : !latest));
     inFlight = sendOnce().finally(() => {
       inFlight = null;
     });
@@ -298,11 +304,11 @@ export function autosave(firstId: string, opts: AutosaveOptions): Autosave {
       latest = { data: s.data, body: s.body, ...(s.slug !== undefined ? { slug: s.slug } : {}) };
       version++;
       store();
-      if (blocked) return;
+      if (blocked || disposed) return; // kept on this computer (store, above); a closed editor starts no save
       status.set('saving');
       clearTimer();
       clearRetry();
-      if (!disposed) timer = setTimeout(() => void run(), delay);
+      timer = setTimeout(() => void run(), delay);
     },
     async flush() {
       if (!latest) return !inFlight || (await inFlight);
@@ -342,9 +348,9 @@ export function autosave(firstId: string, opts: AutosaveOptions): Autosave {
     setId(id) {
       if (id === draftId) return;
       try {
-        const raw = storage?.getItem(storageKey(draftId));
-        if (raw) storage!.setItem(storageKey(id), raw);
-        storage?.removeItem(storageKey(draftId));
+        const raw = storage?.getItem(keyOf(draftId));
+        if (raw) storage!.setItem(keyOf(id), raw);
+        storage?.removeItem(keyOf(draftId));
       } catch {
         /* storage refused: the next change stores the text under the new key */
       }
