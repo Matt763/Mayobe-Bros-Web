@@ -10,7 +10,7 @@
 // Run it only AFTER the Worker is deployed with RESULTS_INDEX = hubs or all, the site is pushed and the key file is published (see indexnow.mjs).
 // It remembers, per sitemap file, its lastmod and how many of its addresses were sent (.indexnow-results-state.json): a file whose lastmod
 // changed (new data) is sent again from its start. Order: year indexes, A to Z lists and hubs come first inside every file, school pages last,
-// and the newest exam-years first.
+// and the newest exam-years first (inside a year, the results published last).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,7 +41,8 @@ const locs = (xml, tag) => [...xml.matchAll(new RegExp(`<${tag}>\\s*<loc>([^<]+)
 const indexUrl = `${site.origin}/results/sitemap.xml`;
 let files;
 try { files = locs(await get(indexUrl), 'sitemap'); } catch (e) { console.error(`Could not read ${indexUrl}: ${e.message}\nThe Worker must be deployed and RESULTS_INDEX must not be "off".`); process.exit(1); }
-files.sort((a, b) => (/-(\d{4})-\d+\.xml$/.exec(b.loc) || [0, 0])[1] - (/-(\d{4})-\d+\.xml$/.exec(a.loc) || [0, 0])[1]); // newest exam-year first
+const yearOf = (f) => Number((/-(\d{4})-\d+\.xml$/.exec(f.loc) || [0, 0])[1]);
+files.sort((a, b) => yearOf(b) - yearOf(a) || (b.lastmod > a.lastmod) - (b.lastmod < a.lastmod)); // newest exam-year first, and inside a year the results checked last (just published) first
 console.log(`${files.length} sitemap files in ${indexUrl}`);
 
 if (args.has('--status')) {
