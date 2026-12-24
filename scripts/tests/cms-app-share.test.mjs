@@ -97,6 +97,10 @@ test('the page: two download buttons, hidden from search engines, no script, nev
   assert.match(csp, /default-src 'none'/);
   assert.doesNotMatch(csp, /unsafe|script-src/);
   assert.match(p.text, /<meta name="robots" content="noindex, nofollow">/);
+  // the domain's own header rule replaces the header above on mayobebros.com, so the page carries the same rules itself
+  const meta = /<meta http-equiv="content-security-policy" content="([^"]+)">/.exec(p.text);
+  assert.ok(meta, 'the page states its own content rules');
+  assert.equal(meta[1], csp.replace("frame-ancestors 'none'; ", ''));
   assert.doesNotMatch(p.text, /<script/i);
   for (const platform of ['windows', 'linux', 'appimage']) assert.ok(p.text.includes(`action="/get-app/${keyOf(url)}/${platform}"`), platform);
   assert.match(p.text, /Version 0\.3\.9/);

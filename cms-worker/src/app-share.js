@@ -109,15 +109,18 @@ export async function appShareStopRoute(request, _m, env) {
 
 // ---------- the page ----------
 
+// Written into the page as well: a header rule of the domain replaces the content-security-policy header on mayobebros.com.
+// form-action also covers where a form's answer redirects: the installer comes from GitHub
+const RULES = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; "
+  + "form-action 'self' https://github.com https://release-assets.githubusercontent.com https://objects.githubusercontent.com";
+
 const COMMON = {
   'cache-control': 'no-store',
   'referrer-policy': 'no-referrer',
   'x-content-type-options': 'nosniff',
   'x-robots-tag': 'noindex, nofollow',
   'x-frame-options': 'DENY',
-  // form-action also covers where a form's answer redirects: the installer comes from GitHub
-  'content-security-policy': "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; "
-    + "form-action 'self' https://github.com https://release-assets.githubusercontent.com https://objects.githubusercontent.com",
+  'content-security-policy': RULES.replace("base-uri 'none'; ", "base-uri 'none'; frame-ancestors 'none'; "),
 };
 
 const arrow = '<svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -127,6 +130,7 @@ function page(status_, title, body) {
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="content-security-policy" content="${RULES}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
