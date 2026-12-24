@@ -1,7 +1,7 @@
 ---
 title: 'Setting Up a Phone for a Parent or Grandparent: Simple Steps'
 metaTitle: How To Set Up a Phone for a Parent or Grandparent
-date: 2026-12-16
+date: 2026-12-24
 author: Mclean Mbaga
 category: technology-solutions
 label: smartphones
