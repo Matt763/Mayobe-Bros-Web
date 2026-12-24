@@ -494,3 +494,6 @@ Not on the website: the pictures are attached to the email (`worker/src/greeting
 <!-- covers added by scripts/tools/make-results-posts.mjs, 2026-12-24: drawn in code, NECTA logo (owner's exception) -->
 | ftna 2026 | luxe masthead | onyx-copper (2026-12-24) |
 | sfna 2026 | luxe gala-right | indigo-amber (2026-12-24) |
+
+<!-- the admin app's download page, 2026-12-24 -->
+- Download page of the admin app (`cms-worker/src/app-share-files.js`, not in `assets/`): the laptop is our own 3D model (`scripts/tools/get-app/laptop.py`, Blender), its screen is a picture of our own app with demo names and figures. Font Zen Dots, The Dots Project Authors, SIL Open Font License 1.1 (`scripts/tools/get-app/OFL.txt`). The WhatsApp and Telegram marks inside the admin app are from Simple Icons 16.41.0 (CC0); the marks belong to their owners and are used only to name the app a button opens.

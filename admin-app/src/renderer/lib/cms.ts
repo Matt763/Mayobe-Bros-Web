@@ -37,6 +37,8 @@ export interface CmsBridge {
   site: { current(): Promise<unknown>; load(): Promise<unknown>; choose(id: string): Promise<unknown> };
   saveText(suggestedName: string, text: string): Promise<SaveResult>;
   copyText(text: string, secret?: boolean): Promise<void>;
+  /** Share app: opens WhatsApp, Telegram or the email app with the download link. Answers whether it opened. */
+  shareLink(way: import('../../shared/ipc').ShareWay, link: string, expiresAt: number): Promise<boolean>;
   /** Main keeps the choice too, so the window and the splash wear it on the next launch's first frame. */
   setThemePref(pref: ThemePref): Promise<void>;
 }

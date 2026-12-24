@@ -22,7 +22,7 @@ import {
 } from './drafts.js';
 import { publishRoute, unpublishRoute, deleteRoute } from './publish.js';
 import { statusRoute } from './status.js';
-import { appShareRoute, appShareStartRoute, appShareStopRoute, appPageRoute, appDownloadRoute, appCssRoute } from './app-share.js';
+import { appShareRoute, appShareStartRoute, appShareStopRoute, appPageRoute, appDownloadRoute, appCssRoute, appFileRoute } from './app-share.js';
 import { readinessRoute } from './readiness.js';
 import {
   meStepUpRoute, myUsernameRoute, myEmailRoute, myEmailConfirmRoute, myAuthenticatorResetRoute, myAuthenticatorConfirmRoute, endOthersRoute,
@@ -182,8 +182,9 @@ const ROUTES = [
   ['GET', /^\/v1\/app-share$/, appShareRoute],
   ['POST', /^\/v1\/app-share$/, appShareStartRoute],
   ['DELETE', /^\/v1\/app-share$/, appShareStopRoute],
-  // The download page itself, for a browser (no sign-in): the private link, its style, and the three buttons.
+  // The download page itself, for a browser (no sign-in): the private link, its style and pictures, and the buttons.
   ['GET', /^\/get-app\/page\.css$/, appCssRoute],
+  ['GET', /^\/get-app\/f\/([a-z0-9.-]{1,60})$/, appFileRoute],
   ['POST', /^\/get-app\/([a-z0-9]{10})\/(windows|linux|appimage)$/, appDownloadRoute],
   ['GET', /^\/get-app(?:\/([^/]{0,64}))?\/?$/, appPageRoute],
   // Several websites behind one sign-in (src/sites.js): the list, and every content route below also as /v1/sites/:site/...

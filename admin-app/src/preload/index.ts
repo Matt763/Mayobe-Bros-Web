@@ -29,6 +29,8 @@ const cms = Object.freeze({
   /** Puts `text` (at most 1000 characters: an invitation key, a share pack text) on the clipboard. `secret` (a temporary
    * password, an invitation key, the authenticator seed) is cleared again after 60 seconds if still there. Answers nothing. */
   copyText: (text: string, secret?: boolean) => (secret ? ipcRenderer.invoke(CHANNELS.copyText, text, true) : ipcRenderer.invoke(CHANNELS.copyText, text)),
+  /** Share app: opens 'whatsapp' | 'telegram' | 'email' with the download link; main checks the link and writes the message. Answers whether it opened. */
+  shareLink: (way: string, link: string, expiresAt: number) => ipcRenderer.invoke(CHANNELS.shareLink, way, link, expiresAt),
   /** Tells main the Light / Dark / System choice ('light' | 'dark' | 'system'), kept for the window's first paint. Answers nothing. */
   setThemePref: (pref: string) => ipcRenderer.invoke(CHANNELS.setTheme, pref),
   /** Passkey sign-in: 'available' | 'begin' (answers {url, number, expiresIn}) | 'poll' | 'deviceOtp' (arg: the email OTP) | 'cancel'. */

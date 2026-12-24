@@ -15,9 +15,10 @@ import { catalog, postIndex } from './catalog.js';
 import { gh, HeadMoved } from './github.js';
 import { authorEntry, nameKey } from './profile.js';
 import { parseProfile } from './auth.js';
-import { checkData, APP_SLUG_RE, blobOid, PICTURE_PATH_RE, RESERVED_ALIASES } from './drafts.js';
+import { checkData, APP_SLUG_RE, blobOid, NOTICE_KEYS, PICTURE_PATH_RE, RESERVED_ALIASES, withoutNotice } from './drafts.js';
 import { guardChange, guardSystemChange, resolveAuthor, STATS_RATE_PATH } from './guards.js';
 import { checkMedia } from './media-spec.js';
+import { eatDay } from './stats/cron.js';
 import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
 import { writeFrontMatter } from '../../scripts/lib/frontmatter-write.mjs';
 import { checkPost, checkAuthor, lintable, SLUG_RE } from '../../scripts/lib/validate.mjs';
@@ -214,6 +215,21 @@ function asNewOf(input) {
   return true;
 }
 
+/**
+ * The dates a publish writes (owner, 2026-12-24): the day Publish is pressed, never the day the draft was written and never what
+ * the draft says. `live`: the front matter of the post as the site has it (also one that was taken off for a while), or null for
+ * a new post. `day`: today in Dar es Salaam.
+ * New post: its date is today. A post published again: its first date stays and it is updated today, which the site shows as
+ * "Updated <day>" (nothing when that is its first day). A first date that is missing, unreadable or still ahead is today.
+ */
+export function publishDates(live, day) {
+  const first = typeof live?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(live.date) && live.date <= day ? live.date : day;
+  return first < day ? { date: first, updated: day } : { date: day };
+}
+
+// What takes a post off the site (unpublishRoute): never part of a post that is being published, or it would stay off.
+const OFF_KEYS = ['draft', ...NOTICE_KEYS];
+
 // One publish try against the current head. Returns { commit, url, slug, authorId, authorName } or THROWS a ready Response or HeadMoved.
 // ack: the live blob the person accepted after a 409 live_changed; when it is the live file now, it becomes the draft's
 // base (kept, so a later try that fails for another reason does not show the same conflict again).
@@ -222,6 +238,9 @@ function asNewOf(input) {
 async function publishOnce(env, user, row, reason, ack, asNew = false) {
   const c = await site(() => catalog(env));
   const draftData = JSON.parse(row.data_json);
+  // the dates and the "off the site" marks are decided here at publish, so what the draft holds for them is not even checked
+  const written = { ...draftData };
+  for (const k of ['date', 'updated', ...OFF_KEYS]) delete written[k];
   const body = row.body;
 
   // 1. the live post is still the one the draft started from (or the one the person accepted)
@@ -243,7 +262,7 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
       const live = liveOid ? await liveAt(env, c, row.live_slug) : null;
       throw json({
         error: 'live_changed',
-        live: live ? { data: live.data, body: live.body, oid: live.oid } : null,
+        live: live ? { data: withoutNotice(live.data), body: live.body, oid: live.oid } : null,
         draft: { data: draftData, body },
       }, 409);
     }
@@ -252,7 +271,7 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
   const draftOwner = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(row.author_id).first();
   // as every save checked it (known keys, strings, lists, booleans, hidden characters, links; never app:); the draft's AUTHOR
   // decides who may feature it, whoever presses Publish
-  checkData(draftData, { role: draftOwner?.role ?? null });
+  checkData(written, { role: draftOwner?.role ?? null });
 
   // 2. the slug
   const slug = row.slug;
@@ -279,7 +298,8 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
   if (owner !== undefined && owner !== row.live_slug) throw slugUsed();
 
   // 3. the file as it will be written
-  const data = { ...draftData };
+  const livePost = row.live_slug ? await liveAt(env, c, row.live_slug) : null;
+  const data = { ...written, ...publishDates(livePost?.data ?? null, eatDay(Date.now())) };
   const renamed = Boolean(row.live_slug) && slug !== row.live_slug;
   const typed = listOf(data.aliases);
   const reserved = new Set(RESERVED_ALIASES);
@@ -343,7 +363,7 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
     if (data[k] && pictureOwner.has(local(data[k]))) throw pictureTaken(k);
   }
   // a picture field names one of this draft's uploads, a site picture no other post uses (pictureTaken above), or the value the live post already had
-  let liveData = null;
+  const liveData = livePost?.data ?? {};
   for (const k of PICTURE_FIELDS) {
     const v = data[k];
     if (v === undefined || v === '') continue;
@@ -351,10 +371,7 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
     if (typeof v !== 'string' || !PICTURE_PATH_RE.test(v) || pathReserved(v)) throw bad('must be a WebP file in assets/.');
     const m = /^assets\/posts\/([^/]+)$/.exec(v);
     if (m && (media.has(m[1]) || c.assetNames.has(m[1]))) continue; // an upload of this draft, or a site picture no other post uses (checked above)
-    if (row.live_slug) {
-      liveData ??= (await liveAt(env, c, row.live_slug))?.data ?? {};
-      if (liveData[k] === v) continue;
-    }
+    if (row.live_slug && liveData[k] === v) continue;
     throw bad('must be one uploaded to this post.');
   }
   const uploads = new Map(); // name -> bytes of the draft pictures the post refers to
@@ -437,10 +454,9 @@ async function publishOnce(env, user, row, reason, ack, asNew = false) {
   const deletions = [];
   const files = {};
   if (renamed) {
-    const old = await liveAt(env, c, row.live_slug);
-    if (!old) throw error(409, 'try_again');
+    if (!livePost) throw error(409, 'try_again');
     deletions.push(`content/posts/${row.live_slug}.md`);
-    files[`content/posts/${row.live_slug}.md`] = old.text;
+    files[`content/posts/${row.live_slug}.md`] = livePost.text;
   }
   // remembered before the commit: if the Worker stops after GitHub took it, the next try only marks the draft published
   await env.DB.prepare('UPDATE drafts SET pending_blob = ? WHERE id = ?').bind(await blobOid(enc.encode(text)), row.id).run();
@@ -569,7 +585,7 @@ export async function unpublishRoute(request, m, env) {
   await limit(env, user, 'publish');
   const input = await optionalJson(request);
   const reason = reasonOf(input);
-  const marks = { ...unpublishOf(input), at: new Date().toISOString().slice(0, 10) };
+  const marks = { ...unpublishOf(input), at: eatDay(Date.now()) };
   const slug = m[1];
   const commit = await withRetry(async () => {
     const c = await site(() => catalog(env));

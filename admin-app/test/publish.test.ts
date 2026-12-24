@@ -144,6 +144,10 @@ describe('conflict', () => {
     expect(rows.find((r) => r.key === 'tags')).toMatchObject({ live: 'x, y', draft: 'x, y', changed: false });
     expect(rows.find((r) => r.key === 'custom')).toMatchObject({ label: 'custom', live: 'kept', draft: '', changed: true });
   });
+  it('leaves the dates out: the server sets both at publish, so neither version decides them', () => {
+    const rows = fieldRows({ title: 'A', date: '2026-04-13', updated: '2026-12-20' }, { title: 'A', date: '2026-12-01' });
+    expect(rows.map((r) => r.key)).toEqual(['title']);
+  });
 });
 
 describe('after a publish', () => {

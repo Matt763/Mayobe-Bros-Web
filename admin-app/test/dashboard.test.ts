@@ -44,6 +44,16 @@ describe('dashboard figures', () => {
     expect(byline.map((a) => `${a.kind}:${a.slug}`)).toEqual(['draft:my-draft', 'draft:mine-live', 'published:mine-live']);
     expect(byline.some((a) => a.slug === 'their-live')).toBe(false);
   });
+  it('every line of the activity has a key of its own, also two drafts without an address yet (2026-12-24: the list stopped drawing)', () => {
+    const at = Date.UTC(2026, 11, 7);
+    const act = ownActivity([
+      row({ slug: '', title: 'One', status: 'draft', draftId: 'd1', updatedAt: at }),
+      row({ slug: '', title: 'Two', status: 'draft', draftId: 'd2', updatedAt: at }),
+      row({ slug: 'three', title: 'Three', status: 'live+draft', date: '2026-12-01', author: 'Neema', draftId: 'd3', updatedAt: at }),
+    ], me('publisher', 'Neema'));
+    expect(act).toHaveLength(4);
+    expect(new Set(act.map((a) => a.key)).size).toBe(4);
+  });
   it("an admin's own activity holds no colleague's draft (admins receive every draft)", () => {
     const act = ownActivity(rows, me('admin', 'Neema'));
     expect(act.some((a) => a.slug === 'their-draft')).toBe(false);

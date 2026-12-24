@@ -274,7 +274,7 @@
         <p class="muted pad">Nothing of yours yet</p>
       {:else}
         <ol class="tl" data-testid="recent-activity" title="Your drafts and published posts" use:reveal={{ off: !waited }}>
-          {#each mine as a (a.kind + a.slug)}
+          {#each mine as a (a.key)}
             <li><span class="tl-text">{a.kind === 'draft' ? 'Draft saved' : 'Published'}: {a.title}</span><span class="tl-when">{a.day}</span></li>
           {/each}
         </ol>

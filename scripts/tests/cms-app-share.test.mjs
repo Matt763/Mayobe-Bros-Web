@@ -3,6 +3,7 @@
 // who pressed a download button (one per browser per link). The SERVER refuses every wrong role.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import worker from '../../cms-worker/src/index.js';
 import { makeEnv, call, acceptInvite } from '../../cms-worker/test/helpers.mjs';
 import { createInvite } from '../../cms-worker/src/auth.js';
@@ -83,7 +84,7 @@ test('off until someone shares: then a private link for exactly 24 hours, the sa
   assert.deepEqual(audit.results.map((r) => r.action), ['app.share_started']);
 });
 
-test('the page: two download buttons, hidden from search engines, no script, never cached', async () => {
+test('the page: one hero with two download buttons, hidden from search engines, no script, never cached', async () => {
   const { env } = setup();
   const t = await team(env);
   const { url } = await share(env, t.owner.token);
@@ -102,12 +103,49 @@ test('the page: two download buttons, hidden from search engines, no script, nev
   assert.ok(meta, 'the page states its own content rules');
   assert.equal(meta[1], csp.replace("frame-ancestors 'none'; ", ''));
   assert.doesNotMatch(p.text, /<script/i);
-  for (const platform of ['windows', 'linux', 'appimage']) assert.ok(p.text.includes(`action="/get-app/${keyOf(url)}/${platform}"`), platform);
+  // the hero and nothing else (owner, 2026-12-24): the logo, the titles, two buttons, one line, the laptop
+  assert.deepEqual([...p.text.matchAll(/action="\/get-app\/[a-z0-9]{10}\/([a-z]+)"/g)].map((m) => m[1]), ['windows', 'linux']);
+  const words = p.text.replace(/<head>[\s\S]*<\/head>/, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(words, /Download for Windows/);
+  assert.match(words, /Download for Linux/);
+  assert.equal((p.text.match(/<h1/g) || []).length, 1);
+  assert.equal((p.text.match(/<section/g) || []).length, 1);
+  assert.doesNotMatch(p.text, /<nav|<h2|<footer/);
   assert.match(p.text, /Version 0\.3\.9/);
   assert.doesNotMatch(p.text, /\bcode\b|sorry|please/i);
   const css = await web(env, 'GET', '/get-app/page.css');
   assert.equal(css.status, 200);
   assert.match(css.headers.get('content-type'), /^text\/css/);
+  assert.match(css.text, /@media \(prefers-reduced-motion: reduce\)/, 'the motion stops for people who switch it off');
+  assert.doesNotMatch(css.text, /url\((?!"?\/get-app\/f\/)/, 'nothing from another address');
+});
+
+test('the pictures and the font of the page: served here, kept by the browser, outside search engines, nothing else in that folder', async () => {
+  const { env } = setup();
+  const t = await team(env);
+  const { url } = await share(env, t.owner.token);
+  const p = await web(env, 'GET', `/get-app/${keyOf(url)}`);
+  const css = (await web(env, 'GET', '/get-app/page.css')).text;
+  const used = [...new Set([...(p.text + css).matchAll(/\/get-app\/f\/([a-z0-9.-]+)/g)].map((m) => m[1]))];
+  const TYPES = { avif: 'image/avif', webp: 'image/webp', jpg: 'image/jpeg', woff2: 'font/woff2' };
+  assert.ok(used.length >= 5, used.join(' '));
+  let bytes = 0;
+  for (const name of used) {
+    const res = await worker.fetch(new Request(`${PAGE}/get-app/f/${name}`), env, { waitUntil() {} });
+    assert.equal(res.status, 200, name);
+    assert.equal(res.headers.get('content-type'), TYPES[name.split('.').pop()], name);
+    assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow', name);
+    assert.equal(res.headers.get('cache-control'), 'public, max-age=31536000, immutable', name);
+    const body = Buffer.from(await res.arrayBuffer());
+    assert.match(name, new RegExp(`\\.${createHash('sha256').update(body).digest('hex').slice(0, 8)}\\.`), `${name} names its own content`);
+    assert.ok(body.length > 500 && body.length < 250_000, `${name}: ${body.length} bytes`);
+    bytes += body.length;
+  }
+  assert.ok(bytes < 700_000, `${bytes} bytes in all`);
+  for (const bad of ['laptop.avif', '..%2Fpage.css', 'constructor', '__proto__']) assert.notEqual((await web(env, 'GET', `/get-app/f/${bad}`)).status, 200, bad);
+  // the preview WhatsApp and Telegram draw under the link: only while the link is open
+  assert.match(p.text, /<meta property="og:image" content="https:\/\/mayobebros\.com\/get-app\/f\/preview\.[0-9a-f]{8}\.jpg">/);
+  assert.doesNotMatch((await web(env, 'GET', '/get-app')).text, /og:image/);
 });
 
 test('switched off: a wrong link, no link, a finished day and a closed share all show the same page with no button', async () => {

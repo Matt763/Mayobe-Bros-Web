@@ -22,7 +22,7 @@
   import { me, editorFlush, locked, paletteOpen } from '../lib/stores';
   import { matchShortcut, editorShortcutKeymap, repeatedToggle, type ShortcutId } from '../lib/shortcuts';
   import { toast } from '../ui/toast';
-  import { asDraft, cleanData, slugFromTitle, loadPanelOpen, savePanelOpen, type Draft, type PostRow, type Site } from '../lib/posts';
+  import { asDraft, cleanData, slugFromTitle, withPublishDates, loadPanelOpen, savePanelOpen, type Draft, type PostRow, type Site } from '../lib/posts';
   import type { PreviewView } from '../lib/preview';
   import CountNote from '../ui/CountNote.svelte';
   import { autosave, readStored, restorePlan, firstChange, AUTOSAVE_TEXT, NEW_DRAFT, type Autosave, type Snapshot } from '../lib/autosave';
@@ -136,14 +136,16 @@
   let drawer: HTMLDialogElement | undefined = $state();
 
   const otherSlugs = $derived(posts.filter((p) => (!draft?.id || p.draftId !== draft.id) && p.slug !== draft?.liveSlug && p.slug).map((p) => p.slug));
+  // the share pack: only for a post that is on the site (its live row and address)
+  const liveRow = $derived(draft?.liveSlug ? liveRows(posts).find((r) => r.slug === draft!.liveSlug) : undefined);
+  // the front matter as the server will publish it: the dates are set there, so no check looks at the draft's own
+  const toPublish = $derived(withPublishDates(settled.data, draft?.liveSlug ? { date: liveRow?.date ?? null } : null));
   const checksResult = $derived(
-    runChecks(settled.data, settled.body, { slug: settled.slug, categories: site.categories, assetNames: site.assetNames, media: [...media.keys()], otherSlugs }),
+    runChecks(toPublish, settled.body, { slug: settled.slug, categories: site.categories, assetNames: site.assetNames, media: [...media.keys()], otherSlugs }),
   );
 
   // links in the text to no published post (an extra group in the Checks card, outside the build's rules)
   const broken = $derived(brokenLinks(settled.body, posts));
-  // the share pack: only for a post that is on the site (its live row and address)
-  const liveRow = $derived(draft?.liveSlug ? liveRows(posts).find((r) => r.slug === draft!.liveSlug) : undefined);
   let linkOpen = $state(false);
 
   const stats = $derived(textStats(settled.body));
@@ -793,9 +795,9 @@
 
   const asItems = (list: string[]): CheckItem[] => list.map((m) => ({ m, ...locate(m, settled.body) }));
   const merge = (a: CheckItem[], b: CheckItem[]) => [...a, ...b.filter((x) => !a.some((y) => y.m === x.m))];
-  // what the server would refuse in the front matter (featured by a publisher, hidden characters, a date too far ahead, aliases,
+  // what the server would refuse in the front matter (featured by a publisher, hidden characters, aliases,
   // pictures a new post may not use): said here, on the field and in the publish dialog, before anything is sent
-  const ruleProblems = $derived(frontMatterProblems(settled.data, { role: $me?.role, live: !!draft?.liveSlug }));
+  const ruleProblems = $derived(frontMatterProblems(toPublish, { role: $me?.role, live: !!draft?.liveSlug }));
   const ruleItems = $derived(Object.entries(ruleProblems).map(([k, m]) => ({ m: `${FIELD_NAMES[k as CheckField] ?? k}: ${m}`, field: k as CheckField })));
   const dialogErrors = $derived(merge(merge(asItems(checksResult.errors), ruleItems), serverErrors));
   const dialogWarnings = $derived(merge(asItems(checksResult.warnings), serverWarnings));
@@ -1319,7 +1321,7 @@
       {/if}
 
       <SidePanel open={panelOpen && !focusMode}>
-        <FieldsForm bind:this={fields} bind:data {slug} {site} {canPickAuthor} canFeature={canPickAuthor} fieldErrors={{ ...(problem?.fields ?? {}), ...ruleProblems }} {myName} live={!!draft.liveSlug} onChange={changed} {taken} {media} {ensureDraft} {onMedia}
+        <FieldsForm bind:this={fields} bind:data {slug} {site} {canPickAuthor} canFeature={canPickAuthor} fieldErrors={{ ...(problem?.fields ?? {}), ...ruleProblems }} {myName} live={!!draft.liveSlug} publishedOn={String(toPublish.date)} updatedOn={String(settled.data.updated ?? '')} onChange={changed} {taken} {media} {ensureDraft} {onMedia}
           share={liveRow ? sharePack : undefined}>
           {#snippet checks()}
             <QualityPanel errors={checksResult.errors} warnings={checksResult.warnings} body={settled.body} onPick={pick} links={broken} />

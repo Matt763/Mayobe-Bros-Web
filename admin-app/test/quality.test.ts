@@ -213,6 +213,20 @@ describe('runQuality', () => {
     expect(got[0].failed).toBe('network');
   });
 
+  it("a draft's own dates are never a problem (the server sets them at publish); a published post is checked as it is", async () => {
+    const odd = [{ date: 'soon', updated: 'later' }, { date: '2099-01-01' }, { date: undefined }];
+    for (const d of odd) {
+      const fetchOne = async (t: QualityTarget) => ({ data: data('T', t.kind === 'draft' ? d : { date: '2099-01-01' }), body: GOOD_BODY, blob: t.kind === 'live' ? 'b' : null });
+      const { got } = await run([
+        row({ slug: 'new', status: 'draft', draftId: 'd1', updatedAt: 5 }),
+        row({ slug: 'old', status: 'live+draft', date: '2026-04-13', draftId: 'd2', updatedAt: 6 }),
+      ], me('owner', 'O'), fetchOne);
+      const clean = await run([row({ slug: 'new', status: 'draft', draftId: 'd1', updatedAt: 5 })], me('owner', 'O'), async () => ({ data: data('T'), body: GOOD_BODY, blob: null }));
+      for (const r of got.filter((x) => x.kind === 'draft')) expect([r.errors, r.byKind], r.slug).toEqual([clean.got[0].errors, clean.got[0].byKind]);
+      expect(got.find((x) => x.kind === 'live')!.byKind['date-future']).toBe(1);
+    }
+  });
+
   it('counts errors, warnings by kind, words and the last change', async () => {
     const { got } = await run([row({ slug: 'thin' })], me('owner', 'O'), async () => ({ data: { title: 'Thin', date: '2026-01-02', updated: '2026-02-03' }, body: 'Few words.', blob: 'b' }));
     const r = got[0];

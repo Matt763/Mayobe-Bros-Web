@@ -105,9 +105,9 @@ export interface CheckResult {
   warnings: string[];
 }
 
-/** The fields of the form a message can point at; 'body' is the text editor. */
+/** The fields of the form a message can point at; 'body' is the text editor. No date: the server sets both at publish. */
 export type CheckField =
-  | 'title' | 'slug' | 'date' | 'updated' | 'category' | 'label' | 'section' | 'excerpt' | 'metaTitle' | 'metaDescription'
+  | 'title' | 'slug' | 'category' | 'label' | 'section' | 'excerpt' | 'metaTitle' | 'metaDescription'
   | 'image' | 'imageAlt' | 'imageFocus' | 'heroImage' | 'heroImageAlt' | 'emailImage' | 'emailImageAlt' | 'tags' | 'featured' | 'author' | 'aliases' | 'imageSource' | 'body';
 
 export function runChecks(data: Record<string, unknown>, body: string, site: CheckSite): CheckResult {
@@ -162,8 +162,6 @@ const FIELD_WORDS: [RegExp, CheckField][] = [
   [/unknown label|"label"/, 'label'],
   [/unknown category|missing "category"/, 'category'],
   [/missing "title"/, 'title'],
-  [/^"updated: /, 'updated'],
-  [/missing "date"|^"date: |^date /, 'date'],
   [/heroImageAlt/, 'heroImageAlt'],
   [/heroImage/, 'heroImage'],
   [/emailImageAlt/, 'emailImageAlt'],
@@ -180,7 +178,7 @@ export type CheckItem = { m: string; field: CheckField; line?: number };
 
 /** What the panel and the publish dialog call each field. */
 export const FIELD_NAMES: Record<CheckField, string> = {
-  title: 'Title', slug: 'Slug', date: 'Date', updated: 'Updated', category: 'Category', label: 'Label', section: 'Section',
+  title: 'Title', slug: 'Slug', category: 'Category', label: 'Label', section: 'Section',
   excerpt: 'Excerpt', metaTitle: 'Search title', metaDescription: 'Search description', image: 'Cover picture', imageAlt: 'Cover alt text',
   imageFocus: 'Link preview focus', heroImage: 'Hero picture', heroImageAlt: 'Hero alt text', emailImage: 'Email picture',
   emailImageAlt: 'Email alt text', tags: 'Tags', featured: "Editor's pick", author: 'Author', aliases: 'Old addresses', imageSource: 'Picture source', body: 'Text',

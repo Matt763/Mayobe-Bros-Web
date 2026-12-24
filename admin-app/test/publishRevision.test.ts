@@ -112,7 +112,7 @@ describe('item 1 and 2: publish sends rev; draft_changed keeps the text', () => 
 });
 
 describe('item 7: the editor checks the server\'s rules first', () => {
-  const live = { role: 'admin' as const, live: false, now: Date.parse('2026-12-14T00:00:00Z') };
+  const live = { role: 'admin' as const, live: false };
   it('a ZWJ emoji sequence, a zero-width space and a bidi mark in a title are caught', () => {
     expect(hasHidden('Family \u{1F468}‍\u{1F469}‍\u{1F467}')).toBe(true);
     expect(frontMatterProblems({ title: 'Hello​world' }, live).title).toBe(RULE_TEXT.hidden);
@@ -126,11 +126,6 @@ describe('item 7: the editor checks the server\'s rules first', () => {
     expect(frontMatterProblems({ featured: true }, { ...live, role: 'publisher' }).featured).toBe('Only an admin can feature a post.');
     expect(frontMatterProblems({ featured: true }, live).featured).toBeUndefined();
     expect(frontMatterProblems({ featured: false }, { ...live, role: 'publisher' }).featured).toBeUndefined();
-  });
-  it('a date more than 366 days ahead is too far', () => {
-    expect(frontMatterProblems({ date: '2027-12-16' }, live).date).toBe('Date is too far in the future.');
-    expect(frontMatterProblems({ date: '2027-12-15' }, live).date).toBeUndefined(); // exactly 366 days ahead is still allowed
-    expect(frontMatterProblems({ updated: '2030-01-01' }, live).updated).toBe('Date is too far in the future.');
   });
   it('aliases: at most 10, each a slug, never the post\'s own slug', () => {
     expect(frontMatterProblems({ aliases: ['old-name'] }, live).aliases).toBeUndefined();
@@ -152,19 +147,21 @@ describe('item 7: the editor checks the server\'s rules first', () => {
   });
   it('the Editor merges them into the publish dialog and passes them to the fields', () => {
     const ed = file('../src/renderer/screens/Editor.svelte');
-    expect(ed).toContain('frontMatterProblems(settled.data');
+    // both look at the front matter as the server will publish it, never at the draft's own dates
+    expect(ed).toContain('withPublishDates(settled.data');
+    expect(ed).toContain('frontMatterProblems(toPublish');
+    expect(ed).toContain('runChecks(toPublish');
     expect(ed).toMatch(/dialogErrors = \$derived\(merge\(merge\(asItems\(checksResult\.errors\), ruleItems\), serverErrors\)\)/);
     expect(ed).toContain('fieldErrors={{ ...(problem?.fields ?? {}), ...ruleProblems }}');
   });
 });
 
 describe('item 4 and 5: field messages and the Featured switch', () => {
-  const base = { data: { title: 'T', featured: false, date: '2026-12-14' }, slug: 'a-post', site: { categories: [], authors: [], assetNames: [] } as never, canPickAuthor: false, myName: 'Pat', live: false, onChange: () => {}, taken: new Set<string>(), media: new Map<string, string>(), ensureDraft: async () => null, onMedia: () => {}, checks: (() => '') as never };
+  const base = { data: { title: 'T', featured: false, date: '2026-12-14' } as Record<string, unknown>, slug: 'a-post', site: { categories: [], authors: [], assetNames: [] } as never, canPickAuthor: false, myName: 'Pat', live: false, onChange: () => {}, taken: new Set<string>(), media: new Map<string, string>(), ensureDraft: async () => null, onMedia: () => {}, checks: (() => '') as never };
   const html = (props: Record<string, unknown>) => render(FieldsForm as never, { props: { ...base, ...props } as never }).body;
   it('shows a server message under its field', () => {
-    const out = html({ fieldErrors: { date: 'Date is too far in the future.', author: 'That name is not available.', aliases: 'Alias is not valid.' } });
-    expect(out).toContain('id="f-date-err"');
-    expect(out).toContain('Date is too far in the future.');
+    const out = html({ fieldErrors: { author: 'That name is not available.', aliases: 'Alias is not valid.' } });
+    expect(out).toContain('That name is not available.');
     expect(out).toContain('id="f-author-err"');
     expect(out).toContain('id="f-aliases-err"');
   });
@@ -182,5 +179,34 @@ describe('item 4 and 5: field messages and the Featured switch', () => {
     const out = html({ canFeature: true });
     expect(out).not.toMatch(/id="f-featured"[^>]*disabled/);
     expect(out).not.toContain('f-featured-why');
+  });
+});
+
+describe('the dates are information, not fields (owner, 2026-12-24)', () => {
+  const base = { data: { title: 'T' } as Record<string, unknown>, slug: 'a-post', site: { categories: [], authors: [], assetNames: [] } as never, canPickAuthor: true, myName: 'Pat', live: false, onChange: () => {}, taken: new Set<string>(), media: new Map<string, string>(), ensureDraft: async () => null, onMedia: () => {}, checks: (() => '') as never };
+  /** The Publishing card's words, as a reader gets them. */
+  const card = (props: Record<string, unknown>) => {
+    const out = render(FieldsForm as never, { props: { ...base, ...props } as never }).body;
+    expect(out).not.toMatch(/f-date|f-updated|YYYY-MM-DD/); // nobody types a date
+    return out.slice(out.indexOf('pc-publishing'), out.indexOf('pc-organization')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  };
+  it('a post not on the site: when its date is set, never the day its draft was started', () => {
+    const text = card({ data: { title: 'T', date: '2026-12-01', updated: '2026-12-02' } });
+    expect(text).toContain('Date Set on the day the post is published.');
+    expect(text).not.toMatch(/2026-12-0|Updated/);
+  });
+  it('a post on the site: its first date, its last update and when the next one is set', () => {
+    const text = card({ live: true, publishedOn: '2026-04-13', updatedOn: '2026-05-05', data: { title: 'T', date: '2026-12-01' } });
+    expect(text).toContain('Published 2026-04-13');
+    expect(text).toContain('Updated 2026-05-05 Set on the day the changes are published.');
+    expect(text).not.toContain('2026-12-01');
+  });
+  it('a post on the site never updated: only when it is set', () => {
+    expect(card({ live: true, publishedOn: '2026-04-13' })).toContain('Updated Set on the day the changes are published.');
+  });
+  it('a new post starts with no date, and the list shows a draft by its last save, in words', () => {
+    const list = file('../src/renderer/screens/Posts.svelte');
+    expect(list).not.toMatch(/fresh = \{ date/);
+    expect(list).toMatch(/r\.status === 'draft'[^\n]*today\(new Date\(r\.updatedAt\)\)[^\n]*Draft saved/);
   });
 });

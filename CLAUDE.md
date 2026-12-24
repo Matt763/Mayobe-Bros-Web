@@ -558,6 +558,14 @@ Tested: 1,242 admin and counter tests (1,241 pass, 1 skipped); a real browser ru
 
 Open, the owner's decision: blocking the named crawlers at Cloudflare (WAF rule) would cut most of the account's Worker requests.
 
+## A post's dates are set at publish (2026-12-24, owner's request; app 0.3.10)
+
+- **The rule** (`publishDates` in `cms-worker/src/publish.js`): a first publish is dated the day Publish is pressed, in Dar es Salaam. A post published again keeps its first date and gets `updated` = that day (left out on its first day), which the site shows as "Updated". What the draft holds for `date` and `updated` is ignored, so an older app works too.
+- **Why:** the app stamped the day the draft was started. A post published on 24 Dec went live dated 16 Dec, and the newsletter never emails a post dated more than 7 days back (`worker/src/newsletter.js`).
+- **The app** shows the dates as information, not inputs. `withPublishDates` (`renderer/lib/posts.ts`) is the same rule for the check list: change both together. New drafts carry no date, so **the Worker is deployed before the app**.
+- **Two faults fixed on the way:** a post taken off the site kept `draft: true` when published again, so it never came back; one taken off with a public notice could not be saved (`unpublished*` keys refused).
+- **Wildlife** already stamped the moment of publishing (`entryFor`). Its site must read that moment in Dar es Salaam time and prefer a later republish over the rewrite date: a change in the Wildlife repository (`src/lib/data.mjs`).
+
 ## Share app: the admin app's download page (2026-12-24, owner's request; app 0.3.9)
 
 - **Owner's decisions:** the CEO and Administrators may share (publishers never); a new private link each time; the installers stay public on GitHub (public repository), so the 24 hours closes the page, not the files.
@@ -566,4 +574,14 @@ Open, the owner's decision: blocking the named crawlers at Cloudflare (WAF rule)
 - **Count:** one per browser per link, when a button is pressed (not a finished install); 30 presses an hour per network. **Cookie** `mb_get` (random, Path `/get-app`, 24 h, set only on a press; the database keeps only its hash; no address stored).
 - **Deploy:** restore point of `mayobe-cms` before 0026: `00000441-00000008-0000514b-f79cb57102a7f32b10c9eafd8850ace7`.
 - **Not verified:** installing from the page on a real Windows computer or a second Linux computer.
+
+### The hero page and the share icons (2026-12-24, owner's request; app 0.3.10)
+
+- **Page:** one hero over the whole window and nothing else (owner: "only the hero section, titles, buttons"), after a layout the owner chose: logo, a big wide "ADMIN" + "APP", two title lines, two buttons, one small line (version, downloads, open until), green rings, and a 3D laptop with the publisher's Dashboard. Light look only. The install notes and the AppImage button are gone from the page (the route `/appimage` still answers); the Windows question and the invitation key are in the message the app sends.
+- **Files:** `cms-worker/src/app-share-look.js` (markup and CSS), `app-share-files.js` (generated: pictures and font as base64, served at `/get-app/f/<name>.<hash>.<ext>`, kept a year by browsers). Made by `scripts/tools/get-app/`: `laptop.py` (Blender model and light), `screen.webp` (the Dashboard on the test server with demo names and figures), `make.mjs`. A new picture gets a new name by itself. The CSP gained `font-src 'self'`, nothing else.
+- **Motion:** CSS only, on transform, opacity and clip-path: it arrives once, then the laptop and rings drift. No animation at all with "reduce motion".
+- **Sizes:** `min-aspect-ratio: 6/5` from 35rem puts the laptop on the right (phones on their side too), else below the words. The laptop is measured on its own free space (`cqi`, `cqb`), the title lines on the width of their block.
+- **Preview:** `og:` tags on an OPEN link only, for the card WhatsApp and Telegram draw. Search engines stay out (noindex as before).
+- **App:** WhatsApp, Telegram and Email beside the link. `admin-app/src/main/shareLink.ts` checks the link (this server or website, `/get-app/<10>`), writes the message and builds `wa.me/?text=`, `t.me/share/url` or `mailto:` itself; the window only says which one (IPC `cms:share-link`). Do not add wa.me or t.me to the general host list in `window.ts`. The app sends nothing: the person picks who gets it.
+- **Fixed:** a publisher's Dashboard stopped at "Loading posts" with two drafts that had no address yet (two lines with one key, `lib/dashboard.ts` `MyItem.key`).
 

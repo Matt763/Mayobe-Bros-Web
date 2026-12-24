@@ -283,7 +283,7 @@ export function sideBySide(ops: DiffOp[], context = 3): Row[] {
 }
 
 const FIELD_LABELS: Record<string, string> = {
-  title: 'Title', date: 'Date', updated: 'Updated', author: 'Author', category: 'Category', label: 'Label', section: 'Section',
+  title: 'Title', author: 'Author', category: 'Category', label: 'Label', section: 'Section',
   excerpt: 'Excerpt', metaTitle: 'Search title', metaDescription: 'Search description', image: 'Cover picture', imageAlt: 'Cover alt text',
   imageCredit: 'Cover credit', imageSource: 'Cover source', imageFocus: 'Link preview focus', heroImage: 'Hero picture',
   heroImageAlt: 'Hero alt text', emailImage: 'Email picture', emailImageAlt: 'Email alt text', tags: 'Tags', featured: "Editor's pick",
@@ -301,9 +301,10 @@ const show = (v: unknown): string => {
 
 export type FieldRow = { key: string; label: string; live: string; draft: string; changed: boolean };
 
-/** Every front-matter field of either version, in the form's order (unknown keys last, by name). */
+/** Every front-matter field of either version, in the form's order (unknown keys last, by name). Not the dates: the
+ * server sets both at publish, whichever version is chosen. */
 export function fieldRows(live: Record<string, unknown>, draft: Record<string, unknown>): FieldRow[] {
-  const keys = [...new Set([...Object.keys(live), ...Object.keys(draft)])];
+  const keys = [...new Set([...Object.keys(live), ...Object.keys(draft)])].filter((k) => k !== 'date' && k !== 'updated');
   keys.sort((a, b) => {
     const ia = ORDER.indexOf(a);
     const ib = ORDER.indexOf(b);

@@ -57,10 +57,43 @@ test('Share app opens the page, gives the link and copies it', async () => {
   expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe(link);
 });
 
+test('WhatsApp, Telegram and email open with the link and the message; nothing else does', async () => {
+  // the system's browser and email app are never really opened by a test: the address is kept instead
+  await app.evaluate(({ shell }) => {
+    const g = globalThis as unknown as { opened: string[] };
+    g.opened = [];
+    shell.openExternal = (u: string) => {
+      g.opened.push(u);
+      return Promise.resolve();
+    };
+  });
+  const opened = () => app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened);
+  const ways = win.getByRole('group', { name: 'Send the link with' });
+  await expect(ways.getByRole('button')).toHaveText(['WhatsApp', 'Telegram', 'Email']);
+  for (const [i, name, says] of [[1, 'WhatsApp', /^WhatsApp opens in your browser/], [2, 'Telegram', /^Telegram opens in your browser/], [3, 'Email', /^Your email app opens/]] as const) {
+    await ways.getByRole('button', { name }).click();
+    await expect(win.getByTestId('share-status')).toHaveText(says);
+    await expect.poll(async () => (await opened()).length).toBe(i);
+    await win.waitForTimeout(1100); // one opening a second (main/shareLink.ts)
+  }
+  const [wa, tg, mail] = (await opened()).map((u) => new URL(u));
+  expect(wa.origin + wa.pathname).toBe('https://wa.me/');
+  expect(wa.searchParams.get('text')).toContain(link);
+  expect(tg.origin + tg.pathname).toBe('https://t.me/share/url');
+  expect(tg.searchParams.get('url')).toBe(link);
+  expect(mail.protocol).toBe('mailto:');
+  expect(mail.searchParams.get('body')).toContain(link);
+  // a window gone wrong cannot send another address this way
+  expect(await win.evaluate(() => (window as unknown as { cms: { shareLink(...a: unknown[]): Promise<boolean> } }).cms.shareLink('whatsapp', 'https://example.com/get-app/abcdefghjk', 1))).toBe(false);
+  expect(await opened()).toHaveLength(3);
+});
+
 test('a press of a download button on the page is counted and shown in the app', async () => {
   const page = await fetch(link);
   expect(page.status).toBe(200);
-  expect(await page.text()).toContain('Download for Windows');
+  const words = (await page.text()).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  expect(words).toContain('Download for Windows');
+  expect(words).toContain('Download for Linux');
   const press = await fetch(`${link}/windows`, { method: 'POST', redirect: 'manual' });
   expect(press.status).toBe(303);
   expect(press.headers.get('location')).toBe('https://github.com/Matt763/Mayobe-Bros-Web/releases/download/admin-v1.2.3/Mayobe-Admin-1.2.3-x64.exe');

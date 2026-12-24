@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseFrontMatter } from '@site/frontmatter.mjs';
 import { runChecks, locate, REQUIRED_SECTIONS, type CheckSite } from '../src/renderer/lib/checks';
+import { withPublishDates } from '../src/renderer/lib/posts';
 
 const ROOT = fileURLToPath(new URL('../site/', import.meta.url));
 const categories = JSON.parse(readFileSync(`${ROOT}content/categories.json`, 'utf8'));
@@ -72,6 +73,21 @@ describe('runChecks: errors and the writing guide', () => {
   it('an unknown label in the category is an error', () => {
     const r = runChecks({ title: 'T', date: '2026-12-01', category: 'educational', label: 'nope' }, body, site('t'));
     expect(r.errors.some((e) => e.startsWith('unknown label "nope"'))).toBe(true);
+  });
+});
+
+describe('runChecks on what the server will write: the dates are never a problem (owner, 2026-12-24)', () => {
+  const body = '## Intro\n\nShort text with a [source](https://example.org).\n';
+  const about = (r: { errors: string[]; warnings: string[] }) => [...r.errors, ...r.warnings].filter((m) => /\bdate\b|updated/.test(m));
+  it('an old, missing, odd or far date of a draft raises nothing, for a new post and for one on the site', () => {
+    const bad = [{}, { date: '2020-01-01' }, { date: 'soon', updated: 'later' }, { date: '2099-01-01', updated: '2099-01-01' }];
+    for (const d of bad) {
+      for (const onSite of [null, { date: '2026-04-13' }, { date: null }]) {
+        const r = runChecks(withPublishDates({ title: 'T', category: 'educational', ...d }, onSite), body, site('t'));
+        expect(about(r), JSON.stringify([d, onSite])).toEqual([]);
+        expect(r.errors).toEqual([]);
+      }
+    }
   });
 });
 

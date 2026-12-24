@@ -1,5 +1,6 @@
 <script lang="ts">
-  // Share app (owner and admin): opens the admin app's download page for 24 hours, gives the private link to copy, closes it, and
+  // Share app (owner and admin): opens the admin app's download page for 24 hours, gives the private link to copy or to send
+  // with WhatsApp, Telegram or email (main writes the message and opens it, main/shareLink.ts), closes it, and
   // shows how many people pressed a download button. The server does all of it (cms-worker/src/app-share.js). It belongs to the
   // app, not to one website. While shown it asks again every 30 s (the downloads and the time left), never while hidden or locked.
   import { onDestroy, onMount } from 'svelte';
@@ -8,10 +9,12 @@
   import { locked, syncState } from '../lib/stores';
   import { createPoller } from '../lib/realtimePoller';
   import type { CallResult } from '../../shared/ipc';
-  import { asShare, countsText, shareMessage, timeLeft, SHARE_TEXT as T, type Share } from '../lib/appShare';
+  import { asShare, countsText, shareMessage, timeLeft, SHARE_TEXT as T, WAYS, type Share } from '../lib/appShare';
   import PageHeader from '../ui/PageHeader.svelte';
   import Card from '../ui/Card.svelte';
   import Button from '../ui/Button.svelte';
+  import BrandIcon from '../ui/BrandIcon.svelte';
+  import Icon from '../ui/Icon.svelte';
   import Loader from '../ui/Loader.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
 
@@ -90,6 +93,12 @@
       linkField?.select();
     }
   }
+
+  async function send(w: (typeof WAYS)[number]) {
+    if (!share?.url || !share.expiresAt) return;
+    const opened = await cms.shareLink(w.way, share.url, share.expiresAt).catch(() => false);
+    status = opened ? w.opened : w.failed;
+  }
 </script>
 
 <div class="share">
@@ -108,6 +117,14 @@
           <div class="linkrow">
             <input id="share-link" bind:this={linkField} readonly value={share.url} data-testid="share-link" onfocus={(e) => e.currentTarget.select()} />
             <Button variant="primary" icon="copy" data-testid="share-copy" onclick={() => void copy()}>{T.copy}</Button>
+          </div>
+          <div class="ways" role="group" aria-labelledby="share-ways">
+            <p id="share-ways">{T.sendWith}</p>
+            {#each WAYS as w (w.way)}
+              <span class="way"><Button variant="secondary" data-testid="share-{w.way}" onclick={() => void send(w)}>
+                <span class="mark">{#if w.way === 'email'}<Icon name="mail" size={20} />{:else}<BrandIcon name={w.way} />{/if}{w.label}</span>
+              </Button></span>
+            {/each}
           </div>
           <div class="actions">
             <Button variant="secondary" data-testid="share-stop" aria-disabled={busy} onclick={() => (asking = true)}>{T.stop}</Button>
@@ -150,7 +167,19 @@
   .linkrow { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .linkrow input { flex: 1 1 16rem; min-width: 0; min-height: 2.5rem; padding: 0.5rem 0.75rem; font: inherit; color: var(--t-text); background: var(--t-surface-strong); border: 1px solid var(--t-border); border-radius: var(--radius-sm); }
   .linkrow input:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-top: 0.75rem; }
+  .ways { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 1rem; }
+  .ways p { flex: 1 0 100%; margin: 0; font-size: 0.875rem; font-weight: 500; }
+  .mark { display: inline-flex; align-items: center; gap: 0.5rem; }
+  .mark :global(svg) { transition: transform var(--dur-enter) var(--spring); }
+  .way:hover .mark :global(svg) { transform: translateY(-1px) scale(1.14); }
+  @media (prefers-reduced-motion: no-preference) {
+    .way { animation: way-in 620ms var(--spring) both; }
+    .way:nth-of-type(2) { animation-delay: 60ms; }
+    .way:nth-of-type(3) { animation-delay: 120ms; }
+  }
+  @media (prefers-reduced-motion: reduce) { .mark :global(svg) { transition: none; } .way:hover .mark :global(svg) { transform: none; } }
+  @keyframes way-in { from { opacity: 0; transform: translateY(0.75rem) scale(0.94); } }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-top: 1.25rem; }
   .status { margin: 0; font-size: 0.875rem; color: var(--t-text-muted); }
   .error { margin: 0; padding: 0.75rem 1rem; border: 1px solid var(--t-hairline); border-radius: var(--radius-sm); }
   dl { display: grid; gap: 0.5rem; margin: 0; }

@@ -14,7 +14,7 @@ test('the app opens on the sign-in screen', async () => {
     // window.cms is the only way to main: frozen, the agreed keys, closed route table, no token without a sign-in
     expect(await win.evaluate(() => Object.isFrozen((window as any).cms))).toBe(true);
     expect(await win.evaluate(() => Object.keys((window as any).cms).sort())).toEqual(
-      ['acceptInvite', 'ai', 'call', 'cancelSignIn', 'changePassword', 'commentCounts', 'copyText', 'createPassword', 'deriveAndLogin', 'on', 'passkey', 'pickPhoto', 'resendCode', 'saveText', 'setThemePref', 'site', 'state', 'submitCodes', 'subscriberCounts', 'unlock', 'update', 'video'],
+      ['acceptInvite', 'ai', 'call', 'cancelSignIn', 'changePassword', 'commentCounts', 'copyText', 'createPassword', 'deriveAndLogin', 'on', 'passkey', 'pickPhoto', 'resendCode', 'saveText', 'setThemePref', 'shareLink', 'site', 'state', 'submitCodes', 'subscriberCounts', 'unlock', 'update', 'video'],
     );
     expect(await win.evaluate(() => (window as any).cms.call('nope').then(() => 'resolved', () => 'rejected'))).toBe('rejected');
     const me = await win.evaluate(() => (window as any).cms.call('me.get'));

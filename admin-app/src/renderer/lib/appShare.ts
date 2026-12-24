@@ -47,6 +47,7 @@ export const SHARE_TEXT = Object.freeze({
   copy: 'Copy link',
   copied: 'Link copied.',
   copyFailed: 'Could not copy. Select the link and copy it.',
+  sendWith: 'Send the link with',
   stop: 'Turn off now',
   stopTitle: 'Turn off the download page?',
   stopText: 'The link stops working at once, for everyone who has it.',
@@ -60,6 +61,13 @@ export const SHARE_TEXT = Object.freeze({
   slow: 'Too many tries. Try again in a few minutes.',
   failed: 'Could not reach the server. Try again.',
 });
+
+/** The buttons beside the link, and what the screen says after a press. */
+export const WAYS = [
+  { way: 'whatsapp', label: 'WhatsApp', opened: 'WhatsApp opens in your browser. Pick who gets the link there.', failed: 'Could not open WhatsApp. Copy the link and send it yourself.' },
+  { way: 'telegram', label: 'Telegram', opened: 'Telegram opens in your browser. Pick who gets the link there.', failed: 'Could not open Telegram. Copy the link and send it yourself.' },
+  { way: 'email', label: 'Email', opened: 'Your email app opens with the message written.', failed: 'Could not open an email app. Copy the link and send it yourself.' },
+] as const;
 
 export function shareMessage(r: { status: number; error: string }): string {
   if (r.status === 404) return SHARE_TEXT.notYet;

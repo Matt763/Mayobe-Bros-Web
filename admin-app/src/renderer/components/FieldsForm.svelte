@@ -1,6 +1,6 @@
 <script lang="ts">
   // The post's front matter as the right panel's cards (CLAUDE.md "Publishing a post"; redesign spec 5.9), in this
-  // order: Publishing (status, editor's pick, date, updated, author), Organization (category -> label -> section from
+  // order: Publishing (status, editor's pick, the dates as information, author), Organization (category -> label -> section from
   // the site's own categories, tags 3 to 5 with the site's tags suggested), Featured image (the cover: PicturePicker,
   // made to the site's rules and uploaded to the draft), More pictures (hero, email), Excerpt and search (counters),
   // Checks (the editor's QualityPanel, passed in), Share pack (a slot, filled in Plan 1b Task 8) and Aliases.
@@ -20,6 +20,8 @@
     canPickAuthor,
     myName,
     live,
+    publishedOn = '',
+    updatedOn = '',
     onChange,
     taken,
     media,
@@ -37,6 +39,9 @@
     canPickAuthor: boolean;
     myName: string;
     live: boolean;
+    /** For a post on the site: its first day and its last update, if any (nobody types a date: the server sets both at publish). */
+    publishedOn?: string;
+    updatedOn?: string;
     onChange: () => void;
     /** For the picture pickers: every picture name in use, this draft's pictures, the server draft, a file added or removed. */
     taken: Set<string>;
@@ -142,18 +147,16 @@
     <label class="check"><input id="f-featured" type="checkbox" checked={data.featured === true} disabled={!canFeature} aria-describedby={!canFeature || fieldErrors.featured ? 'f-featured-why' : undefined} onchange={(e) => set('featured', e.currentTarget.checked)} />Editor's pick</label>
     {#if !canFeature}<p class="hint" id="f-featured-why">{fieldErrors.featured ?? 'Only an admin can feature a post.'}{data.featured === true ? ' This post is featured now, so an admin has to publish your changes.' : ''}</p>{:else}{@render fe('featured')}{/if}
   </div>
-  <div class="field">
-    <label for="f-date">Date</label>
-    <input id="f-date" type="text" value={s('date')} oninput={(e) => set('date', e.currentTarget.value)} placeholder="YYYY-MM-DD" aria-describedby="f-date-hint" inputmode="numeric" />
-    <p class="hint" id="f-date-hint">YYYY-MM-DD</p>
-    {@render fe('date')}
-  </div>
-  {#if live || s('updated')}
+  {#if live}
+    <div class="status-row"><span class="label">Published</span><span class="day">{publishedOn}</span></div>
     <div class="field">
-      <label for="f-updated">Updated</label>
-      <input id="f-updated" type="text" value={s('updated')} oninput={(e) => set('updated', e.currentTarget.value)} placeholder="YYYY-MM-DD" aria-describedby="f-updated-hint" inputmode="numeric" />
-      <p class="hint" id="f-updated-hint">Only for a meaningful change to a published post.</p>
-      {@render fe('updated')}
+      <div class="status-row"><span class="label">Updated</span>{#if updatedOn}<span class="day">{updatedOn}</span>{/if}</div>
+      <p class="hint">Set on the day the changes are published.</p>
+    </div>
+  {:else}
+    <div class="field">
+      <span class="label">Date</span>
+      <p class="hint">Set on the day the post is published.</p>
     </div>
   {/if}
   <div class="field">
@@ -286,6 +289,8 @@
   .pc-title:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .pcard select, .pcard input[type='text'], .pcard textarea { width: 100%; }
   .status-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 1rem; }
+  .field .status-row { margin-bottom: 0; } /* its hint sits right under it */
+  .day { font-size: 0.875rem; color: var(--t-text); font-variant-numeric: tabular-nums; }
   .sections { border: 0; padding: 0; margin: 0 0 1rem; min-width: 0; }
   .checks { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
   .checks .check { font-weight: 500; }

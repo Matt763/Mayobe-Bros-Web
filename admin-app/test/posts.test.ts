@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  asRows, filterPosts, newestFirst, cleanData, slugFromTitle, today, asDraft, asSite, statusChip, loadDensity, saveDensity, DENSITY_KEY, loadPanelOpen, savePanelOpen, EDITOR_PANEL_KEY, readOnlyReason,
+  asRows, filterPosts, newestFirst, cleanData, slugFromTitle, today, asDraft, asSite, statusChip, loadDensity, saveDensity, DENSITY_KEY, loadPanelOpen, savePanelOpen, EDITOR_PANEL_KEY, readOnlyReason, withPublishDates,
 } from '../src/renderer/lib/posts';
 
 const rows = asRows([
@@ -60,6 +60,50 @@ describe('posts list', () => {
     expect(newestFirst(list).map((r) => r.slug)).toEqual(['draft-new', 'live-edited', 'live-new', 'draft-old', 'old-live', 'no-date']);
     expect(list.map((r) => r.slug)[0]).toBe('old-live'); // a copy, the rows are not reordered in place
   });
+  it('a draft never published has no date of its own in the lists: it goes by its last save; posts on the site keep theirs', () => {
+    const at = (d: string) => Date.parse(`${d}T09:00:00Z`);
+    const list = asRows([
+      { slug: 'started-long-ago', title: 'A', status: 'draft', date: '2025-01-01', draftId: 'd1', updatedAt: at('2026-12-10'), readOnly: false },
+      { slug: 'dated-ahead', title: 'B', status: 'draft', date: '2027-06-01', draftId: 'd2', updatedAt: at('2026-12-01'), readOnly: false },
+      { slug: 'live', title: 'C', status: 'live', date: '2026-12-05', readOnly: false },
+      { slug: 'changed', title: 'D', status: 'live+draft', date: '2026-11-01', draftId: 'd3', updatedAt: at('2026-11-02'), readOnly: false },
+    ]);
+    expect(list.map((r) => r.date)).toEqual([null, null, '2026-12-05', '2026-11-01']);
+    expect(newestFirst(list).map((r) => r.slug)).toEqual(['started-long-ago', 'live', 'dated-ahead', 'changed']);
+  });
+});
+
+// The owner's rule (2026-12-24), the same as the server's publishDates (cms-worker/src/publish.js)
+describe('withPublishDates: the dates the server writes at publish', () => {
+  const now = Date.parse('2026-12-23T23:30:00Z'); // 02:30 on the 24th in Dar es Salaam
+  const dates = (d: Record<string, unknown>, onSite: { date: string | null } | null) => {
+    const { date, updated } = withPublishDates(d, onSite, now);
+    return [date, updated];
+  };
+  it('a first publish: today in Dar es Salaam whatever the draft says, and not updated', () => {
+    for (const d of [{ date: '2026-12-16', updated: '2026-12-17' }, {}, { date: 'soon', updated: 'later' }, { date: '2099-01-01' }]) {
+      expect(withPublishDates({ title: 'T', ...d }, null, now)).toEqual({ title: 'T', date: '2026-12-24' });
+    }
+  });
+  it('a post on the site: its first date stays and it is updated today, whatever the draft says', () => {
+    expect(dates({ date: '2026-12-20', updated: '2026-05-05' }, { date: '2026-04-13' })).toEqual(['2026-04-13', '2026-12-24']);
+    expect(dates({}, { date: '2026-04-13' })).toEqual(['2026-04-13', '2026-12-24']);
+  });
+  it('published again on its first day: not marked as updated', () => {
+    const out = withPublishDates({ date: '2026-12-24', updated: '2026-12-25' }, { date: '2026-12-24' }, now);
+    expect(out).toEqual({ date: '2026-12-24' });
+  });
+  it("a post whose date the list does not know yet: the draft's copy of it; none, a wrong one or one still ahead becomes today", () => {
+    expect(dates({ date: '2026-04-13' }, { date: null })).toEqual(['2026-04-13', '2026-12-24']);
+    expect(dates({}, { date: null })).toEqual(['2026-12-24', undefined]);
+    expect(dates({ date: 'soon' }, { date: null })).toEqual(['2026-12-24', undefined]);
+    expect(dates({ date: '2026-04-13' }, { date: '2027-01-05' })).toEqual(['2026-12-24', undefined]);
+  });
+  it('the front matter it is given is not changed', () => {
+    const d = { title: 'T', date: '2020-01-01', updated: 'later' };
+    withPublishDates(d, null, now);
+    expect(d).toEqual({ title: 'T', date: '2020-01-01', updated: 'later' });
+  });
 });
 
 describe('editor data', () => {
@@ -67,6 +111,11 @@ describe('editor data', () => {
     expect(cleanData({ title: 'T', excerpt: '', tags: ['a', ' ', 'b '], aliases: [], featured: false, draft: false, imageFocus: 40, x: undefined }))
       .toEqual({ title: 'T', tags: ['a', 'b'], draft: false, imageFocus: '40' });
     expect(cleanData({ title: 'Two\nlines' })).toEqual({ title: 'Two lines' });
+  });
+  it('cleanData leaves out a date the server could refuse to save: nobody can correct one any more', () => {
+    expect(cleanData({ date: '2026-04-13', updated: '2026-05-05' })).toEqual({ date: '2026-04-13', updated: '2026-05-05' });
+    expect(cleanData({ title: 'T', date: '2099-01-01', updated: 'later' })).toEqual({ title: 'T' });
+    expect(cleanData({ title: 'T', date: '2026-04-13\u200b' })).toEqual({ title: 'T' });
   });
   it('slugFromTitle uses the site rule and stays short', () => {
     expect(slugFromTitle('Habari za leo: Kiswahili 🎉')).toBe('habari-za-leo-kiswahili');
