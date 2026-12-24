@@ -1,6 +1,7 @@
 /* Mayobe Bros visitor counter: one beacon per visible page view and per new address announced by mb:view, plus a few events
    (MBStats.event). No cookie; the only storage is the opt-out key. Body format: worker/src/hit.js. The rate in /data/stats.json is
-   read again when 10 minutes old, after a back/forward restore and after the tab was hidden (0 = send nothing). */
+   read again when 10 minutes old, after a back/forward restore and after the tab was hidden (0 = send nothing). A reader who leaves
+   a page they saw before the rate has come is sent as one full view (rate 1). */
 (function () {
   'use strict';
   var d = document, w = window, nav = w.navigator || {}, loc = w.location, KEY = 'mayobebros-stats-off';
@@ -14,6 +15,7 @@
     var rate = -1, at = 0, busy = null, acc = 0, ticket = Math.random(), pending = 1, first = 1, counted = 0, last = '', n = 0, seen = {}, given = '', dec = 0, qd = [];
     var opened = 0, used = 0, beat = 0, beats = 0, ua = nav.userAgent || '';
     var robot = /bot\b|crawl|spider|headless|\+https?:/i.test(ua) && !/cubot/i.test(ua); // a named crawler sends nothing
+    var shown = 0, ask = me && me.getAttribute('data-consent') === 'accept';
     var noop = function () {};
     var get = function (k) { try { return w.localStorage.getItem(k); } catch (e) { return null; } };
     var off = function () { return get(KEY) === '1'; };
@@ -65,8 +67,8 @@
       try { w.fetch(url, { method: 'POST', body: j, keepalive: true, mode: 'no-cors', credentials: 'omit' })['catch'](noop); } catch (e) {}
     };
     var host = function (s) { return (s || '').toLowerCase().replace(/^www\./, ''); };
-    var go = function () {
-      if (!pending || d.visibilityState !== 'visible' || d.prerendering) return;
+    var go = function (left) {
+      if (!pending || (!left && d.visibilityState !== 'visible') || d.prerendering) return;
       if (rate <= 0 || !allowed()) { qd = []; return; } // off, opted out or no consent: keep pending
       pending = 0;
       var p = first === 1 ? land : loc.pathname, own = loc.origin + '/', m, u = {}, any, q, i;
@@ -103,7 +105,8 @@
       fresh(function () { if (ok()) post({ k: 'e', p: p, ev: 'alive', ek: k }); });
     };
     var touch = function (e) { if (e.isTrusted !== false) { used = Date.now(); here(); } };
-    var view = function () { if (pending && d.visibilityState === 'visible' && !d.prerendering) fresh(go); };
+    var view = function () { if (pending && d.visibilityState === 'visible' && !d.prerendering) { shown = 1; fresh(function () { go(); }); } };
+    var leave = function () { if (rate < 0 && shown && !ask && allowed()) { rate = 1; go(1); rate = -1; } };
     w.MBStats = { event: function (kind, key) {
       try {
         key = String(key == null ? '' : key);
@@ -123,11 +126,13 @@
     'touchstart pointerdown keydown wheel mousemove'.split(' ').forEach(function (k) { d.addEventListener(k, touch, { passive: true }); });
     d.addEventListener('visibilitychange', function () {
       if (d.visibilityState === 'visible') at = 0; // shown again: read the rate again before the next send
+      else leave();
       view();
     });
     d.addEventListener('prerenderingchange', view);
     d.addEventListener('mb:view', function () { pending = 1; view(); });
     d.addEventListener('mb:consent', function (e) { given = e.detail; view(); });
+    w.addEventListener('pagehide', leave);
     w.addEventListener('pageshow', function (e) {
       if (e.persisted) { pending = 1; first = 2; last = ''; counted = 0; ticket = Math.random(); at = 0; view(); }
     });

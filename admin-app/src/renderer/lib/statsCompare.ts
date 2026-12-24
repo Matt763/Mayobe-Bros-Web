@@ -53,6 +53,9 @@ const spanText = (w: Record<string, unknown>): string => {
   return r.from === r.to ? shortDay(r.from) : `${shortDay(r.from)} to ${shortDay(r.to)}`;
 };
 
+/** The days whose counts are too low because the counter was switched off for some hours (server state 'counter_off'). */
+const offDays = (answer: unknown): string[] => list(obj(answer).states).map(obj).filter((s) => s.state === 'counter_off' && isDay(s.day)).map((s) => s.day as string);
+
 /** The chip of a card. `complete` and `previous` are the windows of the overview (or events) answer. */
 export function comparisonChip(kind: ChipKind, completeIn: unknown, previousIn: unknown, range: StatsRange): Chip {
   const label = chipLabel(range, completeIn);
@@ -74,6 +77,7 @@ export function comparisonChip(kind: ChipKind, completeIn: unknown, previousIn: 
     if (cur < MIN_VIEWS || before < MIN_VIEWS) return no(`Fewer than ${MIN_VIEWS} reads in one of the periods.`);
   } else {
     if (list(c.gaps).length || list(p.gaps).length) return no('A day in one of the periods has no figures yet.');
+    if (offDays(c).length || offDays(p).length) return no('The counter was off for some hours in one of the periods.');
     if (list(c.estimated).length || list(p.estimated).length) return no('Some hours in one of the periods are estimated from a sample.');
     const cv = numOrNull(c.views);
     const pv = numOrNull(p.views);
@@ -226,11 +230,12 @@ const OUTAGE_WORDS: Record<string, string> = {
   no_points: 'no figures were found',
   trimmed: 'figures trimmed',
   not_counted: 'the counter did not exist',
+  counter_off: 'the counter was off for some hours, so this day is too low',
 };
 export const outageWord = (state: string): string => OUTAGE_WORDS[state] ?? state.replace(/_/g, ' ');
 
 export interface PublishTick { i: number; day: string; titles: string[] }
-export interface OutageTick { i: number; day: string; reason: string }
+export interface OutageTick { i: number; day: string; reason: string; /** The day has figures, but they are too low. */ low?: boolean }
 
 /** The place of a day on an axis of days (exact) or of Mondays (the week it falls in); -1 when it is off the axis. */
 function indexOnAxis(days: string[], day: string, unit: 'day' | 'week'): number {
@@ -263,7 +268,10 @@ export function tickMarks(
     if (!isDay(o.day) || typeof o.state !== 'string') continue;
     const i = indexOnAxis(days, o.day, unit);
     if (i < 0) continue;
-    if (!outage.has(i)) outage.set(i, { i, day: o.day, reason: outageWord(o.state) });
+    if (outage.has(i)) continue;
+    const low = o.state === 'counter_off';
+    const h = low ? numOrNull(o.hours) : null;
+    outage.set(i, { i, day: o.day, reason: h ? `the counter was off for ${plural(h, 'hour', 'hours')}, so this day is too low` : outageWord(o.state), ...(low ? { low } : {}) });
   }
   const byI = <T extends { i: number }>(m: Map<number, T>) => [...m.values()].sort((a, b) => a.i - b.i);
   return { publish: byI(publish), outage: byI(outage) };
@@ -295,6 +303,8 @@ export function overviewSentence(answer: unknown, range: StatsRange): string {
   if (peak) parts.push(`busiest on ${weekDay(peak.day)} with ${formatNumber(peak.views)}`);
   if (gaps) parts.push(`${plural(gaps, 'day', 'days')} with no figures yet`);
   if (est) parts.push(`${plural(est, 'day', 'days')} partly estimated from a sample`);
+  const off = offDays(a).length;
+  if (off) parts.push(`${plural(off, 'day', 'days')} too low because the counter was off for some hours`);
   return `${parts.join(', ')}.`;
 }
 

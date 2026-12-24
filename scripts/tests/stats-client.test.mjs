@@ -13,7 +13,7 @@ const SRC = fs.readFileSync(FILE, 'utf8');
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 async function setup({
-  config = { rate: 1, consent: 'none' }, configOk = true, api = 'https://api.test', visibility = 'visible', prerendering = false,
+  config = { rate: 1, consent: 'none' }, configOk = true, slow = false, consentTag = null, api = 'https://api.test', visibility = 'visible', prerendering = false,
   gpc = false, dnt = null, webdriver = false, userAgent = undefined, stored = {}, beacon = true, beaconReturns = true, random = 0.5, notFound = false,
   pathname = '/post/a/', search = '', hash = '', referrer = '', innerWidth = 390, oddGlobals = false, base = '', framed = false,
 } = {}) {
@@ -37,11 +37,12 @@ async function setup({
   const stateEls = [{ textContent: '' }, { textContent: '' }];
   const toggles = [];
   const toggle = { addEventListener: (t, f) => { if (t === 'click') toggles.push(f); } };
-  const script = { getAttribute: (k) => (k === 'data-api' ? api : k === 'data-404' ? (notFound ? '1' : null) : null) };
+  const script = { getAttribute: (k) => (k === 'data-api' ? api : k === 'data-404' ? (notFound ? '1' : null) : k === 'data-consent' ? consentTag : null) };
   class FakeBlob { constructor(parts, opts) { this.text = parts.join(''); this.type = opts && opts.type; } }
   const fetchImpl = (url, init) => {
     fetches.push({ url, init });
     if (/\/data\/stats\.json$/.test(url)) {
+      if (slow && !state.arrive) return new Promise((r) => { state.arrive = () => r({ ok: true, json: () => Promise.resolve(state.config) }); });
       if (!state.configOk) return Promise.reject(new Error('offline'));
       const c = state.config; return Promise.resolve({ ok: true, json: () => Promise.resolve(c) });
     }
@@ -89,6 +90,8 @@ async function setup({
     async go(p, q = '') { loc.pathname = p; loc.search = q; },
     async view() { fire(handlers.doc, 'mb:view'); await flush(); },
     async consent(v) { fire(handlers.doc, 'mb:consent', { detail: v }); await flush(); },
+    async pagehide() { state.visibility = 'hidden'; fire(handlers.win, 'pagehide', { persisted: false }); fire(handlers.doc, 'visibilitychange'); await flush(); },
+    async arrive() { state.arrive(); await flush(); await flush(); },
     async pageshow(persisted) { fire(handlers.win, 'pageshow', { persisted }); await flush(); },
     async hashchange(h) { loc.hash = h; fire(handlers.win, 'hashchange'); await flush(); },
     clickToggle() { toggles.forEach((f) => f({ preventDefault() {} })); },
@@ -592,4 +595,39 @@ test('no signal for a page that was not counted, and a crawler that names itself
   }
   const phone = await setup({ userAgent: 'Mozilla/5.0 (Linux; Android 13; CUBOT NOTE 30) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36' });
   assert.equal(phone.views().length, 1, 'a Cubot phone is a person');
+});
+
+// The rate file takes 0.8 to 3 seconds on a telephone: a reader who left before it came was never counted (found 2026-12-24).
+test('a reader who leaves before the rate file has come is counted, once', async () => {
+  const s = await setup({ slow: true, pathname: '/post/a/', search: '?utm_source=whatsapp', referrer: 'https://www.google.com/' });
+  assert.equal(s.sent.length, 0, 'still waiting');
+  await s.pagehide();
+  assert.deepEqual(s.views().map((v) => v.body), [{ k: 'v', p: '/post/a/', r: 'https://www.google.com/', l: 1, u: { s: 'whatsapp' }, n: 1, w: 390 }]);
+  await s.arrive(); await s.show();
+  assert.equal(s.views().length, 1, 'coming back is not a second view');
+});
+
+test('hiding the tab while waiting counts the view too; after the rate has come nothing changes', async () => {
+  const s = await setup({ slow: true });
+  await s.hide();
+  assert.equal(s.views().length, 1);
+  const t = await setup({});
+  await t.pagehide();
+  assert.equal(t.views().length, 1);
+});
+
+test('leaving early is not counted when the page was never seen, was prerendered, is opted out, or needs a yes first', async () => {
+  for (const o of [{ visibility: 'hidden' }, { prerendering: true }, { stored: { 'mayobebros-stats-off': '1' } }, { consentTag: 'accept' }, { webdriver: true }]) {
+    const s = await setup({ slow: true, ...o });
+    await s.pagehide();
+    assert.equal(s.sent.length, 0, JSON.stringify(o));
+  }
+});
+
+test('leaving early never overrides a rate that is known: off stays off, 1 in 4 stays 1 in 4', async () => {
+  for (const o of [{ config: { rate: 0, consent: 'none' } }, { config: { rate: 4, consent: 'none' }, random: 0.5 }]) {
+    const s = await setup(o);
+    await s.pagehide();
+    assert.equal(s.sent.length, 0);
+  }
 });

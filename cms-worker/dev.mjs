@@ -556,6 +556,13 @@ export function seedStats(db, files, now = Date.now(), total = 400) {
   db.exec('BEGIN');
   try {
     for (const t of tables) db.exec(`DELETE FROM ${t}`);
+    // one day the counter was switched off from 12:45 to midnight Dar es Salaam time (the guard at rate 0), so its figures are too low
+    const offDay = plusDays(today, -20);
+    const eat = (h) => Date.parse(`${offDay}T00:00:00Z`) + (h - 3) * 3600e3;
+    db.prepare('DELETE FROM st_rate_log WHERE reason LIKE ?').run('%(made up)');
+    const rate = db.prepare('INSERT INTO st_rate_log (at, utc_day, rate, reason, commit_oid) VALUES (?, ?, ?, ?, ?)');
+    rate.run(eat(12.75), offDay, 0, 'committed: account over its limit (made up)', 'dev-off');
+    rate.run(eat(24), offDay, 1, 'committed: on again (made up)', 'dev-on');
     for (let i = total; i >= 1; i--) {
       const day = plusDays(today, -i);
       const r = stream(Number(day.replaceAll('-', '')));

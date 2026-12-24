@@ -964,12 +964,12 @@ test('stats notfound B1b: first and last seen day per path within the range', as
   assert.deepEqual(s.json.rows[0], { term: 'necta results', n: 5, nEst: 0, none: false });
 });
 
-test('stats B1b: statements per D1 batch stay bounded (light + rows estimate first, then the heavy ones: overview 7+2, posts 6+4, dim 5+2, events 6+4, lists 5+1)', async () => {
+test('stats B1b: statements per D1 batch stay bounded (light + rows estimate first, then the heavy ones: overview 8+2, posts 6+4, dim 5+2, events 6+4, lists 5+1)', async () => {
   const { env, t } = await world();
   const db = env.DB;
   let sizes = [];
   env.DB = { prepare: (sql) => db.prepare(sql), batch: (list) => { sizes.push(list.length); return db.batch(list); }, raw: db.raw };
-  const want = { '/v1/stats/overview?range=week': [7, 2], '/v1/stats/posts?range=week': [6, 4], '/v1/stats/dim/country?range=week': [5, 2],
+  const want = { '/v1/stats/overview?range=week': [8, 2], '/v1/stats/posts?range=week': [6, 4], '/v1/stats/dim/country?range=week': [5, 2],
     '/v1/stats/dim/section?range=week': [5, 2], '/v1/stats/events?range=week': [6, 4], '/v1/stats/notfound?range=week': [5, 1], '/v1/stats/search-terms?range=week': [5, 1],
     '/v1/stats/dim/country?range=all': [5, 1], '/v1/stats/events?range=all': [6, 2], '/v1/stats/posts?range=week&sort=rising': [6, 4] };
   for (const [path, n] of Object.entries(want)) {
@@ -1121,12 +1121,12 @@ test('stats rows budget: a year over MAX_ROWS_READ answers the largest range tha
   assert.deepEqual(r.json.complete.range, { from: day(-30), to: day(-1) });
   assert.equal(r.json.series.find((x) => x.day === day(-5)).views, 500, 'the clamped range carries real data');
   assert.equal(r.json.cards.views, 29 * 500 + 3);
-  assert.deepEqual(seen.batches, [7, 7, 2], 'the light batch of the year (refused), the light batch of the clamped range, its heavy batch');
+  assert.deepEqual(seen.batches, [8, 8, 2], 'the light batch of the year (refused), the light batch of the clamped range, its heavy batch');
   // a range that fits is answered as asked, in two batches (light, heavy), with clamped null
   seen.batches.length = 0;
   const w = await get(env, t.owner, '/v1/stats/overview?range=week');
   assert.equal(w.json.clamped, null);
-  assert.deepEqual(seen.batches, [7, 2]);
+  assert.deepEqual(seen.batches, [8, 2]);
 });
 
 test('stats rows budget: dim/section, events, notfound and posts clamp the same way; the spark is never cut', async () => {
@@ -1258,3 +1258,20 @@ test('stats rows guard: guardedBatch sends no heavy statement when over and one 
   assert.deepEqual(asked, ['year']);
 });
 
+test('stats overview: a day the counter was switched off for some hours says so, with the hours', async () => {
+  const s = setup();
+  const t = await team(s.env);
+  for (const n of [-3, -2, -1]) { await done(s.env, day(n)); await pageDay(s.env, day(n), pathOf('owners-post'), 21); }
+  const eat = (n, h, m = 0) => Date.parse(`${day(n)}T00:00:00Z`) - 3 * 3600e3 + (h * 60 + m) * 60e3; // Dar es Salaam wall time
+  const log = (at, rate, reason, oid) => ins(s.env, 'INSERT INTO st_rate_log (at, utc_day, rate, reason, commit_oid) VALUES (?, ?, ?, ?, ?)', at, new Date(at).toISOString().slice(0, 10), rate, reason, oid);
+  await log(eat(-3, 3), 1, 'committed: new UTC day', 'a1');
+  await log(eat(-3, 12, 45), 0, 'committed: counter 47,712', 'a2'); // off 12:45 to 03:00: 11 h 15 min, then 3 h
+  await log(eat(-2, 3), 1, 'committed: new UTC day', 'a3');
+  await log(eat(-2, 11), 0, 'limit: not committed', null); // wanted, never applied
+  const r = await get(s.env, t.owner, '/v1/stats/overview?range=week');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.states.filter((x) => x.state === 'counter_off'), [{ day: day(-3), state: 'counter_off', hours: 11 }, { day: day(-2), state: 'counter_off', hours: 3 }]);
+  assert.deepEqual(r.json.series.filter((x) => x.day < TODAY).map((x) => x.views), [21, 21, 21], 'the counts themselves are not changed');
+  assert.deepEqual(r.json.complete.states.filter((x) => x.state === 'counter_off').length, 2);
+  assert.ok(!r.json.gaps.includes(day(-3)));
+});

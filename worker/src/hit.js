@@ -34,13 +34,13 @@
 //     b19 flags        comma list in this order of: 404 (f=1), land (l=1), dnt (header DNT: 1 or Sec-GPC: 1), ca (c='a'), nosalt (the salt store failed:
 //                      the view still counts, with no hashes); '' when none. On x points: ''.
 //     b20 spare        ''
-//   doubles: [d1 rate, d2 hour]   rate = n when n is 1, 2 or 4, else 1 (the hit stands for that many views); on an x point 1, or AUTOMATED_SAMPLE on a 'bot_ua' point (one in that many is written); hour = Dar es Salaam hour 0-23 (eatHour)
+//   doubles: [d1 rate, d2 hour]   rate = n when n is 1, 2 or 4, else 1 (the hit stands for that many views); on an x point 1, or AUTOMATED_SAMPLE on a 'bot_ua' or 'flood' point (one in that many is written); hour = Dar es Salaam hour 0-23 (eatHour)
 //   On an x point only b1, b2 (when clean), b17 and the doubles are filled; every other blob is ''.
 //   net = visitorNet(CF-Connecting-IP) (an IPv6 /64 is one network); os-browser = browserClass(ua) from reads.js.
 //
 // Set aside (kind x, so the data-quality panel can count them): bot_ua (isAutomated: crawler names, headless tools, bare scripts,
 // Cloudflare-verified crawlers, server-rental networks; sampled), flood
-// (one network + browser kind sent more than FLOOD_MAX hits within FLOOD_WINDOW_MS to this isolate), bad_body (over BODY_MAX, not a JSON
+// (one network + browser kind sent more than FLOOD_MAX hits within FLOOD_WINDOW_MS to this isolate; sampled), bad_body (over BODY_MAX, not a JSON
 // object, unknown k, unclean path, u not an object), unknown_event (k='e' with an unknown kind or an unacceptable key).
 //
 // Do Not Track / Global Privacy Control: decided by the SERVER from the request headers (DNT: 1 or Sec-GPC: 1), never from a body field,
@@ -156,7 +156,7 @@ const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 function write(env, point) {
   try { env.STATS.writeDataPoint(point); } catch (err) { console.error('stats write failed', err && err.message ? err.message : err); }
 }
-// Automated requests are too many to write one by one (they used up the day's allowance and switched the counter off for readers):
+// Automated requests and floods are too many to write one by one (they used up the day's allowance and switched the counter off for readers):
 // one in AUTOMATED_SAMPLE is written, weighted so the totals stay right.
 export const AUTOMATED_SAMPLE = 50;
 function setAside(env, day, hour, path, reason, weight = 1) {
@@ -212,7 +212,10 @@ export async function hitRoute(request, env, ctx, opts = {}) {
   try { salt = await daySalt(env, day); } catch (err) { console.error('stats salt failed', err && err.message ? err.message : err); }
   // the brake's key is the group hash (with no salt, an unsalted hash that only lives in this isolate's memory)
   const groupHash = (await sha(`g|${day}|${net}|${kind}|${salt}`)).slice(0, 12);
-  if (flooded(groupHash, at)) { setAside(env, day, hour, path, 'flood'); return done; }
+  if (flooded(groupHash, at)) {
+    if (random() < 1 / AUTOMATED_SAMPLE) setAside(env, day, hour, path, 'flood', AUTOMATED_SAMPLE);
+    return done;
+  }
 
   const dnt = request.headers.get('DNT') === '1' || request.headers.get('Sec-GPC') === '1';
   const keepIds = !dnt && !!salt;

@@ -213,8 +213,8 @@ test('set-aside points never carry the client\'s rate', async () => {
   await call({ k: 'z', p: '/', n: 4 });
   assert.deepEqual(pts().map((p) => [p.indexes[0], p.doubles[0]]), [['x', 50], ['x', 1], ['x', 1]]);
   const at = Date.parse('2026-12-13T10:00:00Z');
-  for (let i = 0; i <= FLOOD_MAX; i++) await hitRoute(req({ ...VIEW, n: 4 }), env, {}, at + i);
-  assert.deepEqual([last().blobs[16], last().doubles[0]], ['flood', 1]);
+  for (let i = 0; i <= FLOOD_MAX; i++) await drawn(() => hitRoute(req({ ...VIEW, n: 4 }), env, {}, at + i));
+  assert.deepEqual([last().blobs[16], last().doubles[0]], ['flood', 50]);
 });
 
 test('bots and bare scripts are set aside as x/bot_ua and still answered 204', async () => {
@@ -315,7 +315,7 @@ test('events: a known kind with a good key is kind e; anything else is x/unknown
 
 test('flood brake: the 61st hit in a minute from one network + browser kind is x/flood; another network is unaffected', async () => {
   const at = Date.parse('2026-12-13T10:00:00Z');
-  for (let i = 0; i < FLOOD_MAX + 1; i++) await hitRoute(req(VIEW), env, {}, at + i * 100);
+  for (let i = 0; i < FLOOD_MAX + 1; i++) await drawn(() => hitRoute(req(VIEW), env, {}, at + i * 100));
   assert.equal(FLOOD_MAX, 60);
   assert.equal(pts().length, 61);
   assert.ok(pts().slice(0, 60).every((p) => p.indexes[0] === 'v'));
@@ -326,7 +326,7 @@ test('flood brake: the 61st hit in a minute from one network + browser kind is x
   assert.equal(last().indexes[0], 'v', 'a new minute starts again');
   // DNT hits are braked too (in memory only)
   _resetHitMemory();
-  for (let i = 0; i < FLOOD_MAX + 1; i++) await hitRoute(req({ ...VIEW, d: 1 }), env, {}, at + i);
+  for (let i = 0; i < FLOOD_MAX + 1; i++) await drawn(() => hitRoute(req({ ...VIEW, d: 1 }), env, {}, at + i));
   assert.equal(last().blobs[16], 'flood');
 });
 
@@ -393,4 +393,14 @@ test('CPU: 1,000 hits through the route average under 2 ms each in Node', async 
   const avg = (performance.now() - t0) / 1000;
   assert.ok(avg < 2, `average ${avg.toFixed(3)} ms`);
   console.log(`# hit route average ${avg.toFixed(3)} ms over 1,000 calls`);
+});
+
+test('a flood is written one time in 50 with weight 50, so a script cannot fill the day\'s allowance', async () => {
+  const at = Date.parse('2026-12-13T10:00:00Z');
+  for (let i = 0; i < FLOOD_MAX; i++) await hitRoute(req(VIEW), env, {}, { at: at + i });
+  assert.equal(pts().length, FLOOD_MAX);
+  await hitRoute(req(VIEW), env, {}, { at: at + 100, random: () => 0.5 });
+  assert.equal(pts().length, FLOOD_MAX, 'not drawn: nothing written');
+  await hitRoute(req(VIEW), env, {}, { at: at + 101, random: () => 0.001 });
+  assert.deepEqual([last().indexes[0], last().blobs[16], last().doubles[0]], ['x', 'flood', 50]);
 });

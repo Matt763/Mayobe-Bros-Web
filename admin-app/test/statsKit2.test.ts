@@ -110,6 +110,12 @@ describe('LineChart: previous period, partial and ticks', () => {
     expect(out).toMatch(/aria-label="[^"]*1 day with a post published/);
     expect(out).toMatch(/aria-label="[^"]*1 day without figures/);
   });
+  it('a day counted in part is never called a day without figures', () => {
+    const out = html(LineChart, { series: [series[0]], days, marks: { publish: [], outage: [{ i: 1, day: '2027-02-03', reason: 'the counter was off for 14 hours, so this day is too low', low: true }] } });
+    expect(out).not.toMatch(/without figures/i);
+    expect(out).toContain('Day counted in part: the counter was off for some hours');
+    expect(out).toMatch(/aria-label="[^"]*1 day counted in part: 3 February 2027, the counter was off for 14 hours, so this day is too low/);
+  });
   it('old calls draw no ticks, no dotted legend', () => {
     const out = html(LineChart, { series: [series[0]], days });
     expect(out).not.toContain('Day a post was published');
