@@ -22,8 +22,8 @@ const WHERE = {
   // Older FTNA (FTSEE 2014 to FTNA 2021) and SFNA (2015 to 2021): only the Maktaba mirror still serves them (necta-parse-ftna-sfna-old.mjs)
   'ftna-2014': MAKTABA, 'ftna-2015': MAKTABA, 'ftna-2016': MAKTABA, 'ftna-2017': MAKTABA, 'ftna-2018': MAKTABA, 'ftna-2019': MAKTABA, 'ftna-2020': MAKTABA, 'ftna-2021': MAKTABA, 'sfna-2015': MAKTABA, 'sfna-2016': MAKTABA, 'sfna-2017': MAKTABA, 'sfna-2018': MAKTABA, 'sfna-2019': MAKTABA, 'sfna-2020': MAKTABA, 'sfna-2021': MAKTABA,
   // FTNA (flat index, one page per centre) and SFNA (regions, districts, schools) on NECTA's own server
-  'ftna-2022': ONLINESYS, 'ftna-2023': ONLINESYS, 'ftna-2024': ONLINESYS, 'ftna-2025': ONLINESYS,
-  'sfna-2022': ONLINESYS, 'sfna-2023': ONLINESYS, 'sfna-2024': ONLINESYS, 'sfna-2025': ONLINESYS,
+  'ftna-2022': ONLINESYS, 'ftna-2023': ONLINESYS, 'ftna-2024': ONLINESYS, 'ftna-2025': ONLINESYS, 'ftna-2026': MATOKEO,
+  'sfna-2022': ONLINESYS, 'sfna-2023': ONLINESYS, 'sfna-2024': ONLINESYS, 'sfna-2025': ONLINESYS, 'sfna-2026': MATOKEO, // 2026: published 2026-12-23, only on matokeo so far
   // Old layouts (name column, one-line division totals): parsed by necta-parse-legacy.mjs
   'csee-2003': MAKTABA, 'csee-2004': MAKTABA, 'csee-2005': MAKTABA, 'csee-2006': MAKTABA, 'csee-2007': MAKTABA, 'csee-2008': MAKTABA, 'csee-2009': MAKTABA, 'csee-2010': MAKTABA, 'csee-2011': MAKTABA, 'csee-2012': MAKTABA, 'csee-2013': MAKTABA, 'csee-2014': MAKTABA, 'csee-2015': MAKTABA,
   'acsee-2005': MAKTABA, 'acsee-2006': MAKTABA, 'acsee-2007': MAKTABA, 'acsee-2009': MAKTABA, 'acsee-2010': MAKTABA, 'acsee-2011': MAKTABA, 'acsee-2012': MAKTABA, 'acsee-2013': MAKTABA, 'acsee-2014': MAKTABA, 'acsee-2015': MAKTABA,

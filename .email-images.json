@@ -2685,6 +2685,14 @@
    "thumbBytes": 11757,
    "thumbQuality": 2
   },
+  "post:necta-ftna-results-2026": {
+   "hash": "38ddd5a1b861d5867e74b26774e14d38c2fc6d58",
+   "source": "assets/posts/necta-ftna-results-2026.webp",
+   "bytes": 75948,
+   "quality": 3,
+   "thumbBytes": 11411,
+   "thumbQuality": 2
+  },
   "post:necta-gatce-past-papers-2003": {
    "hash": "1395257f35351d17ec3d240ecf839e2ff51ea9ce",
    "source": "assets/posts/necta-gatce-past-papers-2003.webp",
@@ -3291,6 +3299,14 @@
    "bytes": 85523,
    "quality": 3,
    "thumbBytes": 12617,
+   "thumbQuality": 2
+  },
+  "post:necta-sfna-results-2026": {
+   "hash": "461260e41d73a0cdc893ec514597de216272b887",
+   "source": "assets/posts/necta-sfna-results-2026.webp",
+   "bytes": 78456,
+   "quality": 4,
+   "thumbBytes": 12723,
    "thumbQuality": 2
   },
   "post:nelson-mandela-quotes-what-he-really-said": {

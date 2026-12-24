@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Makes NECTA results posts (front matter only, `app: results`) and their luxe covers for exam-year pairs that do not have a post yet.
 //   node scripts/tools/make-results-posts.mjs ftna:2014-2025 sfna:2015-2025 dsee:2014-2026 dte:2019-2020 qt:2015-2023 [--dry]
+//   node scripts/tools/make-results-posts.mjs ftna:2026-2026:onyx-copper/masthead --date 2026-12-24   (one new year: name a palette/layout pair the
+//                                       exam has not used, docs/image-sources.md; --date = the post's date, for results that have just come out)
 // Needs: headless Chromium (CHROME_BIN or ~/.cache/ms-playwright), cwebp, and `python3 -m http.server 8011 --bind 127.0.0.1 --directory scripts/tools` running.
 // Cover: scripts/tools/results-post-art.html (?scene=<exam>-<year>&palette=&layout=). Alt text is written from the palette and layout actually used.
 // Never overwrites a post or a cover that exists. Body stays empty on purpose (see CLAUDE.md, "Results search pages").
@@ -12,7 +14,10 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const dry = process.argv.includes('--dry');
-const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const di = process.argv.indexOf('--date');
+const onDate = di > 0 ? process.argv[di + 1] : '';
+if (di > 0 && !/^\d{4}-\d{2}-\d{2}$/.test(onDate || '')) throw new Error('--date needs YYYY-MM-DD');
+const args = process.argv.slice(2).filter((a) => !a.startsWith('--') && a !== onDate);
 
 const EXAMS = {
   ftna: { abbr: 'FTNA', who: 'Form Two (FTNA)' },
@@ -65,9 +70,10 @@ function dateFor(year) {
 
 const made = [];
 for (const arg of args) {
-  const m = /^([a-z]+):(\d{4})-(\d{4})$/.exec(arg);
+  const m = /^([a-z]+):(\d{4})-(\d{4})(?::([a-z-]+)\/([a-z-]+))?$/.exec(arg);
   if (!m || !EXAMS[m[1]]) throw new Error(`Bad argument "${arg}" (use exam:from-to, e.g. ftna:2014-2025)`);
-  const [, exam, a, b] = m;
+  const [, exam, a, b, pal, lay] = m;
+  if (pal && (!PALETTES[pal] || !LAYOUTS[lay] || a !== b)) throw new Error(`Bad palette/layout in "${arg}" (one year only; palettes: ${PAL.join(', ')}; layouts: ${LAY.join(', ')})`);
   const ex = EXAMS[exam];
   const offset = [...exam].reduce((n, c) => n + c.charCodeAt(0), 0);
   for (let year = Number(a), i = 0; year <= Number(b); year++, i++) {
@@ -76,13 +82,13 @@ for (const arg of args) {
     const cover = path.join(ROOT, 'assets/posts', `${slug}.webp`);
     if (fs.existsSync(file)) { console.log(`skip ${slug} (post exists)`); continue; }
     // neighbouring years never share a palette or a layout: steps of 5 and 3 are coprime with 13 and 7
-    const palette = PAL[(offset + i * 5) % PAL.length], layout = LAY[(offset + i * 3) % LAY.length];
+    const palette = pal || PAL[(offset + i * 5) % PAL.length], layout = lay || LAY[(offset + i * 3) % LAY.length];
     const [base, metal] = PALETTES[palette];
     const alt = `${base} cover with ${metal} lettering: ${LAYOUTS[layout]} NECTA ${ex.abbr} Results ${year}`;
     const note = exam === 'ftna' && year === 2014 ? ' (the exam was called FTSEE that year)' : '';
     const front = `---
 title: NECTA ${ex.abbr} RESULTS ${year} | MAYOBE BROS
-date: ${dateFor(year)}
+date: ${onDate || dateFor(year)}
 author: Mclean Mbaga
 category: educational
 label: results
@@ -113,6 +119,6 @@ tags: [necta, ${exam}, results]
 }
 if (made.length && !dry) {
   const doc = path.join(ROOT, 'docs/image-sources.md');
-  const rows = made.map((r) => `| ${r.slug.replace('necta-', '').replace('-results-', ' ')} | luxe ${r.layout} | ${r.palette} (2026-11-10) |`).join('\n');
+  const rows = made.map((r) => `| ${r.slug.replace('necta-', '').replace('-results-', ' ')} | luxe ${r.layout} | ${r.palette} (${new Date().toISOString().slice(0, 10)}) |`).join('\n');
   fs.appendFileSync(doc, `\n<!-- covers added by scripts/tools/make-results-posts.mjs, ${new Date().toISOString().slice(0, 10)}: drawn in code, NECTA logo (owner's exception) -->\n${rows}\n`);
 }

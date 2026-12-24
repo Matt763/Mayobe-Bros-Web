@@ -38,6 +38,13 @@
 // record, an issue message or a fixture. The output is plain data, never markup.
 import { anchors, tables, text } from './necta-parse.mjs';
 
+/**
+ * FTNA 2026 wraps the DIV I to DIV 0 cells of the centre division table in an HTML comment (`<!-- <td>DIV I</td> ... -->`), head and
+ * row alike; 2022 to 2025 show them, and the same counts stand in the summary at the top of the 2026 page. A comment that holds table
+ * cells (and at most the end of their row) is opened, so the table keeps the shape of the other years; any other comment is dropped.
+ */
+const openCells = (page) => String(page).replace(/<!--([\s\S]*?)-->/g, (_, inner) => (/^\s*<t[dh]\b[\s\S]*<\/t[dh]>\s*(?:<\/tr>\s*)?$/i.test(inner) && !/<(?:tr|\/?(?:table|script|style))\b/i.test(inner) ? inner : ''));
+
 /** Rows of a table cut at <tr> OR </tr> (FTNA rows have no opening <tr>, and the last one can end `</tr</tr>>`), cells are <td> or <th>. */
 function rowsAny(tableHtml) {
   const out = [];
@@ -122,7 +129,8 @@ export function parseFtnaSubjects(s) {
 }
 
 /** FTNA centre page -> the record parseSecondaryCentre returns. Nothing throws; problems go to `issues`. */
-export function parseFtnaCentre(html, expectCode) {
+export function parseFtnaCentre(page, expectCode) {
+  const html = openCells(page);
   const issues = [];
   const heading = headingOf(html);
   const m = /^([A-Z]{1,2}\d{4,9})\s*(?:-\s*)?(.*)$/i.exec(heading);

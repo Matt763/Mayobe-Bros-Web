@@ -262,7 +262,8 @@
       "sfna-2016": { "official": "https://www.necta.go.tz/results/view/sfna" },
       "sfna-2017": { "official": "https://www.necta.go.tz/results/view/sfna" },
       "acsee-2026": { "official": "https://www.necta.go.tz/results/view/acsee" },
-      "psle-2026": { "official": "https://www.necta.go.tz/results/view/psle" }
+      "psle-2026": { "official": "https://www.necta.go.tz/results/view/psle" },
+      "ftna-2026": { "official": "https://www.necta.go.tz/results/view/ftna" }
     }
   }
 }

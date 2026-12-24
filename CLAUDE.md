@@ -220,6 +220,12 @@ The owner wants the results posts AND every school (centre) to be **indexed**, e
 - **Memory:** the sitemap code never keeps a list in memory (`getList(env, exam, { keep: false })`, small code sets for the "newer year has it" test); the sitemap index costs about 36 MB retained and 1.6 s in Node (the Workers limit is 128 MB). Keep it that way.
 - **Do not:** show a candidate number or a grade of a person in any HTML or JSON-LD; list the data path anywhere; turn on `all` for every year at once without the owner's word; claim rankings ("best school"); add FAQ, Dataset or review markup. Google's `scaled content` and AdSense low-value rules apply to a section this size: every school page must keep its own figures and plain-English reading notes.
 
+## FTNA and SFNA 2026 (2026-12-24, owner's request)
+- NECTA published both on 23 December 2026, only on matokeo.necta.go.tz (`MATOKEO` in `scripts/lib/necta-exams.mjs`). FTNA 2026 has 7,212 centres listed and 7,182 with candidates; the other 30 pages are empty at NECTA. 11 schools have every result withheld ("Results Withheld, Fee"): they show 0 in every division, as published.
+- The FTNA 2026 pages keep the DIV I to DIV 0 cells of one table inside an HTML comment; `openCells()` in `necta-parse-ftna-sfna.mjs` opens a comment that holds only table cells and drops any other.
+- **Adding a year:** pack, build, then make the pages of EVERY year of that exam again (`results-prerender.mjs --out DIR --exam <all years>`; school pages link their other years), upload data (registry last), then the pages, then push. No Worker deploy. `results-prerender.mjs` leaves out exams that are not in `resultsData.datasets`.
+- **School pages are `noindex` since 2026-12-24 (`index: "hubs"`, owner's word, README of `results-worker/`)**: only the posts and the year, A to Z and region lists are offered to search engines. Do not send school pages to IndexNow while this is so.
+
 ## Pages and pagination
 Every listing (all posts, popular, each category and label, each author) shows 15 posts per page (`postsPerPage` in `site.config.json`).
 When there are more, a pagination bar appears under the grid with Newer, Older and page numbers (`/post/page/2/`, `/popular/page/2/`,

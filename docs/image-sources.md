@@ -490,3 +490,7 @@ All 21 pictures in the table are original illustrations drawn in code by `script
 Not on the website: the pictures are attached to the email (`worker/src/greeting-art.js`).
 - Card: drawn in code by Mayobe Bros (`scripts/tools/greeting-holidays-art.html`). Lettering in Gloock and Lora Italic, both SIL Open Font License (`scripts/tools/data/greeting/`, licences beside the fonts).
 - Photo of Mclean: the author's own profile picture, `assets/img/authors/mclean-mbaga.webp`.
+
+<!-- covers added by scripts/tools/make-results-posts.mjs, 2026-12-24: drawn in code, NECTA logo (owner's exception) -->
+| ftna 2026 | luxe masthead | onyx-copper (2026-12-24) |
+| sfna 2026 | luxe gala-right | indigo-amber (2026-12-24) |

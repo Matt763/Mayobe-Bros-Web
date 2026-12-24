@@ -1,4 +1,4 @@
-// Offline tests of the FTNA (Form Two) and SFNA (Standard Four) parsers, 2022 to 2025. Nothing here touches the network.
+// Offline tests of the FTNA (Form Two) and SFNA (Standard Four) parsers, 2022 to 2026. Nothing here touches the network.
 // The pages in fixtures/ftna-sfna/ are real onlinesys.necta.go.tz pages trimmed to about ten candidates, with every PREM number
 // replaced by a made-up 99000000NNN (no real PREM number is in the repository; the pages have no candidate names). The summary and
 // ranking tables are the real page's, so their totals are larger than the trimmed candidate list.
@@ -96,6 +96,22 @@ test('FTNA: the ranking block equals what parseSecondaryCentre reads from the sa
     assert.equal(old.candidates.length, 0, 'parseSecondaryCentre finds no candidate rows (they have no <tr>)');
     assert.ok(mine.candidates.length >= 7);
   }
+});
+
+test('FTNA 2026: the division columns NECTA put in an HTML comment are read as the table of the other years, and no comment mark is left', () => {
+  const html = fixture('ftna2026_S7543.htm');
+  assert.match(html, /<!--\s*<td[\s\S]*?DIV I/i, 'the fixture has the commented cells');
+  const r = F.parseFtnaCentre(html, 'S7543');
+  assert.deepEqual(r.issues, []);
+  const g = r.overall.find((b) => b.t === 'grid');
+  assert.deepEqual(g.head, ['REGIST', 'ABSENT', 'SAT', 'WITHHELD', 'NO-CA', 'CLEAN', 'DIV I', 'DIV II', 'DIV III', 'DIV IV', 'DIV 0']);
+  assert.deepEqual(g.rows, [['46', '2', '44', '0', '0', '46', '1', '3', '6', '30', '4']]);
+  assert.deepEqual(g.rows[0].slice(6), r.summary.rows.find((x) => x[0] === 'T').slice(1), 'the same counts as the open summary');
+  assert.ok(!/<!--|-->/.test(JSON.stringify(r)));
+  // a comment that is not cells is dropped, never shown
+  const odd = F.parseFtnaCentre(html.replace('<!--', '<!-- old name: SECRET --><!--'), 'S7543');
+  assert.ok(!JSON.stringify(odd).includes('SECRET'));
+  assert.deepEqual(odd.overall, r.overall);
 });
 
 test('FTNA private centres: empty PReM, ranking in 2024 only, absentees kept', () => {
@@ -315,7 +331,7 @@ function prove(sources, info) {
 }
 
 test('the packer takes FTNA records of every year unchanged (learnMeta, packCentre, verifyCentre)', () => {
-  for (const [year, files] of [[2022, ['ftna2022_S0101.htm']], [2023, ['ftna2023_S0101.htm']], [2024, ['ftna2024_S0101.htm', 'ftna2024_P0110.htm']], [2025, ['ftna2025_S0101.htm', 'ftna2025_P0110.htm']]]) {
+  for (const [year, files] of [[2022, ['ftna2022_S0101.htm']], [2023, ['ftna2023_S0101.htm']], [2024, ['ftna2024_S0101.htm', 'ftna2024_P0110.htm']], [2025, ['ftna2025_S0101.htm', 'ftna2025_P0110.htm']], [2026, ['ftna2026_S7543.htm']]]) {
     const sources = files.map((f) => {
       const code = f.match(/_([SP]\d{4})/)[1];
       const r = F.parseFtnaCentre(fixture(f), code);
@@ -323,13 +339,14 @@ test('the packer takes FTNA records of every year unchanged (learnMeta, packCent
       return { exam: `ftna-${year}`, category: 'FTNA', year, kind: 'secondary', code, name: r.name, sourceUrl: url(year, 'ftna', `results/${code}.htm`), summary: r.summary, overall: r.overall, facts: [], candidates: r.candidates };
     });
     const { meta } = prove(sources, { exam: `ftna-${year}`, cat: 'ftna', year, kind: 'secondary' });
-    assert.ok(meta.subjects.includes('CIV') && meta.subjects.includes('B/MATH'), String(year));
+    // the new syllabus of 2026 drops Civics and writes MATH for B/MATH
+    assert.ok((year < 2026 ? ['CIV', 'B/MATH'] : ['MATH', 'HIST TZ', 'B/STUDIES']).every((s) => meta.subjects.includes(s)), String(year));
     assert.equal(meta.rule, 7, 'the best seven subjects add up to the aggregate, as in CSEE');
   }
 });
 
 test('the packer takes SFNA records of every year unchanged, with REFERRED as a note or as R', () => {
-  for (const [year, file, code] of [[2022, 'sfna2022_ps0101114.htm', 'PS0101114'], [2023, 'sfna2023_ps0101114.htm', 'PS0101114'], [2024, 'sfna2024_ps0101114.htm', 'PS0101114'], [2025, 'sfna2025_ps0101114.htm', 'PS0101114'], [2022, 'sfna2022_ps0101001_referred.htm', 'PS0101001'], [2025, 'sfna2025_ps0101001_referred.htm', 'PS0101001']]) {
+  for (const [year, file, code] of [[2022, 'sfna2022_ps0101114.htm', 'PS0101114'], [2023, 'sfna2023_ps0101114.htm', 'PS0101114'], [2024, 'sfna2024_ps0101114.htm', 'PS0101114'], [2025, 'sfna2025_ps0101114.htm', 'PS0101114'], [2026, 'sfna2026_ps0101114.htm', 'PS0101114'], [2022, 'sfna2022_ps0101001_referred.htm', 'PS0101001'], [2025, 'sfna2025_ps0101001_referred.htm', 'PS0101001']]) {
     for (const referred of ['note', 'code']) {
       const r = F.parseSfnaSchool(fixture(file), code, { referred });
       assert.equal(validateCentre(PRIM, code, r), null);

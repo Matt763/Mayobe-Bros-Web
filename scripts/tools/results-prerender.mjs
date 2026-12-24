@@ -27,6 +27,12 @@ const fsBucket = {
   async get(key) {
     const file = path.normalize(path.join(DATA, String(key)));
     if (!file.startsWith(DATA + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return null;
+    // Only exams that are on the site (resultsData.datasets), like the upload does: a half-downloaded exam must not reach a page or a sitemap.
+    if (key === 'registry.json') {
+      const all = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const text = JSON.stringify({ ...all, exams: all.exams.filter((e) => config.resultsData.datasets[e.id]) });
+      return { text: async () => text, httpEtag: '"x"' };
+    }
     return { text: async () => fs.readFileSync(file, 'utf8'), httpEtag: `"x"` };
   },
   async head(key) { return (await this.get(key)) ? {} : null; },
