@@ -209,6 +209,14 @@
   const views = $derived(cardText(hasDays ? overview!.cards?.views ?? null : null, est, 'views', overview?.cards?.viewsEst ?? 0));
   const visitors = $derived(cardText(hasDays ? overview!.cards?.avgDailyVisitors ?? null : null, est, 'visitors'));
   const gaps = $derived(gapNote(overview?.gaps));
+  // real readers per finished day (absent from an older server, and until the first full day of counting)
+  const people = $derived.by(() => {
+    const p = overview?.people as { since?: string; avg?: number; series?: { day: string; people: number | null }[] } | null | undefined;
+    if (!p?.since || !Array.isArray(p.series) || typeof p.avg !== 'number') return null;
+    const days = p.series.map((x) => x.day);
+    const series = [{ name: 'Real readers', points: p.series.map((x) => x.people) }];
+    return { since: p.since, avg: Math.round(p.avg), days, series, table: lineTable(series, days) };
+  });
   const viewsEst = $derived(Number(overview?.cards?.viewsEst ?? 0));
   const events = $derived(ev?.state === 'ok' ? ev.data : null);
   const reads = $derived(readsCard(ev, today));
@@ -369,6 +377,15 @@
         {/if}
       </section>
 
+      {#if people}
+        <section class="panel chart" data-testid="chart-people">
+          <p class="people-line" data-testid="people-line">Real readers: {formatNumber(people.avg)} a day on average, counted since {longDay(people.since)}.</p>
+          <ChartFrame title="Real readers per day" source={src(ovSource)} about={['Visitors who touched, clicked, typed or scrolled on a page. Programs that only load pages are not counted. Today is on Real time.']} footer="Days: Dar es Salaam time (UTC+3)" table={people.table}>
+            <LineChart series={people.series} days={people.days} height={180} />
+          </ChartFrame>
+        </section>
+      {/if}
+
       {#if summary}
         <section class="panel week" aria-labelledby="ov-week" data-testid="week-summary">
           <h3 id="ov-week">Last 7 complete days <Info text="Today is left out, so the days are whole. Each sentence names where its number comes from." label="About the last 7 complete days" /></h3>
@@ -399,6 +416,7 @@
   @keyframes ov-live { 0% { transform: scale(1); opacity: 0.5; } 70%, 100% { transform: scale(2.6); opacity: 0; } }
   .panel { padding: 1.1rem 1.25rem 1.25rem; border: 1px solid var(--t-hairline); border-radius: var(--radius); background: var(--t-surface); min-width: 0; color: var(--t-text); }
   .chart-title { margin: 0 0 0.3rem; font-size: 0.9375rem; font-weight: 500; }
+  .people-line { margin: 0 0 0.6rem; font-size: 0.9375rem; color: var(--t-text); }
   .week h3 { margin: 0 0 0.4rem; display: flex; align-items: center; gap: 0.4rem; font-size: 0.9375rem; font-weight: 500; }
   .sentences { margin: 0; padding-left: 1.2rem; display: grid; gap: 0.4rem; font-size: 0.9375rem; line-height: 1.45; color: var(--t-text); }
   .post { margin-top: 0.15rem; }

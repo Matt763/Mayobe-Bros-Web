@@ -5,7 +5,7 @@
 // last answer does not slide in again, and the first answer slides nothing.
 import { describe, it, expect } from 'vitest';
 import {
-  liveFigures, readersText, arrivalRows, newKeys, clockWithSeconds, deviceName, namedRows, channelRows, deviceRows, browserRows, unavailableSections,
+  liveFigures, livePeople, peopleNowText, countingText, readersText, arrivalRows, newKeys, clockWithSeconds, deviceName, namedRows, channelRows, deviceRows, browserRows, unavailableSections,
 } from '../src/renderer/lib/statsLive';
 
 const minutes = (n: number[]) => n.map((views, i) => ({ at: `2026-12-16T06:${String(i).padStart(2, '0')}:00.000Z`, views, viewsEst: 0 }));
@@ -108,5 +108,28 @@ describe('short lists', () => {
     expect([...unavailableSections({ sectionsUnavailable: ['arrivals'], arrivals: null, devices: [] })]).toEqual(['arrivals']);
     expect([...unavailableSections({ devices: null, browsers: [] })]).toEqual(['devices']);
     expect(unavailableSections({}).size).toBe(0);
+  });
+});
+
+describe('real readers', () => {
+  it('reads the people counts, and nothing from an older server', () => {
+    expect(livePeople({ now: { minutes: 5, people: 3 }, last30: { people: 11 }, automated30: 4200 })).toEqual({ now: 3, last30: 11, automated: 4200 });
+    expect(livePeople({ now: { people: null }, last30: {} })).toEqual({ now: null, last30: null, automated: null });
+    expect(livePeople({ last30: { views: 4 } })).toBeNull();
+    expect(livePeople(null)).toBeNull();
+  });
+  it('says who is reading in plain words', () => {
+    expect(peopleNowText(0)).toBe('No one was reading in the last 5 minutes.');
+    expect(peopleNowText(1)).toBe('person reading in the last 5 minutes.');
+    expect(peopleNowText(1234)).toBe('people reading in the last 5 minutes.');
+    expect(peopleNowText(null)).toBe('Could not count the readers this time.');
+  });
+  it('warns only when the counter is not counting every visit', () => {
+    expect(countingText({ counting: { rate: 1 } })).toBe('');
+    expect(countingText({ counting: { rate: null } })).toBe('');
+    expect(countingText({})).toBe('');
+    expect(countingText({ counting: { rate: 4 } })).toContain('1 visit in 4');
+    expect(countingText({ counting: { rate: 0 } })).toContain('Counting is off until 03:00');
+    for (const rate of [0, 2, 4]) expect(countingText({ counting: { rate } })).not.toMatch(/\bcode\b|sorry|please|!/i);
   });
 });

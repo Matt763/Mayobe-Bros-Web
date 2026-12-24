@@ -24,6 +24,37 @@ export interface LiveFigures {
   today: { views: number; est: number; readers: number | null; until: string } | null;
 }
 
+/** Real readers right now: visitors whose browser sent the person signal. */
+export interface People {
+  /** In the last 5 minutes; null when that question failed. */
+  now: number | null;
+  last30: number | null;
+  /** Automated requests set aside in the last 30 minutes (counted from a sample, so an approximation). */
+  automated: number | null;
+}
+
+/** null when the server does not count people yet (an older server). */
+export function livePeople(answer: unknown): People | null {
+  const a = obj(answer);
+  if (!a.now || typeof a.now !== 'object') return null;
+  return { now: numOrNull(obj(a.now).people), last30: numOrNull(obj(a.last30).people), automated: numOrNull(a.automated30) };
+}
+
+/** The words beside the big number (which already shows how many). */
+export function peopleNowText(n: number | null): string {
+  if (n === null) return 'Could not count the readers this time.';
+  if (n === 0) return 'No one was reading in the last 5 minutes.';
+  return n === 1 ? 'person reading in the last 5 minutes.' : 'people reading in the last 5 minutes.';
+}
+
+/** What the counter is doing when it is not counting every visit; '' when it is. */
+export function countingText(answer: unknown): string {
+  const rate = obj(obj(answer).counting).rate;
+  if (rate === 0) return 'Counting is off until 03:00 Dar es Salaam time: the day’s allowance is used up. These figures are not the full traffic.';
+  if (rate === 2 || rate === 4) return `The counter is recording 1 visit in ${rate} for the rest of the day, so figures are estimates.`;
+  return '';
+}
+
 export function liveFigures(answer: unknown): LiveFigures | null {
   const a = obj(answer);
   const l = obj(a.last30);
