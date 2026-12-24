@@ -3,12 +3,14 @@
   // website or only chosen pages. The values are the site.config.json "maintenance" object; the page itself is drawn by the
   // site build. The form edits the draft it is given (the Website screen saves, publishes and follows the build).
   import {
-    CONSTRUCTION_TEXT as T, MAINTENANCE_FIXED, MAINTENANCE_MAX_PAGES, MAINTENANCE_LIMITS, pageLabel, maintenanceProblems, type Options,
+    CONSTRUCTION_TEXT as T, MAINTENANCE_FIXED, MAINTENANCE_MAX_PAGES, MAINTENANCE_LIMITS, pageLabel, maintenanceProblems, coverPage, coverStatus, type Options,
   } from '../lib/siteSettings';
 
   type M = { enabled: boolean; scope: 'site' | 'pages'; pages: string[]; title: string; message: string; eta: string };
-  let { m, options, errors, typed }: {
+  let { m, live: isLive, options, errors, typed }: {
     m: M;
+    /** The page is on in the saved settings (what visitors see now). */
+    live: boolean;
     options: Options;
     /** The server's messages by field (maintenance.title ...). */
     errors: (key: string) => string;
@@ -24,12 +26,7 @@
   const full = $derived(m.pages.length >= MAINTENANCE_MAX_PAGES);
 
   function toggle(v: string, on: boolean) {
-    if (on) {
-      if (!picked(v) && !full) m.pages.push(v);
-    } else {
-      const i = m.pages.indexOf(v);
-      if (i >= 0) m.pages.splice(i, 1);
-    }
+    Object.assign(m, coverPage(m, v, on));
   }
 
   const categories = $derived(options.categories.map((c) => ({ value: `/category/${c.slug}/*`, label: c.name })));
@@ -38,14 +35,15 @@
     options.posts.filter((p) => !q || p.title.toLowerCase().includes(q) || p.slug.includes(q)).slice(0, 40),
   );
   const more = $derived(options.posts.filter((p) => !q || p.title.toLowerCase().includes(q) || p.slug.includes(q)).length - articles.length);
+  const status = $derived(coverStatus(m, isLive, typed));
   const len = (v: string) => [...v].length;
 </script>
 
 <div class="status" class:on={m.enabled} role="group" aria-labelledby="{uid}-state" data-testid="construction-state">
   <span class="bulb" aria-hidden="true"></span>
   <div class="status-text">
-    <p class="state" id="{uid}-state">{m.enabled ? T.statusOn : T.statusOff}</p>
-    <p class="note">{m.enabled ? T.statusOnNote : T.statusOffNote}</p>
+    <p class="state" id="{uid}-state">{status.state}</p>
+    <p class="note">{status.note}</p>
   </div>
   <label class="switch">
     <input type="checkbox" role="switch" bind:checked={m.enabled} aria-label={T.turnOn} data-testid="construction-switch" />
@@ -78,6 +76,9 @@
           <li><span class="chip">{pageLabel(v, options)}<button type="button" class="x" aria-label="Remove {pageLabel(v, options)}" onclick={() => toggle(v, false)}>×</button></span></li>
         {/each}
       </ul>
+      {#if !m.enabled && !isLive}
+        <p class="idle" data-testid="construction-idle"><span>{T.pagesIdle}</span> <button type="button" class="turn-on" onclick={() => (m.enabled = true)}>{T.pagesTurnOn}</button></p>
+      {/if}
     {:else}
       <p class="hint">{T.pagesNone}</p>
     {/if}
@@ -183,6 +184,9 @@
   .x { min-width: 1.75rem; min-height: 1.75rem; border: 0; border-radius: 50%; background: none; color: inherit; font: inherit; font-size: 1.1rem; line-height: 1; cursor: pointer; }
   .x:hover { background: var(--t-accent-soft); }
   .x:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 1px; }
+  .idle { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; margin: 0 0 0.75rem; font-weight: 500; color: var(--t-text); }
+  .turn-on { min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--t-text); font: inherit; text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; }
+  .turn-on:focus-visible { outline: 2px solid var(--t-focus); outline-offset: 2px; }
   .boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.25rem 1rem; }
   .boxes.list { max-height: 15rem; overflow: auto; padding-right: 0.25rem; grid-template-columns: 1fr; }
   .check { display: flex; gap: 0.5rem; align-items: center; min-height: 2rem; font-weight: 500; overflow-wrap: anywhere; }

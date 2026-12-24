@@ -166,6 +166,11 @@ export const MAINTENANCE_LIMITS = Object.freeze({ title: { min: 4, max: 70 }, me
 export const CONSTRUCTION_TEXT = Object.freeze({
   statusOn: 'The under-construction page is ON',
   statusOff: 'The website is open to everyone',
+  statusGoingOn: 'Under construction: not live yet',
+  statusGoingOnNote: 'Press “Save and publish” to show it.',
+  statusGoingOff: 'Under construction: still live',
+  statusGoingOffNote: 'Press “Save and publish” to open the pages again.',
+  statusChangedNote: 'Your changes are not live yet. Press “Save and publish”.',
   statusOnNote: 'Visitors see the page you wrote below. Policy pages and the email links stay open.',
   statusOffNote: 'Turn it on before an update, then turn it off when you are done.',
   turnOn: 'Show the under-construction page',
@@ -174,7 +179,9 @@ export const CONSTRUCTION_TEXT = Object.freeze({
   scopePages: 'Only some pages',
   scopePagesHint: 'Choose which pages show it. Everything else stays open.',
   pagesTitle: 'Pages to cover',
-  pagesNone: 'No page chosen yet.',
+  pagesNone: 'No page chosen yet. Choosing one turns the page on; it goes live when you save.',
+  pagesIdle: 'These pages are open to everyone, because the switch is off.',
+  pagesTurnOn: 'Turn it on',
   filter: 'Find an article',
   tellGoogle: 'The site cannot tell search engines that this is a short break. Keep it to a day or two. For a longer stop, ask the developer to put a 503 rule in Cloudflare.',
   heading: 'Heading',
@@ -184,7 +191,7 @@ export const CONSTRUCTION_TEXT = Object.freeze({
   preview: 'How visitors will read it',
   confirmTitle: 'Show the under-construction page?',
   confirmSite: 'Within a few minutes visitors see the under-construction page instead of the articles. Policy pages and the links in emails stay open. You can turn it off the same way.',
-  confirmPages: 'Within a few minutes the pages you chose show the under-construction page. Everything else stays open. You can turn it off the same way.',
+  confirmPages: 'Everything else stays open. A browser that opened one of them in the last 10 minutes can show the old page until it is refreshed. You can turn it off the same way.',
   confirmButton: 'Show the page',
 });
 
@@ -197,6 +204,37 @@ export function pageLabel(entry: string, options: Options): string {
   const cat = /^\/category\/([^/]+)\/\*$/.exec(entry);
   if (cat) return `Category: ${options.categories.find((c) => c.slug === cat[1])?.name ?? cat[1]}`;
   return entry;
+}
+
+export interface Cover { enabled: boolean; scope: 'site' | 'pages'; pages: string[] }
+
+/** A page ticked or taken away. The switch follows, so a chosen page is never saved with the page silently off (24 Dec 2026). */
+export function coverPage(m: Cover, value: string, on: boolean): { enabled: boolean; pages: string[] } {
+  const has = m.pages.includes(value);
+  if (on) {
+    if (has || m.pages.length >= MAINTENANCE_MAX_PAGES) return { enabled: m.enabled, pages: m.pages };
+    return { enabled: true, pages: [...m.pages, value] };
+  }
+  const pages = m.pages.filter((p) => p !== value);
+  return { enabled: m.enabled && pages.length > 0, pages };
+}
+
+/** What the top of the form says. `live` = the page is on in the saved settings; `changed` = the form holds unsaved changes. */
+export function coverStatus(m: Cover, live: boolean, changed: boolean): { state: string; note: string } {
+  const T = CONSTRUCTION_TEXT;
+  if (m.enabled && !live) return { state: T.statusGoingOn, note: T.statusGoingOnNote };
+  if (!m.enabled) return live ? { state: T.statusGoingOff, note: T.statusGoingOffNote } : { state: T.statusOff, note: T.statusOffNote };
+  if (changed) return { state: T.statusOn, note: T.statusChangedNote };
+  const n = m.pages.length;
+  return { state: T.statusOn, note: m.scope === 'pages' ? `Visitors see it on ${n} ${n === 1 ? 'page' : 'pages'}. Everything else stays open.` : T.statusOnNote };
+}
+
+/** The question before the page goes live: names what will be covered. */
+export function confirmCover(m: Pick<Cover, 'scope' | 'pages'>, options: Options): string {
+  if (m.scope !== 'pages') return CONSTRUCTION_TEXT.confirmSite;
+  const names = m.pages.slice(0, 5).map((p) => pageLabel(p, options)).join(', ');
+  const more = m.pages.length > 5 ? ` and ${m.pages.length - 5} more` : '';
+  return `Within a few minutes these pages show the under-construction page: ${names}${more}. ${CONSTRUCTION_TEXT.confirmPages}`;
 }
 
 const tidyText = (v: string): string => v.normalize('NFKC').replace(/\s+/g, ' ').trim();

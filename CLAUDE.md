@@ -541,6 +541,10 @@ Our own counter (`js/stats.js` -> engage Worker `POST /v1/hit` -> Workers Analyt
 - **Development only:** `MAYOBE_CMS_DEV_REAL_AI=1 node cms-worker/dev.mjs ...` sends the AI key tests and the AI routes to the real providers (charged); everything else stays made up. The tests never set it.
 - **Not verified:** the new screens used signed in against the live server; any real text or picture from Anthropic, OpenAI or Gemini (no working paid key yet); a real message to a hand-added address; Wildlife audience figures (its `SITES` entry has no `cwaSiteTag`); the installed 0.3.7 app updating itself.
 
+## Under construction: a chosen page was saved with the switch off (2026-12-24, owner's report; app 0.3.12)
+
+The owner ticked Advertise and saved; the commit held `"pages": ["/advertise/"]` with `"enabled": false`, so the site rightly stayed open and the app said nothing. The site build was fine (a real build with the switch on covers that page only). Now `coverPage()` (`lib/siteSettings.ts`) moves the switch with the pages: ticking one turns it on, taking the last away turns it off. `coverStatus()` never calls an unsaved choice live, pages left in the list while the switch is off carry a line that says they are open, and the question before saving names the pages. GitHub Pages sends `max-age=600`, so a browser can show the old page for 10 minutes until it is refreshed; the question says so.
+
 ## Why the app showed far fewer visits than Cloudflare (2026-12-24, owner's report; went live that evening on the owner's yes, app 0.3.11)
 
 Measured on the live records, in this order of size:

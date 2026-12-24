@@ -69,7 +69,7 @@ test('the switch starts off; turning it on for some pages needs a page, then ask
   const before = (await commits()).length;
 
   await panel.getByRole('switch', { name: 'Show the under-construction page' }).check();
-  await expect(panel.getByTestId('construction-state')).toContainText('The under-construction page is ON');
+  await expect(panel.getByTestId('construction-state')).toContainText('Under construction: not live yet');
   await panel.getByRole('radio', { name: /Only some pages/ }).check();
   // on, for some pages, and none chosen: refused on screen, nothing is sent
   await expect(panel.getByText('Choose at least one page, or cover the whole website.')).toBeVisible();
@@ -119,6 +119,44 @@ test('turning it off again goes straight through (no question), and a category c
   const m = JSON.parse(list.at(-1)!.additions[0].text!).maintenance;
   expect(m.enabled).toBe(false);
   expect(m.pages).toEqual(['/', '/category/educational/*']);
+});
+
+test('ticking a page while the switch is off turns it on, and the last page taken away turns it off (owner, 24 Dec 2026)', async () => {
+  test.setTimeout(150_000);
+  const built = async () => {
+    const head = (await dev('/__dev/github/commits')).head;
+    await dev('/__dev/github/run', { sha: head, state: 'success' });
+    await dev('/__dev/github/live', { sha: head });
+    await expect(win.getByTestId('build-line')).toHaveText('Live', { timeout: 20_000 });
+  };
+  const saved = async () => JSON.parse((await commits()).at(-1)!.additions[0].text!).maintenance;
+  await built();
+  const panel = win.getByTestId('site-construction');
+  const state = panel.getByTestId('construction-state');
+  // two pages are still in the list from before, and the switch is off: the screen says they are open
+  await expect(panel.getByTestId('construction-idle')).toContainText('open to everyone');
+  await panel.getByRole('checkbox', { name: 'Advertise', exact: true }).check();
+  await expect(state).toContainText('Under construction: not live yet');
+  await expect(panel.getByRole('switch', { name: 'Show the under-construction page' })).toBeChecked();
+  await expect(panel.getByTestId('construction-idle')).toHaveCount(0);
+  if (process.env.E2E_SHOTS) await win.screenshot({ path: `${process.env.E2E_SHOTS}/construction-on.png` });
+  await save().click();
+  const ask = win.getByRole('dialog', { name: 'Show the under-construction page?' });
+  await expect(ask).toContainText('Home page, Category: Education, Advertise');
+  if (process.env.E2E_SHOTS) await win.screenshot({ path: `${process.env.E2E_SHOTS}/construction-ask.png` });
+  let before = (await commits()).length;
+  await ask.getByRole('button', { name: 'Show the page' }).click();
+  await expect.poll(async () => (await commits()).length, { timeout: 20_000 }).toBe(before + 1);
+  expect(await saved()).toMatchObject({ enabled: true, scope: 'pages', pages: ['/', '/category/educational/*', '/advertise/'] });
+  await built();
+  await expect(state).toContainText('Visitors see it on 3 pages');
+
+  for (const name of ['Home page', 'Education', 'Advertise']) await panel.getByRole('checkbox', { name, exact: true }).uncheck();
+  await expect(state).toContainText('Under construction: still live');
+  before = (await commits()).length;
+  await save().click();
+  await expect.poll(async () => (await commits()).length, { timeout: 20_000 }).toBe(before + 1);
+  expect(await saved()).toMatchObject({ enabled: false, pages: [] });
 });
 
 test('Unpublish offers a notice or nothing, and the post file records the choice', async () => {
