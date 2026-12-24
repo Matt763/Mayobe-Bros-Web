@@ -2771,3 +2771,20 @@ test('holiday card: a new article and the card go out in the same morning, and H
   await morning(`${day}T04:10:00Z`);
   assert.deepEqual([sent.length, cards().length], [2, 1]);
 });
+
+test('run send with the confirm word sends the results email now, once; without the word nothing is sent', async () => {
+  searchList = OLD_LIST;
+  addSub('a@example.com');
+  addSub('b@example.com');
+  await admin('/v1/admin/newsletter/run', { method: 'POST', body: { mode: 'seed' } });
+  sendOn();
+  searchList = [...OLD_LIST, resultsEntry('ftna', 2026, dayOf(0))];
+  for (const body of [{ mode: 'send' }, { mode: 'send', confirm: true }, { mode: 'dry', confirm: 'send-now' }]) await admin('/v1/admin/newsletter/run', { method: 'POST', body });
+  assert.equal(sent.length, 0);
+  const r = await admin('/v1/admin/newsletter/run', { method: 'POST', body: { mode: 'send', confirm: 'send-now' } });
+  assert.equal(r.status, 200);
+  const digests = () => sent.filter((m) => /NECTA results/i.test(JSON.stringify(m))).length;
+  assert.equal(digests(), 2, `one email for each reader: ${JSON.stringify(r.json)}`);
+  await admin('/v1/admin/newsletter/run', { method: 'POST', body: { mode: 'send', confirm: 'send-now' } });
+  assert.equal(digests(), 2, 'a second run sends nobody a second one');
+});

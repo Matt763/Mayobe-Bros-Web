@@ -5,6 +5,7 @@
 //   node scripts/newsletter.mjs count                                          totals, today's news units, posts still being sent
 //   node scripts/newsletter.mjs remove <email> --yes                           delete one address with its tokens and send log (cannot be undone; refused without --yes)
 //   node scripts/newsletter.mjs dry-run                                        what the next run would do; changes nothing, sends nothing
+//   node scripts/newsletter.mjs send-now --yes                                 runs the morning job NOW instead of waiting for it: sends what dry-run lists (without --yes: only the dry run)
 //   node scripts/newsletter.mjs seed                                           record every post now listed and not yet recorded (also this week's) as
 //                                                                              already handled, so it is never emailed; sends nothing. Run seed, then
 //                                                                              dry-run, right before setting NEWSLETTER_SEND to "true".
@@ -99,6 +100,9 @@ try {
     console.log(`removed ${safe(j.removed)}`);
   } else if (cmd === 'dry-run' || cmd === 'seed') {
     show(await call('POST', '/admin/newsletter/run', { mode: cmd === 'seed' ? 'seed' : 'dry' }));
+  } else if (cmd === 'send-now') {
+    show(await call('POST', '/admin/newsletter/run', yes ? { mode: 'send', confirm: 'send-now' } : { mode: 'dry' }));
+    if (!yes) console.log('Nothing was sent. Add --yes to send this now.');
   } else if (cmd === 'announce') {
     if (rest[0] !== 'solutions') throw new Error('Usage: announce solutions [--yes]');
     if (yes) {
@@ -130,7 +134,7 @@ try {
         left = r.left;
       }
     }
-  } else throw new Error(`Unknown command "${safe(cmd)}". Use: list, count, remove, dry-run, seed, announce, card.`);
+  } else throw new Error(`Unknown command "${safe(cmd)}". Use: list, count, remove, dry-run, send-now, seed, announce, card.`);
 } catch (err) {
   console.error(`✖ ${safe(err.message)}`);
   process.exit(1);

@@ -579,7 +579,7 @@ async function sendRun(env, ctx, report, list, { t, dry, mode, sleep, meter }) {
 //
 // For the command line (scripts/newsletter.mjs):
 //   GET  /v1/admin/newsletter?status=&limit=&offset=   GET /v1/admin/newsletter/count
-//   POST /v1/admin/newsletter/remove { email }         POST /v1/admin/newsletter/run { mode: 'dry' | 'seed' }
+//   POST /v1/admin/newsletter/remove { email }         POST /v1/admin/newsletter/run { mode: 'dry' | 'seed' } or { mode: 'send', confirm: 'send-now' }
 // For the admin app (through the CMS Worker); the table column `source` (migration 0012) says how a row reached the list:
 //   GET  /v1/admin/newsletter/people?view=active|pending|unsubscribed|all&q=&before=<id>&limit=<1..100, 50 unless given>
 //        -> { view, rows: [{ id, email, status, source, at, confirmedAt, unsubscribedAt }], next, counts: { active, pending, unsubscribed } }
@@ -959,6 +959,8 @@ export async function newsletterAdmin(request, env, ctx, path, url, cors) {
   if ((method === 'GET' || method === 'POST') && path === '/v1/admin/newsletter/card') return holidayCard(request, env, ctx, cors);
   if (method === 'POST' && path === '/v1/admin/newsletter/run') {
     const b = await readJson(request);
+    // the morning job, now (the owner's command "send-now --yes"): the same claims and limits, so nobody gets anything twice. The word is asked for so that no slip sends.
+    if (b && b.mode === 'send' && b.confirm === 'send-now') return reply(await runNewsletter(env, ctx), 200, cors);
     if (!b || (b.mode !== 'dry' && b.mode !== 'seed')) return fail('mode must be "dry" or "seed".', 400, cors);
     return reply(await runNewsletter(env, ctx, { mode: b.mode }), 200, cors);
   }
