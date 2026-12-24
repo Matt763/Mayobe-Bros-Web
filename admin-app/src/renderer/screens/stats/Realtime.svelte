@@ -3,7 +3,7 @@
   // figures (views in the last 30 minutes, the readers in them, today so far), views per minute (30 columns in time order,
   // the current minute dotted), then the pages, the latest views as they arrive, and the channels, countries, devices and
   // browsers. Views estimated from sampled hours are said apart, never added to a counted view.
-  // It asks again every 15 s while this page is visible and the window has focus, every 120 s while it is visible without
+  // It asks again every 5 s (every 15 s after FAST_CALLS asks in a day) while this page is visible and the window has focus, every 120 s while it is visible without
   // the focus, never while hidden or locked, and stops after 30 minutes without input (the Refresh button stays). At most
   // DAILY_CALLS calls a day per person on this computer (lib/stats.ts createCallBudget: memory plus the one localStorage key
   // mb-admin-stats-calls). A new view slides in at the top of the latest views, new rows fade in, everything else changes in
@@ -20,7 +20,7 @@
   import { waitFlag } from '../../lib/loading';
   import { reveal } from '../../lib/reveal';
   import {
-    isRealtimeUnavailable, minuteTable, listRows, minuteLabel, sourceLabel, createCallBudget, DAILY_CALLS,
+    isRealtimeUnavailable, minuteTable, listRows, minuteLabel, sourceLabel, createCallBudget, liveEvery, DAILY_CALLS,
   } from '../../lib/stats';
   import { minuteColumns, realtimeHeadline } from '../../lib/statsCompare';
   import {
@@ -54,7 +54,7 @@
   const budget = createCallBudget();
   const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  // the timing lives in lib/realtimePoller.ts (tested with fake timers): visible, 15 s with the focus and 120 s
+  // the timing lives in lib/realtimePoller.ts (tested with fake timers): visible, 5 s (later 15 s) with the focus and 120 s
   // without it, unlocked, idle stop, nothing after the panel closes, a blocked call never counted
   let current: () => boolean = () => false;
   const poller = createPoller<CallResult>({
@@ -80,6 +80,7 @@
       answer = data;
       updatedAt = minuteLabel(new Date().toISOString());
     },
+    intervalMs: () => liveEvery(budget.used(get(me)?.id)),
     onLoading: (b) => (loading = b),
     onLimited: (b) => (limited = b),
     onStopped: (b) => (stopped = b),
@@ -156,7 +157,7 @@
         Waiting for the first figures.
       {/if}
     </p>
-    <Button size="sm" icon="refresh-cw" onclick={refresh} disabled={loading || limited} data-testid="realtime-refresh">Refresh</Button>
+    <Button size="sm" icon="refresh-cw" onclick={refresh} disabled={(loading && first) || limited} data-testid="realtime-refresh">Refresh</Button>
   </div>
 
   {#if counting}

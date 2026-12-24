@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   cardText, estimatedNote, rangeLabel, sinceLabel, sourceLabel, hourSpans, eatDay, overviewChart, counterHasViews, engagedReads,
   isRealtimeUnavailable, minuteLabel, minuteRows, listRows, createCallBudget, mayAutoRefresh, newestPublished,
-  CALLS_KEY, DAILY_CALLS, REFRESH_MS, OVERVIEW_REFRESH_MS, UNFOCUSED_REFRESH_MS, IDLE_STOP_MS, LOWER_ESTIMATE, type Estimated,
+  CALLS_KEY, DAILY_CALLS, FAST_CALLS, SAVING_REFRESH_MS, liveEvery, REFRESH_MS, OVERVIEW_REFRESH_MS, UNFOCUSED_REFRESH_MS, IDLE_STOP_MS, LOWER_ESTIMATE, type Estimated,
   loadedOf, failedCard, readsCard, gapNote, msToNextDay, createDayClock, LOAD_FAILED, STATS_REFUSED,
   rewriteCandidates, rewriteUnchecked, REWRITE_HINT, REWRITE_RULE, type SearchRow,
 } from '../src/renderer/lib/stats';
@@ -195,15 +195,15 @@ function mem(init: Record<string, string> = {}) {
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), m };
 }
 
-describe('the live-screens call budget: 2,400 a day per person, Tanzania date, one key', () => {
-  it('counts each call and refuses the 2,401st', () => {
+describe('the live-screens call budget: 3,600 a day per person, Tanzania date, one key', () => {
+  it('counts each call and refuses the 3,601st', () => {
     let t = Date.parse('2026-12-12T10:00:00Z');
     const s = mem();
     const b = createCallBudget({ storage: s, now: () => t, memory: new Map() });
-    expect(DAILY_CALLS).toBe(2400);
-    for (let i = 0; i < 2400; i++) expect(b.take(7)).toBe(true);
+    expect(DAILY_CALLS).toBe(3600);
+    for (let i = 0; i < 3600; i++) expect(b.take(7)).toBe(true);
     expect(b.take(7)).toBe(false);
-    expect(b.used(7)).toBe(2400);
+    expect(b.used(7)).toBe(3600);
     expect(b.take(9)).toBe(true); // another person has their own count
     expect([...s.m.keys()]).toEqual([CALLS_KEY]);
     expect(CALLS_KEY).toBe('mb-admin-stats-calls');
@@ -217,9 +217,9 @@ describe('the live-screens call budget: 2,400 a day per person, Tanzania date, o
     const memory = new Map();
     const bad = { getItem: () => { throw new Error('off'); }, setItem: () => { throw new Error('off'); } };
     const b = createCallBudget({ storage: bad, now: () => t, memory });
-    for (let i = 0; i < 2400; i++) b.take(7);
+    for (let i = 0; i < 3600; i++) b.take(7);
     expect(createCallBudget({ storage: bad, now: () => t, memory }).take(7)).toBe(false);
-    const s = mem({ [CALLS_KEY]: JSON.stringify({ 7: { day: '2026-12-12', n: 2399 } }) });
+    const s = mem({ [CALLS_KEY]: JSON.stringify({ 7: { day: '2026-12-12', n: 3599 } }) });
     const c = createCallBudget({ storage: s, now: () => t, memory: new Map() });
     expect(c.take(7)).toBe(true);
     expect(c.take(7)).toBe(false);
@@ -235,8 +235,13 @@ describe('the live-screens call budget: 2,400 a day per person, Tanzania date, o
 
 describe('when real time refreshes by itself', () => {
   const now = 10_000_000;
-  it('every 15 s with the focus, every 120 s without it, never while hidden, and not after 30 minutes without input (with the focus)', () => {
-    expect(REFRESH_MS).toBe(15_000);
+  it('every 5 s at first, every 15 s once the fast part of the day is used', () => {
+    expect(FAST_CALLS).toBe(1200);
+    expect(SAVING_REFRESH_MS).toBe(15_000);
+    expect([0, 1199, 1200, 3000].map(liveEvery)).toEqual([5_000, 5_000, 15_000, 15_000]);
+  });
+  it('every 5 s with the focus, every 120 s without it, never while hidden, and not after 30 minutes without input (with the focus)', () => {
+    expect(REFRESH_MS).toBe(5_000);
     expect(OVERVIEW_REFRESH_MS).toBe(30_000);
     expect(UNFOCUSED_REFRESH_MS).toBe(120_000);
     expect(IDLE_STOP_MS).toBe(30 * 60_000);

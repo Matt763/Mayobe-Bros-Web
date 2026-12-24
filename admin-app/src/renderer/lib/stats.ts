@@ -338,15 +338,20 @@ export function listRows(list: unknown, kind: ListKind) {
 
 // ---------- refreshing ----------
 
-/** How often a live screen asks again while its window has the focus: Real time every 15 s, the Overview's "today so far" every 30 s. */
-export const REFRESH_MS = 15_000;
+/** How often a live screen asks again while its window has the focus: Real time every 5 s, the Overview's "today so far" every 30 s. */
+export const REFRESH_MS = 5_000;
+/** Real time after FAST_CALLS live asks in a day: the server may read only so many figures a day for everybody. */
+export const SAVING_REFRESH_MS = 15_000;
+/** 5 s for 1 hour 40 minutes a day, then 15 s for the rest. */
+export const FAST_CALLS = 1_200;
+export const liveEvery = (used: number): number => (used < FAST_CALLS ? REFRESH_MS : SAVING_REFRESH_MS);
 export const OVERVIEW_REFRESH_MS = 30_000;
 /** A visible window that does not have the focus (a second screen) asks this slowly. A hidden window asks nothing. */
 export const UNFOCUSED_REFRESH_MS = 120_000;
 /** Used only while the window has the focus: no input for this long stops the updates (the Refresh button starts them again). */
 export const IDLE_STOP_MS = 30 * 60_000;
-/** The app's own limit on live asks per person per Dar es Salaam day (15 s for ten hours is 2,400): one panel is open at a time. */
-export const DAILY_CALLS = 2_400;
+/** The app's own limit on live asks per person per Dar es Salaam day (1 h 40 min at 5 s, then ten hours at 15 s): one panel is open at a time. */
+export const DAILY_CALLS = 3_600;
 /** localStorage: { "<userId>": { day: 'YYYY-MM-DD' (Dar es Salaam), n } }, today's counts only. */
 export const CALLS_KEY = 'mb-admin-stats-calls';
 

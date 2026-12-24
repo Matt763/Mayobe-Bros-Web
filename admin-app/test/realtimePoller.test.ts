@@ -50,7 +50,7 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('realtime poller', () => {
-  it('asks once, then again every 60 s while visible, focused and unlocked', async () => {
+  it('asks once, then again every 5 s while visible, focused and unlocked', async () => {
     const r = rig();
     void r.p.start();
     await r.answerAll();
@@ -60,6 +60,21 @@ describe('realtime poller', () => {
     await r.answerAll();
     expect(r.fetch).toHaveBeenCalledTimes(2);
     expect(r.applied).toEqual(['ok', 'ok']);
+  });
+
+  it('the wait may change while it runs: it is asked for before every timer', async () => {
+    let every = 5_000;
+    const fetch = vi.fn(async () => 'ok');
+    const p = createPoller<string>({ fetch, apply: () => {}, take: () => true, intervalMs: () => every });
+    await p.start();
+    every = 15_000;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    p.destroy();
   });
 
   it('destroy clears the timer: nothing more is asked', async () => {
@@ -92,14 +107,14 @@ describe('realtime poller', () => {
     expect(r.writes.length).toBe(writesBefore);
   });
 
-  it('without the focus it asks slowly (120 s); the focus brings the 15 s rhythm back at once', async () => {
+  it('without the focus it asks slowly (120 s); the focus brings the 5 s rhythm back at once', async () => {
     const r = rig();
     void r.p.start();
     await r.answerAll();
-    expect(REFRESH_MS).toBe(15_000);
+    expect(REFRESH_MS).toBe(5_000);
     r.p.setFocused(false);
     expect(r.p.armed).toBe(true); // the slow rhythm, not silence
-    await vi.advanceTimersByTimeAsync(5 * REFRESH_MS);
+    await vi.advanceTimersByTimeAsync(75_000);
     expect(r.fetch).toHaveBeenCalledTimes(1); // 75 s: still waiting for the 120 s
     await vi.advanceTimersByTimeAsync(UNFOCUSED_REFRESH_MS);
     await r.answerAll();
@@ -107,7 +122,7 @@ describe('realtime poller', () => {
     await vi.advanceTimersByTimeAsync(UNFOCUSED_REFRESH_MS + 1000);
     await r.answerAll();
     expect(r.fetch).toHaveBeenCalledTimes(3);
-    r.p.setFocused(true); // the last ask is 1 s old: the next one is 15 s after it
+    r.p.setFocused(true); // the last ask is 1 s old: the next one is 5 s after it
     await vi.advanceTimersByTimeAsync(REFRESH_MS + 1000);
     await r.answerAll();
     expect(r.fetch).toHaveBeenCalledTimes(4);

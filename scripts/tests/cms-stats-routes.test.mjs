@@ -600,16 +600,16 @@ test('stats realtime: a failing optional question names its part and the rest st
   ae.fetch = real;
 });
 
-test('stats realtime: the answer is shared for 10 s per server (one question set), and a slow lane for the rest', async () => {
+test('stats realtime: the answer is shared for a moment per server (one question set), and a slow lane for the rest', async () => {
   const { env, t, ae } = await world();
-  env.LIVE_CACHE_MS = 10_000; // production's value (the test helper sets 0)
+  env.LIVE_CACHE_MS = 10_000; // shared (the test helper sets 0)
   resetLiveCache();
   const q0 = ae.queries.length;
   const a = await get(env, t.owner, '/v1/stats/realtime');
   const q1 = ae.queries.length;
   assert.equal(q1 - q0, 7);
   const b = await get(env, t.owner, '/v1/stats/realtime');
-  assert.equal(ae.queries.length, q1, 'the second request in the same 10 s asked AE nothing');
+  assert.equal(ae.queries.length, q1, 'the second request in the same moment asked AE nothing');
   assert.deepEqual(b.json, a.json);
   // the overview needs today's hours and visitors: the real-time answer already asked them (shared lane)
   await get(env, t.owner, '/v1/stats/overview?range=week');
@@ -620,6 +620,30 @@ test('stats realtime: the answer is shared for 10 s per server (one question set
   assert.equal((await get(env, t.owner, '/v1/stats/realtime')).json.available, false);
   ae.fail = null;
   assert.equal((await get(env, t.owner, '/v1/stats/realtime')).json.available, true);
+  resetLiveCache();
+});
+
+test('stats realtime: the reader count is fresh after 4 s, the views after 9 s, the rest after 60 s; a new minute asks the views again', async (tt) => {
+  const { env, t, ae } = await world();
+  env.LIVE_CACHE_MS = undefined; // production's own times
+  resetLiveCache();
+  const start = Math.floor(Date.now() / 60e3) * 60e3 + 1000;
+  let at = start;
+  tt.mock.method(Date, 'now', () => at);
+  const asked = async (ms) => {
+    at = start + ms;
+    const q = ae.queries.length;
+    const r = await get(env, t.owner, '/v1/stats/realtime');
+    assert.equal(r.json.available, true, JSON.stringify(r.json.realtime));
+    return ae.queries.length - q;
+  };
+  assert.equal(await asked(0), 7);
+  assert.equal(await asked(3000), 0, 'shared by everybody for a moment');
+  assert.equal(await asked(5000), 1, 'only the reader count');
+  assert.equal(await asked(10_000), 2, 'the reader count and the views');
+  assert.equal(await asked(55_000), 2);
+  assert.equal(await asked(59_500), 2, 'the window moved by a minute: kept views would lie outside it');
+  assert.equal(await asked(64_600), 6, 'the slow figures again; the views are 5 s old');
   resetLiveCache();
 });
 

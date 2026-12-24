@@ -388,24 +388,25 @@ function envelope(source, range, f, estimated, partial, extra) {
 const liveWindow = (today, now) => ({ since: dayStartMs(today) - 3600e3, until: Math.floor(now) + 60e3 });
 
 // The live answers are shared: AE is limited to 10,000 read questions a day for everything, and several screens (and several
-// people) ask the same thing. One question is asked at most once in LIVE_CACHE_MS (10 s) per server instance, or once in
-// LIVE_SLOW_MS (30 s) for the questions that change slowly (today so far, the 30-minute visitors), whoever asks and whichever
+// people) ask the same thing. Per server instance, whoever asks: the reader count (and the whole real-time answer) at most once in
+// LIVE_CACHE_MS (4 s, for a screen that asks every 5 s), the views of the last 30 minutes once in LIVE_VIEWS_MS (9 s), and once in
+// LIVE_SLOW_MS (60 s) the questions that change slowly (today so far, the 30-minute visitors): about 23 questions a minute, whichever
 // route needs it (overview, posts, the dim routes and the real-time screen share today's questions). The promise is kept, so
 // two requests at the same moment share one question; a failed question is never kept, and neither is an answer the caller
-// says is not worth keeping. env.LIVE_CACHE_MS may only shorten both (tests set 0).
-export const LIVE_CACHE_MS = 10_000;
-export const LIVE_SLOW_MS = 30_000;
+// says is not worth keeping. env.LIVE_CACHE_MS may only shorten them (tests set 0).
+export const LIVE_CACHE_MS = 4_000;
+export const LIVE_VIEWS_MS = 9_000;
+export const LIVE_SLOW_MS = 60_000;
 const liveCache = new Map();
 export function resetLiveCache() {
   liveCache.clear();
 }
-const liveTtl = (env, slow) => {
-  const base = slow ? LIVE_SLOW_MS : LIVE_CACHE_MS;
+const liveTtl = (env, base) => {
   const t = env?.LIVE_CACHE_MS;
   return typeof t === 'number' && t >= 0 && t < base ? t : base;
 };
-function shared(env, key, fn, { keep = () => true, slow = false } = {}) {
-  const ttl = liveTtl(env, slow);
+function shared(env, key, fn, { keep = () => true, slow = false, ms = slow ? LIVE_SLOW_MS : LIVE_CACHE_MS } = {}) {
+  const ttl = liveTtl(env, ms);
   if (ttl <= 0) return fn();
   const t = Date.now();
   const hit = liveCache.get(key);
@@ -646,14 +647,14 @@ export async function realtimeRoute(request, _m, env) {
   return json(await shared(env, 'realtime', () => realtimeBody(env), { keep: (b) => b.available === true }));
 }
 
-// The last 30 minutes and today so far, from AE, in 7 questions at most (every other one is cached longer):
+// The last 30 minutes and today so far, from AE, in 7 questions at most (each is kept for its own time):
 //   1 every counted view of the window, grouped by its second, page, rate, flags, channel, referrer host, country, screen and
 //     browser: the per-minute series, the pages, sources, channels, countries, devices, browsers, the consent-accept flag
-//     and the latest arrivals are all worked out from this ONE answer (a group is one view or a few identical ones)
-//   2 the 30-minute visitors (distinct hashes of exact views)                     shared 30 s
-//   3, 4 today's views by hour and today's distinct visitors (liveHours, liveVisitors; shared with overview and posts) 30 s
-//   5, 6 people (distinct visitors with the person signal) in the last 5 and 30 minutes        shared 30 s
-//   7 automated requests set aside in the last 30 minutes (sampled and weighted)               shared 30 s
+//     and the latest arrivals are all worked out from this ONE answer (a group is one view or a few identical ones)    shared 9 s
+//   2 the 30-minute visitors (distinct hashes of exact views)                     shared 60 s
+//   3, 4 today's views by hour and today's distinct visitors (liveHours, liveVisitors; shared with overview and posts) 60 s
+//   5, 6 people (distinct visitors with the person signal) in the last 5 (shared 4 s) and 30 minutes (60 s)
+//   7 automated requests set aside in the last 30 minutes (sampled and weighted)               shared 60 s
 // 1 is the core: if it fails, or any row is in a shape this code does not read, the whole answer is "unavailable" (never
 // zeros). 2 to 4 fail alone: their part is null and named in sectionsUnavailable. No identifier of a reader is ever read
 // (the distinct counts are COUNTs); an arrival row holds time, page, country, channel and device class only.
@@ -683,20 +684,21 @@ async function realtimeBody(env) {
     where: [{ col: 'kind', value: 'e' }, { col: 'event', value: 'alive' }, { col: 'visitor', op: '!=', value: '' }], since: from, until,
   }));
   const [a, d, th, tv, p5, p30, au] = await Promise.allSettled([
-    aeQuery(env, aeSelect(env, {
+    // kept per window: when the minute turns, rows kept from the window before could lie outside this one
+    shared(env, `rt-views|${since}`, () => aeQuery(env, aeSelect(env, {
       select: [
         { timestamp: true, as: 't' }, { col: 'path' }, { col: 'rate' }, { col: 'flags' }, { col: 'channel' }, { col: 'ref' },
         { col: 'country' }, { col: 'screen' }, { col: 'browser' }, { agg: 'n', as: 'n' }, { agg: 'weighted', as: 'w' },
       ],
       where, since, until, groupBy: true, orderBy: [{ by: 't', dir: 'DESC' }], limit: LIVE_LIMIT,
-    })),
+    })), { ms: LIVE_VIEWS_MS }),
     shared(env, 'rt-visitors', () => aeQuery(env, aeSelect(env, {
       select: [{ agg: 'distinct', col: 'visitor', as: 'dv' }],
       where: [{ col: 'kind', value: 'v' }, { col: 'flags', op: 'IN', value: FLAG_SETS.named }, { col: 'rate', value: 1 }], since, until,
     })), { slow: true }),
     liveHours(env, today, now),
     liveVisitors(env, today, now),
-    shared(env, 'rt-people5', () => peopleSince(Math.floor(now / 60e3) * 60e3 - 4 * 60e3), { slow: true }),
+    shared(env, 'rt-people5', () => peopleSince(Math.floor(now / 60e3) * 60e3 - 4 * 60e3)),
     shared(env, 'rt-people30', () => peopleSince(since), { slow: true }),
     shared(env, 'rt-automated', () => aeQuery(env, aeSelect(env, {
       select: [{ agg: 'weighted', as: 'w' }], where: [{ col: 'kind', value: 'x' }, { col: 'event', value: 'bot_ua' }], since, until,
