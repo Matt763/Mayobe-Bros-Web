@@ -51,6 +51,23 @@ export function placeInList(names, full) {
   return out.length && out[out.length - 1] === full.length - 1 ? out : null;
 }
 
+/**
+ * One list that holds every school's list, or null. Used when no school takes every subject (SFNA 2026: some schools sit Arabic,
+ * others French or Chinese). One list must be part of all the others (the common core); what a school adds goes into the core
+ * at the place where that school has it. Anything else (a core subject under another name, another order) gives null.
+ */
+export function mergeLists(all) {
+  const core = all.reduce((a, b) => (b.length < a.length ? b : a));
+  const gaps = core.map(() => []);
+  for (const l of all) {
+    const at = placeInList(core, l);
+    if (!at) return null;
+    at.forEach((q, i) => { for (const n of l.slice(i ? at[i - 1] + 1 : 0, q)) if (!gaps[i].includes(n)) gaps[i].push(n); });
+  }
+  const full = core.flatMap((n, i) => [...gaps[i], n]);
+  return new Set(full).size === full.length && all.every((l) => placeInList(l, full)) ? full : null;
+}
+
 const J = JSON.stringify;
 const fail = (code, msg) => { throw new Error(`${code}: ${msg}`); };
 
@@ -263,13 +280,14 @@ export function learnMeta(info, each) {
     }
   });
 
-  // the exam's subject list is the fullest list any school has; every other school's list must be part of it
+  // the exam's subject list is the fullest list any school has (or, when schools add different subjects, all of them merged); every school's list must be part of it
   let primaryNames = null;
   const dict = new Map();
   if (primary && lists.length) {
     let full = lists[0];
     for (const l of lists) if (l.names.length > full.names.length) full = l;
     primaryNames = full.names;
+    if (lists.some((l) => !placeInList(l.names, primaryNames))) primaryNames = mergeLists(lists.map((l) => l.names)) || primaryNames;
     const where = lists.map((l) => {
       const p = placeInList(l.names, primaryNames);
       if (!p) fail(l.cno, `subjects differ from the fixed list: ${l.names.join(', ')} (every school's list must be part of the fullest one: ${primaryNames.join(', ')})`);

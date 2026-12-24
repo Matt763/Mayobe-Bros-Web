@@ -205,6 +205,30 @@ test('primary: a school that takes only part of the exam subject list (no TEHAMA
   assert.throws(() => build([withIct, swapped]), /fixed list/);
 });
 
+test('primary: schools that each take a different optional subject (Arabic, French, Chinese) pack, prove and decode with their own', () => {
+  const school = (n, extra) => {
+    const s = prim();
+    s.code = `PS010100${n}`;
+    s.sourceUrl = s.sourceUrl.replace('0101001', `010100${n}`);
+    s.candidates.forEach((c) => {
+      c.cno = c.cno.replace('PS0101001', s.code);
+      if (extra && c.subjects.length) { c.subjects.splice(c.subjects.length - 1, 0, [extra, 'C']); c.subjectsRaw = rawOf(c.subjects, 'primary'); }
+    });
+    return s;
+  };
+  const extras = ['', 'FRENCH', 'KIARABU', 'KICHINA'];
+  const b = build(extras.map((x, i) => school(i + 1, x)));
+  assert.deepEqual(b.meta.subjects.slice(-4, -1), ['FRENCH', 'KIARABU', 'KICHINA']);
+  assert.match(b.meta.subjects.at(-1), /average/i, 'the average stays last');
+  assert.deepEqual(proven(b), [], 'every school comes back exactly as it was read');
+  extras.forEach((x, i) => {
+    const names = b.decode(i).candidates[0].subjects.map((s) => s[0]);
+    assert.deepEqual(names.filter((n) => extras.includes(n)), x ? [x] : [], 'only the subject the school takes');
+  });
+  // without a school that shows the common core, two different lists are still refused
+  assert.throws(() => build([school(1, 'FRENCH'), school(2, 'KIARABU')]), /fixed list/);
+});
+
 test('primary: a very large grade dictionary (three-character codes, 24,200 patterns) round-trips', () => {
   const src = prim();
   const L = 'ABCDE';

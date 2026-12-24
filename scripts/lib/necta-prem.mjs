@@ -28,7 +28,7 @@ export function extractPrem(html) {
   const m = h ? /(PS\d+)\s*$/i.exec(text(h[1])) : null;
   const out = { code: m ? m[1].toUpperCase() : null, hasPrem: false, prem: new Map(), skipped: 0 };
   for (const t of tables(html)) {
-    const r = rows(t);
+    const r = rows(t.replace(/<(\/?)TH\b/gi, '<$1TD')); // SFNA pages write the header row with <th> cells
     if (!r.length || !/^CAND/i.test(r[0][0])) continue;
     const col = columns(r[0]);
     if (col.cno < 0 || col.prem < 0) return out;

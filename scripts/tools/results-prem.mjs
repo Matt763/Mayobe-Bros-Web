@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Writes the PREM NO files of a primary exam (PSLE, SFNA) next to its results data, from the raw school pages the importer kept.
 //   node scripts/tools/results-prem.mjs psle-2025 [--work ~/necta-work] [--out results-data] [--dry]
-// Reads ~/necta-work/source/<cat>/<year>/**/shl_<code>.htm.gz, takes only the CAND. NO and PREM NO columns (a name column is never read,
+// Reads ~/necta-work/source/<cat>/<year>/**/shl_<code>.htm.gz (PSLE) or <code>.htm.gz (SFNA), takes only the CAND. NO and PREM NO columns (a name column is never read,
 // see scripts/lib/necta-prem.mjs) and writes results-data/<exam>/<code>.pm for every school whose results file is there. Then it checks every
 // pupil of the packed school against its PREM number and, when at least 98% have one, sets "pm": 1 in meta.json: that flag is what makes the
 // results page load the files. Run it again after `node scripts/results-data.mjs` (which rewrites meta.json) and after new pages arrive.
@@ -29,7 +29,7 @@ const [cat, year] = exam.split('-');
 function* walk(dir) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) yield* walk(p); else if (/^shl_.*\.htm\.gz$/i.test(e.name)) yield p;
+    if (e.isDirectory()) yield* walk(p); else if (/^(shl_)?ps\d+\.htm\.gz$/i.test(e.name)) yield p;
   }
 }
 
@@ -42,7 +42,7 @@ const meta = JSON.parse(fs.readFileSync(path.join(dataDir, 'meta.json'), 'utf8')
 let pages = 0, withPrem = 0, noColumn = 0, noCentre = 0, pupils = 0, covered = 0, skipped = 0, written = 0;
 for (const file of walk(srcDir)) {
   pages++;
-  const key = /^shl_(.*)\.htm\.gz$/i.exec(path.basename(file))[1].toLowerCase();
+  const key = /^(?:shl_)?(ps\d+)\.htm\.gz$/i.exec(path.basename(file))[1].toLowerCase();
   const centreFile = path.join(dataDir, `${key}.txt`);
   if (!fs.existsSync(centreFile)) { noCentre++; continue; }
   const r = extractPrem(decodeBuffer(zlib.gunzipSync(fs.readFileSync(file))));

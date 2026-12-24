@@ -35,6 +35,15 @@ test('2021 layout with a name column: the name is never read, the PREM number is
   for (const word of ['ABINERI', 'BANGA', 'BARAKA', 'GISHINDE']) assert.ok(!everything.includes(word), `no ${word}`);
 });
 
+test('SFNA layout: the header row is <th> cells, and a name column is still never read', () => {
+  const sfna = (cols, row) => `<H3><P>BANGATA PRIMARY SCHOOL - PS0101001</P></H3><table class="tbl"><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr><tr>${row.map((c) => `<td align="center">${c}</td>`).join('')}</tr></table>`;
+  const r = extractPrem(sfna(['CAND. NO', 'PREM NO', 'SEX', 'SUBJECTS'], ['PS0101001-0001', '20154827800', 'M', 'KISWAHILI - A']));
+  assert.deepEqual([...r.prem], [[1, '20154827800']]);
+  const named = extractPrem(sfna(['CAND. NO', 'CANDIDATE NAME', 'PREM NO', 'SEX', 'SUBJECTS'], ['PS0101001-0001', 'ABINERI BANGA', '20154827800', 'M', 'KISWAHILI - A']));
+  assert.deepEqual([...named.prem], [[1, '20154827800']]);
+  assert.ok(!JSON.stringify([...named.prem]).includes('ABINERI'));
+});
+
 test('a page without a PREM column has none, and odd values are left out and counted', () => {
   const none = extractPrem(page(['CAND. NO', 'SEX', 'SUBJECTS'], [['PS2101114-0001', 'M', 'Kiswahili - C']]));
   assert.equal(none.hasPrem, false);
