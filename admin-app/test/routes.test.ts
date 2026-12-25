@@ -45,8 +45,12 @@ async function signedIn(answer?: (c: Call) => Response | Promise<Response>) {
 describe('ROUTES matches the server route table', () => {
   const src = readFileSync(fileURLToPath(new URL('../site/cms-worker/src/index.js', import.meta.url)), 'utf8');
   const server = [...src.matchAll(/\['(GET|POST|PUT|PATCH|DELETE)',\s*\/(.+?)\/,\s*\w+\]/g)].filter(([, , re]) => re.startsWith('^\\/v1\\/')).map(([, method, re]) => ({ method, re: new RegExp(re) })); // /passkey/ page routes are for browsers, not the app
+  // NECTA Results' routes are in a file of their own, most of them written as one('<what comes after the run's number>')
+  const nectaSrc = readFileSync(fileURLToPath(new URL('../site/cms-worker/src/necta.js', import.meta.url)), 'utf8');
+  const nectaList = nectaSrc.slice(nectaSrc.indexOf('export const NECTA_ROUTES = ['));
+  const necta = [...nectaList.matchAll(/\['(GET|POST)',\s*(?:\/(.+?)\/|one\('([^']+)'\)),\s*\w+\]/g)].map(([, method, re, rest]) => ({ method, re: new RegExp(re ?? `^/v1/necta/runs/([1-9][0-9]{0,8})/${rest}$`) }));
   const SAMPLE: Record<string, string> = {
-    userId: '12', deviceId: '7', draftId: 'abcDEF_-12', sessionId: 'sess_ID-1', slug: 'my-post', name: 'cover.webp', n: '3', oid: 'a'.repeat(40), dim: 'country', secret: 'RESEND_API_KEY', plain: 'MAIL_FROM', passkeyId: '5', group: 'details', id: '12',
+    userId: '12', deviceId: '7', draftId: 'abcDEF_-12', sessionId: 'sess_ID-1', slug: 'my-post', name: 'cover.webp', n: '3', oid: 'a'.repeat(40), dim: 'country', secret: 'RESEND_API_KEY', plain: 'MAIL_FROM', passkeyId: '5', group: 'details', id: '12', which: 'cover',
   };
   // routes only a website of another kind has (its own table: site/cms-worker/src/wildlife.js), reached as /v1/sites/<site>/...
   const ONLY_OTHER_KIND = new Set(['audience', 'library.list', 'library.put', 'library.delete']);
@@ -69,8 +73,14 @@ describe('ROUTES matches the server route table', () => {
       expect(hits.map(([n]) => n), `${s.method} ${s.re}`).toHaveLength(1);
     }
   });
+  it('NECTA Results: the server list is used, and every line of it was understood', () => {
+    expect(src).toContain('...NECTA_ROUTES,');
+    expect(nectaSrc).toContain('const one = (rest) => new RegExp(`^/v1/necta/runs/([1-9][0-9]{0,8})/${rest}$`);');
+    expect(necta).toHaveLength(nectaList.match(/^  \['/gm)?.length ?? 0);
+    expect(necta).toHaveLength(Object.keys(ROUTES).filter((n) => n.startsWith('necta.')).length);
+  });
   it('every server route has exactly one entry', () => {
-    for (const s of server) {
+    for (const s of [...server, ...necta]) {
       const hits = Object.entries(ROUTES).filter(([, r]) => r.method === s.method && s.re.test(fill(r.path)));
       expect(hits.map(([n]) => n), `${s.method} ${s.re}`).toHaveLength(1);
     }
@@ -78,7 +88,7 @@ describe('ROUTES matches the server route table', () => {
   it('every entry is a server route', () => {
     for (const [name, r] of Object.entries(ROUTES)) {
       expect(fill(r.path), name).not.toMatch(/MISSING_/);
-      const hits = (ONLY_OTHER_KIND.has(name) ? otherKind : server).filter((s) => s.method === r.method && s.re.test(fill(r.path)));
+      const hits = (ONLY_OTHER_KIND.has(name) ? otherKind : [...server, ...necta]).filter((s) => s.method === r.method && s.re.test(fill(r.path)));
       expect(hits, name).toHaveLength(1);
     }
   });

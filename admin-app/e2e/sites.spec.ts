@@ -74,7 +74,14 @@ test.beforeAll(async () => {
   win = await app.firstWindow();
   await expect(win.getByRole('heading', { name: 'Sign in' })).toBeVisible({ timeout: 20_000 });
   await size(1440, 900);
-  await signInApp(win, OWNER_EMAIL, OWNER_PW, team.owner, outboxOf(server.dataDir));
+  await signInApp(win, OWNER_EMAIL, OWNER_PW, team.owner, outboxOf(server.dataDir), 'dashboard');
+  // the app leaves its menu at the top; a click of the test tool may scroll it, so it is put back after going to Posts
+  const menu = win.getByRole('navigation', { name: 'Main' });
+  await win.waitForTimeout(1500);
+  expect(await menu.evaluate((el) => el.scrollTop)).toBe(0);
+  await nav('Posts').click();
+  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
+  await menu.evaluate((el) => { el.scrollTop = 0; });
 });
 
 test.afterAll(async () => {

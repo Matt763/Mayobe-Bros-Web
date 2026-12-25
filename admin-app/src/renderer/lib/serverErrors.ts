@@ -7,6 +7,7 @@ type Fail = Extract<CallResult, { ok: false }>;
 
 export const SERVER_TEXT = Object.freeze({
   too_many_drafts: 'You have too many drafts. Delete one first.',
+  draft_exists: 'Someone else has an open draft of this post. Your text is kept on this computer.',
   too_many_pictures: 'This post has too many pictures.',
   pictures_too_large: 'The pictures of this post are too large together.',
   unsupported_type: 'That picture type is not supported.',

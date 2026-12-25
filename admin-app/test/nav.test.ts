@@ -49,12 +49,13 @@ describe('navFor: the menu', () => {
   it('publisher: no Team, Activity or readiness, and no empty section', () => {
     const n = navFor(publisher, ALL);
     const got = ids(publisher, ALL);
-    for (const p of ['team', 'activity', 'settings', 'readiness', 'subscribers']) expect(got).not.toContain(p);
+    for (const p of ['team', 'activity', 'settings', 'readiness', 'subscribers', 'necta']) expect(got).not.toContain(p);
     expect(n.map((s) => s.label)).not.toContain('Configuration');
     for (const s of n) expect(s.items.length).toBeGreaterThan(0);
   });
   it('admin: readiness yes, Configuration gone', () => {
     expect(ids(admin, ALL)).toContain('readiness');
+    expect(ids(admin, ALL)).not.toContain('necta');
     expect(ids(admin, ALL)).not.toContain('subscribers'); // readers' addresses are the owner's alone
     expect(navFor(admin, ALL).map((s) => s.label)).not.toContain('Configuration');
   });
@@ -103,7 +104,17 @@ describe('navFor: the menu', () => {
     expect(pictures(owner, site('owner', 'mayobe', ['posts', 'settings']))).toEqual([]);
     expect(pictures(owner, null)).toEqual([]);
     const content = navFor(owner, ALL, site('owner', 'mayobe', first)).find((x) => x.label === 'Content')?.items.map((i) => i.label);
-    expect(content).toEqual(['Posts', 'Website', 'Pictures', 'Pages', 'Comments', 'Subscribers']);
+    expect(content).toEqual(['Posts', 'Website', 'Pictures', 'Pages', 'Comments', 'Subscribers', 'NECTA Results']);
+  });
+  it('NECTA Results: the owner only, and only the first website', () => {
+    const site = (kind: string, role: SiteInfo['role'] = 'owner'): SiteInfo => ({ id: kind, name: 'A Site', origin: 'https://mayobebros.com', kind, role, features: ['posts', 'subscribers'] });
+    const has = (m: Me, s: SiteInfo | null) => navFor(m, undefined, s).flatMap((x) => x.items).some((i) => i.id === 'necta');
+    expect(has(owner, site('mayobe'))).toBe(true);
+    expect(has(owner, site('wildlife'))).toBe(false);
+    expect(has(owner, null)).toBe(false);
+    expect(has(admin, site('mayobe', 'admin'))).toBe(false);
+    expect(has(publisher, site('mayobe', 'publisher'))).toBe(false);
+    expect(mayOpen(admin, 'necta')).toBe(false);
   });
   it('Stats: built, first in Insight for owner, admin and publisher, with the chart-line icon', () => {
     expect(BUILT.has('stats')).toBe(true);

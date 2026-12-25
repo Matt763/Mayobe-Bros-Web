@@ -13,7 +13,7 @@
   import { locked } from '../lib/stores';
   import { createPoller } from '../lib/realtimePoller';
   import type { CallResult } from '../../shared/ipc';
-  import { asLive, liveOff, liveNoteText, readerDays, LIVE_TEXT as L, type Live } from '../lib/wildLive';
+  import { asLive, liveOff, liveNoteText, liveOldText, readerDays, LIVE_TEXT as L, type Live } from '../lib/wildLive';
   import { peopleNowText } from '../lib/statsLive';
   import { eatDay } from '../lib/stats';
   import { lineTable } from '../charts/scale';
@@ -70,6 +70,8 @@
   }
   // who is reading now: 'off' = this website or server does not count yet (nothing is shown)
   let live = $state<Live | null>(null);
+  let liveAt = $state(0); // when the figures on screen were counted
+  let livePaused = $state(false);
   let liveState = $state<'loading' | 'ok' | 'off' | 'failed'>('loading');
   const poller = createPoller<CallResult>({
     take: () => liveState !== 'off',
@@ -78,6 +80,7 @@
       const next = r.ok ? asLive(r.data) : null;
       if (next) {
         live = next;
+        liveAt = Date.now();
         liveState = 'ok';
       } else if (!r.ok && liveOff(r)) {
         liveState = 'off';
@@ -89,6 +92,7 @@
     focused: typeof document === 'undefined' || document.hasFocus(),
     locked: get(locked),
     intervalMs: 5_000,
+    onStopped: (v) => (livePaused = v),
   });
   const onVisibility = () => poller.setVisible(document.visibilityState === 'visible');
   const onFocus = () => poller.setFocused(true);
@@ -161,6 +165,9 @@
           <div class="nowwords">
             <p>{peopleNowText(live.now)}</p>
             <p class="note" data-testid="live-note">{liveNoteText(live)}</p>
+            {#if liveState === 'failed' || livePaused}
+              <p class="note" role="status" data-testid="live-old">{liveOldText(liveAt, livePaused)} <button type="button" class="link-btn" onclick={() => void poller.refresh()}>{L.refresh}</button></p>
+            {/if}
           </div>
         </div>
         {#if live.pages.length}

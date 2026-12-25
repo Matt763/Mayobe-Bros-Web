@@ -15,6 +15,7 @@
     type WildGroup, type WildSettings, type WildSaved, type TextRule, type RatedField, type Rating, type Video, type PostOption,
   } from '../lib/wildSite';
   import PageHeader from '../ui/PageHeader.svelte';
+  import { guardUnsaved } from '../lib/unsaved';
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/icons';
@@ -31,6 +32,7 @@
   let data = $state<WildSettings | null>(null);
   let loading = $state(true);
   let loadError = $state('');
+  let failedLoad: { only?: WildGroup; sent?: Draft } = {}; // what the failed load was for: Try again asks for the same
   let active = $state<WildGroup>('details');
   let drafts = $state<Partial<Record<WildGroup, Draft>>>({});
   let revs = $state<Partial<Record<WildGroup, string>>>({});
@@ -58,19 +60,20 @@
   // what the server said about a field first, then what the form itself can tell
   const err = (g: WildGroup, key: string): string => failures[g]?.fields[key] ?? problems(g)[key] ?? '';
 
-  function take(s: WildSettings, only?: WildGroup) {
+  function take(s: WildSettings, only?: WildGroup, typed = false) {
     if (!only) data = s;
     else if (data) data = { ...data, groups: { ...data.groups, [only]: s.groups[only] }, options: s.options };
     for (const g of WILD_GROUPS) {
       const x = s.groups[g];
       if (!x || (only && g !== only)) continue;
-      drafts[g] = structuredClone(x.values) as Draft;
+      if (!typed) drafts[g] = structuredClone(x.values) as Draft;
       revs[g] = x.rev;
     }
     if (!s.groups[active]) active = WILD_GROUPS.find((g) => s.groups[g]) ?? 'details';
   }
 
-  async function load(only?: WildGroup) {
+  /** `sent`: what was just saved. A group the person typed in while it was saving keeps that text, on the new revision. */
+  async function load(only?: WildGroup, sent?: Draft) {
     loading = !data;
     loadError = '';
     const r = await safe(() => cms.call('site.get'));
@@ -79,11 +82,14 @@
     const s = r.ok ? asWildSettings(r.data) : null;
     if (!s) {
       loadError = r.ok ? T.loadFailed : saveFailure(r).message;
+      failedLoad = { only, sent };
       return;
     }
-    take(s, only);
+    const typed = !!only && !!sent && JSON.stringify($state.snapshot(drafts[only])) !== JSON.stringify(sent);
+    take(s, only, typed);
   }
   onMount(() => void load());
+  onDestroy(guardUnsaved(() => groups.some((g) => dirty(g) > 0)));
 
   async function save(g: WildGroup) {
     if (saving || !data?.groups[g] || !drafts[g]) return;
@@ -105,7 +111,7 @@
       return;
     }
     results[g] = s;
-    await load(g); // the new values and revision of this group (the other groups' unsaved edits stay)
+    await load(g, values); // the new values and revision of this group (the other groups' unsaved edits stay)
   }
 
   /** The website's values of this group as they are now (asked again: the lists beside them may have changed too). */
@@ -237,12 +243,18 @@
 
   {#if loading}
     <p class="line" role="status"><Loader label="Loading settings" size="sm" inline /></p>
-  {:else if loadError}
+  {:else if loadError && !data}
     <div class="fail" role="alert">
       <p class="line err">{loadError}</p>
       <div><Button variant="secondary" icon="refresh-cw" onclick={() => load()}>{T.retry}</Button></div>
     </div>
   {:else if data}
+    {#if loadError}
+      <div class="fail" role="alert">
+        <p class="line err">{loadError}</p>
+        <div><Button variant="secondary" icon="refresh-cw" onclick={() => load(failedLoad.only, failedLoad.sent)}>{T.retry}</Button></div>
+      </div>
+    {/if}
     <nav class="tabs" aria-label="Website settings">
       {#each groups as g (g)}
         <button type="button" class="tab" aria-current={active === g ? 'page' : undefined} onclick={() => (active = g)} data-testid="ws-tab-{g}">

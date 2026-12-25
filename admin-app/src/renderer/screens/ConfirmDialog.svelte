@@ -4,10 +4,14 @@
   import Dialog from '../ui/Dialog.svelte';
   import Button from '../ui/Button.svelte';
 
-  let { title, text, confirmLabel, onConfirm, onCancel }: {
+  let { title, text, confirmLabel, cancelLabel = 'Cancel', variant = 'danger', onConfirm, onCancel }: {
     title: string;
     text: string;
     confirmLabel: string;
+    /** Other words than "Cancel", where the question itself is about cancelling something. */
+    cancelLabel?: string;
+    /** danger (the default) for what destroys; primary for a step forward that needs a yes. */
+    variant?: 'danger' | 'primary';
     onConfirm: () => void;
     onCancel: () => void;
   } = $props();
@@ -25,8 +29,8 @@
 <Dialog bind:this={dlg} {title} describedBy="{uid}-text" {onCancel} initial={() => cancelBtn}>
   <p class="text" id="{uid}-text">{text}</p>
   {#snippet actions()}
-    <Button variant="secondary" bind:el={cancelBtn} onclick={() => dlg?.close(true)}>Cancel</Button>
-    <Button variant="danger" onclick={yes}>{confirmLabel}</Button>
+    <Button variant="secondary" bind:el={cancelBtn} onclick={() => dlg?.close(true)}>{cancelLabel}</Button>
+    <Button {variant} onclick={yes}>{confirmLabel}</Button>
   {/snippet}
 </Dialog>
 

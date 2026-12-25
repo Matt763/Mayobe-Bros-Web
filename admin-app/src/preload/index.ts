@@ -31,6 +31,10 @@ const cms = Object.freeze({
   copyText: (text: string, secret?: boolean) => (secret ? ipcRenderer.invoke(CHANNELS.copyText, text, true) : ipcRenderer.invoke(CHANNELS.copyText, text)),
   /** Share app: opens 'whatsapp' | 'telegram' | 'email' with the download link; main checks the link and writes the message. Answers whether it opened. */
   shareLink: (way: string, link: string, expiresAt: number) => ipcRenderer.invoke(CHANNELS.shareLink, way, link, expiresAt),
+  /** NECTA Results: opens a private preview address in the browser; main checks it. Answers whether it opened. */
+  openPreview: (url: string) => ipcRenderer.invoke(CHANNELS.openPreview, url),
+  /** NECTA Results: puts the report for Claude on the clipboard. Answers nothing. */
+  copyReport: (text: string) => ipcRenderer.invoke(CHANNELS.copyReport, text),
   /** Tells main the Light / Dark / System choice ('light' | 'dark' | 'system'), kept for the window's first paint. Answers nothing. */
   setThemePref: (pref: string) => ipcRenderer.invoke(CHANNELS.setTheme, pref),
   /** Passkey sign-in: 'available' | 'begin' (answers {url, number, expiresIn}) | 'poll' | 'deviceOtp' (arg: the email OTP) | 'cancel'. */

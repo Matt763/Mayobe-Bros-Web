@@ -96,7 +96,7 @@ describe('every screen of a website is tied to that website', () => {
     expect(shell).toMatch(/\{#key `\$\{\$siteState\.site \?\? ''\}@\$\{\$siteState\.turn\}`\}/);
     // and every screen the menu can open is inside that key block
     const block = shell.slice(shell.indexOf('{#key `${$siteState.site'), shell.indexOf('{/key}'));
-    for (const tag of ['<Dashboard', '<Calendar', '<Stats', '<WildAudience', '<Quality', '<Readiness', '<Site ', '<Pages', '<Comments', '<Subscribers ', '<Profile', '<Posts']) expect(block, tag).toContain(tag);
+    for (const tag of ['<Dashboard', '<Calendar', '<Stats', '<WildAudience', '<Quality', '<Readiness', '<Site ', '<Pages', '<Comments', '<Subscribers ', '<NectaResults ', '<Profile', '<Posts']) expect(block, tag).toContain(tag);
   });
 
   it('the turn is set in one place only', () => {

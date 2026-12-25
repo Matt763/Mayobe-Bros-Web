@@ -10,7 +10,7 @@
   // then appears unpublishes or deletes the selected posts, one after another (lib/bulk.ts), after one question.
   import { onMount, onDestroy, tick } from 'svelte';
   import { siteCms, safe } from '../lib/cms';
-  import { me, posts, postRows, postsState, postRequest, statsPostRequest, openPage } from '../lib/stores';
+  import { me, posts, postRows, postsState, postRequest, postsBack, statsPostRequest, openPage } from '../lib/stores';
   import { canSeeStats } from '../lib/statsPosts';
   import { eatDay } from '../lib/stats';
   import { get } from 'svelte/store';
@@ -295,6 +295,12 @@ import UnpublishDialog from './UnpublishDialog.svelte';
     void load();
   });
 
+  // the menu's Posts brings the list back from here
+  $effect(() => {
+    postsBack.set(openId || openLiveSlug || fresh ? closeEditor : removed ? backFromBuild : null);
+    return () => postsBack.set(null);
+  });
+
   // The Ctrl+K palette asks for a post (or a new one). The shell has already saved an open editor (or the person chose to
   // leave it), so the editor shown now closes first and the one asked for opens.
   $effect(() => {
@@ -346,7 +352,7 @@ import UnpublishDialog from './UnpublishDialog.svelte';
     openLiveSlug = null;
     fresh = null;
     await load();
-    await focusHeading();
+    if (openId === null && openLiveSlug === null && fresh === null) await focusHeading(); // another post is open by now: its text keeps the cursor
   }
 
   // ---------- share pack (Plan 1b Task 8) ----------

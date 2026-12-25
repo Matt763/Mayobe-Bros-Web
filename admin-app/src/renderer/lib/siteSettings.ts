@@ -237,6 +237,16 @@ export function confirmCover(m: Pick<Cover, 'scope' | 'pages'>, options: Options
   return `Within a few minutes these pages show the under-construction page: ${names}${more}. ${CONSTRUCTION_TEXT.confirmPages}`;
 }
 
+/** Whether saving `next` hides pages from readers that `now` leaves open (then the person is asked first). */
+export function coversMore(now: { enabled?: unknown; scope?: unknown; pages?: unknown } | undefined, next: { enabled?: unknown; scope?: unknown; pages?: unknown } | undefined): boolean {
+  if (next?.enabled !== true) return false;
+  if (now?.enabled !== true) return true;
+  if (now.scope !== 'pages') return false;
+  if (next.scope !== 'pages') return true;
+  const had = new Set(Array.isArray(now.pages) ? now.pages : []);
+  return Array.isArray(next.pages) && next.pages.some((p) => !had.has(p));
+}
+
 const tidyText = (v: string): string => v.normalize('NFKC').replace(/\s+/g, ' ').trim();
 
 /** The same rules the server applies to the maintenance values, for the messages shown while typing ('' fields = fine). */

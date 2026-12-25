@@ -5,11 +5,12 @@
   import { tick, untrack } from 'svelte';
   import { get } from 'svelte/store';
   import { cms, safe } from '../lib/cms';
-  import { me, screen, locked, signedOut, openPage, switchSite, editorFlush, badges, connection, posts, postRows, postsState, paletteOpen, postRequest, type Page, type PostRequest } from '../lib/stores';
+  import { me, screen, locked, signedOut, openPage, switchSite, editorFlush, postsBack, badges, connection, posts, postRows, postsState, paletteOpen, postRequest, type Page, type PostRequest } from '../lib/stores';
   import { siteState, currentSite, SWITCH_TEXT } from '../lib/sites';
   import { publishAlert } from '../lib/lastPublish';
   import { findPost, type PostWant } from '../lib/postsLoader';
   import { AUTOSAVE_TEXT, clearAllDrafts, hasUnsaved } from '../lib/autosave';
+  import { hasUnsavedPage, UNSAVED_TEXT } from '../lib/unsaved';
   import { themePref } from '../theme/apply';
   import { navFor } from '../shell/nav';
   import TopBar from '../shell/TopBar.svelte';
@@ -36,6 +37,7 @@
   import Pages from './Pages.svelte';
   import Comments from './Comments.svelte';
   import Subscribers from './Subscribers.svelte';
+  import NectaResults from './NectaResults.svelte';
   import SubscriberMoment from '../ui/SubscriberMoment.svelte';
   import { subscriberCounts, watchSubscriberCounts, clearSubscriberCounts, arrivalToShow } from '../lib/subscriberStore';
   import { commentCounts, watchCommentCounts, clearCommentCounts } from '../lib/commentStore';
@@ -152,8 +154,15 @@
   // Another page of the menu: an open editor saves first; text the server has not taken stays on this computer, and
   // the person is asked before leaving it (never dropped silently).
   let askLeave = $state<(() => Promise<void>) | null>(null);
+  let askPage = $state(false); // the question is about a page whose text is kept nowhere (lib/unsaved.ts)
   async function go(p: Page) {
     if (mode === 'drawer') drawerOpen = false;
+    if (p === 'posts' && $screen === p && get(postsBack)) {
+      // an editor covers the list: Posts means the list, after the same questions as for any other page
+      // the way back can be gone by the time the save is done (another menu item was pressed meanwhile): then Posts is just opened
+      await leaveThen(async () => (get(postsBack) ?? (() => show('posts')))());
+      return;
+    }
     if ($screen === p) {
       // the drawer closed under the focused item: focus goes to the page's heading (never to <body>)
       if (mode === 'drawer') {
@@ -169,6 +178,12 @@
   async function leaveThen(next: () => Promise<void>) {
     const flush = get(editorFlush);
     if (flush && !(await flush().catch(() => false))) {
+      askPage = false;
+      askLeave = next;
+      return;
+    }
+    if (hasUnsavedPage()) {
+      askPage = true;
       askLeave = next;
       return;
     }
@@ -272,6 +287,11 @@
     });
   });
 
+  // A pressed notice of NECTA Results opens its screen (the owner, on the website that has it)
+  $effect(() => cms.on('app:open-necta', () => {
+    if (sections.some((s) => s.items.some((i) => i.id === 'necta'))) void go('necta');
+  }));
+
   // App updates: main tells when the state moves (a new version found, a download done); the banner and the Account card read it.
   $effect(() => watchUpdates(cms));
   const appVersion = (window as unknown as { mayobe?: { version?: string } }).mayobe?.version ?? '';
@@ -341,7 +361,7 @@
       const flush = get(editorFlush);
       // false: text is still waiting (a new post the server never took has no stored copy to look for)
       const done = flush ? await flush().catch(() => false) : true;
-      if (!done || hasUnsaved()) {
+      if (!done || hasUnsaved() || hasUnsavedPage()) {
         asking = true;
         return;
       }
@@ -421,6 +441,8 @@
         <Comments />
       {:else if $screen === 'subscribers'}
         <Subscribers />
+      {:else if $screen === 'necta'}
+        <NectaResults />
       {:else if $screen === 'profile'}
         <Profile />
       {:else}
@@ -435,7 +457,7 @@
   <ConfirmDialog title={UPDATE_TEXT.unsavedTitle} text={UPDATE_TEXT.unsaved} confirmLabel={UPDATE_TEXT.restartAnyway} onConfirm={() => void answerRestart(cms, true)} onCancel={() => void answerRestart(cms, false)} />
 {/if}
 {#if askLeave}
-  <ConfirmDialog title="Leave?" text={AUTOSAVE_TEXT.leave} confirmLabel="Leave" onConfirm={() => { const next = askLeave; askLeave = null; if (next) void next(); }} onCancel={() => (askLeave = null)} />
+  <ConfirmDialog title={askPage ? UNSAVED_TEXT.title : 'Leave?'} text={askPage ? UNSAVED_TEXT.text : AUTOSAVE_TEXT.leave} confirmLabel={UNSAVED_TEXT.leave} onConfirm={() => { const next = askLeave; askLeave = null; if (next) void next(); }} onCancel={() => (askLeave = null)} />
 {/if}
 {#if $paletteOpen}
   <Palette bind:this={pal} {commands} note={paletteNote} onClose={paletteClosed} />

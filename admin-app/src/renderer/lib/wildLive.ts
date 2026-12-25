@@ -20,6 +20,7 @@ export const LIVE_TEXT = Object.freeze({
   first: 'The first finished day appears here tomorrow.',
   failed: 'The readers could not be counted.',
   retry: 'Try again',
+  refresh: 'Refresh',
   views: 'Page views today',
   viewsAbout: 'Each page a browser shows is one view, also when the same person opens it again. Programs that say what they are, server networks and a browser opened with #stats-off are left out. Cloudflare counts in its own way, so its figures differ.',
   viewPages: 'Most viewed today',
@@ -81,4 +82,10 @@ export function readerDays(days: LiveDay[], today: string): LiveDay[] {
     out.push({ day, readers: by.get(day) ?? 0 });
   }
   return out;
+}
+
+/** The line under figures that are not of this moment: when they were counted and why they stand still. */
+export function liveOldText(at: number, paused: boolean): string {
+  const t = new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Dar_es_Salaam' });
+  return `Counted at ${t}. ${paused ? 'Updates paused after 30 minutes without use.' : 'The latest try to count again failed.'}`;
 }

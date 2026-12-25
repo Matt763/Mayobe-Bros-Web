@@ -99,6 +99,9 @@ export const notice = writable<string>('');
 export const backupSignIn = writable(false);
 /** The open editor's "save now" (Sign out tries it first); null when no editor is open. */
 export const editorFlush = writable<(() => Promise<boolean>) | null>(null);
+/** Closes what covers the Posts list (an open editor, the page after a removal) and shows the list; null when the list is
+ * on screen. The menu's Posts uses it, after the open editor has saved. */
+export const postsBack = writable<(() => Promise<void>) | null>(null);
 
 /** The one post list (lib/postsStore.ts): the Dashboard, Posts, the Calendar and the Ctrl+K palette read it. Emptied
  * on sign-out, so the next person never sees it. */

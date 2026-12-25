@@ -22,6 +22,7 @@
   import BuildStatus from '../components/BuildStatus.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import PageDialog from './PageDialog.svelte';
+  import { guardUnsaved } from '../lib/unsaved';
   // This screen's calls stay with the website it was made on, also the ones made later (lib/cms.ts siteCms).
   const cms = siteCms();
 
@@ -67,6 +68,7 @@
   const changed = $derived(view ? changedLineCount(view.body, draft) : 0);
   const media = $derived(new Map(pics.map((p) => [p.name, p.url])));
   const previewHtml = $derived(view ? renderPagePreview(view.title, draft, { media, dark, width: phone ? 'phone' : 'desktop' }) : '');
+  onDestroy(guardUnsaved(() => dirty || mine !== null));
   const canPublish = $derived(Boolean(view?.canEdit) && dirty && checks.length === 0 && !saving);
 
   async function load() {

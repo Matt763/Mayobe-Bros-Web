@@ -40,10 +40,10 @@
     error = r.ok ? T.failed : shareMessage(r);
   }
 
-  const poller = createPoller<CallResult>({
-    take: () => !busy,
-    fetch: () => safe(() => cms.call('share.get')),
-    apply: (r) => void take(r),
+  const poller = createPoller<CallResult | null>({
+    take: () => true, // no daily limit here; "false" would stop the updates for good
+    fetch: async () => (busy ? null : safe(() => cms.call('share.get'))), // a press is on its way: its own answer is newer
+    apply: (r) => void (r && !busy && take(r)),
     visible: typeof document === 'undefined' || document.visibilityState === 'visible',
     focused: typeof document === 'undefined' || document.hasFocus(),
     locked: get(locked),

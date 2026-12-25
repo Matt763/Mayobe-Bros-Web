@@ -21,6 +21,12 @@ import { EVENTS, type AppEvent, type AppState, type CallResult, type OtpInput, t
 
 export const MAX_RESPONSE = 2 * 1024 * 1024;
 export const TIMEOUT_MS = 20_000;
+/** A file (a video is up to 8 MB) or a publish (several steps with GitHub) may take longer: on a slow line 20 s always failed. */
+export const SLOW_TIMEOUT_MS = 180_000;
+const SLOW_ROUTES = new Set(['drafts.publish', 'posts.unpublish', 'posts.delete', 'site.put']);
+/** NECTA Results: a check waits for NECTA's own pages; a preview and a publish prepare files first. */
+const OWN_TIMEOUT: Readonly<Record<string, number>> = Object.freeze({ 'necta.check': 25_000, 'necta.preview': 60_000, 'necta.publish': 60_000 });
+export const timeoutFor = (name: string, raw: unknown): number => (Object.hasOwn(OWN_TIMEOUT, name) ? OWN_TIMEOUT[name] : raw || SLOW_ROUTES.has(name) ? SLOW_TIMEOUT_MS : TIMEOUT_MS);
 /** How long main keeps a sign-in flow's key and challenge (the server keeps a challenge at most 20 minutes). */
 export const FLOW_MS = 20 * 60 * 1000;
 const MAX_PASSWORD = CAPS.password; // code points of the NFC form (cpLen), see shared/caps
@@ -335,7 +341,7 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
         redirect: 'error',
         credentials: 'omit',
         cache: 'no-store',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutFor(name, def.raw)),
       });
     } catch (e) {
       return fail(0, (e as Error)?.name === 'TimeoutError' ? 'timeout' : 'network');
@@ -866,6 +872,11 @@ export function createApi({ baseUrl, fetch, vault, emit, device, deviceId, deriv
       watchingSubscribers: (): { key: string; on: boolean; turn: number; name: string } => {
         const now = site ? sites.find((x) => x.id === site) : undefined;
         return { key: site && site !== home ? site : '', on: listed && !!now?.features.includes('subscribers'), turn, name: now?.name ?? '' };
+      },
+      /** For the NECTA Results watcher (nectaWatch.ts): only the owner, and only while the first website is the one worked on. */
+      watchingNecta: (): { key: string; on: boolean; turn: number } => {
+        const now = site ? sites.find((x) => x.id === site) : undefined;
+        return { key: site ?? '', on: listed && now?.kind === 'mayobe' && now.role === 'owner', turn };
       },
       /** Asks the server for the list. `preferred`: the site chosen last time on this computer, kept when it is still listed.
        * A server without a list (an older one answers 404) or a list that is not as agreed leaves the app on its one site.

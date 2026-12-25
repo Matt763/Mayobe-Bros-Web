@@ -130,7 +130,7 @@ test('the "already open" notice is shown when the desktop does not bring the win
 });
 
 test('Wayland: the first copy asks for the front with the permission the launcher gave the second launch', async () => {
-  test.skip(!wayland, 'needs a Wayland session');
+  test.skip(!wayland || process.env.E2E_HEADLESS === '1', 'needs a Wayland session and a real window (not E2E_HEADLESS)');
   const dir = userDir();
   // WAYLAND_DEBUG=1 makes the first copy print what it says to the desktop
   const app = await launch(dir, undefined, { env: { WAYLAND_DEBUG: '1' } });

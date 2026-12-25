@@ -66,6 +66,7 @@
         return;
       }
       picked = r;
+      made = null;
       run = { state: 'idle' };
     } catch {
       error = T.failed;
@@ -85,6 +86,7 @@
     height = h;
     error = '';
     added = false;
+    made = null;
     busy = 'making';
     run = { state: 'running', percent: 0, step: 'Reading the video' };
     timer = setInterval(() => void poll(), 400);
@@ -103,6 +105,8 @@
     await cms.video('cancel');
   }
 
+  type Made = { webm: Uint8Array; poster: Uint8Array };
+  let made: Made | null = null;
   async function add() {
     if (busy || run.state !== 'done') return;
     error = '';
@@ -113,7 +117,8 @@
     }
     busy = 'uploading';
     try {
-      const files = (await cms.video('take')) as { webm: Uint8Array; poster: Uint8Array } | null;
+      made ??= (await cms.video('take')) as Made | null; // main gives them once: kept here until they are on the server
+      const files = made;
       if (!files) {
         error = T.failed;
         return;
@@ -143,6 +148,7 @@
         error = T.uploadFailed;
         return;
       }
+      made = null;
       onMedia(names.poster, null);
       onInsert(videoLine(caption, names.webm, names.poster));
       added = true;

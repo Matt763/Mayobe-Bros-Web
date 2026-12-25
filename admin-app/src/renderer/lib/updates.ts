@@ -3,6 +3,7 @@
 import { get, writable } from 'svelte/store';
 import type { UpdateState } from '../../shared/ipc';
 import { editorFlush } from './stores';
+import { hasUnsavedPage } from './unsaved';
 import { hasUnsaved } from './autosave';
 
 export const updateState = writable<UpdateState | null>(null);
@@ -129,7 +130,7 @@ export async function runUpdate(b: Actions, action: UpdateAction): Promise<void>
 export async function requestRestart(b: Actions): Promise<void> {
   const flush = get(editorFlush);
   const saved = flush ? await flush().catch(() => false) : true;
-  if (!saved || hasUnsaved()) {
+  if (!saved || hasUnsaved() || hasUnsavedPage()) {
     restartAsk.set(true);
     return;
   }

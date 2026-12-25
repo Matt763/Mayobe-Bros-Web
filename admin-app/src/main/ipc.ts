@@ -8,7 +8,7 @@ import { open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CHANNELS, SHARE_WAYS, UPDATE_OPS, type ShareWay, type SiteOp, type AppState, type CallResult, type CommentCounts, type SubscriberCounts, type SubscriberOp, SUBSCRIBER_OPS, type PhotoPick, type SaveResult, type ThemePref, type UpdateOp, type UpdateState } from '../shared/ipc';
+import { CHANNELS, MAX_REPORT, SHARE_WAYS, UPDATE_OPS, type ShareWay, type SiteOp, type AppState, type CallResult, type CommentCounts, type SubscriberCounts, type SubscriberOp, SUBSCRIBER_OPS, type PhotoPick, type SaveResult, type ThemePref, type UpdateOp, type UpdateState } from '../shared/ipc';
 import { AI_CAPS, type AiOp, type AiStart } from '../shared/ai';
 import { AI_TEXT_BODY, AI_IMAGE_BODY } from './routes';
 import { MAX_PHOTO_PICK, PHOTO_EXT, isWebp, checkPhoto } from '../shared/photo';
@@ -67,6 +67,8 @@ export interface IpcDeps {
   /** Puts text on the system clipboard (the sandboxed renderer has no clipboard access of its own). A secret (a temporary
    * password, an invitation key, the authenticator seed) is cleared again after 60 seconds if it is still there. */
   copyText: (text: string, secret: boolean) => void;
+  /** Opens a private preview of NECTA Results in the browser (nectaPreview.ts). Answers whether it was opened. */
+  openPreview?: (url: string) => Promise<boolean>;
   /** Opens WhatsApp, Telegram or the email app with the download link (shareLink.ts). Answers whether it was opened. */
   shareLink?: (way: ShareWay, link: string, expiresAt: number) => Promise<boolean>;
   /** Keeps the Light / Dark / System choice (userData/theme.json) and applies it to nativeTheme. */
@@ -116,6 +118,8 @@ const ARGS = {
   saveText: z.tuple([s(100), z.string().refine((t) => Buffer.byteLength(t, 'utf8') <= MAX_SAVE_TEXT, 'too long')]),
   copyText: z.tuple([s(MAX_COPY_TEXT), z.boolean().optional()]),
   shareLink: z.tuple([z.enum(SHARE_WAYS), s(300), z.number().int().min(0).max(8.64e15)]),
+  openPreview: z.tuple([s(500)]),
+  copyReport: z.tuple([z.string().min(1).max(MAX_REPORT)]),
   setTheme: z.tuple([z.enum(['light', 'dark', 'system'])]),
   state: z.tuple([]),
   site: z.union([z.tuple([z.enum(['current', 'load'])]), z.tuple([z.literal('choose'), z.string().regex(/^[a-z0-9-]{1,40}$/)])]),
@@ -135,7 +139,7 @@ function args<T>(schema: z.ZodType<T>, a: unknown[]): T {
   return r.data;
 }
 
-export function registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, shareLink, setThemePref, themeNow, commentCounts, subscriberCounts, video, ai, update, site, isTrusted }: IpcDeps): void {
+export function registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, shareLink, openPreview, setThemePref, themeNow, commentCounts, subscriberCounts, video, ai, update, site, isTrusted }: IpcDeps): void {
   const guard = (fn: (event: IpcMainInvokeEvent | EventLike, a: unknown[]) => unknown): Handler => (event, ...a) => {
     if (!isTrusted(event as EventLike)) throw new Error('forbidden');
     return fn(event, a);
@@ -228,6 +232,15 @@ export function registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, share
   ipcMain.handle(CHANNELS.shareLink, guard((_e, a) => {
     const [way, link, expiresAt] = args(ARGS.shareLink, a);
     return shareLink ? shareLink(way, link, expiresAt) : false;
+  }));
+  ipcMain.handle(CHANNELS.openPreview, guard((_e, a) => {
+    const [url] = args(ARGS.openPreview, a);
+    return openPreview ? openPreview(url) : false;
+  }));
+  ipcMain.handle(CHANNELS.copyReport, guard((_e, a) => {
+    const [text] = args(ARGS.copyReport, a);
+    copyText(text, false);
+    return undefined;
   }));
   ipcMain.handle(CHANNELS.setTheme, guard((_e, a) => {
     const [pref] = args(ARGS.setTheme, a);

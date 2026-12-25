@@ -19,6 +19,8 @@ import { deviceIdStore, deviceName } from './device';
 import { readThemeChoice, rendererQuery, saveThemeChoice, windowBackground, type ThemePref } from './theme';
 import { createCommentWatch, pollEvery, readCursors, writeCursors } from './commentWatch';
 import { createSubscriberWatch, noticeText, readMarks, writeMarks } from './subscriberWatch';
+import { createNectaWatch, nectaPollEvery, readSeen, writeSeen } from './nectaWatch';
+import { createOpenPreview } from './nectaPreview';
 import { createUpdater, supportFor, updateFeedFrom } from './updater';
 import { createSigFetch, type NetLike } from './sigFetch';
 import { createReporter, firstTime, logLine, markSafeGraphics, safeGraphicsOn } from './problems';
@@ -27,7 +29,7 @@ import { createElectronDriver } from './updaterElectron';
 import { ROUTES, isRouteName } from './routes';
 import { readSiteChoice, writeSiteChoice } from './siteChoice';
 import { UPDATE_PUBLIC_KEY, UPDATE_TEST_PUBLIC_KEY } from '../shared/updateKey';
-import { AI_EVENTS, COMMENT_EVENTS, EVENTS, SUBSCRIBER_EVENTS, UPDATE_EVENTS, type AppEvent } from '../shared/ipc';
+import { AI_EVENTS, COMMENT_EVENTS, EVENTS, NECTA_EVENTS, SUBSCRIBER_EVENTS, UPDATE_EVENTS, type AppEvent } from '../shared/ipc';
 
 declare const __ALLOW_DEBUG__: boolean; // false in every shipped build (see electron.vite.config.ts)
 declare const __APP_VERSION__: string; // package.json's version, set by electron.vite.config.ts
@@ -92,6 +94,35 @@ function showCommentNotice(text: string): void {
       win.focus();
     }
     emitTo(COMMENT_EVENTS.open);
+  });
+  n.show();
+}
+
+/** The operating system's notice of NECTA Results: one line that names the exam (nectaWatch.ts noticeOf). Pressing it opens the screen. */
+function showNectaNotice(text: string): void {
+  const log = app.isPackaged ? undefined : process.env.MB_NOTIFY_LOG;
+  if (log) {
+    try {
+      appendFileSync(log, `${JSON.stringify({ text })}\n`);
+    } catch {
+      /* a test seam only */
+    }
+  }
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: text, body: 'Mayobe Bros Admin' });
+  liveNotices.add(n);
+  const done = () => void liveNotices.delete(n);
+  n.on('close', done);
+  n.on('failed', done);
+  n.on('click', () => {
+    done();
+    const [win] = BrowserWindow.getAllWindows();
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+    emitTo(NECTA_EVENTS.open);
   });
   n.show();
 }
@@ -331,6 +362,19 @@ async function start(): Promise<void> {
     tickMs: Math.min(5000, pollEvery(process.env.MB_COMMENT_POLL_MS, app.isPackaged)),
   });
   app.on('before-quit', () => subWatch.stop());
+  // NECTA Results (the owner, mayobebros.com): a notice when results are found, a preview is ready, a run stopped or an exam is live
+  const nectaFile = join(app.getPath('userData'), 'necta-told.json');
+  const nectaWatch = createNectaWatch({
+    call: (name, params, turn) => api.call(name, params, undefined, turn),
+    state: () => api.state(),
+    site: () => api.site.watchingNecta(),
+    notify: showNectaNotice,
+    readSeen: () => readSeen(nectaFile),
+    writeSeen: (m) => writeSeen(nectaFile, m),
+    pollMs: nectaPollEvery(process.env.MB_NECTA_POLL_MS, app.isPackaged),
+    tickMs: Math.min(5000, nectaPollEvery(process.env.MB_NECTA_POLL_MS, app.isPackaged)),
+  });
+  app.on('before-quit', () => nectaWatch.stop());
   // App updates (updater.ts): idle = not locked and no save or publish from the window in flight
   let inflight = 0;
   const tracked = {
@@ -340,7 +384,10 @@ async function start(): Promise<void> {
       if (name === 'auth.logout') stopAi(); // signing out by hand raises no event: the job ends here
       if (writes) inflight += 1;
       try {
-        return await api.call(name, params, body, turn);
+        const r = await api.call(name, params, body, turn);
+        // what the person sees on the NECTA Results screen needs no notice (behind another window it does)
+        if (r.ok && typeof name === 'string' && name.startsWith('necta.')) nectaWatch.saw(r.data, BrowserWindow.getFocusedWindow() !== null);
+        return r;
       } finally {
         if (writes) inflight -= 1;
       }
@@ -390,6 +437,7 @@ async function start(): Promise<void> {
     saveText: (event, name, text) => saveTextFile(dialog, windowOf(event), name, text),
     copyText: (text, secret) => clipboardGuard.copy(text, secret),
     shareLink: createShareLink({ openExternal: (url) => shell.openExternal(url), origins: shareOrigins(cmsBaseUrl(__CMS_URL__, app.isPackaged, process.env.CMS_URL)) }),
+    openPreview: createOpenPreview({ openExternal: (url) => shell.openExternal(url), packaged: app.isPackaged }),
     setThemePref: (pref) => {
       themeNow = pref;
       saveThemeChoice(themeFile(), pref, (msg) => console.error(msg));
@@ -455,6 +503,7 @@ async function start(): Promise<void> {
   started = true;
   watch.start();
   subWatch.start();
+  nectaWatch.start();
   updater.start(); // the first check comes 30 seconds from now
 }
 

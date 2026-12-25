@@ -105,6 +105,28 @@ test('a link on the wrong site is refused on its field and writes nothing', asyn
   expect(cfg.social.whatsapp).toBeTruthy(); // a key the form does not change stays
 });
 
+test('leaving with changes that are not saved asks first; Cancel keeps them, Leave drops them', async () => {
+  const before = (await commits()).length;
+  await tab(/^Social and contact/).click();
+  await win.getByLabel('Facebook').fill('https://www.facebook.com/mayobebros2');
+  await nav('Posts').click();
+  const ask = win.getByRole('dialog', { name: 'Leave this page?' });
+  await expect(ask).toContainText('Your changes on this page have not been saved.');
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(win.getByLabel('Facebook')).toHaveValue('https://www.facebook.com/mayobebros2');
+  await nav('Posts').click();
+  await ask.getByRole('button', { name: 'Leave' }).click();
+  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
+  // nothing is asked when nothing is waiting
+  await nav('Website').click();
+  await tab(/^Social and contact/).click();
+  await expect(win.getByLabel('Facebook')).toHaveValue('https://www.facebook.com/mayobebros');
+  await nav('Posts').click();
+  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
+  expect(await commits()).toHaveLength(before);
+  await nav('Website').click();
+});
+
 test('the newsletter switch asks for the authenticator OTP, then goes through', async () => {
   const before = (await commits()).length;
   await tab(/^Newsletter and counter/).click();

@@ -89,6 +89,8 @@ export function siteServes(site: SiteInfo | null, p: Page): boolean {
   // the first website's pictures (looked at by everyone who writes for it). One "Pictures" in the menu per website: a website
   // with a library of the other kind keeps that one.
   if (p === 'library') return !!site && site.features.includes('library') && !site.features.includes('media');
+  // NECTA Results: exam results are published on the first website only (its kind is given to no other: cms-worker/src/sites.js)
+  if (p === 'necta') return site?.kind === 'mayobe';
   if (!site) return true;
   const f = PAGE_FEATURE[p];
   if (!f) return true;

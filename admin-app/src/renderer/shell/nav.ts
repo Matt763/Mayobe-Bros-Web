@@ -19,7 +19,7 @@ export interface NavSection {
 
 const MENU: NavSection[] = [
   { label: 'Main', items: [{ id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard' }, { id: 'share', label: 'Share app', icon: 'share-2' }] },
-  { label: 'Content', items: [{ id: 'posts', label: 'Posts', icon: 'file-text' }, { id: 'site', label: 'Website', icon: 'globe' }, { id: 'media', label: 'Pictures', icon: 'image' }, { id: 'library', label: 'Pictures', icon: 'image' }, { id: 'pages', label: 'Pages', icon: 'file-text' }, { id: 'comments', label: 'Comments', icon: 'message-square' }, { id: 'subscribers', label: 'Subscribers', icon: 'mail' }] },
+  { label: 'Content', items: [{ id: 'posts', label: 'Posts', icon: 'file-text' }, { id: 'site', label: 'Website', icon: 'globe' }, { id: 'media', label: 'Pictures', icon: 'image' }, { id: 'library', label: 'Pictures', icon: 'image' }, { id: 'pages', label: 'Pages', icon: 'file-text' }, { id: 'comments', label: 'Comments', icon: 'message-square' }, { id: 'subscribers', label: 'Subscribers', icon: 'mail' }, { id: 'necta', label: 'NECTA Results', icon: 'graduation-cap' }] },
   {
     label: 'Insight',
     items: [

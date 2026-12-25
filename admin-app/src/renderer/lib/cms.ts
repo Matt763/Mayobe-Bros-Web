@@ -18,7 +18,7 @@ export interface CmsBridge {
   createPassword(identifier: string, temp: string, next: string): Promise<CallResult>;
   state(): Promise<AppState>;
   passkey(op: 'available' | 'begin' | 'poll' | 'cancel' | 'deviceOtp', arg?: string): Promise<CallResult>;
-  on(event: 'app:signed-out' | 'app:account-off' | 'app:device-removed' | 'app:session-daily' | 'app:session-unlock' | 'app:locked' | 'app:comments-changed' | 'app:open-comments' | 'app:update-state' | 'app:ai-state', cb: () => void): () => void;
+  on(event: 'app:signed-out' | 'app:account-off' | 'app:device-removed' | 'app:session-daily' | 'app:session-unlock' | 'app:locked' | 'app:comments-changed' | 'app:open-comments' | 'app:open-necta' | 'app:update-state' | 'app:ai-state', cb: () => void): () => void;
   /** The waiting-comment counts main keeps; `refresh` asks the server first. */
   commentCounts(refresh?: boolean): Promise<import('../../shared/ipc').CommentCounts>;
   subscriberCounts(op?: import('../../shared/ipc').SubscriberOp): Promise<import('../../shared/ipc').SubscriberCounts>;
@@ -39,6 +39,10 @@ export interface CmsBridge {
   copyText(text: string, secret?: boolean): Promise<void>;
   /** Share app: opens WhatsApp, Telegram or the email app with the download link. Answers whether it opened. */
   shareLink(way: import('../../shared/ipc').ShareWay, link: string, expiresAt: number): Promise<boolean>;
+  /** NECTA Results: opens a private preview in the browser (main checks the address). Answers whether it opened. */
+  openPreview(url: string): Promise<boolean>;
+  /** NECTA Results: the report for Claude onto the clipboard. */
+  copyReport(text: string): Promise<void>;
   /** Main keeps the choice too, so the window and the splash wear it on the next launch's first frame. */
   setThemePref(pref: ThemePref): Promise<void>;
 }

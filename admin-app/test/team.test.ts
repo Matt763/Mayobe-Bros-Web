@@ -152,6 +152,8 @@ describe('the activity log and several websites', () => {
     expect(auditSite(row('page.updated', 'page:privacy-policy'))).toBe('');
     expect(auditSite(row('comment.replied', 'comment:7'))).toBe('');
     expect(auditSite(row('site.settings', null))).toBe('');
+    expect(auditSite(row('necta.published', 'csee-2026', { run: 3 }))).toBe('');
+    for (const a of ['checked', 'quiet_check', 'ignored', 'restored', 'started', 'paused', 'resumed', 'cancelled', 'number_confirmed', 'another_cover', 'preview_opened', 'published', 'taken_off']) expect(actionLabel(`necta.${a}`), a).not.toContain(a);
     expect(auditSite(row('subscriber.added', 'subscribers', { added: 2 }))).toBe('');
     expect(auditSite(row('subscriber.added', 'wildlife:subscribers', { added: 2 }))).toBe('wildlife');
     expect(auditSite(row('subscriber.removed', 'wildlife:subscriber:4', { id: 4 }))).toBe('wildlife');

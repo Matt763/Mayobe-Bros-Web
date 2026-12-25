@@ -14,6 +14,10 @@ export const CHANNELS = Object.freeze({
   copyText: 'cms:copy-text',
   /** Share app: opens WhatsApp, Telegram or the email app with the download link (main/shareLink.ts writes the message). */
   shareLink: 'cms:share-link',
+  /** NECTA Results: opens a private preview in the person's browser (main/nectaPreview.ts checks the address). */
+  openPreview: 'cms:open-preview',
+  /** NECTA Results: puts the report for Claude on the clipboard (plain text, at most MAX_REPORT characters). */
+  copyReport: 'cms:copy-report',
   setTheme: 'cms:set-theme',
   /** Sync, asked by the preload on every load: main's current Light / Dark / System (or null when it has none). */
   themeNow: 'cms:theme-now',
@@ -35,6 +39,9 @@ export const CHANNELS = Object.freeze({
    * website the asking screen was made on. Answers text, a checked object or a picture as a data: address; never a provider's body. */
   ai: 'cms:ai',
 } as const);
+
+/** The longest report for Claude the clipboard takes (NECTA Results; it holds the structure of a page, no pupil's data). */
+export const MAX_REPORT = 100_000;
 
 /** Events main sends to every window; the only ones the renderer may listen to. A sign-out sends exactly one of
  * signedOut, accountOff, deviceRemoved, sessionDaily or sessionUnlock. `locked` also comes when the server says the
@@ -68,13 +75,16 @@ export const SUBSCRIBER_EVENTS = Object.freeze({
   open: 'app:open-subscribers',
 } as const);
 
+/** The NECTA Results watcher's event: the person pressed the operating system's notice, show that screen. */
+export const NECTA_EVENTS = Object.freeze({ open: 'app:open-necta' } as const);
+
 /** The updater's event: the state moved, ask update.state(). It carries no data. */
 export const UPDATE_EVENTS = Object.freeze({ changed: 'app:update-state' } as const);
 
 /** The AI job's event: its state moved (more text arrived, it ended), ask ai('status'). It carries no data. */
 export const AI_EVENTS = Object.freeze({ changed: 'app:ai-state' } as const);
 
-export const APP_EVENTS: readonly string[] = Object.freeze([...Object.values(EVENTS), ...Object.values(COMMENT_EVENTS), ...Object.values(SUBSCRIBER_EVENTS), ...Object.values(UPDATE_EVENTS), ...Object.values(AI_EVENTS)]);
+export const APP_EVENTS: readonly string[] = Object.freeze([...Object.values(EVENTS), ...Object.values(COMMENT_EVENTS), ...Object.values(SUBSCRIBER_EVENTS), ...Object.values(NECTA_EVENTS), ...Object.values(UPDATE_EVENTS), ...Object.values(AI_EVENTS)]);
 
 /** The operations of the update channel. */
 /** The operations of the site channel. */

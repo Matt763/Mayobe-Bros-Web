@@ -8,10 +8,11 @@
   import { SITE_ORIGIN } from '../lib/publish';
   import {
     GROUP_ORDER, SITE_SETTINGS_TEXT as T, DETAIL_FIELDS, SOCIAL_FIELDS, CONTACT_FIELDS, asSiteSettings, asSaved, saveFailure, changeCount, detailProblem,
-    maintenanceProblems, confirmCover, CONSTRUCTION_TEXT,
+    maintenanceProblems, confirmCover, coversMore, CONSTRUCTION_TEXT,
     type GroupName, type SiteSettings, type SaveFailure, type Saved,
   } from '../lib/siteSettings';
   import PageHeader from '../ui/PageHeader.svelte';
+  import { guardUnsaved } from '../lib/unsaved';
   import Button from '../ui/Button.svelte';
   import Loader from '../ui/Loader.svelte';
   import BuildStatus from '../components/BuildStatus.svelte';
@@ -28,6 +29,7 @@
   let data = $state<SiteSettings | null>(null);
   let loading = $state(true);
   let loadError = $state('');
+  let failedLoad: { only?: GroupName; sent?: Draft } = {}; // what the failed load was for: Try again asks for the same
   let active = $state<GroupName | 'pictures' | 'categories'>('details');
   // Categories and labels (content/categories.json): a form of its own (SiteCategories), made once the tab is first opened and
   // kept while other tabs are looked at, so what was typed there is not lost.
@@ -54,26 +56,28 @@
     (g === 'details' && DETAIL_FIELDS.some((f) => dirty('details') > 0 && detailProblem(f.key, String(drafts.details?.[f.key] ?? '')) !== '')) ||
     (g === 'construction' && dirty('construction') > 0 && Object.keys(maintenanceProblems(drafts.construction?.maintenance ?? {})).length > 0);
   // turning the under-construction page ON covers real visitors within minutes: ask once first
-  const turnsOn = (g: GroupName): boolean => g === 'construction' && drafts.construction?.maintenance?.enabled === true && data?.groups.construction?.values.maintenance?.enabled !== true;
+  // (and also when it is on for some pages and now covers the whole website)
+  const turnsOn = (g: GroupName): boolean => g === 'construction' && coversMore(data?.groups.construction?.values.maintenance, drafts.construction?.maintenance);
   function press(g: GroupName) {
     if (turnsOn(g)) confirmFor = g;
     else void save(g);
   }
   const err = (g: GroupName, key: string): string => failures[g]?.fields[key] ?? '';
 
-  function take(s: SiteSettings, only?: GroupName) {
+  function take(s: SiteSettings, only?: GroupName, typed = false) {
     if (!only) data = s;
     else if (data) data = { ...data, groups: { ...data.groups, [only]: s.groups[only] }, options: s.options };
     for (const g of GROUP_ORDER) {
       const x = s.groups[g];
       if (!x || (only && g !== only)) continue;
-      drafts[g] = structuredClone(x.values) as Draft;
+      if (!typed) drafts[g] = structuredClone(x.values) as Draft;
       revs[g] = x.rev;
     }
     if (active !== 'pictures' && active !== 'categories' && !groups.includes(active) && GROUP_ORDER.find((g) => s.groups[g])) active = GROUP_ORDER.find((g) => s.groups[g])!;
   }
 
-  async function load(only?: GroupName) {
+  /** `sent`: what was just saved. A group the person typed in while it was saving keeps that text, on the new revision. */
+  async function load(only?: GroupName, sent?: Draft) {
     loading = !data;
     loadError = '';
     const r = await safe(() => cms.call('site.get'));
@@ -82,12 +86,15 @@
     const s = r.ok ? asSiteSettings(r.data) : null;
     if (!s) {
       loadError = r.ok ? T.loadFailed : saveFailure(r).message;
+      failedLoad = { only, sent };
       return;
     }
-    take(s, only);
+    const typed = !!only && !!sent && JSON.stringify($state.snapshot(drafts[only])) !== JSON.stringify(sent);
+    take(s, only, typed);
     if (!only) categories = asCategoriesGroup(r.data);
   }
   onMount(() => void load());
+  onDestroy(guardUnsaved(() => groups.some((g) => dirty(g) > 0) || categoriesDirty > 0));
 
   async function save(g: GroupName) {
     if (saving || !data?.groups[g] || !drafts[g]) return;
@@ -110,7 +117,7 @@
       return;
     }
     results[g] = s;
-    await load(g); // the new values and revision of this group (the other groups' unsaved edits stay)
+    await load(g, values); // the new values and revision of this group (the other groups' unsaved edits stay)
   }
 
   function useLive(g: GroupName) {
@@ -150,12 +157,18 @@
 
   {#if loading}
     <p class="line" role="status"><Loader label="Loading settings" size="sm" inline /></p>
-  {:else if loadError}
+  {:else if loadError && !data}
     <div class="fail" role="alert">
       <p class="line err">{loadError}</p>
       <div><Button variant="secondary" icon="refresh-cw" onclick={() => load()}>{T.retry}</Button></div>
     </div>
   {:else if data}
+    {#if loadError}
+      <div class="fail" role="alert">
+        <p class="line err">{loadError}</p>
+        <div><Button variant="secondary" icon="refresh-cw" onclick={() => load(failedLoad.only, failedLoad.sent)}>{T.retry}</Button></div>
+      </div>
+    {/if}
     <nav class="tabs" aria-label="Website settings">
       {#each groups as g (g)}
         <button type="button" class="tab" aria-current={active === g ? 'page' : undefined} onclick={() => (active = g)}>

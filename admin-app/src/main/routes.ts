@@ -81,9 +81,14 @@ const P = {
   libraryName: z.strictObject({ name: z.string().min(5).max(100).regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*\.(?:webp|jpg|jpeg|png|avif)$/) }),
   // the first website's pictures (cms-worker/src/library.js): one folder or all of them; and an article picture by its file name
   assetsList: z.strictObject({ folder: z.enum(ASSET_FOLDERS).optional() }),
+  // NECTA Results: a run by its number, and one of its two pictures
+  nectaRun: z.strictObject({ id: pid(/^[1-9][0-9]{0,14}$/) }),
+  nectaPicture: z.strictObject({ id: pid(/^[1-9][0-9]{0,14}$/), which: z.enum(['cover', 'share']) }),
   assetName: z.strictObject({ name: z.string().min(6).max(125).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/).refine((v) => !isReservedName(v), 'reserved_name') }),
 };
 
+/** An exam and its year as the server names it: "csee-2026". */
+const nectaExam = z.strictObject({ exam: z.string().regex(/^[a-z]{2,8}-\d{4}$/) });
 const key = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 // The second factor of a signed-in check: an authenticator OTP or a backup OTP (internal names, as the server's).
 const codes = { totp: str(16).optional(), backup: str(32).optional() };
@@ -302,6 +307,26 @@ export const ROUTES = Object.freeze({
   }),
   'subscribers.unsubscribe': r('POST', '/v1/subscribers/:id/unsubscribe', P.commentId),
   'subscribers.remove': r('POST', '/v1/subscribers/:id/remove', P.commentId),
+  // NECTA Results (the owner only, and only the first website; the server refuses everyone else). The app shows and asks: it never
+  // talks to NECTA. Every answer is the whole state but for preview, report and picture. docs: the plan's contract, 2026-12-25.
+  'necta.get': r('GET', '/v1/necta', P.none),
+  'necta.check': r('POST', '/v1/necta/check', P.none),
+  'necta.auto': r('POST', '/v1/necta/auto', P.none, { body: z.strictObject({ on: z.boolean() }) }),
+  'necta.ignore': r('POST', '/v1/necta/ignore', P.none, { body: nectaExam }),
+  'necta.restore': r('POST', '/v1/necta/restore', P.none, { body: nectaExam }),
+  'necta.start': r('POST', '/v1/necta/runs', P.none, { body: nectaExam }),
+  'necta.pause': r('POST', '/v1/necta/runs/:id/pause', P.nectaRun),
+  'necta.resume': r('POST', '/v1/necta/runs/:id/resume', P.nectaRun),
+  'necta.cancel': r('POST', '/v1/necta/runs/:id/cancel', P.nectaRun),
+  // "The number is right, go on": for exactly the number of schools that was on the screen
+  'necta.accept': r('POST', '/v1/necta/runs/:id/accept', P.nectaRun, { body: z.strictObject({ total: z.number().int().min(1).max(1_000_000) }) }),
+  'necta.cover': r('POST', '/v1/necta/runs/:id/cover', P.nectaRun),
+  'necta.preview': r('POST', '/v1/necta/runs/:id/preview', P.nectaRun),
+  'necta.report': r('GET', '/v1/necta/runs/:id/report', P.nectaRun),
+  'necta.picture': r('GET', '/v1/necta/runs/:id/picture/:which', P.nectaPicture),
+  // hash: exactly the result that was previewed (a sha256 the preparation wrote); anything else is refused as changed
+  'necta.publish': r('POST', '/v1/necta/runs/:id/publish', P.nectaRun, { body: z.strictObject({ hash: z.string().regex(/^[0-9a-f]{64}$/) }) }),
+  'necta.takeOff': r('POST', '/v1/necta/runs/:id/take-off', P.nectaRun),
   // team (owner)
   // Share app (owner and admin): the app's download page, open for 24 hours; it belongs to the app, not to one website
   'share.get': r('GET', '/v1/app-share', P.none),

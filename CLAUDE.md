@@ -260,7 +260,7 @@ The owner wants the results posts AND every school (centre) to be **indexed**, e
 - **The quiet check is switched off in the live database** (`necta_check.auto` = 0) until the app with the screen is released: its emails point to a menu that is not there yet. Switch it on in the app then.
 - **Try it without NECTA:** `node cms-worker/dev.mjs --necta` (situations: head of `cms-worker/dev-necta.mjs`); with `--necta-data`, `--necta-pages` and `--necta-site` the good one is the real DPEE 2026 with a working preview. The screen and its test (`admin-app/e2e/necta.spec.ts`) come with app 0.3.15.
 
-## NECTA Results: publishing and taking off (2026-12-25, phase 4; built and rehearsed on this computer, not online yet)
+## NECTA Results: publishing and taking off (2026-12-25, phase 4; online since that day in commit 375eee7ca, switched off, nothing published with it yet)
 - **Parts:** `necta-publish/` (Worker `mayobe-necta-publish`, no address, no key: both buckets are bindings) does the steps; `cms-worker/src/necta-commit.js` makes the commit through `NectaPort`; migration 0029 holds the step, the parts of the copying and the one publisher (`necta_publisher`).
 - **The order is the safety, do not change it:** `files` (data and pages, then every size compared) > `list` (sitemap lines and `registry.json`) > `post` (one commit) > `site` (waits for the website's own build) > `check` (looks as a reader does) > live > `older` (the older years' pages). Taking off: `off-post` > `off-site` > `off-list` > `off-files`. Every step can be repeated; `scripts/tests/necta-publish.test.mjs` kills both ways at every write.
 - **The live exam list and the sitemap indexes are only ever changed by one exam** (`scripts/lib/registry-merge.mjs`), with a conditional put. **Never copy a prepared sitemap index:** it was made where only that exam's data was and would drop the others.
@@ -272,8 +272,10 @@ The owner wants the results posts AND every school (centre) to be **indexed**, e
 - **By hand:** `r2-rclone-upload.mjs`, `r2-rclone-pages.sh` and `r2-upload-results.mjs` refuse when the website would lose an exam. The pages script also refuses pages of an exam that is not on the website (it was taken off). `node scripts/tools/results-bring-down.mjs` brings the exams that the app published into `results-data/` (then `git pull` for `site.config.json`).
 - **The results server's saved pages** carry the stored object's etag in their key, so a replaced or removed page is right at once.
 - **Rehearsal:** `necta-publish/dev/rehearsal.mjs` (its head says how): the real Workers under `wrangler dev`, a copy of `main`, the real build, three hard kills, compared with the live website, then undone.
+- **Online 2026-12-25:** restore point before 0029 `00000469-00000056-0000514c-0009459491150abca82ed33b7867cf4c`; the versions before it: results 594e562a, CMS 6386e75d, downloader 049141ca (`wrangler rollback <id>`). The search engines' list was uploaded and that morning's wave written into `necta_publisher.sent_at`, so the first wave of the Worker is 2026-12-26 about 06:26 Dar es Salaam: look then that `indexnow/state.json` moved on by 10,000.
 - **Deploy order:** migration 0029, results Worker, CMS Worker, downloader, publisher, then main; `NECTA_PUBLISH` = `on` last.
 - **Tested 2026-12-25:** the rehearsal with DPEE 2026 (181 addresses, the same as live but for the day of the check) and DSEE 2026 (12 older years, 703 older pages). **Not verified:** anything on Cloudflare or GitHub themselves, real speed, an exam of 20,000 schools (the minutes shown are a cautious guess, `minutesToLive`), a real IndexNow wave from the Worker.
+- **App 0.3.15, tested 2026-12-25:** 2,258 unit tests; the full set of screen tests with the NECTA menu; in the packed app the start, sign-in, a draft and the NECTA situations up to the preview (the shipped app opens previews at mayobebros.com only, so a packed test cannot go further). A screen-test copy needs the built `data/` folder; `try.spec.ts` waits for a person, leave it out of a full run.
 
 ## Pages and pagination
 Every listing (all posts, popular, each category and label, each author) shows 15 posts per page (`postsPerPage` in `site.config.json`).
@@ -590,6 +592,10 @@ Our own counter (`js/stats.js` -> engage Worker `POST /v1/hit` -> Workers Analyt
 - **Development only:** `MAYOBE_CMS_DEV_REAL_AI=1 node cms-worker/dev.mjs ...` sends the AI key tests and the AI routes to the real providers (charged); everything else stays made up. The tests never set it.
 - **Not verified:** the new screens used signed in against the live server; any real text or picture from Anthropic, OpenAI or Gemini (no working paid key yet); a real message to a hand-added address; Wildlife audience figures (its `SITES` entry has no `cwaSiteTag`); the installed 0.3.7 app updating itself.
 
+## The menu's Posts while an editor is open (2026-12-24, owner's request; app 0.3.15)
+
+- `Shell.svelte go()` did nothing when the page asked for was already on screen, also when an editor covered the list. `Posts.svelte` now sets the store `postsBack` while an editor (or the page after a removal) covers the list, and the menu's Posts calls it after the same save and leave questions as any other page. Tested in `e2e/editor.spec.ts`.
+
 ## Real time is faster (2026-12-24, owner's request; app 0.3.14)
 
 - Real time (Mayobe) and Audience (Wildlife) ask every 5 s with the focus. Mayobe drops to every 15 s after 1,200 live asks in a day and stops at 3,600 (`lib/stats.ts` `liveEvery`, `DAILY_CALLS`). This replaces "must not poll faster than every 15 s" below.
@@ -667,3 +673,13 @@ Open, the owner's decision: blocking the named crawlers at Cloudflare (WAF rule)
 - **Preview:** `og:` tags on an OPEN link only, for the card WhatsApp and Telegram draw. Search engines stay out (noindex as before).
 - **App:** WhatsApp, Telegram and Email beside the link. `admin-app/src/main/shareLink.ts` checks the link (this server or website, `/get-app/<10>`), writes the message and builds `wa.me/?text=`, `t.me/share/url` or `mailto:` itself; the window only says which one (IPC `cms:share-link`). Do not add wa.me or t.me to the general host list in `window.ts`. The app sends nothing: the person picks who gets it.
 - **Fixed:** a publisher's Dashboard stopped at "Loading posts" with two drafts that had no address yet (two lines with one key, `lib/dashboard.ts` `MyItem.key`).
+
+## Review of the whole app before 0.3.15 (2026-12-25; app 0.3.15)
+
+- **The first save of a published post** goes through `lib/firstSave.ts` in both editors. When the post changed on the site after it was opened, or a draft with work exists, the server's text is never written over: the save answers `newer_version` and the editor asks (Reload, Keep mine). An untouched draft of the person's own (the answer to the create was lost) is taken as it is. Before this, one person's published change could be undone without a word on both websites.
+- **A copy kept on this computer** says which version of the post it was written on (`base`), and is marked as older while the question is open, so closing the app never turns the question into a yes. A copy still under the post's own key moves to the draft when a draft exists (`adoptLiveCopy`).
+- **Pages and Website settings** keep their text only in the window: `lib/unsaved.ts` makes the menu, the website switch, Sign out and Restart to update ask first. A new screen of that kind must call `guardUnsaved`.
+- Files, publish and settings calls have 180 s in `main/api.ts` (`timeoutFor`), all others 20 s. A converted video is kept in the picker until it is uploaded.
+- Under construction asks whenever it will cover more than it does now (`coversMore`). Text typed in a settings group while it is saving stays. Standing live figures of Wildlife say when they were counted.
+- **Packaged tests:** the shipped app ends at once on a debugging switch, so Playwright needs a throw-away build: `ALLOW_DEBUG_SWITCHES=1 CMS_URL=http://127.0.0.1:8899`, and the fuse EnableNodeCliInspectArguments switched on in a COPY. `first-run.spec.ts`'s third test needs two servers and cannot run packaged. A leftover dev server on 8899 looks like "Too many tries". A fresh clone needs the generated `data/` folder.
+- **Tested:** unit tests 2,213; the screen tests of every changed screen, with a replay of the overwritten change on both websites. **Not verified:** a slow real upload; the Wayland "come to the front" test (needs a real window); a real update from 0.3.14.

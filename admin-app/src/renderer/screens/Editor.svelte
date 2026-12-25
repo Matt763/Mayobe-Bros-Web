@@ -25,7 +25,8 @@
   import { asDraft, cleanData, slugFromTitle, withPublishDates, loadPanelOpen, savePanelOpen, type Draft, type PostRow, type Site } from '../lib/posts';
   import type { PreviewView } from '../lib/preview';
   import CountNote from '../ui/CountNote.svelte';
-  import { autosave, readStored, restorePlan, firstChange, AUTOSAVE_TEXT, NEW_DRAFT, type Autosave, type Snapshot } from '../lib/autosave';
+  import { firstSave } from '../lib/firstSave';
+  import { autosave, adoptLiveCopy, readStored, restorePlan, firstChange, AUTOSAVE_TEXT, NEW_DRAFT, type Autosave, type Snapshot } from '../lib/autosave';
   import { runChecks, locate, FIELD_NAMES, type CheckField, type CheckItem } from '../lib/checks';
   import { toolEdit, toolKeymap, type ToolKind, type Command } from '../lib/toolbar';
   import { textStats, readingGrade, checksPassed } from '../lib/textstats';
@@ -223,22 +224,7 @@
     stopSaver();
     newId = '';
     newKey = clientKey;
-    let a!: Autosave;
-    const save = async (s: Snapshot & { rev: number }) => {
-      let rev = s.rev;
-      if (!newId) {
-        const r = await safe(() => cms.call('drafts.create', {}, { slug: '', data: {}, body: '', clientKey }));
-        const d = r.ok ? asDraft(r.data) : null;
-        if (!d) return r.ok ? ({ ok: false, status: 0, error: 'bad_arguments' } as const) : r;
-        newId = d.id;
-        a.setId(d.id);
-        rev = d.rev; // the same request key may answer a draft that a lost save already reached
-        if (saver === a) draft = d;
-      }
-      const id = newId;
-      return safe(() => cms.call('drafts.save', { draftId: id }, { ...s, rev }));
-    };
-    a = autosave(NEW_DRAFT, { rev: 1, userId: $me?.id ?? 0, clientKey, save });
+    const a: Autosave = autosave(NEW_DRAFT, { rev: 1, userId: $me?.id ?? 0, clientKey, save: first(() => ({ slug: '', data: {}, body: '', clientKey }), () => a) });
     mirror(a);
   }
 
@@ -247,26 +233,27 @@
   // post (drafts.create {fromLive}), then the person's text is saved on top. Until then the copy kept on this computer is
   // under mb-admin-draft-live-<slug>; setId() moves it to the draft's own key.
   const LIVE_KEY = (slug0: string) => `live-${slug0}`;
-  function attachLive(slug0: string) {
+  function attachLive(slug0: string, oid: string | null) {
     stopSaver();
     newId = '';
-    let a!: Autosave;
-    const save = async (s: Snapshot & { rev: number }) => {
-      let rev = s.rev;
-      if (!newId) {
-        const r = await safe(() => cms.call('drafts.create', {}, { fromLive: slug0 }));
-        const d = r.ok ? asDraft(r.data) : null;
-        if (!d) return r.ok ? ({ ok: false, status: 0, error: 'bad_arguments' } as const) : r;
-        newId = d.id;
-        a.setId(d.id);
-        rev = d.rev;
-        if (saver === a) draft = d;
-      }
-      const id = newId;
-      return safe(() => cms.call('drafts.save', { draftId: id }, { ...s, rev }));
-    };
-    a = autosave(LIVE_KEY(slug0), { rev: 1, userId: $me?.id ?? 0, save });
+    const a: Autosave = autosave(LIVE_KEY(slug0), { rev: 1, userId: $me?.id ?? 0, base: oid, save: first(() => ({ fromLive: slug0 }), () => a, oid) });
     mirror(a);
+  }
+
+  /** The save of a text with no server draft yet (lib/firstSave.ts): the draft is made first, and a published post that moved on
+   * since `opened` is asked about, never written over. */
+  function first(create: () => Record<string, unknown>, its: () => Autosave, opened?: string | null) {
+    return firstSave({
+      create, opened, userId: $me?.id ?? 0,
+      make: (b) => safe(() => cms.call('drafts.create', {}, b)),
+      read: (id) => safe(() => cms.call('drafts.get', { draftId: id })),
+      save: (id, s) => safe(() => cms.call('drafts.save', { draftId: id }, s)),
+      made: (d) => {
+        newId = d.id;
+        its().setId(d.id);
+        if (saver === its()) draft = d;
+      },
+    }).save;
   }
 
   /** The live post with no draft: its text and fields as the site has them, and no server draft made. */
@@ -296,12 +283,17 @@
     await tick();
     if (!view) makeView('');
     setText(from.body);
-    attachLive(slug0);
+    attachLive(slug0, live.oid ?? null);
     notice = '';
     noticePinned = false;
+    // kept text that was written on another version of the post: somebody published since, so the person is asked
+    const older = !!stored && (stored.base ?? null) !== (live.oid ?? null);
     // 'server': nothing is kept on this computer for this post, so the live text is what opens and nothing is changed
     if (plan === 'same' || plan === 'server') saver!.discard();
-    else {
+    else if (older) {
+      touched = true;
+      saver!.startConflict(1, snapshot());
+    } else {
       // text kept on this computer from an earlier visit that never reached the server: it comes back, as for any draft
       notice = AUTOSAVE_TEXT.restored;
       noticePinned = true;
@@ -669,7 +661,9 @@
     stopSaver();
     draft = d;
     const uid = $me?.id ?? 0;
-    const stored = readStored(globalThis.localStorage ?? null, d.id);
+    const store = globalThis.localStorage ?? null;
+    if (d.liveSlug) adoptLiveCopy(store, LIVE_KEY(d.liveSlug), d, uid, readStored(store, LIVE_KEY(d.liveSlug))?.base ?? null);
+    const stored = readStored(store, d.id);
     const server = { data: d.data, body: d.body, slug: d.slug, rev: d.rev };
     const plan = restorePlan(stored, server, uid);
     const from = plan === 'restore' || plan === 'conflict' ? stored! : server;

@@ -68,6 +68,7 @@ export async function launch(dir = userDir(), cmsUrl = process.env.CMS_URL ?? ''
     .firstWindow()
     .then(async (w) => {
       await w.waitForLoadState('domcontentloaded');
+      await w.addInitScript(helper); // also here: the one above can come too early while the app starts, and a reload would lose the helper
       await w.evaluate(helper);
       await w.evaluate((v) => localStorage.setItem('mb-admin-editor-view', v), view);
     })

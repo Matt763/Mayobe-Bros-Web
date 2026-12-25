@@ -117,6 +117,19 @@ const ACTIONS: Record<string, string> = {
   'subscriber.added': 'Added subscribers',
   'subscriber.unsubscribed': 'Unsubscribed a person',
   'subscriber.removed': 'Removed a subscriber',
+  'necta.checked': 'Checked NECTA for new results',
+  'necta.quiet_check': 'Switched the quiet check of NECTA on or off',
+  'necta.ignored': 'Ignored new NECTA results',
+  'necta.restored': 'Brought back ignored NECTA results',
+  'necta.started': 'Started preparing NECTA results',
+  'necta.paused': 'Paused the work on NECTA results',
+  'necta.resumed': 'Went on with the work on NECTA results',
+  'necta.cancelled': 'Cancelled the work on NECTA results',
+  'necta.number_confirmed': 'Confirmed the number of schools',
+  'necta.another_cover': 'Asked for another cover of NECTA results',
+  'necta.preview_opened': 'Opened the live preview of NECTA results',
+  'necta.published': 'Published NECTA results',
+  'necta.taken_off': 'Took NECTA results off the site',
   'account.username': 'Changed their sign-in name',
   'account.email_change_started': 'Asked to change their email',
   'account.email_change_taken': 'Asked to change their email to an address already in use',
@@ -177,7 +190,7 @@ export function auditFacets(items: AuditItem[]): { people: Option[]; actions: Op
 /** What a website's own entries start with: posts, drafts and their pictures, pages, comments, subscribers, the website's settings and
  * pictures (and the author page, which is on the first website). Every other entry is about an account, the team or a
  * connection, and is about no website. */
-const OF_A_SITE = /^(?:post|draft|media|page|comment|subscriber|site)\.|^profile\.(?:published|linked)$/;
+const OF_A_SITE = /^(?:post|draft|media|page|comment|subscriber|site|necta)\.|^profile\.(?:published|linked)$/;
 const SITE_NAME = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 
 /** The website an entry is about, named as lib/sites.ts siteKey names it: '' for the first website, the id of another one,

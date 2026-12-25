@@ -12,7 +12,8 @@
   import { me, editorFlush, locked } from '../lib/stores';
   import { currentSite } from '../lib/sites';
   import { asDraft, type Draft, type Site } from '../lib/posts';
-  import { autosave, readStored, restorePlan, storageKey, AUTOSAVE_TEXT, NEW_DRAFT, type Autosave, type Snapshot, type SaveStatus } from '../lib/autosave';
+  import { firstSave } from '../lib/firstSave';
+  import { autosave, adoptLiveCopy, readStored, restorePlan, storageKey, AUTOSAVE_TEXT, NEW_DRAFT, type Autosave, type Snapshot, type SaveStatus } from '../lib/autosave';
   import { PUBLISH_TEXT, asPublished, asConflict, publishProblem, clearLocalCopies, getLiveOrigin, type Conflict } from '../lib/publish';
   import { SERVER_TEXT } from '../lib/serverErrors';
   import {
@@ -335,31 +336,23 @@
   }
 
   /** The autosave of a post with no server draft yet: the first save makes the draft (`create`), then saves the text on it. */
-  function attachLater(key: string, create: () => Record<string, unknown>, clientKey?: string) {
+  function attachLater(key: string, create: () => Record<string, unknown>, how: { clientKey?: string; opened?: string | null } = {}) {
     stopSaver();
     newId = '';
-    newKey = clientKey ?? '';
-    let a!: Autosave;
-    // the draft's rev as the server made it, used until a save has gone through (the autosave counts from 1 until then:
-    // a request key sent again can answer a draft that an earlier, lost save already moved on)
-    let madeRev = 0;
-    let wentThrough = false;
-    const save = async (s: Snapshot & { rev: number }) => {
-      if (!newId) {
-        const r = await safe(() => cms.call('drafts.create', {}, create()));
-        const d = r.ok ? asDraft(r.data) : null;
-        if (!d) return r.ok ? ({ ok: false, status: 0, error: 'bad_arguments' } as const) : r;
+    newKey = how.clientKey ?? '';
+    // a published post that moved on since it was opened is asked about, never written over (lib/firstSave.ts)
+    const first = firstSave({
+      create, opened: how.opened, userId: uid(),
+      make: (b) => safe(() => cms.call('drafts.create', {}, b)),
+      read: (id) => safe(() => cms.call('drafts.get', { draftId: id })),
+      save: (id, s) => safe(() => cms.call('drafts.save', { draftId: id }, s)),
+      made: (d) => {
         newId = d.id;
         a.setId(d.id);
-        madeRev = d.rev;
         if (saver === a) draft = { ...d, liveSlug: d.liveSlug ?? draft?.liveSlug ?? null };
-      }
-      const id = newId;
-      const r = await safe(() => cms.call('drafts.save', { draftId: id }, { ...s, rev: wentThrough ? s.rev : madeRev }));
-      if (r.ok) wentThrough = true;
-      return r;
-    };
-    a = autosave(key, { rev: 1, userId: uid(), save, ...(clientKey ? { clientKey } : {}) });
+      },
+    });
+    const a: Autosave = autosave(key, { rev: 1, userId: uid(), save: first.save, base: how.opened, ...(how.clientKey ? { clientKey: how.clientKey } : {}) });
     mirror(a);
   }
 
@@ -418,6 +411,13 @@
 
   function start(d: Draft) {
     draft = d;
+    if (d.liveSlug) {
+      // text kept under the post itself: on this version of it, or on another one (then the person is asked)
+      const prefix = storageKey('');
+      const keys = Array.from({ length: store()?.length ?? 0 }, (_, i) => store()!.key(i) ?? '');
+      adoptLiveCopy(store(), liveKey(d.liveSlug, d.baseBlob), d, uid(), d.baseBlob);
+      for (const k of olderLiveKeys(keys, prefix, d.liveSlug, d.baseBlob)) adoptLiveCopy(store(), k.slice(prefix.length), d, uid(), null);
+    }
     const stored = readStored(store(), d.id);
     const server = { data: d.data, body: d.body, slug: d.slug, rev: d.rev };
     const plan = restorePlan(stored, server, uid());
@@ -455,7 +455,7 @@
     const plan = restorePlan(stored, server, uid());
     show(plan === 'restore' || plan === 'conflict' ? stored! : server, slug0);
     slug = slug0;
-    attachLater(key, () => ({ fromLive: slug0 }));
+    attachLater(key, () => ({ fromLive: slug0 }), { opened: live.oid ?? null });
     notice = '';
     if (plan === 'same' || plan === 'server') saver!.discard();
     else {
@@ -480,7 +480,7 @@
       draft = { id: '', slug: '', data: {}, body: '', rev: 0, baseBlob: null, liveSlug: null, authorId: uid(), updatedAt: 0, media: [], clientKey: null };
       show(mine ? { data: cleanFacts(mine.data), body: mine.body, slug: mine.slug } : { data: {}, body: '', slug: '' }, '');
       const key = mine?.clientKey && /^[A-Za-z0-9_-]{16,64}$/.test(mine.clientKey) ? mine.clientKey : requestKey();
-      attachLater(NEW_DRAFT, () => ({ slug: '', data: {}, body: '', clientKey: key }), key);
+      attachLater(NEW_DRAFT, () => ({ slug: '', data: {}, body: '', clientKey: key }), { clientKey: key });
       if (mine) {
         notice = AUTOSAVE_TEXT.restored;
         touched = true;

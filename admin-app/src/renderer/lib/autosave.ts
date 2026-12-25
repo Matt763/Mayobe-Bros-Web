@@ -59,6 +59,8 @@ export interface Stored extends Snapshot {
   at: number;
   /** A new post's request key (sent with the create, so a create sent twice makes one draft). */
   clientKey?: string;
+  /** A published post with no draft yet: the version (blob id) the text was written on; '' while a newer one is asked about. */
+  base?: string;
 }
 
 const defaultStore = (): KeyValueStore | null => {
@@ -78,6 +80,22 @@ export function readStored(storage: KeyValueStore | null, draftId: string): Stor
     return s;
   } catch {
     return null;
+  }
+}
+
+/** A published post has a draft by now (the answer that said so was lost, or somebody else made it), and this person's text is
+ * still kept under the post's own key (`liveId`): it moves under the draft, so opening the draft brings it back. On the untouched
+ * draft of the version it was written on (`written`) it is restored; on any other the person is asked (rev 0 is older than all). */
+export function adoptLiveCopy(storage: KeyValueStore | null, liveId: string, d: { id: string; rev: number; baseBlob: string | null }, userId: number, written: string | null): void {
+  const kept = readStored(storage, liveId);
+  if (!storage || !kept || kept.userId !== userId) return;
+  if (readStored(storage, d.id)?.userId === userId) return; // a copy of the draft itself is newer
+  const same = d.rev === 1 && !!written && written === d.baseBlob;
+  try {
+    storage.setItem(storageKey(d.id), JSON.stringify({ ...kept, rev: same ? d.rev : 0 }));
+    storage.removeItem(storageKey(liveId));
+  } catch {
+    /* storage refused: the copy stays where it was */
   }
 }
 
@@ -137,6 +155,8 @@ export interface AutosaveOptions {
   retryMs?: number;
   /** A new post's request key, kept with the copy. */
   clientKey?: string;
+  /** A published post: the version its text was written on, kept with the copy. */
+  base?: string | null;
 }
 
 export interface Autosave {
@@ -197,9 +217,11 @@ export function autosave(firstId: string, opts: AutosaveOptions): Autosave {
 
   const store = () => {
     if (!latest || !storage) return;
-    const s: Stored = { v: 1, userId: opts.userId, rev, data: latest.data, body: latest.body, at: Date.now() };
+    // while a newer version is being asked about, the copy says "older": closing the app must not turn the question into a yes
+    const s: Stored = { v: 1, userId: opts.userId, rev: blocked ? 0 : rev, data: latest.data, body: latest.body, at: Date.now() };
     if (latest.slug !== undefined) s.slug = latest.slug;
     if (opts.clientKey) s.clientKey = opts.clientKey;
+    if (opts.base) s.base = blocked ? '' : opts.base;
     try {
       storage.setItem(keyOf(draftId), JSON.stringify(s));
     } catch {
@@ -253,6 +275,7 @@ export function autosave(firstId: string, opts: AutosaveOptions): Autosave {
     }
     if (r.status === 409 && r.error === 'newer_version') {
       blocked = true;
+      store();
       conflict.set({ rev: typeof r.rev === 'number' ? r.rev : rev });
       status.set('conflict');
       return false;

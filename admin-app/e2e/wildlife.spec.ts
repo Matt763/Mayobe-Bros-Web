@@ -75,12 +75,13 @@ test.beforeAll(async () => {
   server = await startDevServer(join(process.env.E2E_DIR!, 'cms-wildlife'), { DEV_SITES: JSON.stringify([WILD]) });
   const team = await setupTeam(server, { password: OWNER_PW, name: 'Dev Owner', bio: BIO }, []);
   app = await launch(userDir(), server.url);
-  await app.context().route(/^https:\/\//, (r) => {
+  win = await app.firstWindow();
+  // on the window: a route on the app's context was never asked here, so the made-up pictures went to the real internet
+  await win.route(/^https:\/\//, (r) => {
     const url = r.request().url();
     asked.push(url);
     return PICTURE_HOSTS.test(url) ? r.fulfill({ status: 200, contentType: 'image/png', body: PNG }) : r.abort();
   });
-  win = await app.firstWindow();
   await expect(win.getByRole('heading', { name: 'Sign in' })).toBeVisible({ timeout: 20_000 });
   await size(1440, 900);
   await signInApp(win, OWNER_EMAIL, OWNER_PW, team.owner, outboxOf(server.dataDir));
@@ -319,6 +320,23 @@ test('text that never reached the server, on a post that changed on the site sin
   await expect(older).toHaveCount(0);
   await expect(body()).toHaveValue(/<p>My unsaved owl line\.<\/p>$/);
   await expect(saved()).toHaveText('Saved', { timeout: 15_000 });
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
+});
+
+test('somebody publishes while a post is open here: the first save asks, and their text is not written over', async () => {
+  await win.getByRole('button', { name: /^Edit Dev Lion/ }).click();
+  await expect(body()).toHaveValue(/</);
+  const moved = await fetch(`${server.url}/__dev/sites/wildlife/move-head`, { method: 'POST', body: JSON.stringify({ files: { 'content/posts/dev-lion.html': '<p>Lion text by someone else.</p>\n' } }) });
+  expect(moved.status).toBe(200);
+  await body().focus();
+  await win.keyboard.press('Control+End');
+  await win.keyboard.type('<p>My lion line.</p>');
+  const asks = win.getByText('A newer version was saved on another computer.');
+  await expect(asks).toBeVisible({ timeout: 20_000 });
+  await win.getByRole('button', { name: 'Reload', exact: true }).click();
+  await expect(asks).toHaveCount(0);
+  await expect(body()).toHaveValue('<p>Lion text by someone else.</p>\n');
   await win.getByRole('button', { name: 'All posts' }).click();
   await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
 });

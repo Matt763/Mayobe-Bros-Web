@@ -54,6 +54,7 @@ describe('registerIpc', () => {
   const saveText = vi.fn(async () => ({ saved: true }));
   const copyText = vi.fn(() => undefined);
   const shareLink = vi.fn(async () => true);
+  const openPreview = vi.fn(async () => true);
   const setThemePref = vi.fn(() => undefined);
   const themeNow = vi.fn((): 'light' | 'dark' | 'system' | null => 'dark');
   const update = vi.fn(async (op: string) => ({ current: '0.2.1', lastChecked: null, state: 'idle' as const, op }));
@@ -64,7 +65,7 @@ describe('registerIpc', () => {
     handlers.clear();
     syncs.clear();
     vi.clearAllMocks();
-    registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, shareLink, setThemePref, themeNow, update: update as never, isTrusted: (e) => (e as typeof own).senderFrame?.url === 'app://own' });
+    registerIpc({ ipcMain, api, pickPhoto, saveText, copyText, shareLink, openPreview, setThemePref, themeNow, update: update as never, isTrusted: (e) => (e as typeof own).senderFrame?.url === 'app://own' });
   });
 
   it('registers exactly the agreed channels, all with the fixed prefix', () => {
@@ -139,6 +140,21 @@ describe('registerIpc', () => {
       await expect(Promise.resolve().then(() => handlers.get(CHANNELS.shareLink)!(own, ...bad)), JSON.stringify(bad)).rejects.toThrow();
     }
     expect(shareLink).toHaveBeenCalledTimes(3);
+  });
+
+  it('openPreview takes one address and copyReport one text, from the app\'s own frame only', async () => {
+    const link = `https://mayobebros.com/necta-run/p/${'k'.repeat(43)}/post/`;
+    expect(await handlers.get(CHANNELS.openPreview)!(own, link)).toBe(true);
+    expect(openPreview).toHaveBeenCalledWith(link);
+    await handlers.get(CHANNELS.copyReport)!(own, 'x'.repeat(100_000));
+    expect(copyText).toHaveBeenCalledTimes(1);
+    for (const [ch, bad] of [[CHANNELS.openPreview, []], [CHANNELS.openPreview, ['x'.repeat(501)]], [CHANNELS.openPreview, [link, 1]], [CHANNELS.copyReport, ['']], [CHANNELS.copyReport, ['x'.repeat(100_001)]], [CHANNELS.copyReport, [{}]]] as const) {
+      await expect(Promise.resolve().then(() => handlers.get(ch)!(own, ...bad)), `${ch} ${bad.length}`).rejects.toThrow();
+    }
+    await expect(Promise.resolve().then(() => handlers.get(CHANNELS.openPreview)!(foreign, link))).rejects.toThrow();
+    await expect(Promise.resolve().then(() => handlers.get(CHANNELS.copyReport)!(foreign, 'a'))).rejects.toThrow();
+    expect(openPreview).toHaveBeenCalledTimes(1);
+    expect(copyText).toHaveBeenCalledTimes(1);
   });
 
   it('saveText takes a short name and at most 4 KB of text', async () => {

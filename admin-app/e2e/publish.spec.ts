@@ -309,6 +309,63 @@ test('the live file changed after the edit began: the conflict view, then "Use m
   expect(list[1].additions.map((a) => a.path)).toEqual([`content/posts/${SLUG}.md`]);
 });
 
+test('somebody publishes while a post is open here: the first save asks, and their text is not written over', async () => {
+  test.setTimeout(180_000);
+  const path = `content/posts/${SLUG}.md`;
+  const live = fileOf((await commits())[1], path);
+  const theirs = live.replace('## What to do next', 'A line another person published.\n\n## What to do next');
+  const noDraft = () => {
+    const db = new DatabaseSync(join(server.dataDir, 'cms.sqlite'));
+    db.prepare('DELETE FROM draft_versions WHERE draft_id IN (SELECT id FROM drafts WHERE live_slug = ?)').run(SLUG);
+    db.prepare('DELETE FROM drafts WHERE live_slug = ?').run(SLUG);
+    db.close();
+  };
+  const asks = win.getByText('A newer version was saved on another computer.');
+  const type = async (text: string) => {
+    await body().click();
+    await win.keyboard.press('Control+End');
+    await win.keyboard.insertText(text);
+  };
+  const toList = async () => {
+    await win.getByRole('button', { name: 'All posts' }).click();
+    await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
+  };
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await openPost(SLUG);
+  await dev('/__dev/github/move-head', { files: { [path]: theirs } });
+  await type('\n\nMy line on the old text.');
+  await expect(asks).toBeVisible({ timeout: 20_000 });
+  await expect(win.getByRole('button', { name: 'Update', exact: true })).toBeDisabled();
+  await win.getByRole('button', { name: 'Reload', exact: true }).click();
+  await expect(asks).toHaveCount(0);
+  await expect(body()).not.toContainText('My line on the old text.');
+  // the draft holds their text, untouched: the server does not call that a change, so none is listed
+  expect(await win.evaluate((s) => (window as any).e2eCall('posts.get', { slug: s }).then((r: any) => [r.data.draft, r.data.live.body.includes('A line another person published.')]), SLUG)).toEqual([null, true]);
+  await toList();
+  noDraft();
+
+  // the same with text written while the server was out of reach, and the post changed before it was opened again
+  await openPost(SLUG);
+  await dev('/__dev/fail', { path: '/v1/sites/mayobe/drafts', count: 20 });
+  await type('\n\nMy line written offline.');
+  await win.getByRole('button', { name: 'All posts' }).click();
+  await win.getByRole('dialog').getByRole('button', { name: 'Leave' }).click();
+  await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
+  await dev('/__dev/fail', { path: '/v1/sites/mayobe/drafts', count: 0 });
+  await dev('/__dev/github/move-head', { files: { [path]: theirs.replace('another person published', 'another person published today') } });
+  await openPost(SLUG);
+  await expect(asks).toBeVisible({ timeout: 20_000 });
+  await expect(win.getByRole('button', { name: 'Update', exact: true })).toBeDisabled();
+  await win.getByRole('button', { name: 'Keep mine' }).click();
+  await expect(win.getByTestId('save-state')).toHaveText('Saved', { timeout: 20_000 });
+  expect(await win.evaluate((s) => (window as any).e2eCall('posts.get', { slug: s }).then((r: any) => r.data.draft.body), SLUG)).toContain('My line written offline.');
+  expect((await commits()).length).toBe(2);
+  await toList();
+  noDraft();
+  await dev('/__dev/github/move-head', { files: { [path]: live } });
+  await openPost(SLUG);
+});
+
 test('another conflict: "Start again from the live version" asks, then the draft holds the live text', async () => {
   test.setTimeout(180_000);
   await win.getByRole('button', { name: 'All posts' }).click();

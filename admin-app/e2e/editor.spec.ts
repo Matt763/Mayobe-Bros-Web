@@ -149,7 +149,8 @@ test('opening a published post and leaving it untouched makes no draft; the firs
   // open it, type nothing, go back: nothing was made on the server
   await openIt();
   await expect(win.getByRole('button', { name: 'Save draft', exact: true })).toBeDisabled();
-  await win.getByRole('button', { name: 'All posts' }).click();
+  // the menu's Posts brings the list back too (it did nothing while an editor was open)
+  await win.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Posts', exact: true }).click();
   await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
   const afterOpen = await rowOf('internship');
   expect(afterOpen!.status, 'opening a post must not make it a draft').toBe('live');
@@ -162,8 +163,8 @@ test('opening a published post and leaving it untouched makes no draft; the firs
   await body().click();
   await win.keyboard.press('Control+End');
   await win.keyboard.insertText(' Edited.');
-  await expect(saveState()).toHaveText('Saved', { timeout: 15_000 });
-  await win.getByRole('button', { name: 'All posts' }).click();
+  // at once, before the autosave: the menu saves first, then shows the list
+  await win.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Posts', exact: true }).click();
   await expect(win.getByRole('heading', { name: 'Posts', level: 1 })).toBeVisible();
   const afterEdit = await rowOf('internship');
   expect(afterEdit!.status).toBe('live+draft');

@@ -421,10 +421,12 @@ test('owner: every screen passes contrast in light and dark; pictures of each', 
   await expect(win.getByRole('button', { name: /^Unpublish / }).first()).toBeFocused();
   await win.keyboard.press('Tab');
   await expect(win.getByRole('button', { name: /^Delete / }).first()).toBeFocused();
+  // read-only posts above it have no More, so it need not be the first row
+  const rowNow = await more.evaluate((b) => [...document.querySelectorAll('table tbody tr')].indexOf(b.closest('tr')!));
   await win.keyboard.press('Tab');
   await expect(win.locator('#post-menu')).toHaveCount(0);
   await expect(more).toHaveAttribute('aria-expanded', 'false');
-  expect(await win.evaluate(() => !!document.activeElement?.closest('table tbody tr:nth-child(2)'))).toBe(true);
+  expect(await win.evaluate(() => [...document.querySelectorAll('table tbody tr')].indexOf(document.activeElement?.closest('tr') as HTMLTableRowElement))).toBe(rowNow + 1);
 
   for (const [menu, heading, name] of [
     ['Team', 'Team', 'owner-team'],

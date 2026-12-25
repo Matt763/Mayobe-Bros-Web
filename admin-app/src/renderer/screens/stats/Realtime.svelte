@@ -157,7 +157,7 @@
         Waiting for the first figures.
       {/if}
     </p>
-    <Button size="sm" icon="refresh-cw" onclick={refresh} disabled={(loading && first) || limited} data-testid="realtime-refresh">Refresh</Button>
+    <Button size="sm" icon="refresh-cw" onclick={refresh} disabled={loading && first} data-testid="realtime-refresh">Refresh</Button>
   </div>
 
   {#if counting}
