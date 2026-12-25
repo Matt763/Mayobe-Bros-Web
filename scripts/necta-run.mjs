@@ -119,6 +119,15 @@ export async function checkSite(site) {
   if (stdout.trim()) throw new Error(`${site} has uncommitted changes: use a clean checkout (--site)`);
 }
 
+/** The day of the post: `day`, but an earlier year than one on the site is dated a day before the year after it, so the newest results stay on top. */
+export function postDate(site, cat, year, day) {
+  for (let y = year + 1; y <= year + 30; y++) {
+    const f = path.join(site, 'content/posts', `necta-${cat}-results-${y}.md`), d = fs.existsSync(f) && /^date: (\d{4}-\d{2}-\d{2})/m.exec(fs.readFileSync(f, 'utf8'))?.[1];
+    if (d) return new Date(Date.parse(`${d}T00:00:00Z`) - (y - year) * 864e5).toISOString().slice(0, 10);
+  }
+  return day;
+}
+
 /** Every step for one exam. Returns the report that is also written to <run>/result.json. */
 export async function prepare(opts) {
   const m = /\/results\/(\d{4})\/([a-z]+)\//.exec(opts.index || '');
@@ -253,7 +262,7 @@ export async function prepare(opts) {
       report.cover = cover;
       const art = await serveFolder(path.join(site, 'scripts/tools'));
       try {
-        await tool({ ART_PORT: String(art.server.address().port) }, 'scripts/tools/make-results-posts.mjs', `${cat}:${year}-${year}:${cover.palette}/${cover.layout}`, '--date', opts.date || new Date().toISOString().slice(0, 10));
+        await tool({ ART_PORT: String(art.server.address().port) }, 'scripts/tools/make-results-posts.mjs', `${cat}:${year}-${year}:${cover.palette}/${cover.layout}`, '--date', postDate(site, cat, year, opts.date || new Date().toISOString().slice(0, 10)));
       } finally { art.server.close(); }
       if (!art.sent.includes('/results-post-art.html') || art.missing.length) throw new Error(`The cover was not drawn from its own page (${art.missing.join(', ') || 'never asked for'})`);
       await tool('scripts/build.mjs');

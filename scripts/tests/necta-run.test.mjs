@@ -15,7 +15,7 @@ import { checkCounts, checkDownload, checkColumns, checkPrivacy, checkPass, site
 import { execFileSync } from 'node:child_process';
 import http from 'node:http';
 import zlib from 'node:zlib';
-import { checkSite, checkFonts, prepare } from '../necta-run.mjs';
+import { checkSite, checkFonts, postDate, prepare } from '../necta-run.mjs';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'necta-run-'));
 const row = (cells) => `<TR>${cells.map((c) => `<TD><FONT FACE="Arial"><P>${c}</FONT></TD>`).join('')}</TR>`;
@@ -301,4 +301,17 @@ test('a school list that grew between the looks stops the run; the next run star
 test('a machine without the cover\'s fonts is refused', async () => {
   await checkFonts(async (f) => f);
   await assert.rejects(checkFonts(async (f) => (f === 'Liberation Serif' ? 'DejaVu Serif' : f)), /Liberation Serif/);
+});
+
+test('an earlier year\'s post is dated a day before the next year\'s, so the newest results stay on top; a new year gets the day itself', () => {
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'dates-')), posts = path.join(site, 'content/posts');
+  fs.mkdirSync(posts, { recursive: true });
+  const put = (y, d) => fs.writeFileSync(path.join(posts, `necta-gatce-results-${y}.md`), `---\ntitle: X\ndate: ${d}\n---\n`);
+  put(2026, '2026-12-25');
+  assert.equal(postDate(site, 'gatce', 2027, '2027-12-20'), '2027-12-20');
+  assert.equal(postDate(site, 'gatce', 2025, '2026-12-26'), '2026-12-24');
+  assert.equal(postDate(site, 'gatce', 2024, '2026-12-26'), '2026-12-23'); // whichever of the two is made first
+  put(2025, '2026-12-24');
+  assert.equal(postDate(site, 'gatce', 2024, '2026-12-26'), '2026-12-23');
+  assert.equal(postDate(site, 'csee', 2026, '2026-12-26'), '2026-12-26');
 });

@@ -21,7 +21,8 @@ import { resultsDigestEmail } from '../../worker/src/mail-templates.js';
 import { eventKey } from '../../worker/src/stats.js';
 
 const page = (f) => fs.readFileSync(new URL(`./fixtures/diploma/${f}`, import.meta.url), 'utf8');
-const CATS = fs.readFileSync(new URL('../../content/categories.json', import.meta.url), 'utf8');
+// the website's own file as it was before its first added label (GATCE went live on 2026-12-25)
+const CATS = (() => { const o = JSON.parse(fs.readFileSync(new URL('../../content/categories.json', import.meta.url), 'utf8')), r = X.resultsLabel(o); r.sections = r.sections.filter((s) => s.slug !== 'gatce'); return JSON.stringify(o, null, 2) + '\n'; })();
 const GATCE = { cat: 'gatce', reads: 'dsee', ...X.suggestLabel('gatce', 'dsee') };
 const INDEX = 'https://onlinesys.necta.go.tz/results/2031/gatce/index.htm';
 const b64 = (s) => Buffer.from(s).toString('base64');

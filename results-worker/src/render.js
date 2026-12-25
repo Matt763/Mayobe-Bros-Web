@@ -6,7 +6,7 @@
 import { centreSectionHtml, statCardsHtml, centreRowHtml } from '../../scripts/lib/results-app.mjs';
 import { EXAMS, LEVELS, MIN_SAT, PER_PAGE, TITLE_PX, esc, fmt, hash, letterSlug, pct, pct1, titleWidth } from './util.js';
 import { stats } from '../../js/results-codec.js';
-import { PROFILES, profileOf, subjectLabel } from '../../js/results-app.js';
+import { PROFILES, pillLines, profileOf, subjectLabel } from '../../js/results-app.js';
 import { readsLike } from './exams.js';
 import { displayName } from './names.js';
 
@@ -113,7 +113,7 @@ function crumbsHtml() { return ''; } // no visible breadcrumb line in the hero (
 function hero({ crumbs, eyebrow, h1, lead, stats: st }) { // no note line in the hero (owner's request, 2026-11-10): every page states that the site is independent lower down
   const dl = st && st.length ? statCardsHtml(st.map(([k, v]) => ({ label: k, value: v })), esc) : '';
   return `<section class="rs-hero" data-rs-hero><div class="rs-wrap">
-<p class="rs-eyebrow" data-rs-eyebrow><span class="rs-eyebrow-t">${esc(eyebrow)}</span></p>
+<p class="rs-eyebrow" data-rs-eyebrow><span class="rs-eyebrow-t">${pillLines(eyebrow).map((l) => `<span class="rs-eyebrow-l">${esc(l)}</span>`).join(' ')}</span></p>
 <h1 class="rs-h1" data-rs-title>${esc(h1)}</h1>
 <p class="rs-lead" data-rs-lead>${esc(lead)}</p>
 ${dl}

@@ -32,6 +32,14 @@ export function newOnes(links, exams, year) {
   }).sort((a, b) => b.slice(-4) - a.slice(-4) || a.localeCompare(b));
 }
 
+/** The two years before the newest one of an exam whose label the owner added: NECTA links only the newest, and the site began with that one. */
+export function olderOnes(exams) {
+  return [...new Set(exams.filter((e) => e.label).map((e) => e.cat))].flatMap((cat) => {
+    const have = exams.filter((e) => e.cat === cat).map((e) => e.year), top = Math.max(...have);
+    return [top - 1, top - 2].filter((y) => !have.includes(y)).map((y) => `${cat}-${y}`);
+  });
+}
+
 /**
  * Which known exam is an unknown one like? Its list is read with every reader there is, and then its first and last page: what the readers know can
  * become a label of the website (scripts/lib/results-exams.mjs). { reads: '' } when nothing fits. `page` = the check's own way to NECTA.
@@ -95,13 +103,14 @@ export async function runCheck(env, deps, ticket) {
     if (silent === FRONT.length) { await end(env, ticket, deps.now(), false, 'NECTA\'s website did not answer. Try again later.'); return true; }
     // both answered and link to no results at all: the pages have changed, and "nothing new" would be a guess
     if (!Object.keys(links).length) { await end(env, ticket, deps.now(), false, 'NECTA\'s front page has changed and could not be read. Look at NECTA\'s website yourself, and tell Claude.'); return true; }
-    const now = new Date(deps.now()).getUTCFullYear(), fresh = newOnes(links, live.exams, now), kept = [];
+    const now = new Date(deps.now()).getUTCFullYear(), older = olderOnes(live.exams), fresh = newOnes(links, live.exams, now), kept = [];
+    for (const id of older) { const [cat, y] = id.split('-'); links[id] ??= `https://${NECTA_HOSTS[0]}/results/${y}/${cat}/index.htm`; }
     const had = new Map((await env.DB.prepare('SELECT * FROM necta_found').all()).results.map((f) => [f.exam, f]));
     let unread = 0, looked = 0;
-    for (const id of fresh.sort((a, b) => had.has(a) - had.has(b))) { // the ones not seen before come first
+    for (const id of [...fresh.sort((a, b) => had.has(a) - had.has(b)), ...older]) { // the ones not seen before come first, earlier years last
       const [cat] = id.split('-'), before = live.exams.filter((e) => e.cat === cat).sort((a, b) => b.year - a.year)[0];
       const known = had.get(id);
-      let def = null, address = links[id], html = null, schools = null, reads = knownExam(cat) ? '' : known?.reads || '';
+      let def = null, address = links[id], html = null, schools = null, reads = knownExam(cat) ? '' : known?.reads || (older.includes(id) && before.label.reads) || '';
       try { def = examDef(id, address, reads); } catch { /* an exam nobody knows yet: likeWhat() */ }
       if (known?.ignored_at || looked++ >= NEW_MAX) { if (known) kept.push(id); continue; } // its turn comes at a later check
       {
@@ -120,7 +129,7 @@ export async function runCheck(env, deps, ticket) {
       kept.push(id);
       const guess = def && !schools && before ? 1 : 0;
       await env.DB.prepare(`INSERT INTO necta_found (exam, address, schools, guess, first_at, told_at, reads) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-        ON CONFLICT(exam) DO UPDATE SET address = excluded.address, schools = excluded.schools, guess = excluded.guess, reads = excluded.reads`).bind(id, address, guess ? before.total : schools, guess, deps.now(), by ? deps.now() : null, reads).run(); // the owner who pressed the button sees it: no email
+        ON CONFLICT(exam) DO UPDATE SET address = excluded.address, schools = excluded.schools, guess = excluded.guess, reads = excluded.reads`).bind(id, address, guess ? before.total : schools, guess, deps.now(), by || older.includes(id) ? deps.now() : null, reads).run(); // the owner who pressed the button sees it, and an earlier year is no news: no email
     }
     const on = new Set(live.exams.map((e) => e.id));
     for (const { exam } of (await env.DB.prepare('SELECT exam FROM necta_found').all()).results) if (on.has(exam) || (!silent && !unread && !kept.includes(exam))) await env.DB.prepare('DELETE FROM necta_found WHERE exam = ? AND (ignored_at IS NULL OR ?)').bind(exam, on.has(exam) ? 1 : 0).run();

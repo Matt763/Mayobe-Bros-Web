@@ -15,7 +15,7 @@
 //     cacheKey     short string added as ?v= to the data requests
 //     path         the page's own address (data-path); defaults to /post/educational/results/<slug>/
 
-import { profileOf } from '../../js/results-app.js';
+import { pillLines, profileOf } from '../../js/results-app.js';
 import { EXAMS, LEVELS } from '../../results-worker/src/util.js';
 import { readsLike } from '../../results-worker/src/exams.js';
 
@@ -233,7 +233,7 @@ export function resultsAppHtml(post, ctx) {
     : pending ? `The ${x.CAT} ${x.year} results are being added to this site.` : `The ${x.CAT} ${x.year} results are not on this site.`;
 
   const hero = `<section class="rs-hero" data-rs-hero><div class="rs-wrap">
-<p class="rs-eyebrow" data-rs-eyebrow><span class="rs-eyebrow-t">${e(x.name)}</span></p>
+<p class="rs-eyebrow" data-rs-eyebrow><span class="rs-eyebrow-t">${pillLines(x.name).map((l) => `<span class="rs-eyebrow-l">${e(l)}</span>`).join(' ')}</span></p>
 <h1 class="rs-h1" data-rs-title>${e(title)}</h1>
 <p class="rs-lead" data-rs-lead>${e(lead)}</p>
 ${statsHtml}

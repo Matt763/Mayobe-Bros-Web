@@ -144,6 +144,7 @@ test('a second app instance accepts the invite and sets up; its menu has no Team
   await win.getByRole('textbox', { name: 'Email OTP', exact: true }).fill(await nextCode(PUB_EMAIL, seen, outbox));
   await win.getByRole('button', { name: 'Accept invite', exact: true }).click();
   await expect(win.getByRole('heading', { name: 'Turn on the authenticator' })).toBeVisible({ timeout: 20_000 });
+  await expect(win.getByTestId('totp-secret')).not.toBeEmpty({ timeout: 20_000 }); // the heading is there before the server has sent the key
   pubSecret = (await win.getByTestId('totp-secret').innerText()).replace(/\s+/g, '');
   await win.getByRole('textbox', { name: 'Authenticator OTP', exact: true }).fill(await phoneCode(pubSecret, pubClock));
   await win.getByRole('button', { name: 'Turn on' }).click();

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { setup, start } from '../../necta-worker/dev/world.mjs';
 import { runnerApi } from '../../necta-worker/src/runner-api.js';
 import { claim, due } from '../../necta-worker/src/state.js';
-import { askCheck, checkFailed, quietCheck, linksOf, newOnes, EVERY_MS, LEASE_MS } from '../../necta-worker/src/check.js';
+import { askCheck, checkFailed, quietCheck, linksOf, newOnes, olderOnes, EVERY_MS, LEASE_MS } from '../../necta-worker/src/check.js';
 import { tellOwner } from '../../necta-worker/src/tell.js';
 
 const T = Date.parse('2027-01-10T08:00:00Z');
@@ -169,4 +169,33 @@ test('a stop and a ready preview are told once each, and again only for a new st
   await set('needs attention', 'Why.', 2); await tellOwner(x.env, x.deps);
   await set('ready to preview', '', 3); await tellOwner(x.env, x.deps); await tellOwner(x.env, x.deps);
   assert.deepEqual(x.told.map((t) => t.kind), ['needs attention', 'needs attention', 'ready to preview']);
+});
+
+const LABEL = { reads: 'dsee', name: 'Grade A Teachers Certificate Examination' };
+const COLLEGES = '<A HREF="results/504.htm">504 KATOKE TEACHERS\' COLLEGE</A>\n<A HREF="results/506.htm">506 MARANGU TEACHERS\' COLLEGE</A>';
+const GATCE = (y, h = 'onlinesys') => `https://${h}.necta.go.tz/results/${y}/gatce/index.htm`;
+const WITH = [...LIVE, { id: 'gatce-2026', cat: 'gatce', year: 2026, total: 12, label: LABEL }];
+test('the two years before an added exam are offered, those of every other exam are not', () => {
+  assert.deepEqual(olderOnes(WITH), ['gatce-2025', 'gatce-2024']);
+  assert.deepEqual(olderOnes([...WITH, { ...WITH.at(-1), id: 'gatce-2025', year: 2025 }]), ['gatce-2024']);
+  assert.deepEqual(olderOnes([2027, 2026, 2025, 2024].map((year) => ({ id: `gatce-${year}`, cat: 'gatce', year, label: LABEL }))), []);
+  assert.deepEqual(olderOnes(LIVE), []);
+});
+test('an earlier year of an added exam: found with its number of colleges and what it is read like, one request each, no email', async () => {
+  const x = world({ www: a('onlinesys', 2026, 'gatce'), live: WITH, pages: { [GATCE(2025)]: COLLEGES, [GATCE(2024, 'matokeo')]: COLLEGES } });
+  const c = await x.check(null);
+  assert.deepEqual([c.ok, c.note], [1, '']);
+  assert.deepEqual((await x.found()).map((f) => [f.exam, f.address, f.schools, f.reads, f.told_at !== null]), [['gatce-2024', GATCE(2024, 'matokeo'), 2, 'dsee', true], ['gatce-2025', GATCE(2025), 2, 'dsee', true]]);
+  assert.equal(x.necta().length, 5); // two front pages, 2025, and 2024 on both servers
+  await tellOwner(x.env, x.deps);
+  assert.equal(x.told.length, 0);
+});
+test('an earlier year NECTA does not have any more is not offered, and one put aside costs no request', async () => {
+  const x = world({ www: a('onlinesys', 2026, 'gatce'), live: WITH, pages: { [GATCE(2025)]: COLLEGES } });
+  await x.check();
+  assert.deepEqual((await x.found()).map((f) => f.exam), ['gatce-2025']);
+  await x.env.DB.prepare("UPDATE necta_found SET ignored_at = 1 WHERE exam = 'gatce-2025'").run();
+  const n = x.necta().length; await x.check();
+  assert.ok(!x.necta().slice(n).some((l) => l.url === GATCE(2025)));
+  assert.equal((await x.found()).length, 1);
 });

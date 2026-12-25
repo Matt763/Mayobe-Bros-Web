@@ -509,11 +509,11 @@ a.rs-chip.rs-page { justify-content: center; }
 .rs-hero .rs-h1 { text-wrap: balance; }
 .rs-hero .rs-lead { text-wrap: pretty; color: color-mix(in srgb, #fff 90%, #0b1220); }
 .rs-hero .rs-lead-bit { display: inline-block; }
-/* The exam label (for example CERTIFICATE OF SECONDARY EDUCATION EXAMINATION). Its pill is drawn by the text itself (an inline span, one rounded box per line),
-   so it is exactly as wide as its words: one pill when it fits, and when more words make it wrap, each line has its own pill hugging that line (text-wrap: balance
-   keeps the lines near equal). A box around wrapped text always stays as wide as the space it has, which is what made the pill too wide on phones. */
-.rs-hero .rs-eyebrow:has(.rs-eyebrow-t) { --ls: 0.14em; --px: 1.1rem; display: block; max-width: 100%; margin-bottom: 0.55rem; padding: 0; border: 0; border-radius: 0; background: none; line-height: 3.2; letter-spacing: var(--ls); text-wrap: balance; }
-.rs-hero .rs-eyebrow-t { display: inline; padding: 0.8em var(--px) 0.8em calc(var(--px) + var(--ls)); border: 1px solid rgb(255 255 255 / 0.5); border-radius: 999px; background: rgb(255 255 255 / 0.14); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+/* The exam label (for example CERTIFICATE OF SECONDARY EDUCATION EXAMINATION) is ONE pill (owner, 2026-12-25; it was one for each line). A box around wrapped
+   text stays as wide as the space it has, so a long name comes as two .rs-eyebrow-l lines (pillLines in js/results-app.js): beside each other where there is
+   room, under each other on phones, and the pill hugs the longer one. Pages made before that hold plain text: their pill is kept near two lines wide. */
+.rs-hero .rs-eyebrow:has(.rs-eyebrow-t) { --ls: 0.14em; --px: 1.1rem; display: block; max-width: 100%; margin-bottom: 0.75rem; padding: 0; border: 0; border-radius: 0; background: none; letter-spacing: var(--ls); }
+.rs-hero .rs-eyebrow-t { display: inline-block; max-width: 100%; padding: 0.7em var(--px) 0.7em calc(var(--px) + var(--ls)); border: 1px solid rgb(255 255 255 / 0.5); border-radius: 1.5rem; background: rgb(255 255 255 / 0.14); line-height: 1.5; text-wrap: balance; }
 .rs-hero .rs-chip--dark { color: #e6eeff; background: color-mix(in srgb, #a8c8ff 12%, rgb(8 14 32 / 0.55)); }
 .rs-hero .rs-chip--dark:hover, .rs-hero .rs-chip--dark.is-pending { background: #2f55d4; }
 .rs-hero .rs-chip--dark:hover, .rs-hero .rs-chip--dark.is-pending { color: #fff; }
@@ -538,7 +538,9 @@ a.rs-chip.rs-page { justify-content: center; }
   .rs-hero .rs-lead:has(.rs-lead-bit) { display: flex; flex-direction: column; align-items: center; gap: 0.1rem; }
   .rs-hero .rs-lead-dot { display: none; }
   .rs-hero .rs-eyebrow { font-size: 0.72rem; }
-  .rs-hero .rs-eyebrow:has(.rs-eyebrow-t) { --ls: 0.1em; --px: 0.9rem; }
+  .rs-hero .rs-eyebrow:has(.rs-eyebrow-t) { --ls: 0.1em; --px: 1.1rem; }
+  .rs-hero .rs-eyebrow-l { display: block; }
+  .rs-hero .rs-eyebrow-t:not(:has(.rs-eyebrow-l)) { max-width: min(100%, 25em); }
   .rs-hero .rs-years { width: 100%; }
   .rs-hero .rs-years ul { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; max-width: 22rem; gap: 0.5rem; }
   .rs-hero .rs-years .rs-chip { width: 100%; justify-content: center; padding-inline: 0; }

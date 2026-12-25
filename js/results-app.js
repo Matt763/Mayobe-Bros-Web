@@ -43,6 +43,18 @@ export const PROFILES = {
 
 const ROMAN = ['I', 'II', 'III', 'IV', '0'];
 
+/** The exam's name in the pill above the title: a long one is cut once, between words, into the two most equal lines (phones show them under each other). */
+export function pillLines(text) {
+  const words = String(text).split(' ');
+  if (text.length <= 32 || words.length < 2) return [String(text)];
+  let best = null;
+  for (let i = 1; i < words.length; i++) {
+    const two = [words.slice(0, i).join(' '), words.slice(i).join(' ')], long = Math.max(two[0].length, two[1].length);
+    if (!best || long < best.long) best = { two, long };
+  }
+  return best.two;
+}
+
 /**
  * The reading of one exam-year. `meta` (meta.json of the exam, or null before it is loaded) says whether the aggregate is a GPA
  * (meta.gs) and which result words the data uses (meta.dw); without it the exam and year decide. `kind` is 'secondary' or 'primary'.
@@ -1002,11 +1014,11 @@ function start(root, opts = {}) {
     }
   }
 
-  // the exam label is a pill made of the text itself, so it is only as wide as its words on every line (css: "Hero text on phones and tablets")
+  // the exam label is one pill, only as wide as its longer line (css: "Hero text on phones and tablets")
   function setEyebrow(text) {
     let t = R.eyebrow.querySelector('.rs-eyebrow-t');
     if (!t) { t = h('span', { class: 'rs-eyebrow-t' }); R.eyebrow.replaceChildren(t); }
-    t.textContent = text;
+    t.replaceChildren(...pillLines(text).flatMap((l, i) => [i ? ' ' : '', h('span', { class: 'rs-eyebrow-l' }, l)]));
   }
 
   function setHero(mode, rec) {
