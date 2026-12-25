@@ -35,6 +35,8 @@ import { makeShareCards } from './lib/share.mjs';
 import { makeEmailImages, emailSpec } from './lib/email-images.mjs';
 import { licenseXml } from './lib/ai-policy.mjs';
 import { maintenanceSetting, coverOutput, checkUnpublished } from './lib/maintenance.mjs';
+import { adsDefaults, checkAds, checkForSite } from './lib/ads-config.mjs';
+import { adsAnywhere } from './lib/ads-render.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -110,6 +112,7 @@ const DEFAULTS = {
   authors: [],
   pageHeroes: {},
   adsense: { client: '', autoAds: false, sidebarSlot: '' },
+  ads: adsDefaults(), // the ads manager (Adsterra, Adcash): everything off; see scripts/lib/ads-config.mjs
   commentsApi: '',
   turnstileSiteKey: '',
   blockAiCrawlers: true,
@@ -138,6 +141,11 @@ let statsRateFile = null;
 try { statsRateFile = JSON.parse(fs.readFileSync(path.join(ROOT, 'content/stats-rate.json'), 'utf8')); } catch { statsRateFile = null; }
 const STATS = statsSetting(config.stats, statsRateFile);
 for (const [where, msg] of STATS.errors) fail(where, msg);
+// The ads manager: "ads" is replaced as a whole (never merged field by field), and anything that is not exactly the checked shape stops the build.
+{
+  const r = checkAds(config.ads);
+  for (const [where, msg] of Object.entries({ ...r.errors, ...(r.ok ? checkForSite(config.ads, 'mayobe') : {}) })) fail('site.config.json', `"ads" ${where === 'ads' ? '' : `${where}: `}${msg}`);
+}
 if (config.adsense.sidebarSlot && !/^\d{6,20}$/.test(String(config.adsense.sidebarSlot).trim())) warn('site.config.json', '"adsense.sidebarSlot" should be only the numbers of the ad unit (data-ad-slot), for example "1234567890"; the sidebar ad is left out until it is');
 /* ------------------------------------------------- results search pages (front matter `app: results`)
    The nine NECTA results posts show a search app instead of an article (docs/superpowers/specs/2026-11-10-results-app-design.md). The data is
@@ -413,6 +421,14 @@ for (const file of pageFiles) {
   });
 }
 pages.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+// The Privacy and Cookie Policies must say what the site really does: while the ads manager loads a network, their {{#ads}} part names it by
+// itself (scripts/lib/render.mjs, staticPage). An edit of those pages that lost the part would make them untrue, so nothing is built then.
+if (adsAnywhere(config.ads)) {
+  for (const slug of ['privacy-policy', 'cookie-policy']) {
+    const pg = pages.find((x) => x.slug === slug);
+    if (!pg || !/\{\{#ads\}\}[\s\S]*\{\{ad-networks\}\}[\s\S]*\{\{\/ads\}\}/.test(pg.html)) fail(`content/pages/${slug}.html`, 'ads are on, and this page has lost its {{#ads}} part with {{ad-networks}}: put it back (CLAUDE.md, "Ads manager")');
+  }
+}
 for (const a of authors) if (!a.name || !a.bio) fail('site.config.json', `each author needs "name" and "bio" (${a.name || '?'})`);
 for (const p of posts) { const m = checkAuthor(p.author, config); if (m) warn(`content/posts/${p.file}`, m); }
 
@@ -425,7 +441,7 @@ if (errors.length) {
 
 /* ------------------------------------------------------------------ build */
 const hashFile = (f) => (fs.existsSync(path.join(ROOT, f)) ? crypto.createHash('sha1').update(fs.readFileSync(path.join(ROOT, f))).digest('hex').slice(0, 8) : '');
-const versions = { 'css/style.css': hashFile('css/style.css'), 'css/results.css': hashFile('css/results.css'), 'js/results-app.js': hashFile('js/results-app.js'), 'js/results-codec.js': hashFile('js/results-codec.js'), 'js/motion.js': hashFile('js/motion.js'), 'js/site.js': hashFile('js/site.js'), 'js/engage.js': hashFile('js/engage.js'), 'js/manage.js': hashFile('js/manage.js'), 'js/listen.js': hashFile('js/listen.js'), 'js/pager.js': hashFile('js/pager.js'), 'js/subscribe.js': hashFile('js/subscribe.js'), 'js/turnstile.js': hashFile('js/turnstile.js'), 'js/status-theme.js': hashFile('js/status-theme.js'), 'js/newsletter.js': hashFile('js/newsletter.js'), 'js/notfound.js': hashFile('js/notfound.js'), 'js/notfound-posts.js': hashFile('js/notfound-posts.js'), 'js/reads.js': hashFile('js/reads.js'), 'js/stats.js': hashFile('js/stats.js'), 'js/hero-video.js': hashFile('js/hero-video.js'), 'css/maintenance.css': hashFile('css/maintenance.css'), 'js/maintenance.js': hashFile('js/maintenance.js') };
+const versions = { 'css/style.css': hashFile('css/style.css'), 'css/results.css': hashFile('css/results.css'), 'js/results-app.js': hashFile('js/results-app.js'), 'js/results-codec.js': hashFile('js/results-codec.js'), 'js/motion.js': hashFile('js/motion.js'), 'js/site.js': hashFile('js/site.js'), 'js/engage.js': hashFile('js/engage.js'), 'js/manage.js': hashFile('js/manage.js'), 'js/listen.js': hashFile('js/listen.js'), 'js/pager.js': hashFile('js/pager.js'), 'js/subscribe.js': hashFile('js/subscribe.js'), 'js/turnstile.js': hashFile('js/turnstile.js'), 'js/status-theme.js': hashFile('js/status-theme.js'), 'js/newsletter.js': hashFile('js/newsletter.js'), 'js/notfound.js': hashFile('js/notfound.js'), 'js/notfound-posts.js': hashFile('js/notfound-posts.js'), 'js/reads.js': hashFile('js/reads.js'), 'js/stats.js': hashFile('js/stats.js'), 'js/hero-video.js': hashFile('js/hero-video.js'), 'css/maintenance.css': hashFile('css/maintenance.css'), 'js/maintenance.js': hashFile('js/maintenance.js'), 'css/ads.css': hashFile('css/ads.css'), 'js/ads.js': hashFile('js/ads.js'), 'js/ads-video.js': hashFile('js/ads-video.js') };
 if (manifestChanged && !NO_WRITE) fs.writeFileSync(manifestFile, `${JSON.stringify(resultsManifest, null, 2)}\n`);
 // Topic photographs: assets/img/topics/<name>-<width>.webp -> { name: [1280, 2560, 3840] }
 const heroSets = {};

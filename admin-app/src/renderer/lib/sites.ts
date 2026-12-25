@@ -75,7 +75,7 @@ export function siteTint(id: string): string {
 /** The feature of the server a screen needs; a screen that is not here belongs to the person, not to a site. */
 const PAGE_FEATURE: Partial<Record<Page, string>> = {
   dashboard: 'posts', posts: 'posts', calendar: 'calendar', quality: 'quality',
-  site: 'settings', media: 'media', library: 'library', pages: 'pages', comments: 'comments', subscribers: 'subscribers', stats: 'stats', readiness: 'readiness',
+  site: 'settings', media: 'media', library: 'library', pages: 'pages', comments: 'comments', subscribers: 'subscribers', ads: 'ads', stats: 'stats', readiness: 'readiness',
 };
 /** Screens whose feature the first kind of site always has (they have no name of their own on the server). */
 const WITH_ALL = ['calendar', 'quality'];
@@ -84,6 +84,8 @@ const WITH_ALL = ['calendar', 'quality'];
 export function siteServes(site: SiteInfo | null, p: Page): boolean {
   // subscribers exist only on a server that lists its websites and offers this person the feature
   if (p === 'subscribers') return !!site && site.features.includes('subscribers');
+  // the ads manager: only a website whose server offers it to this person (the owner)
+  if (p === 'ads') return !!site && site.features.includes('ads');
   // the pictures library: only a website whose server offers it (the "wildlife" kind, to its owner and admins)
   if (p === 'media') return !!site && site.features.includes('media');
   // the first website's pictures (looked at by everyone who writes for it). One "Pictures" in the menu per website: a website

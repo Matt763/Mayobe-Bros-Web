@@ -169,6 +169,10 @@ async function member(env, email, name, role, sites) {
     .bind(await seal(newTotpSecret(), env.TOTP_KEY), profile, sites ? JSON.stringify(sites) : null, r.json.me.id).run();
   return r.json.token;
 }
+const stepUpNow = async (env) => {
+  const s = await env.DB.prepare("SELECT s.id FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.role = 'owner' ORDER BY s.id DESC LIMIT 1").first();
+  await env.DB.prepare('INSERT INTO step_up (session_id, at) VALUES (?1, ?2) ON CONFLICT(session_id) DO UPDATE SET at = excluded.at').bind(s.id, Date.now()).run();
+};
 const audits = async (env, like) => (await env.DB.prepare('SELECT action, target, detail_json FROM audit WHERE action LIKE ? ORDER BY id').bind(like).all()).results;
 const revOf = async (values) => (await sha256Hex(JSON.stringify(values))).slice(0, 32);
 const textOf = (fake, path) => fake.files.get(path);
@@ -245,7 +249,7 @@ test('roles: a publisher is refused on settings, pictures and reactions; another
   assert.equal((await call(env, 'GET', '/v1/media', { token: owner })).status, 404);
 
   const feats = async (token) => Object.fromEntries((await call(env, 'GET', '/v1/sites', { token })).json.sites.map((s) => [s.id, s.features]));
-  assert.deepEqual(await feats(owner), { mayobe: ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'library', 'subscribers', 'ai'], wildlife: ['posts', 'audience', 'comments', 'settings', 'media', 'ai'] });
+  assert.deepEqual(await feats(owner), { mayobe: ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'library', 'subscribers', 'ai', 'ads'], wildlife: ['posts', 'audience', 'comments', 'settings', 'media', 'ai', 'ads'] });
   assert.deepEqual((await feats(admin)).wildlife, ['posts', 'audience', 'comments', 'settings', 'media', 'ai']);
   assert.deepEqual((await feats(pub)).wildlife, ['posts', 'ai']);
   assert.deepEqual((await feats(pub)).mayobe, ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'library', 'ai'], 'the first website offers what it always did');
@@ -272,7 +276,8 @@ test('GET settings: every group with its values and their fingerprint, and the l
   assert.equal(mayobe.requests.filter((q) => q.op).length, before, 'the first website\'s repository is not read');
   assert.equal(r.json.kind, 'wildlife');
   assert.deepEqual(Object.keys(r.json.groups), ['details', 'social', 'home', 'slides', 'videos', 'categories']);
-  assert.deepEqual(WILDLIFE_GROUP_NAMES, Object.keys(r.json.groups));
+  // the ads manager is one more group, shown to the owner only (scripts/tests/cms-ads.test.mjs)
+  assert.deepEqual(WILDLIFE_GROUP_NAMES, [...Object.keys(r.json.groups), 'ads']);
   assert.deepEqual(Object.fromEntries(Object.entries(r.json.groups).map(([k, g]) => [k, g.label])), {
     details: 'Site details', social: 'Social links', home: 'Home page', slides: 'Home page slides', videos: 'Videos', categories: 'Categories and labels',
   });
@@ -1141,6 +1146,7 @@ test('the dev server\'s made-up Wildlife repository works with every one of thes
   assert.deepEqual(got.json.options.posts.map((p) => p.title), ['Dev Baobab (Adansonia digitata)', 'Dev Barn Owl (Tyto alba)', 'Dev Lion (Panthera leo)']);
   // every form, sent back as it was opened, is within the rules and changes nothing
   for (const g of WILDLIFE_GROUP_NAMES) {
+    if (g === 'ads') await stepUpNow(env); // the one group that asks for a fresh authenticator OTP
     const r = await save(env, owner, g, () => {});
     assert.deepEqual(r.json, { state: 'unchanged', group: g }, g);
   }

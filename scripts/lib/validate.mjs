@@ -119,6 +119,9 @@ export function checkAuthor(author, config) {
   return null;
 }
 
+/** A written text can never hold a slot of the ads manager: js/ads.js fills whatever carries these attributes, and only the build prints them. */
+export const noOwnSlots = (html) => html.replace(/data-ads-/gi, 'data-x-');
+
 /**
  * What the build works out from a post's body: the HTML (h1 turned into h2, ids on h2/h3), the table of contents, the plain text and the word count.
  * `localize(html)` is the build's localizeHtml (picture sizes, base path); it needs file access, so the build passes it in and the CMS leaves the default.
@@ -126,6 +129,7 @@ export function checkAuthor(author, config) {
 export function bodyFacts(body, isHtml, localize = (h) => h) {
   let html = isHtml ? String(body) : markdown(body);
   html = html.replace(/<(\/?)h1\b/gi, '<$1h2'); // the page title is the only <h1>
+  html = noOwnSlots(html);
   const withIds = addHeadingIds(html);
   withIds.html = localize(withIds.html);
   const text = plainText(withIds.html);

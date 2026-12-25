@@ -89,7 +89,7 @@ test('GET /v1/sites: only the owner is offered subscribers; the second website h
   const admin = await member(env, 'admin@example.com', 'Ada Admin', 'admin');
   const pub = await member(env, 'pub@example.com', 'Pia Pub', 'publisher');
   const feats = async (token) => Object.fromEntries((await call(env, 'GET', '/v1/sites', { token })).json.sites.map((s) => [s.id, s.features]));
-  assert.deepEqual(await feats(owner), { mayobe: ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'library', 'subscribers', 'ai'], wildlife: ['posts', 'audience', 'comments', 'subscribers', 'settings', 'media', 'ai'] });
+  assert.deepEqual(await feats(owner), { mayobe: ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'library', 'subscribers', 'ai', 'ads'], wildlife: ['posts', 'audience', 'comments', 'subscribers', 'settings', 'media', 'ai', 'ads'] });
   assert.deepEqual(await feats(admin), { mayobe: ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'library', 'ai'], wildlife: ['posts', 'audience', 'comments', 'settings', 'media', 'ai'] });
   assert.deepEqual((await feats(pub)).wildlife, ['posts', 'ai'], 'a publisher is offered neither the audience, the comments nor the subscribers of it');
 });
@@ -243,7 +243,7 @@ test('a second website with no readers\' Worker set up answers "not connected" a
     const owner = await member(env, 'owner@example.com', 'Olu Owner', 'owner');
     // the menu follows the addresses in SITES: a website with no address for its readers' Workers is not offered them at all
     const offered = (await call(env, 'GET', '/v1/sites', { token: owner })).json.sites.find((s) => s.id === 'wildlife').features;
-    assert.deepEqual(offered, wild === bare ? ['posts', 'audience', 'settings', 'media', 'ai'] : ['posts', 'audience', 'comments', 'subscribers', 'settings', 'media', 'ai'], why);
+    assert.deepEqual(offered, wild === bare ? ['posts', 'audience', 'settings', 'media', 'ai', 'ads'] : ['posts', 'audience', 'comments', 'subscribers', 'settings', 'media', 'ai', 'ads'], why);
     for (const [m, p, body] of ROUTES) {
       const r = await call(env, m, `${W}${p}`, { token: owner, body });
       assert.equal(r.status, 503, `${why}: ${m} ${p}`);

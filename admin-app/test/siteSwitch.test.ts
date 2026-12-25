@@ -7,7 +7,7 @@ import { PAGES } from '../src/renderer/lib/pages';
 import { navFor } from '../src/renderer/shell/nav';
 import type { Me } from '../src/renderer/lib/forms';
 
-const MAYOBE: SiteInfo = { id: 'mayobe', name: 'Mayobe Bros', origin: 'https://mayobebros.com', kind: 'mayobe', role: 'owner', features: ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'library', 'subscribers'] };
+const MAYOBE: SiteInfo = { id: 'mayobe', name: 'Mayobe Bros', origin: 'https://mayobebros.com', kind: 'mayobe', role: 'owner', features: ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'library', 'subscribers', 'ads'] };
 const WILD: SiteInfo = { id: 'wildlife', name: 'Wildlife Universe', origin: 'https://www.wildlifeuniverse.org', kind: 'wildlife', role: 'owner', features: ['posts'] };
 const owner = { role: 'owner' } as Me;
 
@@ -52,21 +52,32 @@ describe('telling sites apart at a glance', () => {
 
 describe('the screens a site has', () => {
   it('a server without a list of sites: every screen, as before; subscribers need a server that offers them', () => {
-    for (const p of PAGES) expect(siteServes(null, p), p).toBe(p !== 'subscribers' && p !== 'media' && p !== 'library' && p !== 'necta');
+    for (const p of PAGES) expect(siteServes(null, p), p).toBe(p !== 'subscribers' && p !== 'media' && p !== 'library' && p !== 'necta' && p !== 'ads');
   });
   it('account, profile, team, activity and settings belong to the person, not to a site', () => {
     const none: SiteInfo = { ...WILD, features: [] };
     for (const p of ['account', 'profile', 'team', 'activity', 'settings', 'share'] as const) expect(siteServes(none, p), p).toBe(true);
-    for (const p of ['dashboard', 'posts', 'calendar', 'quality', 'site', 'pages', 'comments', 'subscribers', 'necta', 'stats', 'readiness'] as const) expect(siteServes(none, p), p).toBe(false);
+    for (const p of ['dashboard', 'posts', 'calendar', 'quality', 'site', 'pages', 'comments', 'subscribers', 'necta', 'ads', 'stats', 'readiness'] as const) expect(siteServes(none, p), p).toBe(false);
   });
   it('a site that only has posts shows the writing screens and hides the rest', () => {
     expect(PAGES.filter((p) => siteServes(WILD, p))).toEqual(['dashboard', 'posts', 'team', 'activity', 'settings', 'account', 'profile', 'share']);
     expect(PAGES.filter((p) => siteServes(MAYOBE, p))).toEqual(PAGES.filter((p) => p !== 'media')); // Pictures: the library of the other kind of website
   });
+  it('Ads: only a website whose server offers it to this person, whatever its kind', () => {
+    expect(siteServes(MAYOBE, 'ads')).toBe(true);
+    expect(siteServes({ ...MAYOBE, features: MAYOBE.features.filter((f) => f !== 'ads') }, 'ads')).toBe(false);
+    expect(siteServes(WILD, 'ads')).toBe(false);
+    expect(siteServes({ ...WILD, features: ['posts', 'settings', 'ads'] }, 'ads')).toBe(true);
+    expect(siteServes(null, 'ads')).toBe(false);
+    // from a website with Ads to one without: the screen that opens is one the new website has
+    expect(pickLanding(owner, WILD, 'ads')).toBe('dashboard');
+    expect(pickLanding(owner, { ...WILD, features: ['posts', 'ads'] }, 'ads')).toBe('ads');
+    expect(pickLanding({ role: 'admin' } as Me, { ...WILD, features: ['posts', 'ads'] }, 'ads')).toBe('dashboard');
+  });
   it('the menu follows the site', () => {
     const ids = (s: SiteInfo | null) => navFor(owner, undefined, s).flatMap((x) => x.items.map((i) => i.id));
     expect(ids(WILD)).toEqual(['dashboard', 'share', 'posts', 'team', 'activity', 'settings', 'account', 'profile']);
-    expect(ids(null)).toEqual(ids(MAYOBE).filter((p) => p !== 'subscribers' && p !== 'library' && p !== 'necta')); // both need a server that offers them
+    expect(ids(null)).toEqual(ids(MAYOBE).filter((p) => p !== 'ads' && p !== 'subscribers' && p !== 'library' && p !== 'necta')); // these need a server that offers them
   });
   it('the screen shown after a switch: the one that was open when the new site has it, else its first one', () => {
     expect(pickLanding(owner, WILD, 'posts')).toBe('posts');

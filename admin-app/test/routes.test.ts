@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { ADS_VALUE, AD_PAGES, AD_PLACEMENTS, AD_POOL_MAX, AD_SPOTS, AD_VERIFY_MAX, AD_VIDEO_LIMITS } from '../src/main/adsValue';
 import { ROUTES, SITE_GROUPS, STATS_RANGES, STATS_SORTS, STATS_DIMS, STATS_SEARCH_BY, type RouteName } from '../src/main/routes';
 import { createApi, cmsBaseUrl, MAX_RESPONSE } from '../src/main/api';
 
@@ -214,8 +215,10 @@ describe('call', () => {
     const { api, fetch } = await signedIn();
     // the first website's groups (settings-schema.js) and the "wildlife" kind's (wildlife-site.js WILDLIFE_GROUPS)
     const wildGroups = Object.keys((await import(fileURLToPath(new URL('../site/cms-worker/src/wildlife-site.js', import.meta.url))) as { WILDLIFE_GROUPS: Record<string, unknown> }).WILDLIFE_GROUPS);
-    expect(wildGroups).toEqual(['details', 'social', 'home', 'slides', 'videos', 'categories']);
-    const groups = [...new Set(['details', 'contact', 'home', 'construction', 'switches', ...wildGroups])];
+    expect(wildGroups).toEqual(['details', 'social', 'home', 'slides', 'videos', 'categories', 'ads']);
+    const mayobeGroups = Object.entries((await import(fileURLToPath(new URL('../site/cms-worker/src/settings-schema.js', import.meta.url))) as { GROUPS: Record<string, { own?: boolean }> }).GROUPS).filter(([, g]) => !g.own).map(([k]) => k);
+    expect(mayobeGroups).toEqual(['details', 'contact', 'home', 'construction', 'switches', 'ads']);
+    const groups = [...new Set([...mayobeGroups, ...wildGroups])];
     expect([...SITE_GROUPS].sort()).toEqual([...groups].sort());
     for (const group of groups) {
       fetch.mockResolvedValueOnce(jsonRes({ state: 'unchanged', group }));
@@ -224,6 +227,68 @@ describe('call', () => {
     expect(fetch).toHaveBeenCalledTimes(groups.length);
     for (const group of ['adsense', 'media', '', '../details', 'Details']) await expect(api.call('site.put', { group }, { rev: 'a'.repeat(16), values: {} })).rejects.toThrow();
     expect(fetch).toHaveBeenCalledTimes(groups.length);
+  });
+
+  it("the ads setting: what the websites' own rules accept passes, a pasted tag or an unknown field never does", async () => {
+    const at = (p: string) => import(fileURLToPath(new URL(`../site/scripts/${p}`, import.meta.url)));
+    const rules = await at('lib/ads-config.mjs');
+    const fx = await at('tests/fixtures/ads-setting.mjs');
+    // the copied lists are the websites' own
+    expect([...AD_PLACEMENTS]).toEqual(Object.keys(rules.PLACEMENTS));
+    expect([...AD_PAGES]).toEqual(rules.PAGE_KINDS);
+    expect([...AD_SPOTS]).toEqual(rules.SIDE_SPOTS);
+    expect(Object.fromEntries(Object.entries(AD_VIDEO_LIMITS).map(([k, [least, most]]) => [k, { least, most }]))).toEqual(Object.fromEntries(Object.entries(rules.VIDEO_LIMITS as Record<string, { least: number; most: number }>).map(([k, l]) => [k, { least: l.least, most: l.most }])));
+    expect([AD_POOL_MAX, AD_VERIFY_MAX]).toEqual([rules.POOL_MAX, rules.VERIFY_MAX]);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const make = (change: (d: any) => void = () => {}) => { const d = structuredClone(fx.fullSetting()); change(d); return d; };
+    const good = {
+      nothing: rules.adsDefaults(),
+      everything: make(),
+      pool: make((d) => { d.layout = 'auto'; d.pool = [fx.AB(728, 90), fx.AN, fx.CB(300, 250), fx.OTHER(), { network: 'other', format: 'native', name: 'ExoClick', parts: fx.OTHER().parts }]; d.side = { phone: ['middle', 'end'], desktop: ['top', 'end', 'middle', 'low'] }; }),
+      page: make((d) => { d.auto.other = { on: true, tag: fx.OTHER_PAGE }; d.verify = [{ name: 'monetag', content: 'abc123def456' }]; }),
+      frame: make((d) => { d.pool = [{ network: 'other', format: 'banner', name: 'A-ADS', width: 300, height: 250, parts: [{ el: 'iframe', src: 'https://ad.example.net/2222222/?size=300x250', attrs: { width: '300', height: '250', scrolling: 'no' } }] }]; }),
+      short: make((d) => { delete d.units.legalEnd; }),
+      push: make((d) => { d.auto.socialBar.tag = { network: 'adcash', format: 'inpagepush', zone: '1234567', maxAds: 2 }; }),
+    };
+    for (const [name, v] of Object.entries(good)) {
+      expect(rules.checkAds(v), name).toEqual({ ok: true, errors: {} });
+      expect(ADS_VALUE.safeParse(v).success, name).toBe(true);
+    }
+    const other = (part: unknown) => make((d) => { d.pool = [{ ...fx.OTHER(), parts: [part] }]; });
+    const bad: Record<string, unknown> = {
+      text: '<script src="https://x.example.net/a.js"></script>', list: [], none: null,
+      extra: { ...make(), html: '<b>' },
+      missing: make((d) => { delete d.pool; }),
+      layout: make((d) => { d.layout = 'clever'; }),
+      amount: make((d) => { d.amount = 'max'; }),
+      page: make((d) => { d.pages.results = true; }),
+      place: make((d) => { d.units.header = { phone: null, desktop: null }; }),
+      spot: make((d) => { d.side.phone = ['middle', 'middle']; }),
+      many: make((d) => { d.pool = Array.from({ length: 31 }, (_, i) => ({ ...fx.CB(), zone: String(1000000 + i) })); }),
+      markup: make((d) => { d.pool = [{ ...fx.AB(), html: '<b>' }]; }),
+      host: make((d) => { d.pool = [{ ...fx.AB(), host: 'evil.example.com/x' }]; }),
+      http: other({ el: 'script', src: 'http://a.example.net/x.js', attrs: {} }),
+      user: other({ el: 'script', src: 'https://me@a.example.net/x.js', attrs: {} }),
+      handler: other({ el: 'script', src: 'https://a.example.net/x.js', attrs: { onload: 'run' } }),
+      style: other({ el: 'div', attrs: { style: 'position:fixed' } }),
+      own: other({ el: 'ins', attrs: { 'data-ads-slot': 'x' } }),
+      program: other({ el: 'script', text: 'alert(1)', attrs: {} }),
+      google: other({ el: 'push', list: 'adsbygoogle', value: {} }),
+      deep: other({ el: 'push', list: 'AdProvider', value: { a: { b: { c: { d: 1 } } } } }),
+      adsense: make((d) => { d.pool = [{ ...fx.OTHER(), name: 'AdSense' }]; }),
+      video: make((d) => { d.video.perVisit = 500; }),
+    };
+    for (const [name, v] of Object.entries(bad)) {
+      expect(rules.checkAds(v).ok, name).toBe(false);
+      expect(ADS_VALUE.safeParse(v).success, name).toBe(false);
+    }
+    // and on the way out: refused before any request, whatever the group named beside it
+    const { api, fetch } = await signedIn();
+    for (const group of ['ads', 'details'] as const) await expect(api.call('site.put', { group }, { rev: 'a'.repeat(16), values: { ads: bad.markup } })).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockResolvedValueOnce(jsonRes({ state: 'unchanged', group: 'ads' }));
+    expect((await api.call('site.put', { group: 'ads' }, { rev: 'a'.repeat(16), values: { ads: good.pool } })).ok).toBe(true);
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body)).values.ads).toEqual(good.pool);
   });
 
   it('refuses slugs that are not the site slug shape, before any request', async () => {

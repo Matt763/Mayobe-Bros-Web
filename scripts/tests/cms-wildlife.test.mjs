@@ -200,7 +200,7 @@ test('GET /v1/sites: the wildlife site has posts, its audience, its settings and
   const { env } = setup();
   const token = await member(env, 'owner@example.com', 'Olivia Owner', 'owner');
   const r = await call(env, 'GET', '/v1/sites', { token });
-  assert.deepEqual(r.json.sites.find((s) => s.id === 'wildlife').features, ['posts', 'audience', 'settings', 'media', 'ai']);
+  assert.deepEqual(r.json.sites.find((s) => s.id === 'wildlife').features, ['posts', 'audience', 'settings', 'media', 'ai', 'ads']);
   for (const path of ['pages', 'stats/summary', 'readiness', 'site/pictures', 'drafts/abc/media/x.webp']) {
     const x = await call(env, path.startsWith('drafts') ? 'PUT' : 'GET', `${W}/${path}`, { token });
     assert.equal(x.status, 404, path);

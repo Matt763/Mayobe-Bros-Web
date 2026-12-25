@@ -23,12 +23,13 @@ export const SITE_KINDS = ['mayobe', 'wildlife'];
 // What the app may show for a site of each kind. A feature that is not listed is refused by the Worker (404
 // not_for_this_site), so a menu entry the app hides is one the server would refuse anyway.
 const FEATURES = {
-  mayobe: ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'library', 'subscribers', 'ai'],
-  wildlife: ['posts', 'audience', 'comments', 'subscribers', 'settings', 'media', 'ai'],
+  mayobe: ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'library', 'subscribers', 'ai', 'ads'],
+  wildlife: ['posts', 'audience', 'comments', 'subscribers', 'settings', 'media', 'ai', 'ads'],
 };
 // Who is offered a feature at all (the routes enforce the same): the audience and the comments are the owner's and the
 // admins', the subscribers (readers' addresses) the owner's alone. A feature that is not named here is for everyone.
-const FEATURE_ROLES = { audience: ['owner', 'admin'], subscribers: ['owner'], media: ['owner', 'admin'] };
+// The ads manager (the settings group "ads" of either kind of website) is the owner's alone too.
+const FEATURE_ROLES = { audience: ['owner', 'admin'], subscribers: ['owner'], media: ['owner', 'admin'], ads: ['owner'] };
 // the first website has always listed comments and settings for everyone (its routes refuse a publisher)
 const WILDLIFE_ONLY_ROLES = { comments: ['owner', 'admin'], settings: ['owner', 'admin'] };
 // What another website's readers' Workers serve, and the SITES field that holds each address. Without the address the feature
@@ -163,7 +164,9 @@ export function storedSites(env, choice) {
 // The feature a content path belongs to ("posts/x" -> posts), or null when the path is not a site's (accounts, team, settings
 // of the app itself): those are never under /v1/sites/:site/.
 export function featureOfPath(rest) {
-  const [a, b] = rest.split('/');
+  const [a, b, c] = rest.split('/');
+  // the ads manager is one group of the settings with a feature of its own (only the owner is offered it)
+  if (a === 'site' && b === 'settings' && c === 'ads') return 'ads';
   if (a === 'site') return b === 'settings' ? 'settings' : b === 'pictures' ? 'pictures' : b === undefined ? 'posts' : null;
   // iucn: the Red List check of the editor (src/iucn.js)
   if (a === 'posts' || a === 'drafts' || a === 'status' || a === 'iucn') return 'posts';

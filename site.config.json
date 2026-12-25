@@ -99,6 +99,40 @@
     "sidebarSlot": ""
   },
 
+  "ads": {
+    "on": false,
+    "layout": "auto",
+    "amount": "balanced",
+    "pages": { "post": false, "home": false, "listing": false, "page": false, "papers": false, "legal": false },
+    "pool": [],
+    "units": {
+      "postTop": { "phone": null, "desktop": null },
+      "postText": { "phone": null, "desktop": null },
+      "postEnd": { "phone": null, "desktop": null },
+      "sideTop": { "phone": null, "desktop": null },
+      "sideMiddle": { "phone": null, "desktop": null },
+      "sideLow": { "phone": null, "desktop": null },
+      "sideEnd": { "phone": null, "desktop": null },
+      "homeTop": { "phone": null, "desktop": null },
+      "homeMid": { "phone": null, "desktop": null },
+      "listTop": { "phone": null, "desktop": null },
+      "listEnd": { "phone": null, "desktop": null },
+      "pageEnd": { "phone": null, "desktop": null },
+      "papersTop": { "phone": null, "desktop": null },
+      "papersEnd": { "phone": null, "desktop": null },
+      "legalEnd": { "phone": null, "desktop": null }
+    },
+    "side": { "phone": ["middle"], "desktop": ["top", "end"] },
+    "auto": {
+      "socialBar": { "on": false, "tag": null },
+      "popunder": { "on": false, "tag": null },
+      "autotag": { "on": false, "tag": null },
+      "other": { "on": false, "tag": null }
+    },
+    "video": { "on": false, "tag": null, "skipAfter": 5, "everyMinutes": 10, "perVisit": 3, "minSeconds": 60 },
+    "verify": []
+  },
+
   "verification": {
     "yandex": "66d6f591f2987283",
     "google": "",

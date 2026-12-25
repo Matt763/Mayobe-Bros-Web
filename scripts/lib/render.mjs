@@ -10,9 +10,14 @@ import { subjectYearHtml, subjectHubHtml, subjectYearMeta, subjectHubMeta, nameF
 import { papersSearchHtml } from './papers-search.mjs';
 import { aiRobotsGroups, AI_TERMS_DATE } from './ai-policy.mjs';
 import { maintenanceBodyHtml, noticeBodyHtml } from './maintenance.mjs';
+import { SIDE_SPOTS, SIDE_PLACES } from './ads-config.mjs';
+import { noOwnSlots } from './validate.mjs';
+import { adsPlan, adNetworks, verifyMeta, videoAdsOn, NO_AUTO } from './ads-render.mjs';
 // the day the Privacy and Cookie Policies began to describe the visit counter (shown as their date while stats.enabled is true)
 const STATS_POLICY_DATE = '2026-12-14';
 const STATS_POLICY_PAGES = ['privacy-policy', 'cookie-policy'];
+// The day the advertising paragraphs of the same two pages were written ({{#ads}}): their "Last updated" while the ads manager loads a network.
+const ADS_POLICY_DATE = '2026-12-25';
 
 /* ------------------------------------------------------------------ icons */
 const ICONS = {
@@ -170,6 +175,16 @@ export function createRenderer(ctx) {
   const cfToken = /^[a-f0-9]{32}$/.test(config.analytics?.cloudflareToken || '') ? config.analytics.cloudflareToken : ''; // Cloudflare Web Analytics: no cookies, so it loads for every visitor
   const gtmId = /^GTM-[A-Z0-9]{4,12}$/.test(config.analytics?.gtmId || '') ? config.analytics.gtmId : '';
 
+  // The ads manager (site.config.json "ads"; Adsterra and Adcash; rules in scripts/lib/ads-config.mjs, printing in scripts/lib/ads-render.mjs).
+  // It stands beside AdSense ("adsense", above) and shares nothing with it. adsFor(kind) is one page's plan: with ads off for that kind every
+  // slot is '' and the page comes out byte for byte as it did before. kind: one of PAGE_KINDS ('post', 'home',
+  // 'listing', 'page', 'papers', 'legal'); no other page has ads, and the exam results pages never do (they show pupils' results).
+  const adsFor = (kind, opts) => adsPlan(config.ads, kind, opts);
+  const adNames = adNetworks(config.ads); // the networks some page of the site really loads: what the policies have to name
+  const adsPop = adNames.length > 0 && Object.values(config.ads.auto).some((a) => a.on) && Object.entries(config.ads.pages).some(([k, on]) => on && !NO_AUTO.includes(k));
+  const siteChecks = verifyMeta(config.ads);
+  const adLine = (slot, indent = '') => (slot ? `\n${indent}${slot}` : '');
+
   const u = (p) => `${base}${p}`;
   // a results search page has no reading time: cards say what it is instead
   const readTime = (x, short = false) => (x.app ? (x.app.type === 'papers' ? (short ? 'Papers' : 'Past papers') : (short ? 'Results' : 'Search results')) : `${x.readingMinutes} min${short ? '' : ' read'}`);
@@ -228,7 +243,7 @@ export function createRenderer(ctx) {
      protection without a real header), and a policy cannot be checked by a test alone: after changing a host, load a post, press play on a video
      and press Accept with the browser console open. When ads are switched on (adsense.autoAds), re-test ads: Google's host list changes. */
   const adsOn = !!(adsenseId && config.adsense?.autoAds);
-  function contentSecurityPolicy(inlineScripts, bare, extraConnect = [], pdfjs = false, turnstile = false, isolated = false) {
+  function contentSecurityPolicy(inlineScripts, bare, extraConnect = [], pdfjs = false, turnstile = false, isolated = false, adPlan = null) {
     let apiOrigin = '';
     try { apiOrigin = api && !isolated ? new URL(api).origin : ''; } catch { apiOrigin = ''; } // isolated (the under-construction page): nothing but this site's own files
     const hashes = inlineScripts.map((t) => `'sha256-${createHash('sha256').update(t, 'utf8').digest('base64')}'`);
@@ -237,6 +252,7 @@ export function createRenderer(ctx) {
     if (pdfjs) script.push("'wasm-unsafe-eval'"); // pdf.js decodes some scanned images with WebAssembly (past-papers pages only)
     const connect = ["'self'", apiOrigin, ...extraConnect];
     const img = ["'self'", 'data:'];
+    const media = ["'self'"];
     const frame = [];
     if (!bare) {
       script.push('https://www.youtube.com'); // the player's iframe API, loaded only after a press on play
@@ -250,26 +266,48 @@ export function createRenderer(ctx) {
         img.push('https:'); // ad creatives come from many hosts
         frame.push('https://googleads.g.doubleclick.net', 'https://tpc.googlesyndication.com', 'https://*.googlesyndication.com', 'https://*.doubleclick.net', 'https://*.adtrafficquality.google', 'https://www.google.com');
       }
+      /* The ads manager (Adsterra, Adcash): only on a page that really holds a slot or runs an automatic format; every other page keeps the
+         policy above unchanged. script-src names the hosts of the page's own tags. Neither network publishes where its creatives, frames and
+         trackers come from, and the hosts change, so pictures, frames and connections are opened to any https address on these pages.
+         An automatic format (Social Bar, Popunder, AutoTag) is a loader that runs in the page itself and pulls further scripts from such
+         hosts, so a page that runs one also allows any https script; a page with banner slots only does not. Never 'unsafe-inline' and
+         never 'unsafe-eval': if a network needs either, its ads will not show and the browser console says so (see CLAUDE.md, "Ads manager"). */
+      /* Video adverts before the site's own videos (js/ads-video.js, the site's own file: script-src does not change for them). Only an
+         article that holds such a video, with video adverts on, gets this: the VAST tag is fetched from its host, and what it answers with
+         (further tags, the advert's video file, the tracking pixels) comes from hosts nobody can list in advance, so connections, media
+         and pictures are opened to any https address on that page. Every other page keeps "media-src 'self'". */
+      if (adPlan && adPlan.videoActive) {
+        connect.push(`https://${adPlan.videoHost()}`, 'https:');
+        media.push('https:');
+        img.push('https:');
+      }
+      if (adPlan && adPlan.active) {
+        script.push(...adPlan.scriptHosts().map((h) => `https://${h}`));
+        if (adPlan.loadsUnknownScripts) script.push('https:');
+        img.push('https:');
+        connect.push('https:');
+        frame.push('https:');
+      }
     }
     // Cloudflare's check for the sign-up, contact and comment forms: on normal pages, and on a bare status page only when it holds such a form (/newsletter/)
     if (config.turnstileSiteKey && (!bare || turnstile)) { script.push('https://challenges.cloudflare.com'); connect.push('https://challenges.cloudflare.com'); frame.push('https://challenges.cloudflare.com'); }
     const uniq = (a) => [...new Set(a.filter(Boolean))].join(' ');
     return [
       "default-src 'self'", `script-src ${uniq(script)}`, "style-src 'self' 'unsafe-inline'", `img-src ${uniq(img)}`, `connect-src ${uniq(connect)}`,
-      frame.length ? `frame-src ${uniq(frame)}` : "frame-src 'none'", "media-src 'self'", "font-src 'self'", "object-src 'none'", "base-uri 'self'", "form-action 'self'",
+      frame.length ? `frame-src ${uniq(frame)}` : "frame-src 'none'", `media-src ${uniq(media)}`, "font-src 'self'", "object-src 'none'", "base-uri 'self'", "form-action 'self'",
     ].join('; ');
   }
   // Puts the policy first in <head> (right after the viewport tag, before any script) and a referrer policy on pages that do not set their own.
-  function withPolicy(headHtml, bare, noReferrer, extraConnect = [], pdfjs = false, turnstile = false, isolated = false) {
+  function withPolicy(headHtml, bare, noReferrer, extraConnect = [], pdfjs = false, turnstile = false, isolated = false, adPlan = null) {
     const inline = [...headHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
-    const tag = `<meta http-equiv="Content-Security-Policy" content="${e(contentSecurityPolicy(inline, bare, extraConnect, pdfjs, turnstile, isolated))}">${noReferrer ? '' : '\n<meta name="referrer" content="strict-origin-when-cross-origin">'}`;
+    const tag = `<meta http-equiv="Content-Security-Policy" content="${e(contentSecurityPolicy(inline, bare, extraConnect, pdfjs, turnstile, isolated, adPlan))}">${noReferrer ? '' : '\n<meta name="referrer" content="strict-origin-when-cross-origin">'}`;
     return headHtml.replace('<meta name="viewport" content="width=device-width, initial-scale=1">', (m) => `${m}\n${tag}`);
   }
 
   // robots: the whole robots meta text when a page needs its own (the under-construction page asks for "noarchive" only, the notice for an
   // unpublished article for "noindex, nofollow"); sheets: the stylesheets to link instead of css/style.css alone; isolated: no comments Worker
   // origin in the policy and no preconnect to it (the under-construction page makes no request of any kind beyond its own files)
-  function head({ title, description, path, share = '', imageAlt = '', type = 'website', jsonLd = [], noindex = false, article = null, preload = '', noReferrer = false, bare = false, skeleton = false, connect = [], pdfjs = false, turnstile = false, robots: robotsText = '', sheets = null, isolated = false, plainTitle = false }) {
+  function head({ title, description, path, share = '', imageAlt = '', type = 'website', jsonLd = [], noindex = false, article = null, preload = '', noReferrer = false, bare = false, skeleton = false, connect = [], pdfjs = false, turnstile = false, robots: robotsText = '', sheets = null, isolated = false, plainTitle = false, ads: adPlan = null }) {
     // the brand is added only when the whole title still fits in search results (about 60 characters)
     // a title that already ends with the brand ("NECTA CSEE RESULTS 2025 | MAYOBE BROS") is not branded twice, and og:title / twitter:title drop it
     const brandTail = new RegExp(`\\s*\\|\\s*${config.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i');
@@ -298,7 +336,7 @@ export function createRenderer(ctx) {
 <meta name="author" content="${e(config.author)}">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#070b14" media="(prefers-color-scheme: dark)">${config.verification?.yandex ? `\n<meta name="yandex-verification" content="${e(config.verification.yandex)}">` : ''}${adsenseId ? `\n<meta name="google-adsense-account" content="${e(adsenseId)}">` : ''}${config.verification?.google ? `\n<meta name="google-site-verification" content="${e(config.verification.google)}">` : ''}${config.verification?.bing ? `\n<meta name="msvalidate.01" content="${e(config.verification.bing)}">` : ''}
+<meta name="theme-color" content="#070b14" media="(prefers-color-scheme: dark)">${config.verification?.yandex ? `\n<meta name="yandex-verification" content="${e(config.verification.yandex)}">` : ''}${adsenseId ? `\n<meta name="google-adsense-account" content="${e(adsenseId)}">` : ''}${config.verification?.google ? `\n<meta name="google-site-verification" content="${e(config.verification.google)}">` : ''}${config.verification?.bing ? `\n<meta name="msvalidate.01" content="${e(config.verification.bing)}">` : ''}${siteChecks ? `\n${siteChecks}` : ''}
 <link rel="icon" href="${u('/favicon.ico')}" sizes="16x16 32x32 48x48">
 <link rel="icon" href="${u('/assets/img/favicon-48.png')}" type="image/png" sizes="48x48">
 <link rel="icon" href="${u('/assets/img/favicon-32.png')}" type="image/png" sizes="32x32">
@@ -319,7 +357,7 @@ export function createRenderer(ctx) {
 <meta name="twitter:image" content="${img}">${si.alt ? `\n<meta name="twitter:image:alt" content="${e(si.alt)}">` : ''}${art}${preload ? `\n<link rel="preload" as="image" href="${preload}"${topicSet(preload) ? ` imagesrcset="${topicSet(preload)}" imagesizes="100vw"` : ''} fetchpriority="high">` : ''}${api && !isolated ? `\n<link rel="preconnect" href="${new URL(api).origin}" crossorigin>` : ''}
 <script>(function(){var d=document.documentElement,t=null;d.classList.add('js');try{t=localStorage.getItem('theme')}catch(e){}if(t==='dark')d.classList.add('dark');else if(t==='light')d.classList.add('light');else if(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)d.classList.add('dark')})();</script>
 ${skeleton ? `<style>${skeletonCss}</style>\n<script>${skeletonScript(assetUrl('css/style.css'))}</script>\n<link rel="preload" as="style" href="${assetUrl('css/style.css')}">` : (sheets || ['css/style.css']).map((f) => `<link rel="stylesheet" href="${assetUrl(f)}">`).join('\n')}${jsonLd.map((j) => `\n<script type="application/ld+json">${json(j)}</script>`).join('')}`;
-    return withPolicy(out, bare, noReferrer, connect, pdfjs, turnstile, isolated);
+    return withPolicy(out, bare, noReferrer, connect, pdfjs, turnstile, isolated, adPlan);
   }
 
   /* ------------------------------------------------------------- header */
@@ -529,6 +567,10 @@ ${skeleton ? `<style>${skeletonCss}</style>\n<script>${skeletonScript(assetUrl('
   /* ------------------------------------------------------------- layout */
   function layout(meta, cur, body) {
     const ads = adsenseId && config.adsense?.autoAds && !NO_AD_PAGES.has(meta.adKind || '') && meta.adKind === 'post';
+    // the ads manager: its stylesheet, its script and the wider policy only on a page that printed a slot or runs an automatic format
+    const adPlan = meta.ads && (meta.ads.active || meta.ads.videoActive) && !meta.notFound && !meta.noSkeleton && meta.app !== 'results' ? meta.ads : null;
+    if (adPlan) meta = { ...meta, extraCss: [...(meta.extraCss || []), 'css/ads.css'] };
+    else if (meta.ads) meta = { ...meta, ads: null };
     return `<!doctype html>
 <html lang="${config.language}" data-base="${base}"${api ? ` data-api="${e(api)}"` : ''}${config.turnstileSiteKey ? ` data-turnstile="${e(config.turnstileSiteKey)}"` : ''}${adsenseId ? ` data-adsense="${e(adsenseId)}"` : ''}${gtmId ? ` data-gtm="${e(gtmId)}"` : ''}>
 <head>
@@ -542,7 +584,7 @@ ${body}
 ${meta.footer === false ? '' : footer()}
 ${SEARCH_MODAL()}
 <script src="${assetUrl('js/motion.js')}" defer></script>
-${config.turnstileSiteKey && !meta.app ? `<script src="${assetUrl('js/turnstile.js')}" defer></script>\n` : ''}${meta.notFound ? `<script src="${assetUrl('js/notfound.js')}" defer></script>\n<script src="${assetUrl('js/notfound-posts.js')}" defer></script>\n` : ''}<script src="${assetUrl('js/site.js')}" defer></script>${statsOn && !meta.manage && !meta.newsletterPage ? `\n<script src="${assetUrl('js/stats.js')}" defer data-api="${e(api)}"${meta.notFound || meta.stats404 ? ' data-404="1"' : ''}${config.stats.consent === 'accept' ? ' data-consent="accept"' : ''}></script>` : ''}${meta.heroVideo ? `\n<script src="${assetUrl('js/hero-video.js')}" defer></script>` : ''}${meta.listen ? `\n<script src="${assetUrl('js/listen.js')}" defer></script>` : ''}${meta.listen && copyGuard.mode !== 'off' ? `\n<script src="${assetUrl('js/copy-note.js')}" defer data-copy-mode="${copyGuard.mode}" data-copy-min="${copyGuard.minChars}"></script>` : ''}${!meta.app && body.includes('class="table-wrapper"') ? `\n<script src="${assetUrl('js/tables.js')}" defer></script>` : ''}${!meta.app && (body.includes('class="pagination"') || body.includes('hero-listing')) ? `\n<script src="${assetUrl('js/pager.js')}" defer></script>` : ''}${api && !meta.app ? `\n<script src="${assetUrl('js/engage.js')}" defer></script>` : ''}${api && meta.listen ? `\n<script src="${assetUrl('js/reads.js')}" defer></script>` : ''}${api && meta.contact ? `\n<script src="${assetUrl('js/contact.js')}" defer></script>` : ''}${api && meta.manage ? `\n<script src="${assetUrl('js/manage.js')}" defer></script>` : ''}${newsletter ? `\n<script src="${assetUrl('js/subscribe.js')}" defer></script>` : ''}${(meta.moduleScripts || []).map((f) => `\n<script type="module" src="${assetUrl(f)}"></script>`).join('')}${newsletter && meta.newsletterPage ? `\n<script src="${assetUrl('js/newsletter.js')}" defer></script>` : ''}${cfToken && !meta.manage && !meta.newsletterPage ?`\n<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${cfToken}"}'></script>` : ''}
+${config.turnstileSiteKey && !meta.app ? `<script src="${assetUrl('js/turnstile.js')}" defer></script>\n` : ''}${meta.notFound ? `<script src="${assetUrl('js/notfound.js')}" defer></script>\n<script src="${assetUrl('js/notfound-posts.js')}" defer></script>\n` : ''}<script src="${assetUrl('js/site.js')}" defer></script>${statsOn && !meta.manage && !meta.newsletterPage ? `\n<script src="${assetUrl('js/stats.js')}" defer data-api="${e(api)}"${meta.notFound || meta.stats404 ? ' data-404="1"' : ''}${config.stats.consent === 'accept' ? ' data-consent="accept"' : ''}></script>` : ''}${meta.heroVideo ? `\n<script src="${assetUrl('js/hero-video.js')}" defer></script>` : ''}${meta.listen ? `\n<script src="${assetUrl('js/listen.js')}" defer></script>` : ''}${meta.listen && copyGuard.mode !== 'off' ? `\n<script src="${assetUrl('js/copy-note.js')}" defer data-copy-mode="${copyGuard.mode}" data-copy-min="${copyGuard.minChars}"></script>` : ''}${!meta.app && body.includes('class="table-wrapper"') ? `\n<script src="${assetUrl('js/tables.js')}" defer></script>` : ''}${!meta.app && (body.includes('class="pagination"') || body.includes('hero-listing')) ? `\n<script src="${assetUrl('js/pager.js')}" defer></script>` : ''}${api && !meta.app ? `\n<script src="${assetUrl('js/engage.js')}" defer></script>` : ''}${api && meta.listen ? `\n<script src="${assetUrl('js/reads.js')}" defer></script>` : ''}${api && meta.contact ? `\n<script src="${assetUrl('js/contact.js')}" defer></script>` : ''}${api && meta.manage ? `\n<script src="${assetUrl('js/manage.js')}" defer></script>` : ''}${newsletter ? `\n<script src="${assetUrl('js/subscribe.js')}" defer></script>` : ''}${(meta.moduleScripts || []).map((f) => `\n<script type="module" src="${assetUrl(f)}"></script>`).join('')}${newsletter && meta.newsletterPage ? `\n<script src="${assetUrl('js/newsletter.js')}" defer></script>` : ''}${cfToken && !meta.manage && !meta.newsletterPage ?`\n<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "${cfToken}"}'></script>` : ''}${adPlan && adPlan.active ? `\n<script src="${assetUrl('js/ads.js')}" defer data-consent-key="mayobebros-cookie-consent" data-consent-event="mb:consent" data-content-event="mb:content"${adPlan.autoAttrs()}></script>` : ''}${adPlan && adPlan.videoActive ? `\n<script src="${assetUrl('js/ads-video.js')}" defer data-consent-key="mayobebros-cookie-consent" data-videos=".video-figure video" data-visit-key="mayobebros-ad-video-visit" data-last-key="mayobebros-ad-video-last"${adPlan.videoAttrs()}></script>` : ''}
 </body>
 </html>
 `;
@@ -855,7 +897,11 @@ ${config.turnstileSiteKey && !meta.app ? `<script src="${assetUrl('js/turnstile.
         <a class="btn btn-glass btn-lg" href="${u('/popular/')}">${icon('trendingUp', 18)} Popular posts</a>
       </div>`,
     });
-    const body = `${hero0}
+    // the home page's ads: one under the hero, then after the categories, after the label sections and after "More to read", as many as the
+    // amount allows (never two without a section between them)
+    const ad = adsFor('home');
+    const adTop = adLine(ad.slot('homeTop')), adMid1 = adLine(ad.slot('homeMid', 0)), adMid2 = spotlights.length ? adLine(ad.slot('homeMid', 1)) : '', adMid3 = more.length ? adLine(ad.slot('homeMid', 2)) : '';
+    const body = `${hero0}${adTop}
 <section class="section" id="latest" data-reveal>
   <div class="wrap">
     ${sectionHead('Latest posts', 'View all', u('/post/'))}
@@ -877,7 +923,7 @@ ${picks.length ? `<section class="section section-alt" data-reveal>
     <div class="center-head"><h2>Explore our categories</h2><p>Pick a topic and keep reading.</p></div>
     <div class="grid grid-tiles" data-reveal-stagger>${categories.map(catTile).join('')}</div>
   </div>
-</section>
+</section>${adMid1}
 ${spotlights.map((s, i) => {
   const h = LABEL_HEADINGS(s.label.name, s.category.name)[i % 4];
   return `<section class="section${i % 2 === 0 ? ' section-alt' : ''}" data-reveal>
@@ -893,13 +939,13 @@ ${spotlights.map((s, i) => {
     ${grid(s.posts)}
   </div>
 </section>`;
-}).join('\n')}
+}).join('\n')}${adMid2}
 ${more.length ? `<section class="section" data-reveal>
   <div class="wrap">
     ${sectionHead('More to read', 'All posts', u('/post/'), `<span class="kicker kicker-green">${icon('zap', 16)} Keep going</span>`)}
     ${grid(more, 'horizontal')}
   </div>
-</section>` : ''}
+</section>` : ''}${adMid3}
 ${tagTopicsSection()}
 ${discover()}`;
     return layout(
@@ -909,6 +955,7 @@ ${discover()}`;
         path: '/',
         preload: heroImg,
         adKind: 'home',
+        ads: ad,
         heroVideo: Boolean(config.heroVideo?.src),
         jsonLd: [{ '@context': 'https://schema.org', '@graph': [{ '@type': 'WebSite', '@id': abs('/') + '#website', name: config.name, alternateName: altNames, url: abs('/'), description: config.description, publisher: { '@id': abs('/') + '#organization' }, inLanguage: config.language }, orgJson()] }],
         bodyClass: 'page-home',
@@ -919,8 +966,15 @@ ${discover()}`;
   }
 
   /* -------------------------------------------------- listings & indexes */
-  function listingShell(meta, cur, heroOpts, inner) {
-    return layout({ ...meta, preload: heroOpts.image }, cur, `${hero(heroOpts)}<section class="section"><div class="wrap">${inner}</div></section>`);
+  // lead: what stands right under the hero (a search bar, the sub-menu). The two listing ads stand outside the grid of cards, which
+  // js/pager.js swaps in place: "listTop" above the cards, "listEnd" between the cards and the page numbers (or at the end of a list
+  // that has one page). Only the real lists (adKind 'category') carry them, not the authors page.
+  function listingShell(meta, cur, heroOpts, inner, lead = '') {
+    const ad = adsFor(meta.adKind === 'category' ? 'listing' : '', { auto: !meta.adsQuiet });
+    const top = ad.slot('listTop'), end = ad.slot('listEnd');
+    const at = end ? inner.lastIndexOf('<nav class="pagination"') : -1;
+    const list = end ? (at < 0 ? `${inner}${end}` : `${inner.slice(0, at)}${end}${inner.slice(at)}`) : inner;
+    return layout({ ...meta, preload: heroOpts.image, ads: ad }, cur, `${hero(heroOpts)}<section class="section"><div class="wrap">${lead}${top}${list}</div></section>`);
   }
 
   /* The sub-menu under the hero of a label that has sections (Results: All | CSEE | ACSEE | PSLE | Guides). Every item is a real
@@ -1008,17 +1062,18 @@ ${discover()}`;
     let inner;
     if (section && section.portal) {
       const head = list.length ? sectionHead(`Articles on ${section.short || section.name}`, '', '') : '';
-      inner = `${lead}${portalCard(label, section, section.portal)}${head}${list.length ? `${grid(list, 'normal', '', 'h3')}${pagination(pageNo, pageCount, hrefFor, { count: total, perPage })}` : `<p class="portal-none">No ${e(section.short || section.name)} articles yet. Our <a href="${u(`/category/${c.slug}/${label.slug}/guides/`)}">Results guides</a> explain results for every exam.</p>`}`;
+      inner = `${portalCard(label, section, section.portal)}${head}${list.length ? `${grid(list, 'normal', '', 'h3')}${pagination(pageNo, pageCount, hrefFor, { count: total, perPage })}` : `<p class="portal-none">No ${e(section.short || section.name)} articles yet. Our <a href="${u(`/category/${c.slug}/${label.slug}/guides/`)}">Results guides</a> explain results for every exam.</p>`}`;
     } else if (list.length) {
-      inner = `${lead}${grid(list, 'normal', '', 'h2')}${pagination(pageNo, pageCount, hrefFor, { count: total, perPage })}`;
+      inner = `${grid(list, 'normal', '', 'h2')}${pagination(pageNo, pageCount, hrefFor, { count: total, perPage })}`;
     } else {
-      inner = `${lead}<div class="empty-cat"><h2>No articles in ${e(title)} yet</h2><p>We only publish a topic when an article has been researched and checked. Until the first one is ready, here are our latest articles.</p></div>${sectionHead('Latest articles', 'All posts', u('/post/'))}${grid(posts.slice(0, 6))}`;
+      inner = `<div class="empty-cat"><h2>No articles in ${e(title)} yet</h2><p>We only publish a topic when an article has been researched and checked. Until the first one is ready, here are our latest articles.</p></div>${sectionHead('Latest articles', 'All posts', u('/post/'))}${grid(posts.slice(0, 6))}`;
     }
     return listingShell(
-      { ...(papersOn ? { extraCss: ['css/papers-search.css'], moduleScripts: ['js/papers-search.js'], pdfjs: true, connect: src.origin ? [src.origin] : [] } : {}), title: pageNo > 1 ? `${title}, page ${pageNo}` : title, description: describe(desc, `Browse ${title} articles on ${config.name}: plain-English guides for readers in Tanzania.`, pageNo), noindex, path: pageNo === 1 ? root : `${root}page/${pageNo}/`, adKind: 'category', share: section ? `label-${c.slug}-${label.slug}-${section.slug}` : label ? `label-${c.slug}-${label.slug}` : `category-${c.slug}`, jsonLd: [{ '@context': 'https://schema.org', '@type': 'CollectionPage', name: title, description: desc, url: abs(root), ...(section ? { isPartOf: { '@type': 'CollectionPage', name: `${label.name} in ${c.name}`, url: abs(`/category/${c.slug}/${label.slug}/`) } } : {}) }] },
+      { ...(papersOn ? { adsQuiet: true, extraCss: ['css/papers-search.css'], moduleScripts: ['js/papers-search.js'], pdfjs: true, connect: src.origin ? [src.origin] : [] } : {}), title: pageNo > 1 ? `${title}, page ${pageNo}` : title, description: describe(desc, `Browse ${title} articles on ${config.name}: plain-English guides for readers in Tanzania.`, pageNo), noindex, path: pageNo === 1 ? root : `${root}page/${pageNo}/`, adKind: 'category', share: section ? `label-${c.slug}-${label.slug}-${section.slug}` : label ? `label-${c.slug}-${label.slug}` : `category-${c.slug}`, jsonLd: [{ '@context': 'https://schema.org', '@type': 'CollectionPage', name: title, description: desc, url: abs(root), ...(section ? { isPartOf: { '@type': 'CollectionPage', name: `${label.name} in ${c.name}`, url: abs(`/category/${c.slug}/${label.slug}/`) } } : {}) }] },
       { type: 'category', cat: c.slug },
       { image: img, kind: 'listing', title: e(section ? section.name : label ? label.name : c.name), sub: desc, extra: `<div class="hero-foot">${countLine}${chips}</div>` },
       inner,
+      lead,
     );
   }
 
@@ -1286,13 +1341,21 @@ ${inner}
   function staticPage(pg) {
     // the two policy pages that describe the visit counter carry its date as their "Last updated" while it is on (nothing changes while it is off)
     const statsDate = new Date(`${STATS_POLICY_DATE}T00:00:00Z`);
-    const updated = statsOn && STATS_POLICY_PAGES.includes(pg.slug) && (!pg.updated || pg.updated < statsDate) ? statsDate : (pg.updated || new Date());
+    const adsDate = new Date(`${ADS_POLICY_DATE}T00:00:00Z`);
+    const textDates = STATS_POLICY_PAGES.includes(pg.slug) ? [statsOn ? statsDate : null, adNames.length ? adsDate : null].filter(Boolean) : [];
+    const updated = textDates.length ? new Date(Math.max(pg.updated ? pg.updated.getTime() : 0, ...textDates.map((d) => d.getTime()))) : (pg.updated || new Date());
     // {{#comments}}...{{/comments}} is kept only when the comments server is switched on; {{^comments}}...{{/comments}} only when it is not
     const fill = (h) =>
       h
         .replace(/\{\{#comments\}\}([\s\S]*?)\{\{\/comments\}\}/g, (_m, t) => (api ? t : ''))
         .replace(/\{\{\^comments\}\}([\s\S]*?)\{\{\/comments\}\}/g, (_m, t) => (api ? '' : t))
         // {{#newsletter}}...{{/newsletter}} only when the newsletter is on (newsletterAction "api" with a comments API); {{^newsletter}} when it is not
+        // {{#ads}} only while the ads manager loads a network on some page, {{ad-networks}} is their names; {{#ads-pop}}: a page-wide format is on
+        // (Social Bar, Popunder, AutoTag); {{#ads-video}}: an advert may play before the site's own videos. The longer names first.
+        .replace(/\{\{#ads-pop\}\}([\s\S]*?)\{\{\/ads-pop\}\}/g, (_m, t) => (adsPop ? t : ''))
+        .replace(/\{\{#ads-video\}\}([\s\S]*?)\{\{\/ads-video\}\}/g, (_m, t) => (videoAdsOn(config.ads) ? t : ''))
+        .replace(/\{\{#ads\}\}([\s\S]*?)\{\{\/ads\}\}/g, (_m, t) => (adNames.length ? t : ''))
+        .replace(/\{\{ad-networks\}\}/g, () => e(adNames.length > 1 ? `${adNames.slice(0, -1).join(', ')} and ${adNames[adNames.length - 1]}` : adNames.join('')))
         // {{#stats-accept}} only when the visit counter is on AND waits for Accept; {{^stats-accept}} when it is off or counts at once. {{#stats}} / {{^stats}}:
         // the counter is on (the same test as the js/stats.js tag). Order matters: the longer name first.
         .replace(/\{\{#stats-accept\}\}([\s\S]*?)\{\{\/stats-accept\}\}/g, (_m, t) => (statsOn && config.stats.consent === 'accept' ? t : ''))
@@ -1316,7 +1379,7 @@ ${inner}
         .replace(/\{\{site-name\}\}/g, e(config.name))
         .replace(/\{\{site-url\}\}/g, e(siteUrl))
         .replace(/\{\{updated\}\}/g, fmtDate(updated, true));
-    const withIds = addHeadingIds(fill(pg.html));
+    const withIds = addHeadingIds(noOwnSlots(fill(pg.html)));
     // {{latest-posts:N}} (N 1 to 6): the newest articles as horizontal cards, hidden until a page script shows them (/manage/, /newsletter/).
     // Filled after the heading ids, so the card titles do not join the page's contents list.
     withIds.html = withIds.html.replace(/\{\{latest-posts:([^}]*)\}\}/g, (_m, n) => {
@@ -1328,6 +1391,10 @@ ${inner}
     withIds.html = withIds.html.replace(/\{\{signup-form\}\}/g, () => (newsletter ? newsletterForm('nlp', true) : ''));
     if (pg.kind === 'status') return statusPage(pg, withIds.html);
     const isDoc = pg.kind === 'legal';
+    // one ad at the end of a site page ("pageEnd") or of a policy ("legalEnd", its own switch, off unless the owner turns it on); never on the
+    // pages that hold a form or a reader's own settings (contact, manage, newsletter)
+    const ad = adsFor(isDoc ? 'legal' : ['contact', 'manage', 'newsletter'].includes(pg.slug) ? '' : 'page');
+    const adEnd = adLine(ad.slot(isDoc ? 'legalEnd' : 'pageEnd'));
     const toc = withIds.toc.filter((t) => t.level === 2 || t.level === 3);
     const rail = pages.filter((p) => p.kind === 'legal' && p.slug !== pg.slug);
     const inner = isDoc
@@ -1335,17 +1402,17 @@ ${inner}
   <aside class="doc-toc" aria-label="On this page">${toc.filter((t) => t.level === 2).length > 2 ? `<p class="aside-title">On this page</p>${tocList(toc)}` : ''}</aside>
   <div class="prose-page">
     ${pg.updatedLabel ? '' : `<p class="doc-updated">Last updated: ${fmtDate(updated, true)}</p>`}
-${withIds.html}
+${withIds.html}${adEnd}
   </div>
   <aside class="doc-rail" aria-label="Related pages"><p class="aside-title">Other policies</p><ul>${rail.map((p) => `<li><a href="${u(`/${p.slug}/`)}">${e(p.title)}</a></li>`).join('')}</ul><div class="aside-box"><strong>Questions?</strong><p>Email <a href="mailto:${e(config.contact.general)}">${e(config.contact.general)}</a></p></div></aside>
 </div>`
       : `<div class="wrap"><div class="prose-page prose-wide">
-${withIds.html}
+${withIds.html}${adEnd}
 </div></div>`;
     const body = `${hero({ image: heroFor(pg.slug, pg.hero), title: e(pg.heading || pg.title), sub: pg.subtitle })}
 <section class="section">${inner}</section>`;
     return layout(
-      { title: pg.title, description: pg.description, path: `/${pg.slug}/`, noindex: true, noReferrer: pg.slug === 'manage' || pg.slug === 'newsletter', bodyClass: pg.slug === 'manage' || pg.slug === 'newsletter' ? 'page-manage' : '', manage: pg.slug === 'manage', newsletterPage: pg.slug === 'newsletter', contact: pg.slug === 'contact', adKind: isDoc ? 'legal' : 'page', preload: heroFor(pg.slug, pg.hero), jsonLd: [{ '@context': 'https://schema.org', '@type': pg.slug === 'about' ? 'AboutPage' : pg.slug === 'contact' ? 'ContactPage' : 'WebPage', name: pg.title, description: pg.description, url: abs(`/${pg.slug}/`) }] },
+      { title: pg.title, description: pg.description, path: `/${pg.slug}/`, noindex: true, noReferrer: pg.slug === 'manage' || pg.slug === 'newsletter', bodyClass: pg.slug === 'manage' || pg.slug === 'newsletter' ? 'page-manage' : '', manage: pg.slug === 'manage', newsletterPage: pg.slug === 'newsletter', contact: pg.slug === 'contact', adKind: isDoc ? 'legal' : 'page', ads: ad, preload: heroFor(pg.slug, pg.hero), jsonLd: [{ '@context': 'https://schema.org', '@type': pg.slug === 'about' ? 'AboutPage' : pg.slug === 'contact' ? 'ContactPage' : 'WebPage', name: pg.title, description: pg.description, url: abs(`/${pg.slug}/`) }] },
       { page: pg.slug },
       body,
     );
@@ -1558,9 +1625,12 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
 
   /* ------------------------------------------------------ the sidebar of an article page
      Six modules (five on most articles, plus one ad slot once ads are on), each in its own style; everything is real (related articles, the reading path this article belongs to, topics that
-     have posts, this article's own tags). The last module stays in view while you read: your progress and the Listen button. */
-  function postRail(p, upNext, latest) {
+     have posts, this article's own tags). The last module stays in view while you read: your progress and the Listen button.
+     sideAds: the ads manager's four spots, { top, middle, low, end }, each a slot or ''. "end" shares the place that stays in view with the
+     progress box. On phones the column lies under the article, so the same ads stand one below the other with a module between them. */
+  function postRail(p, upNext, latest, sideAds = {}) {
     const mods = [];
+    const spot = (name) => { if (sideAds[name]) mods.push(sideAds[name]); };
     if (upNext) {
       mods.push(`<section class="rail-mod rail-next" aria-labelledby="rn-h"><a href="${u(upNext.path)}">
         <img src="${fallbackImage(upNext)}" alt="" width="${upNext.imageW || 1400}" height="${upNext.imageH || 800}" loading="lazy" decoding="async">
@@ -1568,6 +1638,7 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
         <span class="rn-body"><span class="rn-kicker" id="rn-h">${icon('arrowRight', 14)} Read next</span><strong>${e(upNext.title)}</strong><span class="rn-meta">${e(upNext.category.name)} · ${readTime(upNext)}</span></span>
       </a></section>`);
     }
+    spot('top');
     // the reading path (set in site.config.json, homePaths) that contains this article
     const hp = (config.homePaths || []).find((x) => (x.posts || []).includes(p.slug));
     const steps = hp ? hp.posts.map((sl) => posts.find((x) => x.slug === sl)).filter(Boolean) : [];
@@ -1592,6 +1663,7 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
     }
     const ad = sidebarAd();
     if (ad) mods.push(ad);
+    else spot('middle'); // never next to the AdSense box
     // topics: this article's category and label first, then its tags (six chips at most)
     const chipList = [
       [p.category.name, u(`/category/${p.category.slug}/`)],
@@ -1601,17 +1673,20 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
     // "More topics" reveals the rest of the tag topics 12 at a time (js/site.js, list from /data/tags.json); without JavaScript it is a link to /tag/
     const more = tagTopics.length ? `<div class="rail-more" data-more-tags="${u('/data/tags.json')}" data-base="${u('/tag/')}" data-step="12"><button class="rail-more-btn" type="button" hidden>${icon('plus', 15)} <span>More topics</span></button><a class="rail-more-link" href="${u('/tag/')}">All topics ${icon('arrowRight', 14)}</a><span class="sr-only" role="status" aria-live="polite"></span></div>` : '';
     mods.push(`<section class="rail-mod rail-tags" aria-labelledby="rg-h"><h2 class="rail-title" id="rg-h">${icon('tag', 16)} Topics</h2><div class="chips" data-tag-chips>${chipList.map(([n, h]) => `<a class="chip" href="${h}">${e(n)}</a>`).join('')}</div>${more}</section>`);
+    spot('low');
     mods.push(`<section class="rail-mod rail-follow" aria-labelledby="rf-h">
       <h2 class="rail-title" id="rf-h">Follow</h2>
       <a class="rf-rss" href="${u('/rss/')}">${icon('rss', 18)} <span>Follow with RSS<small>New articles in your feed reader</small></span></a>
       ${config.social?.whatsapp ? `<a class="rf-rss" href="${e(config.social.whatsapp)}" target="_blank" rel="noopener noreferrer">${brandIcon('whatsapp', 18)} <span>WhatsApp Channel<small>Get a message when we publish</small></span></a>` : ''}
     </section>`);
-    mods.push(`<section class="rail-mod rail-stick" aria-label="Your reading progress" data-rail-progress data-min="${p.readingMinutes}">
+    const stick = `<section class="rail-mod rail-stick" aria-label="Your reading progress" data-rail-progress data-min="${p.readingMinutes}">
       <div class="rs-ring" style="--p:0" aria-hidden="true"><span data-rs-pct>0%</span></div>
       <div class="rs-text"><p class="rs-title">Your progress</p><p class="rs-sub" data-rs-left role="status" aria-live="off">${readTime(p)}</p></div>
       <button class="rs-listen" type="button" data-listen-proxy hidden>${icon('headphones', 17)} <span>Listen</span></button>
-    </section>`);
-    return `<aside class="post-rail" aria-label="More from ${e(config.name)}">\n      ${mods.join('\n      ')}\n    </aside>`;
+    </section>`;
+    mods.push(sideAds.end ? `<div class="rail-hold">${stick}${sideAds.end}</div>` : stick);
+    const column = SIDE_SPOTS.some((s) => sideAds[s]) ? ' data-ads-column=".post-main" data-ads-items=".rail-mod"' : ''; // js/ads.js: is there room next to the text?
+    return `<aside class="post-rail" aria-label="More from ${e(config.name)}"${column}>\n      ${mods.join('\n      ')}\n    </aside>`;
   }
 
   /* The results search page (front matter `app: results`): the site navbar and nothing else of the blog. The body is the app in
@@ -1703,7 +1778,16 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
 
   /* The past papers page (front matter `app: papers`): hero with the year's cover, filter, one card per subject (papers and solutions) and the in-site reader.
      Built from content/papers-manifest.json (see scripts/lib/papers-app.mjs); the PDFs are read from config.pastPapers.pdfBase. */
+  // The two ads of a past papers page: under the hero, and after everything the page holds. The papers themselves (the cards and the reader) stay clear of them.
+  function withPaperAds(html, ad) {
+    const top = ad.slot('papersTop'), end = ad.slot('papersEnd');
+    let out = top ? html.replace('\n<section class="pp-body">', () => `\n${top}\n<section class="pp-body">`) : html;
+    const at = end ? out.lastIndexOf('</div></section>') : -1;
+    if (at >= 0) out = `${out.slice(0, at)}${end}\n${out.slice(at)}`;
+    return out;
+  }
   function papersAppPage(p) {
+    const ad = adsFor('papers');
     const a = p.app;
     const { base: pdfBase, view: viewBase, origin: pdfOrigin } = pdfSource();
     const ex = PAPER_EXAMS[a.cat];
@@ -1724,6 +1808,7 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
         imageAlt: p.imageAlt,
         type: 'website',
         adKind: 'results-app',
+        ads: ad,
         bodyClass: 'page-papers',
         skeletonLeft: true,
         app: 'papers',
@@ -1737,13 +1822,14 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
         ],
       },
       { type: 'post', cat: p.category.slug },
-      html,
+      withPaperAds(html, ad),
     );
   }
 
   /* The pages under /past-papers/ (docs/past-papers-publishing.md): one page for every exam + subject + year (what the QR code on the paper and on its solution opens)
      and one hub for every exam + subject. Made from content/papers-manifest.json by scripts/lib/papers-pages.mjs. */
   function papersPageShell(exam, year, title, description, path, indexable, jsonLdExtra, body) {
+    const ad = adsFor('papers');
     const { origin: pdfOrigin } = pdfSource();
     const yp = posts.find((x) => x.app && x.app.type === 'papers' && x.app.exam === `${exam}-${year}`) || posts.find((x) => x.app && x.app.type === 'papers' && x.app.cat === exam);
     return layout(
@@ -1754,6 +1840,7 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
         type: 'website',
         noindex: !indexable,
         adKind: 'results-app',
+        ads: ad,
         bodyClass: 'page-papers',
         skeletonLeft: true,
         app: 'papers',
@@ -1764,7 +1851,7 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
         jsonLd: jsonLdExtra,
       },
       { type: 'post', cat: yp ? yp.category.slug : 'educational' },
-      body,
+      withPaperAds(body, ad),
     );
   }
   function papersCtx(exam, year) {
@@ -1828,6 +1915,10 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
     const author = authorOf(p.author);
     const authorName = author ? `<a href="${u(`/author/${author.slug}/`)}" rel="author">${e(p.author)}</a>` : `<span>${e(p.author)}</span>`;
     const latest = posts.filter((x) => x.slug !== p.slug).slice(0, 4);
+    // the ads manager on an article: under the breadcrumbs, in the text (placed when the page is printed, so the stored article, its word
+    // count, its contents list and its JSON-LD never change), after the text, and in the sidebar
+    const ad = adsFor('post');
+    ad.useVideo(p.html); // a video of the site's own in the article: an advert may play before it (js/ads-video.js)
     const body = `<article class="post">
   ${hero({
     kind: 'post',
@@ -1846,7 +1937,7 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
       ${api ? `<a class="meta-item meta-link" href="#comments">${icon('message', 16)} <span data-comment-count-link>Comments</span></a>` : ''}
     </div>`,
   })}
-  <div class="post-crumbs wrap">${breadcrumbs(crumbs)}</div>
+  <div class="post-crumbs wrap">${breadcrumbs(crumbs)}</div>${adLine(ad.slot('postTop'), '  ')}
   <div class="post-layout wrap">
     <aside class="post-toc">${toc}</aside>
     <div class="post-main">
@@ -1858,8 +1949,8 @@ ${maintenanceBodyHtml({ name: config.name, title, message, eta, logo: resolveIma
         </button>
       </div>
       <div class="article-content" id="article">
-${p.html}
-      </div>
+${ad.inText(p.html)}
+      </div>${adLine(ad.slot('postEnd'), '      ')}
       <div class="post-end">
       ${p.imageCredit ? `<p class="image-credit">${icon('image', 15)} ${e(p.imageCredit)}${p.imageSource ? ` · <a href="${e(p.imageSource)}" target="_blank" rel="noopener noreferrer">source</a>` : ''}</p>` : ''}
       ${p.tags.length ? `<div class="post-tags"><span>${icon('tag', 16)} Tags</span>${p.tags.map((t) => `<a class="chip" href="${tagHref(t)}">${e(t)}</a>`).join('')}</div>` : ''}
@@ -1870,7 +1961,7 @@ ${p.html}
         ${postNav(older, newer)}
       </div>
     </div>
-    ${postRail(p, ranked[0], ranked.slice(1, 6))}
+    ${postRail(p, ranked[0], ranked.slice(1, 6), Object.fromEntries(SIDE_SPOTS.map((s) => [s, ad.slot(SIDE_PLACES[s])])))}
   </div>
 </article>
 ${related.length ? `<section class="section section-alt">
@@ -1893,6 +1984,7 @@ ${newsletter ? oldBlogPrompt() : ''}
         imageAlt: p.imageAlt,
         type: 'article',
         adKind: 'post',
+        ads: ad,
         preload: resolveImage(p.heroImage || p.image || p.category.image || config.heroImage),
         article: { published, modified, section: p.category.name, author: p.author, authorUrl: author ? abs(`/author/${author.slug}/`) : '', tags: p.tags },
         bodyClass: 'page-post',

@@ -6,7 +6,7 @@ import { z } from 'zod';
 /** A site id as the server writes it: lower-case letters, digits and hyphens, at most 40 characters. */
 export const SITE_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 
-export const SITE_FEATURES = ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'audience', 'subscribers', 'media', 'library', 'ai'] as const;
+export const SITE_FEATURES = ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'audience', 'subscribers', 'media', 'library', 'ai', 'ads'] as const;
 export type SiteFeature = (typeof SITE_FEATURES)[number];
 
 /** One website the signed-in person may work on (GET /v1/sites). `features`: what the server serves for it. */

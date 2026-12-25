@@ -7,6 +7,10 @@
 // ever editable here: adsense, analytics, turnstileSiteKey, commentsApi, indexNowKey, verification, blockAiCrawlers, aiAnswers,
 // copyGuard, resultsData, pastPapers, name, siteUrl, language and the rest stay a code change. pageHeroes (picture paths) is
 // editable only through the picture route, with the picture's bytes in the same commit.
+// The one import is the ads manager's own rules (scripts/lib/ads-config.mjs: no dependencies, no Node-only API), the same file
+// the two websites' builds and the app check the key "ads" with. AdSense ("adsense") is another, older key and stays out.
+
+import { checkAds, checkForSite } from '../../scripts/lib/ads-config.mjs';
 
 const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const chars = (s) => [...s].length;
@@ -24,6 +28,10 @@ export const GROUPS = Object.freeze({
   home: { label: 'Home page picks', keys: ['homePaths', 'homeRecentCount'], roles: ['owner', 'admin'], stepUp: false },
   construction: { label: 'Under construction', keys: ['maintenance'], roles: ['owner', 'admin'], stepUp: false },
   switches: { label: 'Newsletter and visit counter', keys: ['newsletterAction', 'stats'], roles: ['owner'], stepUp: true },
+  // The ads manager (the owner's ads of any network, where and how many, the automatic formats, video adverts): one key, an object
+  // of fields only, the owner's alone and never without a fresh authenticator OTP. The second kind of website has the same group
+  // (wildlife-site.js).
+  ads: { label: 'Advertisements', keys: ['ads'], roles: ['owner'], stepUp: true },
   // Page pictures (Phase D): the values are picture paths, and a path may change only together with the picture's own bytes in the
   // same commit, so this group is written by site-pictures.js (PUT /v1/site/pictures), never by the generic settings route.
   pictures: { label: 'Page pictures', keys: ['pageHeroes'], roles: ['owner', 'admin'], stepUp: false, own: true },
@@ -80,6 +88,25 @@ function link(value, hosts) {
   const host = u.hostname.toLowerCase().replace(/^www\./, '');
   if (u.username || u.password || u.port || !hosts.includes(host)) return { bad: `Link must be on ${hosts.join(' or ')}.` };
   return { href: u.href };
+}
+
+/** The longest "ads" value a save may hold, as JSON (a field's length in the app: FIELD_MAX). A full setting is about 6,000. */
+export const ADS_MAX = 20000;
+
+/** What is wrong with a value of the key "ads" for one kind of website, by field ({} when nothing is): checkAds' own reasons, each
+ * under "ads.<where>" ("ads.units.postTop.phone", "ads.pool.3"; "ads" for the value as a whole), then the pages that website lacks. */
+export function adsFields(value, siteKind) {
+  let length = 0;
+  try {
+    length = JSON.stringify(value ?? null).length;
+  } catch {
+    length = Infinity;
+  }
+  if (length > ADS_MAX) return { ads: 'the ads setting can have at most 20,000 characters' };
+  const r = checkAds(value);
+  const fields = {};
+  for (const [where, reason] of Object.entries(r.ok ? checkForSite(value, siteKind) : r.errors)) fields[where === 'ads' ? 'ads' : `ads.${where}`] = reason;
+  return fields;
 }
 
 // The current values of a group, read from a parsed site.config.json (what GET shows and what `rev` fingerprints).
@@ -194,6 +221,10 @@ export function checkGroup(group, input, config, ctx = {}) {
     if (!Number.isInteger(s.budget) || s.budget < 1000 || s.budget > 100000) fields['stats.budget'] = 'Daily share must be a whole number from 1,000 to 100,000.';
     else next.budget = s.budget;
     values.stats = next;
+  } else if (group === 'ads') {
+    // the whole value or nothing: it is exactly the fields checkAds knows, so nothing of the stored value is merged in
+    Object.assign(fields, adsFields(input.ads, 'mayobe'));
+    if (!Object.keys(fields).length) values.ads = input.ads;
   }
   return { values, fields };
 }
@@ -211,6 +242,7 @@ export function settingShapeOk(key, v) {
   }
   if (key === 'pageHeroes') return isPlain(v) && Object.values(v).every((x) => typeof x === 'string' && /^assets\/img\/(?:heroes|pages)\/[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/.test(x));
   if (key === 'newsletterAction') return v === 'api' || v === '';
+  if (key === 'ads') return Object.keys(adsFields(v, 'mayobe')).length === 0;
   if (key === 'stats') return isPlain(v) && typeof v.enabled === 'boolean' && (v.consent === 'none' || v.consent === 'accept') && Number.isInteger(v.budget) && v.budget >= 1000 && v.budget <= 100000;
   return false;
 }

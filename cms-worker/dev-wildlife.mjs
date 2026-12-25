@@ -8,6 +8,7 @@
 import { FakeGitHub } from './test/fake-github.mjs';
 import { vp8l } from './test/webp-samples.mjs';
 import { pyJson } from './src/wildlife-site.js';
+import { adsDefaults } from '../scripts/lib/ads-config.mjs';
 
 const category = (slug, name, labels, what) => ({
   slug, name, labels,
@@ -33,6 +34,8 @@ const SITE = (origin) => ({
   newsletter: { title: 'Field notes' },
   analytics: { cloudflare: '' },
   byline: 'Dev Wildlife Editorial Team',
+  // the ads manager's setting, with everything off, as the real website's file has it
+  ads: adsDefaults(),
   spotlightSpecies: ['dev-lion', 'dev-barn-owl'],
   spotlightPool: ['dev-lion', 'dev-barn-owl', 'dev-baobab'],
   popularPosts: ['dev-baobab', 'dev-lion'],

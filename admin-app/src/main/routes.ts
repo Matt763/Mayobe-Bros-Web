@@ -8,13 +8,14 @@ import { VIDEO_MAX_BYTES } from '../shared/media';
 import { VAULT_SECRETS, VAULT_PLAIN, VAULT_KEPT } from '../shared/vault';
 import { AI_CAPS, AI_TONES, AI_REWRITE_MODES, AI_SHAPES, AI_USES } from '../shared/ai';
 import { fitsLabel, type LabelText } from '../shared/nectaLabel';
+import { ADS_VALUE } from './adsValue';
 import { z } from 'zod';
 
 const MEDIA_MAX = 250 * 1024; // the server's picture limit (drafts.js PICTURE_MAX)
 /** One picture of the pictures library of a "wildlife" website (cms-worker/src/wildlife-media.js MEDIA_MAX). */
 export const LIBRARY_MAX = 1_500_000;
 /** The groups of settings a save may name: the first website's (settings-schema.js) and the "wildlife" kind's (wildlife-site.js). */
-export const SITE_GROUPS = Object.freeze(['details', 'contact', 'home', 'construction', 'switches', 'social', 'slides', 'videos', 'categories'] as const);
+export const SITE_GROUPS = Object.freeze(['details', 'contact', 'home', 'construction', 'switches', 'ads', 'social', 'slides', 'videos', 'categories'] as const);
 /** The settings that are one whole list (a "wildlife" website's videos, categories and slides; the first website's categories
  * with their labels and sections): longer than one field. */
 const LIST_VALUES = new Set(['videos', 'categories', 'slides']);
@@ -123,6 +124,8 @@ const data = z.record(z.string().max(100), fieldValue);
 // The values of one settings group: each at most a field's length, but for the three whole lists of a "wildlife" website.
 const settingsValues = z.record(z.string().max(100), z.unknown()).superRefine((v, ctx) => {
   for (const [k, x] of Object.entries(v)) {
+    // "ads" is only ever the ads manager's value, whatever the group named beside it
+    if (k === 'ads' && !ADS_VALUE.safeParse(x).success) ctx.addIssue({ code: 'custom', message: 'not an ads setting', path: [k] });
     let n = Infinity;
     try {
       n = typeof x === 'string' ? x.length : JSON.stringify(x ?? null).length;

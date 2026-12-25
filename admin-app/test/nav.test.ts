@@ -49,7 +49,7 @@ describe('navFor: the menu', () => {
   it('publisher: no Team, Activity or readiness, and no empty section', () => {
     const n = navFor(publisher, ALL);
     const got = ids(publisher, ALL);
-    for (const p of ['team', 'activity', 'settings', 'readiness', 'subscribers', 'necta']) expect(got).not.toContain(p);
+    for (const p of ['team', 'activity', 'settings', 'readiness', 'subscribers', 'necta', 'ads']) expect(got).not.toContain(p);
     expect(n.map((s) => s.label)).not.toContain('Configuration');
     for (const s of n) expect(s.items.length).toBeGreaterThan(0);
   });
@@ -67,10 +67,18 @@ describe('navFor: the menu', () => {
   });
   it('every item has an icon and every page has an item', () => {
     // Subscribers needs a website whose server offers it (lib/sites.ts siteServes), so the list is taken on such a website
-    const site: SiteInfo = { id: 'mayobe', name: 'Mayobe Bros', origin: 'https://mayobebros.com', kind: 'mayobe', role: 'owner', features: ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'library', 'subscribers'] };
+    const site: SiteInfo = { id: 'mayobe', name: 'Mayobe Bros', origin: 'https://mayobebros.com', kind: 'mayobe', role: 'owner', features: ['posts', 'pages', 'comments', 'stats', 'readiness', 'settings', 'pictures', 'library', 'subscribers', 'ads'] };
     const items = navFor(owner, ALL, site).flatMap((s) => s.items);
     expect(items.find((i) => i.id === 'subscribers')?.label).toBe('Subscribers');
     expect(navFor(admin, ALL, site).flatMap((s) => s.items).map((i) => i.id)).not.toContain('subscribers');
+    // Ads: the owner's alone, last in Content, and only where the server offers it
+    expect(items.find((i) => i.id === 'ads')).toMatchObject({ label: 'Ads', icon: 'megaphone' });
+    expect(navFor(owner, ALL, site).find((s) => s.label === 'Content')?.items.at(-1)?.id).toBe('ads');
+    for (const m of [admin, publisher]) expect(navFor(m, ALL, site).flatMap((s) => s.items).map((i) => i.id)).not.toContain('ads');
+    expect(navFor(owner, ALL, { ...site, features: site.features.filter((f) => f !== 'ads') }).flatMap((s) => s.items).map((i) => i.id)).not.toContain('ads');
+    expect(mayOpen(owner, 'ads')).toBe(true);
+    expect(mayOpen(admin, 'ads')).toBe(false);
+    expect(mayOpen(publisher, 'ads')).toBe(false);
     // Pictures is the library of a website of the "wildlife" kind: taken from such a website below
     const wild: SiteInfo = { id: 'wildlife', name: 'Wildlife Universe', origin: 'https://www.wildlifeuniverse.org', kind: 'wildlife', role: 'owner', features: ['posts', 'audience', 'comments', 'subscribers', 'settings', 'media'] };
     const wildItems = navFor(owner, ALL, wild).flatMap((s) => s.items);

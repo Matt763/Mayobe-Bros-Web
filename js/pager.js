@@ -30,7 +30,10 @@
     var sec = hero && hero.nextElementSibling;
     var wrap = sec && sec.classList.contains('section') ? sec.querySelector(':scope > .wrap') : null;
     var nav = wrap && wrap.querySelector('nav.pagination');
-    var grid = nav && nav.previousElementSibling && nav.previousElementSibling.classList.contains('grid') ? nav.previousElementSibling : null;
+    // the ads manager may put one slot between the cards and the page numbers (scripts/lib/render.mjs listingShell): look past it
+    var before = nav && nav.previousElementSibling;
+    if (before && before.hasAttribute('data-ads-slot')) before = before.previousElementSibling;
+    var grid = before && before.classList.contains('grid') ? before : null;
     return { hero: hero, wrap: wrap, nav: nav, grid: grid, title: hero ? (hero.querySelector('.hero-title') || {}).textContent : '' };
   }
   var here = partsOf(doc);

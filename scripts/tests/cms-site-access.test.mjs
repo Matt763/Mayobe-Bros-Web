@@ -352,7 +352,7 @@ test('audience: the wildlife website asks Cloudflare with its own tag, found by 
   assert.equal((await get(env, `${W}/audience`, pub)).status, 403);
   const feats = async (who) => (await get(env, '/v1/sites', who)).json.sites.find((x) => x.id === 'wildlife').features;
   assert.deepEqual(await feats(pub), ['posts', 'ai'], 'a publisher is not offered the audience, the settings or the pictures');
-  assert.deepEqual(await feats(owner), ['posts', 'audience', 'settings', 'media', 'ai']); // no readers' Worker address in this SITES entry
+  assert.deepEqual(await feats(owner), ['posts', 'audience', 'settings', 'media', 'ai', 'ads']); // no readers' Worker address in this SITES entry
   assert.equal((await get(env, `${W}/audience`, first)).status, 404, 'not their website');
   assert.equal((await get(env, `${W}/audience?range=year`, owner)).status, 400);
   assert.equal((await get(env, '/v1/audience', owner)).status, 404, 'the first website has its own stats');

@@ -39,7 +39,11 @@ updated: 2026-11-22
 {{/cfanalytics}}
 <h2>Advertising cookies (Google AdSense)</h2>
 <p>We may show Google AdSense ads. Google and its partners may set cookies to show ads and to measure them. We load the ad code only after you press <strong>Accept</strong>. If you press <strong>Reject</strong>, no advertising cookies are set by us. More information is in our <a href="{{base}}/privacy-policy/">Privacy Policy</a>. You can also manage personalised ads at <a href="https://www.google.com/settings/ads" rel="noopener">Google Ads Settings</a> and <a href="https://www.aboutads.info/choices/" rel="noopener">aboutads.info</a>.</p>
-
+{{#ads}}
+<h2>Advertising cookies ({{ad-networks}})</h2>
+<p>This site shows advertisements from {{ad-networks}}. After you press <strong>Accept</strong>, these companies and their partners may store cookies or similar data on your device. They use them to show advertisements, to count them, to limit how often you see the same one and to choose them by your interests. These are the companies' cookies, not ours, and each company decides how long they last. If you press <strong>Reject</strong>, nothing is loaded from these companies. You can change your choice any time with the <strong>Cookie choices</strong> link at the bottom of any page.</p>
+{{#ads-video}}<p>When an advertisement has played before one of our own videos, we store two small items in your browser: <code>mayobebros-ad-video-visit</code> (session storage, how many you have seen in this visit) and <code>mayobebros-ad-video-last</code> (local storage, the time of the last one). They keep the number of such advertisements low.</p>
+{{/ads-video}}{{/ads}}
 <h2>Other services</h2>
 <p>Our hosting provider (GitHub Pages){{#comments}} and our comments service (Cloudflare){{/comments}} process requests to deliver the site and keep it safe. They do not set cookies for tracking on our pages.{{^turnstile}} If we switch on an anti-spam check such as Cloudflare Turnstile, it may set a cookie of its own, and we will say so here.{{/turnstile}}</p>
 {{#turnstile}}<h2>Spam check (Cloudflare Turnstile)</h2>

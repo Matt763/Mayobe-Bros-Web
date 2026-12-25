@@ -14,7 +14,9 @@
 // are others, nothing is written and the answer is 409 live_changed with the live values.
 // A value the form sends back exactly as the file has it is kept as it is, whatever the rules say today: a rule added later
 // never stands in the way of changing another field.
-// Who: owner and admin, enforced here. Errors: 400 bad_group / bad_request, 403 forbidden, 409 live_changed / try_again,
+// Who: owner and admin, enforced here; the group "ads" (the ads manager) is the owner's alone and needs a fresh authenticator
+// OTP in this session, as the first website's does. Errors: 400 bad_group / bad_request, 403 forbidden / step_up_required,
+// 409 live_changed / totp_off / try_again,
 // 422 invalid { fields }, 503 catalog_unavailable. Audit: site.settings, with the group, the changed keys and the commit.
 import { json, error, readJson, safeText } from './http.js';
 import { limit } from './limits.js';
@@ -23,7 +25,8 @@ import { audit } from './audit.js';
 import { sha256Hex } from './crypto.js';
 import { gh } from './github.js';
 import { setKeys } from './guards.js';
-import { plainText } from './settings-schema.js';
+import { plainText, adsFields } from './settings-schema.js';
+import { needStepUp } from './settings.js';
 import { site as fromGit, withRetry, textAddition, message } from './publish.js';
 import { blobs, bodyFiles, wildlifeTitles, labelSlugOf, resetWildlifeCache } from './wildlife.js';
 
@@ -58,7 +61,11 @@ export const WILDLIFE_GROUPS = Object.freeze({
   slides: { label: 'Home page slides', file: SITE_FILE, keys: ['slides'] },
   videos: { label: 'Videos', file: VIDEOS_FILE, keys: ['videos'] },
   categories: { label: 'Categories and labels', file: CATEGORIES_FILE, keys: ['categories'] },
+  // The ads manager: the owner's alone (`roles`), and a save needs a fresh authenticator OTP (`stepUp`), as on the first website
+  // (settings-schema.js GROUPS.ads). The value is checked with the websites' own module. No other group here has either rule.
+  ads: { label: 'Advertisements', file: SITE_FILE, keys: ['ads'], roles: ['owner'], stepUp: true },
 });
+const mayGroup = (user, group) => (WILDLIFE_GROUPS[group].roles ?? ROLES).includes(user.role);
 export const WILDLIFE_GROUP_NAMES = Object.freeze(Object.keys(WILDLIFE_GROUPS));
 
 const DETAILS = { tagline: ['Tagline', 10, 200], description: ['Site description', 50, 300], byline: ['Byline', 2, 80] };
@@ -98,6 +105,8 @@ export function readWildlifeGroup(group, live) {
       labels: listOf(c.labels).map((l) => ({ name: str(l.name), slug: str(l.slug) })),
     })) };
   }
+  // the stored value as it is (null when the file has no such key: nothing can be saved then, a save never adds a key)
+  if (group === 'ads') return { ads: isPlain(s.ads) ? s.ads : null };
   return {};
 }
 
@@ -314,6 +323,14 @@ export function checkWildlifeGroup(group, input, live, ctx = {}) {
       });
       if (!Object.keys(fields).length) values.categories = out;
     }
+  } else if (group === 'ads') {
+    if (same(input.ads, s.ads) && isPlain(s.ads)) values.ads = s.ads;
+    else if (input.ads === null && !isPlain(s.ads)) {
+      // the file has no such key: the form shows nothing and sends nothing back, and nothing is written
+    } else {
+      Object.assign(fields, adsFields(input.ads, 'wildlife'));
+      if (!Object.keys(fields).length) values.ads = input.ads;
+    }
   }
   return { values, fields };
 }
@@ -356,8 +373,9 @@ export async function getWildlifeSettingsRoute(request, _m, env) {
   const [{ live }, files, titles] = await fromSite(() => Promise.all([readLive(env, env.GH_BRANCH), bodyFiles(env), wildlifeTitles(env)]));
   const groups = {};
   for (const g of WILDLIFE_GROUP_NAMES) {
+    if (!mayGroup(user, g)) continue;
     const values = readWildlifeGroup(g, live);
-    groups[g] = { label: WILDLIFE_GROUPS[g].label, values, rev: await revOf(values), stepUp: false };
+    groups[g] = { label: WILDLIFE_GROUPS[g].label, values, rev: await revOf(values), stepUp: WILDLIFE_GROUPS[g].stepUp === true };
   }
   const options = {
     // the live articles, for the home page's lists
@@ -425,11 +443,13 @@ async function attempt(env, user, group, input, rev) {
 
 // PUT site/settings/:group { rev, values }. Owner and admin.
 export async function putWildlifeSettingsRoute(request, m, env) {
-  const { user } = await requireSession(env, request, { roles: ROLES });
+  const { user, session } = await requireSession(env, request, { roles: ROLES });
   const group = m[1];
   if (!WILDLIFE_GROUP_NAMES.includes(group)) return error(400, 'bad_group');
+  if (!mayGroup(user, group)) return error(403, 'forbidden');
   const b = await readJson(request, BODY_MAX);
   if (typeof b.rev !== 'string' || b.rev.length > 64 || !isPlain(b.values)) return error(400, 'bad_request');
+  if (WILDLIFE_GROUPS[group].stepUp) await needStepUp(env, user, session);
   await limit(env, user, 'publish');
   const out = await withRetry(() => attempt(env, user, group, b.values, b.rev));
   if (out.conflict) return json({ error: 'live_changed', live: out.conflict, rev: out.rev }, 409);

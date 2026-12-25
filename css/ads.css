@@ -1,0 +1,56 @@
+/* The ads manager's slots (Adsterra and Adcash; site.config.json "ads"). Linked only on a page that holds a slot.
+   A slot is printed empty and hidden. js/ads.js shows it after the reader accepted the cookie notice: first with the banner's own
+   size reserved (so the page moves once, by the height of the ad, and never again), then with its label once the ad is there.
+   A slot that stays empty is removed. The banners are fixed sizes (the widest phone size is 320 px): they are centred and may
+   reach into the page gutters, so a 320 px banner fits a 320 px screen without a sideways scroll. */
+.ad-slot { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; margin: clamp(1.5rem, 3vw, 2.25rem) auto; text-align: center; clear: both; }
+.ad-slot[hidden] { display: none; }
+.ad-slot__label { font-size: 0.75rem; font-weight: 600; line-height: 1.2; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); visibility: hidden; }
+.ad-slot.is-filled .ad-slot__label { visibility: visible; }
+.ad-slot__box { flex: none; max-width: 100vw; line-height: 0; }
+.ad-slot__box iframe, .ad-slot__box img { max-width: 100vw; }
+/* a native banner takes the width of its column */
+.ad-slot__box:not([style]) { width: 100%; line-height: normal; }
+
+/* where each one stands */
+.article-content > .ad-slot { margin-block: 2rem; }
+.ad-slot--postTop { margin-block: 1rem 0.25rem; padding-inline: var(--gutter); }
+/* the top slot stands between the breadcrumbs and the article: style.css pulls the article up when it follows the breadcrumbs
+   directly (.post-crumbs + .post-layout); with the slot between them, hidden or filled, the same must hold */
+.post-crumbs + .ad-slot + .post-layout { padding-top: clamp(1.5rem, 3vw, 2.5rem); }
+.ad-slot--postEnd { margin-block: 2.25rem 0.5rem; }
+.post-rail .ad-slot { margin: 0 auto; }
+/* beside an article on large displays the last spot shares the place that stays in view with the progress box; on a low window it scrolls away */
+@media (min-width: 1180px) {
+  .rail-hold { position: sticky; top: calc(var(--header-h) + 1rem); z-index: 2; display: grid; gap: 1.25rem; }
+  .rail-hold > .rail-stick { position: static; }
+}
+@media (min-width: 1180px) and (max-height: 620px) { .rail-hold { position: static; } }
+/* tablets lay the column's modules out two by two: an ad takes a row of its own */
+@media (min-width: 700px) and (max-width: 1179px) { .post-rail > .ad-slot, .post-rail > .rail-hold { grid-column: 1 / -1; } }
+main > .ad-slot { margin-block: clamp(1.5rem, 3vw, 2.5rem); }
+.pp > .ad-slot { margin-block: clamp(1.25rem, 3vw, 2rem) 0; }
+.pp-wrap > .ad-slot { margin-block: clamp(2rem, 4vw, 3rem) 0; }
+.ad-slot--listTop { margin-top: 0; }
+.ad-slot--listEnd { margin-bottom: 0; }
+.prose-page > .ad-slot { margin-block: 2.5rem 0; }
+
+@media print { .ad-slot { display: none !important; } }
+
+/* Video adverts before the site's own videos (js/ads-video.js). The advert plays in the reader's own player; these few things lie
+   over its corners while it runs, never over the middle: a label with the time left (top left), the way to the advertiser (top
+   right) and "Skip advert" (bottom right, above the player's bar). The player's own play, pause and sound controls keep working. */
+.ad-video { position: absolute; inset: 0; z-index: 4; pointer-events: none; font: 600 0.8125rem/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #fff; }
+.has-advert { position: relative; }
+.ad-video > * { position: absolute; pointer-events: auto; }
+.ad-video [hidden] { display: none; }
+.ad-video__label { top: 10px; left: 10px; padding: 6px 10px; border-radius: 6px; background: rgba(0, 0, 0, 0.72); letter-spacing: 0.02em; font-variant-numeric: tabular-nums; pointer-events: none; }
+.ad-video__visit { top: 10px; right: 10px; padding: 8px 12px; border-radius: 6px; background: rgba(0, 0, 0, 0.72); color: #fff; text-decoration: underline; text-underline-offset: 2px; }
+.ad-video__wait, .ad-video__skip { right: 10px; bottom: 64px; min-height: 44px; padding: 0 16px; border-radius: 6px; background: rgba(0, 0, 0, 0.78); color: #fff; display: inline-flex; align-items: center; }
+.ad-video__wait { pointer-events: none; font-variant-numeric: tabular-nums; }
+.ad-video__skip { border: 1.5px solid rgba(255, 255, 255, 0.85); font: inherit; cursor: pointer; }
+.ad-video__skip:hover { background: #000; border-color: #fff; }
+.ad-video__skip:focus-visible, .ad-video__visit:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.ad-video__live { width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 480px) { .ad-video__wait, .ad-video__skip { bottom: 56px; } .ad-video__label, .ad-video__visit { top: 8px; } }
+@media print { .ad-video { display: none !important; } }

@@ -97,7 +97,7 @@ const changedLines = (a, b) => {
   return b.split('\n').filter((l, i) => l !== x[i]);
 };
 
-test('settings: an admin sees three groups, the owner four, a publisher none', async () => {
+test('settings: an admin sees three groups, the owner four and the ads manager, a publisher none', async () => {
   const { env } = setup();
   const admin = await member(env, 'admin@example.com', 'Ada Admin', 'admin');
   const owner = await member(env, 'owner@example.com', 'Olu Owner', 'owner');
@@ -109,7 +109,7 @@ test('settings: an admin sees three groups, the owner four, a publisher none', a
   assert.equal(r.json.options.posts.length, 3);
   assert.deepEqual(r.json.options.categories, [{ slug: 'educational', name: 'Education' }]);
   r = await get(env, owner);
-  assert.deepEqual(Object.keys(r.json.groups).sort(), ['categories', 'construction', 'contact', 'details', 'home', 'switches']);
+  assert.deepEqual(Object.keys(r.json.groups).sort(), ['ads', 'categories', 'construction', 'contact', 'details', 'home', 'switches']); // ads: scripts/tests/cms-ads.test.mjs
   r = await get(env, pub);
   assert.equal(r.status, 403);
   assert.equal((await call(env, 'GET', '/v1/site/settings', {})).status, 401);
@@ -244,7 +244,7 @@ test('settings: an unknown group is refused; the registry never lists a key outs
   assert.equal(GROUPS.pictures.own, true);
   assert.equal((await put(env, admin, 'pictures', { pageHeroes: {} }, g.rev)).status, 400);
   assert.ok(!('pictures' in (await get(env, admin)).json.groups));
-  assert.deepEqual(Object.keys(GROUPS).sort(), ['construction', 'contact', 'details', 'home', 'pictures', 'switches']);
+  assert.deepEqual(Object.keys(GROUPS).sort(), ['ads', 'construction', 'contact', 'details', 'home', 'pictures', 'switches']);
   assert.equal(checkGroup('details', 'nope', {}).fields.form, 'The form could not be read.');
 });
 

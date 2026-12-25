@@ -38,6 +38,7 @@
   import Comments from './Comments.svelte';
   import Subscribers from './Subscribers.svelte';
   import NectaResults from './NectaResults.svelte';
+  import Ads from './Ads.svelte';
   import SubscriberMoment from '../ui/SubscriberMoment.svelte';
   import { subscriberCounts, watchSubscriberCounts, clearSubscriberCounts, arrivalToShow } from '../lib/subscriberStore';
   import { commentCounts, watchCommentCounts, clearCommentCounts } from '../lib/commentStore';
@@ -443,6 +444,8 @@
         <Subscribers />
       {:else if $screen === 'necta'}
         <NectaResults />
+      {:else if $screen === 'ads'}
+        <Ads />
       {:else if $screen === 'profile'}
         <Profile />
       {:else}
