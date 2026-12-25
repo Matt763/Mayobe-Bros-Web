@@ -104,7 +104,17 @@
     "layout": "auto",
     "amount": "balanced",
     "pages": { "post": false, "home": false, "listing": false, "page": false, "papers": false, "legal": false },
-    "pool": [],
+    "pool": [
+      {"network": "adsterra", "format": "banner", "key": "9236d1df32b47537f925c72a11e95aec", "host": "bauval.org", "path": "22/9236d1df32b47537f925c72a11e95aec", "width": 320, "height": 50},
+      {"network": "adsterra", "format": "banner", "key": "bc95af13799e8379fdf4075ac95c8e91", "host": "bauval.org", "path": "22/bc95af13799e8379fdf4075ac95c8e91", "width": 728, "height": 90},
+      {"network": "adcash", "format": "banner", "zone": "12594042", "width": 300, "height": 250},
+      {"network": "adcash", "format": "banner", "zone": "12594050", "width": 300, "height": 250},
+      {"network": "adsterra", "format": "banner", "key": "a41500eb3e096b2444cb6de2f25a6046", "host": "bauval.org", "path": "22/a41500eb3e096b2444cb6de2f25a6046", "width": 300, "height": 250},
+      {"network": "adcash", "format": "banner", "zone": "12594054", "width": 300, "height": 250},
+      {"network": "adcash", "format": "banner", "zone": "12594058", "width": 300, "height": 250},
+      {"network": "adsterra", "format": "native", "key": "4d1ca0bdcf798efba716d7491b1a3cc6", "host": "bauval.org", "path": "21/4d1ca0bdcf798efba716d7491b1a3cc6"},
+      {"network": "adsterra", "format": "banner", "key": "78962b765908956837bb0a297a8fb002", "host": "bauval.org", "path": "22/78962b765908956837bb0a297a8fb002", "width": 160, "height": 600}
+    ],
     "units": {
       "postTop": { "phone": null, "desktop": null },
       "postText": { "phone": null, "desktop": null },

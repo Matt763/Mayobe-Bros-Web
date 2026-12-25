@@ -19,7 +19,7 @@ function pageOf(slug) {
   return { slug, title: String(data.title), heading: data.heading || '', subtitle: data.subtitle || '', description: String(data.description || ''), kind: data.kind || 'legal', menu: false, order: Number(data.order ?? 50), hero: data.hero || '', updated: data.updated ? new Date(`${data.updated}T00:00:00Z`) : null, html: body };
 }
 function render(slug, stats, over = {}) {
-  const config = { ...SITE, newsletterAction: 'api', commentsApi: API, stats, ...over };
+  const config = { ...SITE, ads: undefined, newsletterAction: 'api', commentsApi: API, stats, ...over };
   const pages = ['about', 'privacy-policy', 'cookie-policy', 'contact'].map(pageOf);
   const R = createRenderer({ config, categories: [], posts: [], pages, authors: [], versions: {} });
   return R.staticPage(pages.find((p) => p.slug === slug));

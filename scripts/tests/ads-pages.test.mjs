@@ -82,8 +82,8 @@ const quiet = (html) => html
   .replace(/<p class="doc-updated">[^<]*<\/p>/, '');
 const POLICIES = ['privacy', 'cookies'];
 
-test('the committed setting is the defaults: everything off, and valid', () => {
-  assert.deepEqual(SITE.ads, adsDefaults());
+// The owner changes it in the app, so only its validity is fixed here, never what it holds.
+test('the committed setting is valid', () => {
   assert.equal(checkAds(SITE.ads).ok, true);
 });
 
@@ -92,7 +92,7 @@ test('off: every page is byte for byte what it is without the ads manager, whate
   const pagesOff = fullSetting(); for (const k of PAGE_KINDS) pagesOff.pages[k] = false;
   const nothingSet = adsDefaults(); nothingSet.on = true; for (const k of PAGE_KINDS) nothingSet.pages[k] = true;
   const invalid = fullSetting(); invalid.units.postTop.phone.host = 'EVIL.example';
-  const states = { 'the committed setting': SITE.ads, defaults: adsDefaults(), 'master switch off': masterOff, 'every page switch off': pagesOff, 'switches on, nothing set': nothingSet, 'a setting that fails the check': invalid, 'not an object': 'yes' };
+  const states = { 'the committed setting, switched off': { ...SITE.ads, on: false }, defaults: adsDefaults(), 'master switch off': masterOff, 'every page switch off': pagesOff, 'switches on, nothing set': nothingSet, 'a setting that fails the check': invalid, 'not an object': 'yes' };
   for (const [name, ads] of Object.entries(states)) {
     const got = sample({ ads });
     for (const k of Object.keys(OFF)) assert.equal(got[k], OFF[k], `${name}: ${k}`);
@@ -456,7 +456,7 @@ test('a slot written into a post or a page is not a slot: only the build prints 
   const evil = '<div DATA-ADS-SLOT="x" data-phone="other:banner:300x250:W10" data-desktop="other:banner:300x250:W10"><div></div></div>';
   for (const [text, isHtml] of [[evil, true], [`Words.\n\n${evil}\n\nMore.`, false]]) assert.doesNotMatch(bodyFacts(text, isHtml).html, /data-ads-/i);
   const about = PAGES.find((p) => p.slug === 'about');
-  assert.doesNotMatch(renderer().staticPage({ ...about, html: `${about.html}${evil}` }), /data-ads-slot/i);
+  assert.doesNotMatch(renderer({ ads: undefined }).staticPage({ ...about, html: `${about.html}${evil}` }), /data-ads-slot/i);
 });
 
 test('the past papers list runs no automatic format, whatever is switched on; its slots stay', () => {
