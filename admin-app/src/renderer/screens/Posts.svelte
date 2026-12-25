@@ -130,7 +130,11 @@ import UnpublishDialog from './UnpublishDialog.svelte';
     menuPos = { top: Math.round(b.bottom + 4), right: Math.round(window.innerWidth - b.right) };
     menuFor = key;
     await tick();
-    document.querySelector<HTMLElement>('#post-menu button')?.focus();
+    // near the foot of the window it opens upwards, so Delete is never below the edge
+    const h = document.getElementById('post-menu')?.offsetHeight ?? 0;
+    if (b.bottom + 4 + h > window.innerHeight) menuPos = { ...menuPos, top: Math.max(4, Math.round(b.top - 4 - h)) };
+    await tick();
+    document.querySelector<HTMLElement>('#post-menu button')?.focus({ preventScroll: true });
   }
 
   function closeMenu(focusTrigger = false) {

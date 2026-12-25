@@ -113,6 +113,9 @@ export const ADS_TEXT = Object.freeze({
   cancel: 'Cancel',
   remove: 'Remove',
   change: 'Change',
+  replace: 'Replace tag',
+  replaceLabel: 'New tag',
+  replaceHint: 'Paste the new tag the platform gave you. The ad keeps its size and its places.',
   pageWide: 'This tag has no box of its own. If the platform says it works on the whole page, add it under “Formats that appear by themselves”.',
   readAsOther: 'Read it as another platform’s tag',
   goAuto: 'Go to that part',
@@ -150,6 +153,9 @@ export const ADS_TEXT = Object.freeze({
   sideCount: 'How many',
   sideMore: 'One more ad in the sidebar',
   sideLess: 'One ad less in the sidebar',
+  stillOff: 'Ads are off for the whole website, so readers see none, also on the pages turned on here.',
+  stillOffSave: 'Ads stay off for readers after this save.',
+  stillOffTurn: 'Turn ads on',
   sidePostsOff: 'Ads are off on posts, so the sidebar shows none yet.',
   stays: 'Stays in view',
 
@@ -303,6 +309,10 @@ export function todo(ads: Ads, siteKind?: string | null): { id: TodoId; done: bo
     { id: 'on', done: ads.on },
   ];
 }
+
+/** Ads and a kind of page are ready, but the main switch is off: readers see nothing, which is easy to miss further down the page. */
+export const stillOff = (ads: Ads, siteKind?: string | null): boolean =>
+  !ads.on && todo(ads, siteKind).every((s) => s.done || s.id === 'on');
 
 /** The master switch. The first time, with no kind of page on yet, it also turns on every kind of page but the legal ones, so
  * "add my ads, turn on, save" is all there is to do. Turning ads off leaves the pages as they are. */
@@ -460,6 +470,30 @@ const without = (units: Ads['units'], id: string): Ads['units'] =>
   Object.fromEntries(ALL_PLACES.map((p) => [p, Object.fromEntries((['phone', 'desktop'] as const).map((d) => { const u = units[p][d]; return [d, u && idOf(u) === id ? null : u]; }))])) as Ads['units'];
 /** The setting without that ad: it leaves the pool and every place that was given it by hand. */
 export const removeAd = (ads: Ads, id: string): Ads => ({ ...ads, pool: ads.pool.filter((u) => idOf(u) !== id), units: without(ads.units, id) });
+/** The setting with a new tag for one ad: the new one takes its spot in the list and every place it was given by hand, so nothing on
+ * the website moves. It has to be the same kind and size; what a tag does not say (an Adcash banner's size, another platform's name
+ * and size) stays as it was. */
+export function replaceTag(ads: Ads, id: string, text: string): { ok: true; ads: Ads; unit: Unit } | { ok: false; reason: string } {
+  const no = (reason: string) => ({ ok: false as const, reason });
+  const old = ads.pool.find((u) => idOf(u) === id);
+  if (!old) return no('This ad is no longer in your list.');
+  const read = readAd(text, old.network);
+  if (!read.ok) return no(read.reason);
+  const size = 'width' in old ? `${old.width}x${old.height}` : '';
+  if (read.kind === 'adcash' && size && !read.sizes.includes(size)) return no(`Adcash has no ${size}. Add this tag as a new ad instead.`);
+  if (read.kind === 'adcash' && !size) return no('This tag is for a banner, and the ad you are replacing has no fixed size. Add it as a new ad instead.');
+  const made = makeAd(read, { size: size || NO_SIZE, name: old.network === 'other' ? old.name : '' });
+  if (!made.ok) return no(made.reason);
+  const unit = made.unit;
+  const now = 'width' in unit ? `${unit.width}x${unit.height}` : '';
+  if (now !== size) return no(`This tag is for ${now ? `a ${now}` : 'an ad with no fixed size'}, and the ad you are replacing ${size ? `is a ${size}` : 'has no fixed size'}. Add it as a new ad instead.`);
+  const next = idOf(unit);
+  if (next === id) return no('This is the tag the ad has now.');
+  const added = addAd({ ...ads, pool: ads.pool.filter((u) => u !== old) }, unit); // the same checks a new ad gets
+  if (!added.ok) return no(added.reason);
+  const units = Object.fromEntries(ALL_PLACES.map((p) => [p, Object.fromEntries((['phone', 'desktop'] as const).map((d) => { const u = ads.units[p][d]; return [d, u && idOf(u) === id ? clone(unit) : u]; }))])) as Ads['units'];
+  return { ok: true, unit, ads: { ...ads, pool: ads.pool.map((u) => (u === old ? clone(unit) : u)), units } };
+}
 /** The question before an ad in use is removed. */
 export function removeText(ads: Ads, use: Use | undefined): string {
   const n = use ? use.phone + use.desktop : 0;

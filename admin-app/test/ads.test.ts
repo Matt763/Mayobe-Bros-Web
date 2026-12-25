@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { PLACEMENTS, PAGE_KINDS, SITE_PAGES, SIDE_ORDER, AMOUNTS, VIDEO_LIMITS, POOL_MAX, VERIFY_MAX, OTHER_SIZES, adsDefaults, checkAds, checkForSite, inTextCount, layoutOf, unitFor } from '@site/ads-config.mjs';
 import {
   ADS_TEXT, PAGE_INFO, PLACEMENT_INFO, DEVICE_INFO, SPOT_INFO, SIDE_INFO, AUTO_INFO, VIDEO_INFO, AUTO_ORDER, AMOUNT_ORDER, VIDEO_NUMBERS, SAMPLE_WORDS, NO_SIZE,
-  asAds, asAdsGroup, asAdsSaved, emptyAds, sameAds, listed, pagesOf, placementsOf, plannedPages, stateLine, todo, turnOn, factsOf, adName, idOf, fitting, standsOf, countOn, standName,
-  usage, useLine, missing, addAd, removeAd, removeText, addCheck, removeCheck, readCheck, startManual, startAuto, earlierUnits, setPlace, amountLine, toggleSpot, stepSide, spotsOf, sideLine,
+  asAds, asAdsGroup, asAdsSaved, emptyAds, sameAds, listed, pagesOf, placementsOf, plannedPages, stateLine, stillOff, todo, turnOn, factsOf, adName, idOf, fitting, standsOf, countOn, standName,
+  usage, useLine, missing, addAd, removeAd, removeText, replaceTag, addCheck, removeCheck, readCheck, startManual, startAuto, earlierUnits, setPlace, amountLine, toggleSpot, stepSide, spotsOf, sideLine,
   sentence, readAd, makeAd, fitsLine, readAuto, makePageTag, readVideo, setAuto, setVideo, videoNumber, rangeText, partOf, fieldErrors, localErrors, errorsByPart,
   type Ads, type Amount, type AutoTag, type Device, type PageKind, type Placement, type ReadAd, type Unit, type VideoTag,
 } from '../src/renderer/lib/ads';
@@ -259,6 +259,50 @@ describe('the list of ads', () => {
     }
     expect(checkAds(gone).ok).toBe(true);
     expect(ads.pool).toHaveLength(5); // the setting it was given is not touched
+  });
+  it('a new tag takes the old one\'s spot in the list and every place it was given; nothing else moves', () => {
+    const newer = REAL.bannerOf('c'.repeat(32), 300, 250);
+    for (const ads of [withAds(FIVE), startManual(withAds(FIVE))]) {
+      const before = JSON.stringify(ads);
+      const r = replaceTag(ads, idOf(FIVE[2]), newer);
+      if (!r.ok) throw new Error(r.reason);
+      expect(r.unit).toMatchObject({ network: 'adsterra', key: 'c'.repeat(32), width: 300, height: 250 });
+      expect(r.ads.pool).toEqual(FIVE.map((u, i) => (i === 2 ? r.unit : u)));
+      for (const [p, pair] of Object.entries(r.ads.units)) for (const d of ['phone', 'desktop'] as const) {
+        const was = ads.units[p as Placement][d];
+        expect(pair[d], `${p} ${d}`).toEqual(was && idOf(was) === idOf(FIVE[2]) ? r.unit : was);
+      }
+      expect(checkAds(r.ads).ok).toBe(true);
+      expect(JSON.stringify(ads)).toBe(before);
+    }
+  });
+  it('the same key at a new address is a new tag', () => {
+    const old = readAd(REAL.bannerOf(KEY, 300, 250), 'adsterra');
+    if (!old.ok || old.kind !== 'ready') throw new Error('not read');
+    const r = replaceTag(withAds([old.unit]), idOf(old.unit), REAL.bannerOf(KEY, 300, 250).replace(/https:\/\/[^/]+\//, 'https://new.example.com/'));
+    expect(r.ok && r.unit).toEqual({ ...old.unit, host: 'new.example.com' });
+  });
+  it('an Adcash tag keeps the size of the ad it replaces, and another platform\'s keeps its name', () => {
+    const zone = "<script>aclib.runBanner({ zoneId: '9999999' });</script>";
+    const cash = replaceTag(withAds(FIVE), idOf(FIVE[3]), zone);
+    expect(cash.ok && cash.unit).toEqual({ network: 'adcash', format: 'banner', zone: '9999999', width: 300, height: 250 });
+    expect(replaceTag(withAds([AB(320, 50)]), idOf(AB(320, 50)), zone)).toEqual({ ok: false, reason: 'Adcash has no 320x50. Add this tag as a new ad instead.' });
+    expect(replaceTag(withAds([AN]), idOf(AN), zone)).toEqual({ ok: false, reason: 'This tag is for a banner, and the ad you are replacing has no fixed size. Add it as a new ad instead.' });
+    const other = OTHER(300, 250);
+    const r = replaceTag(withAds([other]), idOf(other), EXO);
+    expect(r.ok && r.unit).toMatchObject({ network: 'other', name: (other as Extract<Unit, { network: 'other' }>).name, width: 300, height: 250 });
+  });
+  it('refuses another size, the same tag, an ad that is in the list, a tag of another part and anything unreadable', () => {
+    const ads = withAds([...FIVE, { ...CB(300, 250), zone: '9999999' } as Unit]);
+    const id = idOf(FIVE[2]);
+    const why = (text: string, at = id) => { const r = replaceTag(ads, at, text); return r.ok ? 'taken' : r.reason; };
+    expect(why(REAL.bannerOf('c'.repeat(32), 728, 90))).toBe('This tag is for a 728x90, and the ad you are replacing is a 300x250. Add it as a new ad instead.');
+    expect(why("<script>aclib.runBanner({ zoneId: '9999999' });</script>")).toBe('This ad is already in your list.');
+    expect(why("<script>aclib.runBanner({ zoneId: '9999999' });</script>", idOf(ads.pool[5]))).toBe('This is the tag the ad has now.');
+    expect(why("<script>aclib.runAutoTag({ zoneId: 'abcde12345' });</script>")).toContain('This is an Adcash AutoTag tag');
+    for (const bad of ['hello', '<img src=x onerror=alert(1)>', '']) expect(why(bad)).not.toBe('taken');
+    expect(why('hello')).not.toMatch(NO_WORDS);
+    expect(why(REAL.bannerOf('c'.repeat(32), 300, 250), 'gone')).toBe('This ad is no longer in your list.');
   });
   it('the question says what happens to the places', () => {
     const ads = withAds(FIVE);
@@ -551,5 +595,21 @@ describe('the words of the screen', () => {
   });
   it('lists read like a sentence', () => {
     expect([listed([]), listed(['a']), listed(['a', 'b']), listed(['a', 'b', 'c'], 'or')]).toEqual(['', 'a', 'a and b', 'a, b or c']);
+  });
+});
+
+describe('ads and pages are ready, but the main switch is off', () => {
+  const ready = { ...withAds([AB()], ['post']), on: false };
+  it('says so only then', () => {
+    expect(stillOff(ready, 'mayobe')).toBe(true);
+    expect(stillOff({ ...ready, on: true }, 'mayobe')).toBe(false);
+    expect(stillOff({ ...ready, pool: [] }, 'mayobe')).toBe(false); // the steps at the top already say what is missing
+    expect(stillOff({ ...withAds([AB()], []), on: false }, 'mayobe')).toBe(false);
+    expect(stillOff({ ...withAds([AB()], ['papers']), on: false }, 'wildlife')).toBe(false); // a page kind that website does not have
+  });
+  it('turning on from there leaves the chosen pages as they are', () => {
+    const next = turnOn(ready, true, 'mayobe');
+    expect(next.on).toBe(true);
+    expect(next.pages).toEqual(ready.pages);
   });
 });

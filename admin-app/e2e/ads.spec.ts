@@ -179,6 +179,7 @@ async function add(tag: string, name: string) {
 test.beforeAll(async () => {
   test.setTimeout(240_000);
   server = await startDevServer(join(process.env.E2E_DIR!, 'cms-ads'), { DEV_SITES: JSON.stringify([WILD]) });
+  await elsewhere({ ...REAL_CONFIG, ads: ALL_OFF }); // the website's own file holds the owner's ads by now: this spec starts from none
   team = await setupTeam(server, { password: OWNER_PW, name: 'Dev Owner', bio: BIO }, [{ email: ADMIN_EMAIL, name: 'Ada Lindqvist', role: 'admin', password: ADMIN_PW }]);
   app = await launch(userDir(), server.url);
   await app.context().route(/^https:\/\//, (r) => {
@@ -296,6 +297,20 @@ test('Turn on does the rest: the pages are on too, and the drawing shows what th
   await expect(t('ads-todo')).toHaveCount(0);
   await expect(sw('Ads on Posts')).toBeChecked();
   await expect(sw('Ads on Legal pages')).not.toBeChecked();
+
+  // pages on with the main switch off: said beside the pages and beside Save, with the way out
+  await expect(t('ads-still-off')).toHaveCount(0);
+  await sw('Ads on Mayobe Bros').uncheck();
+  await expect(t('ads-still-off')).toContainText('Ads are off for the whole website');
+  await expect(t('ads-still-off-save')).toHaveText('Ads stay off for readers after this save.');
+  await t('ads-still-off').scrollIntoViewIfNeeded();
+  await picture('still-off-1440-light');
+  await t('ads-still-off-turn').click();
+  await expect(sw('Ads on Mayobe Bros')).toBeChecked();
+  await expect(t('ads-still-off')).toHaveCount(0);
+  await expect(t('ads-still-off-save')).toHaveCount(0);
+  await expect(win.locator('#ads-pages-title')).toBeFocused();
+
 
   // the amount changes the drawing of the post, and Light has no strip at the top
   await expect(drawn('desktop', 'postText')).toHaveCount(4);
@@ -426,6 +441,44 @@ test('"I choose" starts from the automatic layout, and one place can be changed'
   await expect(win.getByRole('button', { name: 'After the text, large displays: no ad' })).toBeVisible();
   await checkContrast(win, 'main', 'Ads: I choose');
   await pictures('choose');
+});
+
+test('"Replace tag" gives an ad its new tag in the same spot and the same places', async () => {
+  test.setTimeout(180_000);
+  const at = await t('ads-row').filter({ hasText: '…333333' }).evaluate((e) => [...e.parentElement!.children].indexOf(e));
+  const row = t('ads-row').nth(at);
+  const button = row.getByRole('button', { name: 'Replace tag: Adsterra 300x250, …333333' });
+  await button.click();
+  await expect(t('ads-replace-tag')).toBeFocused();
+  await t('ads-replace-tag').fill(banner(key(7), 728, 90));
+  await expect(t('ads-replace-reason')).toHaveText('This tag is for a 728x90, and the ad you are replacing is a 300x250. Add it as a new ad instead.');
+  await expect(t('ads-replace-save')).toBeDisabled();
+  await t('ads-replace-tag').fill(HOSTILE);
+  await expect(t('ads-replace-save')).toBeDisabled();
+  await win.keyboard.press('Escape');
+  await expect(t('ads-replace-box')).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await button.click();
+  await expect(t('ads-replace-tag')).toHaveValue('');
+  await t('ads-replace-tag').fill(banner(key(7), 300, 250));
+  await expect(t('ads-replace-read')).toContainText('Adsterra 300x250');
+  await checkContrast(win, 'main', 'Ads: replacing a tag');
+  await pictures('replace');
+  await t('ads-replace-save').click();
+  await expect(t('ads-row')).toHaveCount(5);
+  await expect(row).toContainText('…777777');
+  await expect(row.getByRole('button', { name: /^Replace tag/ })).toBeFocused();
+  await expect(t('ads-pool-said')).toHaveText('Replaced: Adsterra 300x250, …777777.');
+  await save();
+  const now = JSON.stringify(await storedAds('mayobe'));
+  expect(now).toContain(key(7));
+  expect(now).not.toContain(key(3));
+  // and back, for the tests after this one
+  await row.getByRole('button', { name: /^Replace tag/ }).click();
+  await t('ads-replace-tag').fill(banner(key(3), 300, 250));
+  await t('ads-replace-save').click();
+  await expect(row).toContainText('…333333');
+  await save();
 });
 
 test('removing an ad in use asks first, and it leaves the places that used it', async () => {

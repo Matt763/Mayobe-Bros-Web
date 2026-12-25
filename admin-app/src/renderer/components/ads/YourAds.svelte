@@ -1,7 +1,7 @@
 <script lang="ts">
   // "Your ads": each ad once, with its platform, its size, which one it is (shortened) and in how many places it stands; the form
   // that adds one; the lines some platforms look for on a website before they give it ads; and what is missing. Removing an ad that
-  // is in use asks first.
+  // is in use asks first; "Replace tag" swaps an ad's tag in its own spot (ReplaceTag.svelte).
   import { tick } from 'svelte';
   import { ADS_TEXT as T, POOL_MAX, VERIFY_MAX, addCheck, adName, factsOf, idOf, missing, readCheck, removeAd, removeCheck, removeText, usage, useLine, type Ads, type Unit } from '../../lib/ads';
   import { describedBy } from '../../lib/focus';
@@ -11,6 +11,7 @@
   import AdShape from './AdShape.svelte';
   import AddAd from './AddAd.svelte';
   import Part from './Part.svelte';
+  import ReplaceTag from './ReplaceTag.svelte';
 
   let { ads, live, siteKind, errors, onchange, ongo }: {
     ads: Ads;
@@ -25,6 +26,7 @@
   let adding = $state(false);
   let form: ReturnType<typeof AddAd> | undefined = $state();
   let ask = $state.raw<Unit | null>(null);
+  let replacing = $state(''); // the ad whose new tag is being pasted, by its id
   let checking = $state(false);
   let checkText = $state('');
   let checkError = $state('');
@@ -49,6 +51,17 @@
     ask = null;
     onchange(removeAd(ads, idOf(u)));
     said = `Removed: ${adName(u)}.`;
+  }
+  const swapButton = (id: string) => [...document.querySelectorAll<HTMLElement>('[data-swap]')].find((b) => b.dataset.swap === id);
+  async function endReplace(id: string) {
+    replacing = '';
+    await tick();
+    swapButton(id)?.focus({ preventScroll: true });
+  }
+  function replaced(next: Ads, u: Unit) {
+    onchange(next);
+    said = `Replaced: ${adName(u)}, ${factsOf(u).id}.`;
+    void endReplace(idOf(u));
   }
   function wantsRemove(u: Unit) {
     const n = use.get(idOf(u));
@@ -103,7 +116,11 @@
           <AdShape ad={u} />
           <p class="what"><span class="kind">{f.kind}</span><span class="who">{f.platform} <span class="id">{f.id}</span></span></p>
           <p class="use"><span class="line">{n.line}</span><span class="detail">{n.detail}</span></p>
-          <Button size="sm" variant="ghost" aria-label="{T.remove}: {adName(u)}, {f.id}" data-testid="ads-remove" onclick={() => wantsRemove(u)}>{T.remove}</Button>
+          <div class="row-acts">
+            <Button size="sm" variant="ghost" aria-label="{T.replace}: {adName(u)}, {f.id}" aria-expanded={replacing === idOf(u)} data-swap={idOf(u)} data-testid="ads-replace" onclick={() => (replacing = replacing === idOf(u) ? '' : idOf(u))}>{T.replace}</Button>
+            <Button size="sm" variant="ghost" aria-label="{T.remove}: {adName(u)}, {f.id}" data-testid="ads-remove" onclick={() => wantsRemove(u)}>{T.remove}</Button>
+          </div>
+          {#if replacing === idOf(u)}<ReplaceTag {ads} unit={u} ontake={replaced} oncancel={() => endReplace(idOf(u))} />{/if}
         </li>
       {/each}
     </ul>
@@ -157,6 +174,7 @@
 <style>
   .rows { list-style: none; margin: 0; padding: 0; }
   .row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 16rem) auto; align-items: center; gap: 0.25rem 1rem; padding: 0.625rem 0; border-top: 1px solid var(--t-hairline); }
+  .row-acts { display: flex; justify-content: flex-end; }
   .checks .row { grid-template-columns: minmax(0, 1fr) auto; }
   .row:first-child { border-top: 0; }
   p { margin: 0; }
@@ -179,6 +197,7 @@
   @media (max-width: 40rem) {
     .row { grid-template-columns: auto minmax(0, 1fr) auto; }
     .use { grid-column: 2 / -1; grid-row: 2; }
+    .row-acts { grid-column: 2 / -1; grid-row: 3; justify-content: flex-start; margin-left: -0.75rem; }
   }
   @media (prefers-reduced-motion: no-preference) {
     .row { animation: mbx-rise var(--dur-enter) var(--ease) backwards; }

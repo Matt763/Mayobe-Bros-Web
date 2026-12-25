@@ -14,7 +14,7 @@
   import { guardUnsaved } from '../lib/unsaved';
   import {
     ADS_TEXT as T, AUTO_INFO, AUTO_ORDER, LIMITS, PAGE_INFO, VIDEO_INFO, VIDEO_NUMBERS,
-    asAds, asAdsGroup, asAdsSaved, errorsByPart, fieldErrors, localErrors, pagesOf, rangeText, sameAds, setAuto, setVideo, stateLine, todo, turnOn, videoNumber,
+    asAds, asAdsGroup, asAdsSaved, errorsByPart, fieldErrors, localErrors, pagesOf, rangeText, sameAds, setAuto, setVideo, stateLine, stillOff, todo, turnOn, videoNumber,
     type Ads, type AdsSaved, type AutoTag, type PartId, type TodoId, type VideoNumber, type VideoTag,
   } from '../lib/ads';
   import PageHeader from '../ui/PageHeader.svelte';
@@ -265,6 +265,12 @@
 
     <!-- 6: the kinds of page -->
     <Part id="pages" title={T.pagesTitle} errors={byPart.pages ?? []}>
+      {#if stillOff(d, siteKind)}
+        <div class="stilloff" data-testid="ads-still-off">
+          <p>{T.stillOff}</p>
+          <Button variant="secondary" data-testid="ads-still-off-turn" onclick={() => { master(true); document.getElementById('ads-pages-title')?.focus({ preventScroll: true }); }}>{T.stillOffTurn}</Button>
+        </div>
+      {/if}
       <ul class="pages">
         {#each pages as k (k)}
           <li>
@@ -339,6 +345,7 @@
           <p class="now" class:ok={!dirty && !!result} role="status" data-testid="ads-state">
             {#if saving}{T.saving}{:else if dirty}{T.changes}{:else if result?.state === 'published'}{T.saved}{:else if result?.state === 'unchanged'}{T.unchanged}{:else}{T.noChanges}{/if}
           </p>
+          {#if stillOff(d, siteKind) && (dirty || result) && !saving}<p class="offnote" data-testid="ads-still-off-save">{T.stillOffSave}</p>{/if}
           {#if dirty && !saving}<p class="hint">{T.otp}</p>{/if}
         {/if}
       </div>
@@ -367,6 +374,9 @@
   .line.err { color: var(--err); }
   .fail { display: grid; gap: 0.75rem; }
   .muted-line { margin: 0; max-width: 46rem; font-size: 0.875rem; color: var(--t-text-muted); }
+
+  .stilloff { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; padding-bottom: 1rem; }
+  .stilloff p, .offnote { margin: 0; max-width: 40rem; font-size: 0.875rem; font-weight: 500; color: var(--t-warn); }
 
   /* the state in the serif, the switch at the right, what is left to do under them */
   .master { display: grid; gap: 1rem; padding: 1.5rem 1.75rem; border-radius: var(--radius-lg); min-width: 0; scroll-margin-top: calc(var(--topbar-h) + 1rem); }
