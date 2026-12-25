@@ -113,6 +113,13 @@
             "image": "assets/img/heroes/results-qt.webp"
           },
           {
+            "name": "NECTA GATCE Results",
+            "short": "GATCE",
+            "slug": "gatce",
+            "description": "Grade A Teachers Certificate Examination (GATCE) results of teachers’ colleges from the National Examinations Council of Tanzania (NECTA).",
+            "image": "assets/img/heroes/results-gatce.webp"
+          },
+          {
             "name": "Results Guides",
             "short": "Guides",
             "slug": "guides",

@@ -497,3 +497,8 @@ Not on the website: the pictures are attached to the email (`worker/src/greeting
 
 <!-- the admin app's download page, 2026-12-24 -->
 - Download page of the admin app (`cms-worker/src/app-share-files.js`, not in `assets/`): the laptop is our own 3D model (`scripts/tools/get-app/laptop.py`, Blender), its screen is a picture of our own app with demo names and figures. Font Zen Dots, The Dots Project Authors, SIL Open Font License 1.1 (`scripts/tools/get-app/OFL.txt`). The WhatsApp and Telegram marks inside the admin app are from Simple Icons 16.41.0 (CC0); the marks belong to their owners and are used only to name the app a button opens.
+
+<!-- cover added by NECTA Results: drawn in code, NECTA logo (owner's exception) -->
+| gatce 2026 | luxe gala | midnight-champagne (2026-12-25) |
+
+- `assets/img/heroes/results-gatce.webp`: drawn in code by `scripts/tools/hero-res-art.html` (scene `added`, key `gatce`), label added in NECTA Results
