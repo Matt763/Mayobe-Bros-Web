@@ -91,6 +91,11 @@
    "bytes": 57532,
    "quality": 2
   },
+  "label-educational-results-gatce": {
+   "hash": "9346bdab386221ba6a3a823520f44849ff11c4da",
+   "bytes": 65685,
+   "quality": 2
+  },
   "label-educational-results-guides": {
    "hash": "8b8e7958c223ba8afbf1b0eb7813daf9393f4184",
    "bytes": 78182,
@@ -199,6 +204,11 @@
   "category-tanzania-news": {
    "hash": "cdf24bac5b627cb1fea511b4885af837f09448cd",
    "bytes": 183233,
+   "quality": 2
+  },
+  "post-necta-gatce-results-2026": {
+   "hash": "f846e51147cae2b80e0de19375a97564d5ce3e92",
+   "bytes": 120295,
    "quality": 2
   },
   "post-necta-ftna-results-2026": {
@@ -2616,14 +2626,9 @@
    "bytes": 126669,
    "quality": 2
   },
-  "label-educational-results-gatce": {
-   "hash": "9346bdab386221ba6a3a823520f44849ff11c4da",
-   "bytes": 65685,
-   "quality": 2
-  },
-  "post-necta-gatce-results-2026": {
-   "hash": "f846e51147cae2b80e0de19375a97564d5ce3e92",
-   "bytes": 120295,
+  "post-necta-gatce-results-2024": {
+   "hash": "0754d0888e0189d47a6b2eeeb45ccf94c10f8877",
+   "bytes": 112294,
    "quality": 2
   }
  }

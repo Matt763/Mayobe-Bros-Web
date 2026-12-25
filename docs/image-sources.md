@@ -502,3 +502,6 @@ Not on the website: the pictures are attached to the email (`worker/src/greeting
 | gatce 2026 | luxe gala | midnight-champagne (2026-12-25) |
 
 - `assets/img/heroes/results-gatce.webp`: drawn in code by `scripts/tools/hero-res-art.html` (scene `added`, key `gatce`), label added in NECTA Results
+
+<!-- cover added by NECTA Results: drawn in code, NECTA logo (owner's exception) -->
+| gatce 2024 | luxe gala-right | emerald-brass (2026-12-25) |
