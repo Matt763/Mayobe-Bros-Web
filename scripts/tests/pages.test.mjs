@@ -390,7 +390,7 @@ const cspOf = (html) => { const m = html.match(/<meta http-equiv="Content-Securi
 const directive = (csp, name) => (csp.split('; ').find((d) => d.startsWith(`${name} `)) || '').split(' ').slice(1);
 const inlineHashes = (html) => [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1], 'utf8').digest('base64')}'`);
 
-test('every page ships a policy that allows its one inline script by hash and never allows inline or eval script', () => {
+test('every page ships a policy that allows its one inline script by hash, never eval, and other inline script only beside an ad place', () => {
   const newestPost = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'search.json'), 'utf8')).find((x) => !/\/necta-[a-z]+-(results|past-papers)-\d{4}\/$/.test(x.u)).u; // the results search pages are not articles
   for (const file of ['index.html', `${newestPost.slice(1)}index.html`, 'post/index.html', 'search/index.html', 'contact/index.html', 'manage/index.html', 'newsletter/index.html', '404.html']) {
     const f = path.join(ROOT, file);
@@ -400,8 +400,11 @@ test('every page ships a policy that allows its one inline script by hash and ne
     assert.ok(csp, `${file}: has a policy`);
     assert.ok(html.indexOf('http-equiv="Content-Security-Policy"') < html.indexOf('<script'), `${file}: the policy comes before every script`);
     const script = directive(csp, 'script-src');
-    for (const h of inlineHashes(html)) assert.ok(script.includes(h), `${file}: the inline script's hash is in script-src`);
-    assert.ok(!script.includes("'unsafe-inline'") && !script.includes("'unsafe-eval'"), `${file}: no unsafe-inline or unsafe-eval for scripts`);
+    // a page that really holds an ad place allows inline scripts instead of hashes (an advert's frame lives under the page's policy, see CLAUDE.md)
+    const ads = / data-ads-slot="/.test(html);
+    if (!ads) for (const h of inlineHashes(html)) assert.ok(script.includes(h), `${file}: the inline script's hash is in script-src`);
+    assert.equal(script.includes("'unsafe-inline'"), ads, `${file}: unsafe-inline for scripts only on a page with an ad place`);
+    assert.ok(!script.includes("'unsafe-eval'"), `${file}: no unsafe-eval for scripts`);
     assert.deepEqual(directive(csp, 'object-src'), ["'none'"]);
     assert.deepEqual(directive(csp, 'base-uri'), ["'self'"]);
     assert.deepEqual(directive(csp, 'form-action'), ["'self'"]);

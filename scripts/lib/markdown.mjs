@@ -24,7 +24,8 @@ export function slugify(text) {
 // A link or picture address from a post. javascript:, vbscript: and data: addresses (also when hidden with spaces, tabs, line breaks or control
 // characters, which browsers ignore inside the scheme) become "#", so pasted or drafted text can never run script from a click.
 const ENTITY = { colon: ':', tab: '\t', newline: '\n', nbsp: ' ', lpar: '(', rpar: ')', amp: '&', sol: '/', period: '.', num: '#', quest: '?', excl: '!', apos: "'", quot: '"' };
-const decodeEntities = (t) => t.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z]{2,8}));?/g, (m, d, h, n) => {
+// A numeric reference may have any number of digits (&#00000106; is "j"), as in a browser.
+const decodeEntities = (t) => t.replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([A-Za-z]{2,8}));?/g, (m, d, h, n) => {
   if (n) return ENTITY[n.toLowerCase()] ?? m;
   const cp = d ? Number(d) : parseInt(h, 16);
   return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
@@ -39,9 +40,7 @@ const flattenUrl = (u) => {
 };
 const cleanUrl = (u) => {
   const url = u.startsWith('<') && u.endsWith('>') ? u.slice(1, -1) : u;
-  const flat = flattenUrl(url);
-  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(flat);
-  return scheme && !/^(?:https?|mailto|tel)$/i.test(scheme[1]) ? '#' : url;
+  return unsafeAddress(url) ? '#' : url;
 };
 const isExternal = (u) => /^https?:\/\//i.test(u);
 
@@ -220,34 +219,45 @@ let depth = 0;
 
 /* ---------------------------------------------------------------- inline */
 export function inline(src) {
+  src = src.replace(/\u0000/g, ''); // a placeholder below is ours alone
   const stash = [];
-  const put = (html) => `\u0000${stash.push(html) - 1}\u0000`;
+  const written = []; // what the writer typed for each piece
+  const put = (html, typed) => { written.push(typed); return `\u0000${stash.push(html) - 1}\u0000`; };
+  // A piece inside an address, a title or an alt text goes back to what was typed (and is then escaped by attr()): finished HTML in a quoted value
+  // would end the quotes.
+  const plain = (s) => {
+    for (let i = 0; i < 6 && /\u0000\d+\u0000/.test(s); i++) s = s.replace(/\u0000(\d+)\u0000/g, (_m, n) => written[Number(n)]);
+    return s.replace(/\u0000/g, '');
+  };
 
   // code spans
-  src = codeSpans(src, (code) => put(`<code>${escapeHtml(code.trim())}</code>`));
+  src = codeSpans(src, (code) => put(`<code>${escapeHtml(code.trim())}</code>`, `\`${code}\``));
   // <https://autolinks>
-  src = src.replace(/<(https?:\/\/[^>\s]+)>/g, (_m, u) => put(`<a href="${attr(u)}" rel="noopener">${escText(u)}</a>`));
-  // raw inline html tags are kept verbatim
-  src = src.replace(/<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/g, (m) => put(cleanRawTag(m) ?? `&lt;${m.slice(1)}`));
+  src = src.replace(/<(https?:\/\/[^>\s]+)>/g, (_m, u) => put(`<a href="${attr(u)}" rel="noopener">${escText(u)}</a>`, _m));
+  // raw inline html tags are kept verbatim; one that held a code span or an <https://...> goes back to what was typed first, and is text when that has a "<" or ">"
+  src = src.replace(/<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/g, (m) => {
+    const t = plain(m);
+    return put((/[<>]/.test(t.slice(1, -1)) ? null : cleanRawTag(t)) ?? escText(t), t);
+  });
   src = escText(src);
 
   // images
   src = src.replace(
     /!\[([^\]]{0,400})\]\(\s*(<[^>]+>|(?:[^\s()]|\([^\s()]*\))*)(?:\s+"([^"]*)")?\s*\)/g,
     (_m, alt, url, title) =>
-      put(`<img src="${attr(cleanUrl(url))}" alt="${attr(alt)}"${title ? ` title="${attr(title)}"` : ''} loading="lazy" decoding="async">`),
+      put(`<img src="${attr(cleanUrl(plain(url)))}" alt="${attr(plain(alt))}"${title ? ` title="${attr(plain(title))}"` : ''} loading="lazy" decoding="async">`, _m),
   );
   // links
   src = src.replace(
     /\[((?:[^\[\]]|\[[^\]]{0,500}\])*)\]\(\s*(<[^>]+>|(?:[^\s()]|\([^\s()]*\))*)(?:\s+"([^"]*)")?\s*\)/g,
     (_m, text, url, title) => {
-      const href = cleanUrl(url);
+      const href = cleanUrl(plain(url));
       const rel = isExternal(href) ? ' rel="noopener"' : '';
-      return put(`<a href="${attr(href)}"${title ? ` title="${attr(title)}"` : ''}${rel}>${emphasis(text)}</a>`);
+      return put(`<a href="${attr(href)}"${title ? ` title="${attr(plain(title))}"` : ''}${rel}>${emphasis(text)}</a>`, _m);
     },
   );
   // bare URLs
-  src = src.replace(/(^|[\s(])(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"])/g, (_m, pre, u) => `${pre}${put(`<a href="${attr(u)}" rel="noopener">${u}</a>`)}`);
+  src = src.replace(/(^|[\s(])(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"])/g, (_m, pre, u) => `${pre}${put(`<a href="${attr(plain(u))}" rel="noopener">${u}</a>`, u)}`);
 
   src = emphasis(src);
   src = src.replace(/(?:(?<! ) {2,}|\\)\n/g, '<br>\n');
@@ -271,7 +281,8 @@ function emphasis(s) {
 }
 
 /* ----------------------------------------------------------------- blocks */
-const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+// Only plain spaces indent a list, as indentOf() counts them: an item led by another kind of space once made renderList() stand still for ever.
+const LIST_RE = /^( *)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const HR_RE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})\s*([\w+#.-]*)[^\n]*$/;
 const HTML_BLOCK_RE =
@@ -577,12 +588,59 @@ export function markdown(src) {
 }
 
 // Raw HTML is allowed in a post (<b>, <br>, <kbd>), but never anything that runs or loads code: script, iframe, object, embed, base, meta, link,
-// form, svg and math tags become visible text, and on...= event attributes are dropped. (The Content-Security-Policy in every page is the
-// second lock: even a missed case cannot run inline script.)
+// form, svg and math tags become visible text, and on...= event attributes are dropped. This cleaning is the only lock on a page with ads, whose
+// Content-Security-Policy allows inline scripts; on every other page the policy is the second one.
 function neutralise(html) {
-  return html
-    .replace(/<\s*(script|iframe|object|embed|base|meta|link|form|svg|math|style)\b/gi, '&lt;$1')
-    .replace(/(<[a-z][^>]*?)[\s/]+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '$1');
+  return dropHandlers(html.replace(/<\s*(script|iframe|object|embed|base|meta|link|form|svg|math|style)\b/gi, '&lt;$1'));
+}
+// Drops on...= attributes and script addresses, reading each tag as a browser does (its own five kinds of space, quotes respected). A tag that holds a handler or a name no
+// writer would use is written again from its parts, every value in quotes; any other tag is left exactly as it is. A tag that never ends is
+// text, and so is every "<" after it. One pass.
+function dropHandlers(html) {
+  const n = html.length;
+  let out = '';
+  let kept = 0;
+  let i = 0;
+  while ((i = html.indexOf('<', i)) >= 0) {
+    const lt = i++;
+    if (html[i] === '/') i++;
+    if (!/[A-Za-z]/.test(html[i] || '')) continue;
+    while (i < n && !isWs(html[i]) && html[i] !== '/' && html[i] !== '>') i++;
+    const head = html.slice(lt, i);
+    const attrs = [];
+    let bad = false;
+    while (i < n && html[i] !== '>') {
+      if (isWs(html[i]) || html[i] === '/') { i++; continue; }
+      const st = i++;
+      while (i < n && !isWs(html[i]) && html[i] !== '/' && html[i] !== '>' && html[i] !== '=') i++;
+      const name = html.slice(st, i);
+      let j = i;
+      while (j < n && isWs(html[j])) j++;
+      let value = null;
+      if (html[j] === '=') {
+        i = j + 1;
+        while (i < n && isWs(html[i])) i++;
+        const q = html[i];
+        if (q === '"' || q === "'") {
+          const e = html.indexOf(q, i + 1);
+          if (e < 0) { i = n; break; }
+          value = html.slice(i + 1, e);
+          i = e + 1;
+        } else {
+          const vs = i;
+          while (i < n && !isWs(html[i]) && html[i] !== '>') i++;
+          value = html.slice(vs, i);
+        }
+      }
+      const low = name.toLowerCase();
+      if (low.startsWith('on') || low === 'srcdoc' || !/^[A-Za-z_:][A-Za-z0-9_:.-]*$/.test(name)) bad = true;
+      else if (value !== null && URL_ATTRS.has(low) && unsafeAddress(value)) { bad = true; attrs.push(` ${name}="#"`); }
+      else attrs.push(value === null ? ` ${name}` : ` ${name}="${attr(value)}"`);
+    }
+    if (i >= n) return out + html.slice(kept, lt) + html.slice(lt).replace(/</g, '&lt;');
+    if (bad) { out += html.slice(kept, lt) + head + attrs.join(''); kept = i; }
+  }
+  return out + html.slice(kept);
 }
 
 /* ------------------------------------------------- headings / contents */

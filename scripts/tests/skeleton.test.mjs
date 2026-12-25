@@ -66,12 +66,14 @@ test('the Content-Security-Policy allows both inline head scripts by hash, and s
     const scripts = [...html.slice(0, html.indexOf('</head>')).matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
     const href = html.match(/<link rel="preload" as="style" href="([^"]+)">/)[1];
     assert.ok(scripts.includes(skeletonScript(href)), `${rel}: the skeleton script (with this page's stylesheet address) is in <head>`);
-    for (const s of scripts) {
+    // a page that really holds an ad place allows inline scripts instead of hashes (an advert's frame lives under the page's policy, see CLAUDE.md)
+    const ads = / data-ads-slot="/.test(html);
+    if (!ads) for (const s of scripts) {
       const hash = `'sha256-${crypto.createHash('sha256').update(s).digest('base64')}'`;
       assert.ok(csp.includes(hash), `${rel}: CSP is missing the hash of an inline script`);
     }
     assert.match(csp, /style-src 'self' 'unsafe-inline'/, `${rel}: inline <style> must stay allowed`);
-    assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/, `${rel}: no unsafe-inline for scripts`);
+    assert.equal(/script-src[^;]*unsafe-inline/.test(csp), ads, `${rel}: unsafe-inline for scripts only on a page with an ad place`);
   }
 });
 

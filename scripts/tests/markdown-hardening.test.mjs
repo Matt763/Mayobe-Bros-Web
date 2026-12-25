@@ -342,3 +342,60 @@ test('Markdown links and pictures still clean their addresses, and generated mar
   assert.match(markdown('::youtube[Cap](https://youtu.be/dQw4w9WgXcQ)'), /<button class="video-load" type="button"/);
   assert.match(markdown('a|b|c\n:-|-:|:-:\n1|2|3'), /<th style="text-align:left">a<\/th>/);
 });
+
+// The tags of a page as a browser reads them: quotes respected. Returns every attribute name.
+function attrNames(html) {
+  const names = [];
+  for (let i = 0; (i = html.indexOf('<', i)) >= 0;) {
+    if (!/[a-z]/i.test(html[i + 1] || '')) { i++; continue; }
+    while (i < html.length && !/[ \t\n\f\r/>]/.test(html[i])) i++;
+    while (i < html.length && html[i] !== '>') {
+      if (/[ \t\n\f\r/]/.test(html[i])) { i++; continue; }
+      const st = i++;
+      while (i < html.length && !/[ \t\n\f\r/>=]/.test(html[i])) i++;
+      names.push(html.slice(st, i).toLowerCase());
+      while (/[ \t\n\f\r]/.test(html[i] || '')) i++;
+      if (html[i] !== '=') continue;
+      i++;
+      while (/[ \t\n\f\r]/.test(html[i] || '')) i++;
+      const q = html[i];
+      if (q === '"' || q === "'") { const e = html.indexOf(q, i + 1); i = e < 0 ? html.length : e + 1; } else while (i < html.length && !/[ \t\n\f\r>]/.test(html[i])) i++;
+    }
+  }
+  return names;
+}
+
+test('text inside a quoted value that looks like a handler never frees a real one', () => {
+  const parts = [' onx=', ' ona=b', " onx='", '"', "'", ' onclick=alert(1) ', ' class="', " class='", 'x', ' title="', '/', '\u00a0', '\u000b', '\ufeff', '\u2028', ' foo', ' ="', '>', '`', '\u0000', '\u00000\u0000', '](/x "'];
+  const list = [`<b title=" ona=b" class=" onclick=alert(1) ">t</b>`, `<img alt=" ona=b" title=" onerror=alert(1) " src="x">`, `![a ona=b](x " onerror=alert(1) ")`, `[a](/x " ona=b' onclick=alert(1) ")`,
+    `<b title=" ona\u00a0onclick=alert(1) x">t</b>`, `<b\u00a0x onclick=alert(1)>t</b>`, `![a](/x "<b class=' onerror=alert(1) '>")`, `[a](/x "<b class=' onclick=alert(1) '>")`, `[a](/x "\`' onclick=1 \`")`, `![<b title=" onerror=alert(1) ">](/x)`];
+  let n = 7;
+  const next = () => (n = (n * 48271) % 2147483647);
+  for (let k = 0; k < 2500; k++) { let t = '<b title="'; for (let j = 0; j < 6; j++) t += parts[next() % parts.length]; list.push(`${t}">t</b>`, `![${t}">](/x "${t}")`, `[t](/x "${t}") t`); }
+  for (const p of list) for (const src of [p, `text ${p}`, `<div>\n${p}\n</div>`]) {
+    const out = markdown(src);
+    assert.deepEqual(attrNames(out).filter((x) => x.startsWith('on')), [], `${JSON.stringify(src)} => ${out}`);
+  }
+  assert.equal(markdown('<b title="switch on=1 now">t</b>'), '<p><b title="switch on=1 now">t</b></p>');
+});
+
+test('a list line led by an unusual space ends (it once ran for ever)', () => {
+  for (const sp of ['\u00a0', '\u000b', '\ufeff', '\u2028', '\f']) assert.match(markdown(`${sp} 1. one\n${sp} 2. two`), /one[\s\S]*two/);
+});
+
+test('a code span or an <https://...> inside a raw tag cannot open its quotes', () => {
+  for (const t of ['<a title="<https://x/href=javascript:alert(1)//>">k</a>', '<a title="<https://x/onclick=alert(1)//>" y>k</a>', "<a title='`' href=javascript:alert(1) x='`'>k</a>"]) for (const src of [t, `text ${t}`, `| a |\n|---|\n| ${t} |`]) {
+    const out = markdown(src);
+    assert.doesNotMatch(out, /<[^<>]*href=["']?\s*javascript:/i, `${src} => ${out}`);
+    assert.deepEqual(attrNames(out).filter((x) => x.startsWith('on')), [], out);
+  }
+  assert.equal(markdown('<b title="a `b` c">k</b>'), '<p><b title="a `b` c">k</b></p>');
+});
+
+test('a script address hidden behind long numeric references becomes "#"', () => {
+  for (const x of ['&#00000106;avascript', '&#x000006a;avascript', '&#0000000000106avascript', '&#X00000006A;avascript', 'java&#00000009;script', 'javascript&#00000058;x', 'java&Tab;script', 'java&NewLine;script']) {
+    const u = `${x}${x.includes('58') ? '' : ':alert(1)'}`;
+    for (const src of [`[t](${u})`, `![t](${u})`, `<a href="${u}">t</a>`, `<a href=${u}>t</a>`]) assert.match(markdown(src), /(?:href|src)="#"/, `${src} => ${markdown(src)}`);
+  }
+  assert.equal(markdown('[t](/a?b=1&c=2)'), '<p><a href="/a?b=1&amp;c=2">t</a></p>');
+});
