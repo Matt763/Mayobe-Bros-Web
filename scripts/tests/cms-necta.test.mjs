@@ -93,7 +93,7 @@ test('pause, go on, confirm the number, cancel: a press that comes too late chan
 test('ready: what it shows, its pictures, the private address, another cover', async () => {
   const x = await setup(), id = await x.ready();
   const r = (await x.ask('GET', '')).json.run;
-  assert.deepEqual(r.result, { hash: HASH, title: 'CSEE Results 2026', description: 'Search.', address: 'https://mayobebros.com/post/educational/results/necta-csee-results-2026/', checks: RESULT.checks, now: RESULT.now, last: RESULT.last, opened: false, preview: null });
+  assert.deepEqual(r.result, { hash: HASH, title: 'CSEE Results 2026', description: 'Search.', address: 'https://mayobebros.com/post/educational/results/necta-csee-results-2026/', checks: RESULT.checks, now: RESULT.now, last: RESULT.last, minutesToLive: null, older: 0, opened: false, preview: null });
   assert.deepEqual((await x.ask('GET', `/runs/${id}/picture/cover`)).json, { type: 'image/webp', data: btoa('COVER') });
   assert.deepEqual((await x.ask('GET', `/runs/${id}/picture/share`)).json, { type: 'image/jpeg', data: btoa('SHARE') });
   const p = (await x.ask('POST', `/runs/${id}/preview`, {})).json;
@@ -114,15 +114,31 @@ test('ready: what it shows, its pictures, the private address, another cover', a
 test('publish and take off are switched off; when they are on, only the opened and unchanged result is taken', async () => {
   const x = await setup(), id = await x.ready(), pub = (hash = HASH) => x.ask('POST', `/runs/${id}/publish`, { hash });
   assert.deepEqual([(await pub()).status, (await pub()).json.error, (await x.ask('POST', `/runs/${id}/take-off`, {})).json.error], [503, 'publish_off', 'publish_off']);
-  const did = []; x.env.NECTA_PUBLISH = async (w, run) => { did.push([w, run.id]); };
+  x.env.NECTA_PUBLISH = 'on';
   assert.equal((await pub()).json.error, 'not_opened');
   await x.ask('POST', `/runs/${id}/preview`, {});
   assert.equal((await pub('b'.repeat(64))).json.error, 'changed');
   assert.equal((await pub('x')).status, 400);
   assert.equal((await x.ask('POST', `/runs/${id}/take-off`, {})).json.error, 'not_now');
-  assert.equal((await pub()).status, 200);
-  await x.set({ state: 'live', active: null }); assert.deepEqual((await x.ask('GET', '')).json.found, []); // live: not offered again
-  assert.deepEqual(did, [['publish', id]]);
+  const both = await Promise.all([pub(), pub()]); // two presses at once: one publishing
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+  const row = await x.env.DB.prepare('SELECT * FROM necta_runs').first();
+  assert.deepEqual([row.state, row.step, row.acted_by], ['publishing', 'files', (await x.env.DB.prepare("SELECT id FROM users WHERE role = 'owner'").first()).id]);
+  const shown = (await x.ask('GET', '')).json;
+  assert.deepEqual([shown.publishing, shown.run.publish], [true, { step: 'files', done: 0, total: 0, trying: false }]);
+  for (const w of ['pause', 'cancel', 'cover', 'preview', 'resume']) assert.equal((await x.ask('POST', `/runs/${id}/${w}`, {})).json.error, 'not_now', w);
+  // it stopped half way: Try again keeps the prepared result and the step, Cancel takes back what was sent
+  await x.set({ state: 'needs attention', step: 'site' });
+  assert.equal((await x.ask('POST', `/runs/${id}/resume`, {})).json.run.state, 'publishing');
+  assert.ok(await x.env.WORK.head(`runs/${id}/out/${JOB}/result.json`));
+  await x.set({ state: 'needs attention', sent: 1 }); // with nothing sent, Cancel only ends the run (necta-publish.test.mjs)
+  const off = (await x.ask('POST', `/runs/${id}/cancel`, {})).json;
+  assert.deepEqual([off.run, off.history[0].state, (await x.env.DB.prepare('SELECT step FROM necta_runs').first()).step], [null, 'taking off', 'off-post']);
+  await x.set({ state: 'live', active: null, step: 'done' }); assert.deepEqual((await x.ask('GET', '')).json.found, []); // live: not offered again
+  assert.equal((await x.ask('POST', `/runs/${id}/take-off`, {})).json.history[0].state, 'taking off');
+  assert.equal((await x.ask('POST', `/runs/${id}/take-off`, {})).json.error, 'not_now');
+  assert.deepEqual((await x.ask('GET', '')).json.found, []); // not offered again before it is gone
+  assert.equal((await x.ask('POST', '/runs', { exam: 'csee-2026' })).json.error, 'taking_off');
 });
 test('Copy report for Claude: the page structure or the fault, and only then', async () => {
   const x = await setup(), id = await x.ready(), get = () => x.ask('GET', `/runs/${id}/report`);

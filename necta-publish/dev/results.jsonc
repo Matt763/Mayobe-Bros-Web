@@ -1,0 +1,1 @@
+{ "name": "rehearsal-results", "main": "../../results-worker/src/index.js", "compatibility_date": "2026-11-01", "r2_buckets": [{ "binding": "RESULTS", "bucket_name": "proof-results" }], "vars": { "RESULTS_INDEX": "hubs+2026", "RESULTS_INDEX_FROM": "", "ORIGIN": "https://mayobebros.com" } }

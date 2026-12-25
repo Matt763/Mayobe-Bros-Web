@@ -18,6 +18,15 @@ const LOOK_MS = 10 * 60e3, MAKE_MS = 15 * 60e3;
 const clock = (env) => (env.NECTA_NOW || Date.now)(); // the test copy's clock runs faster
 const site = (env) => String(env.NECTA_SITE || 'https://mayobebros.com').replace(/\/$/, '');
 const PUBLIC = 'https://mayobebros.com'; // where a published post is
+const publishing = (env) => env.NECTA_PUBLISH === 'on';
+/** Minutes from Publish to live: a cautious 100 files a second, then the website's own build and the checks. Not measured with a large exam yet. */
+export const minutesToLive = (files) => 5 + Math.ceil((files || 0) / 6000);
+/** How far publishing is: the step, and the files while they are copied. */
+async function progress(env, run) {
+  if (!run.step || run.state === 'live') return null;
+  const c = run.step === 'files' ? await env.DB.prepare("SELECT coalesce(sum(last - first), 0) AS total, coalesce(sum(CASE WHEN done = 1 THEN last - first END), 0) AS done FROM necta_parts WHERE run_id = ? AND step = 'files'").bind(run.id).first() : { total: 0, done: 0 };
+  return { step: { files: 'files', list: 'files', post: 'post', site: 'site', check: 'check' }[run.step] ?? 'files', done: c.done, total: c.total, trying: run.step_tries > 0 };
+}
 export const nameOf = (exam) => exam.toUpperCase().replace('-', ' ');
 const supported = (exam, address) => { try { examDef(exam, address); return true; } catch { return false; } };
 /** Minutes for a whole run: a second for a page, the ten minutes between the two looks, and making the post. */
@@ -58,9 +67,9 @@ async function runView(env, run, now) {
     total: run.total, done: run.done, missing: run.missing, minutesLeft: minutesLeft(run, now),
     waiting: run.state === 'downloading' && run.total > 0 && run.done >= run.total && !run.look2_at,
     startedAt: run.created_at, updatedAt: run.updated_at, steps: (await S.events(env, run.id)).map(({ state, at }) => ({ state, at })),
-    report: run.state === 'needs attention' && !!(await reportOf(env, run)),
+    report: run.state === 'needs attention' && !run.step && !!(await reportOf(env, run)), publish: await progress(env, run),
     result: r?.page ? {
-      hash: r.hash, title: r.page.title, description: r.page.description, address: `${PUBLIC}${r.page.address}`, checks: r.checks, now: r.now, last: r.last,
+      hash: r.hash, title: r.page.title, description: r.page.description, address: `${PUBLIC}${r.page.address}`, checks: r.checks, now: r.now, last: r.last, minutesToLive: r.size ? minutesToLive(r.size.now) : null, older: r.size?.older ?? 0,
       opened: !!run.opened, preview: run.preview && run.preview_until > now ? { until: run.preview_until } : null,
     } : null,
   };
@@ -69,13 +78,13 @@ async function state(env) {
   const now = clock(env), c = await env.DB.prepare('SELECT * FROM necta_check WHERE id = 1').first(), run = await S.activeRun(env);
   const all = (await env.DB.prepare('SELECT * FROM necta_found ORDER BY first_at DESC, exam LIMIT 20').all()).results.filter((f) => f.exam !== run?.exam);
   const past = (await env.DB.prepare('SELECT * FROM necta_runs WHERE active IS NULL ORDER BY id DESC LIMIT 50').all()).results;
-  const live = new Set(past.filter((r) => r.state === 'live').map((r) => r.exam)); // the next check takes them off the list
+  const live = new Set(past.filter((r) => ['live', 'taking off'].includes(r.state)).map((r) => r.exam)); // the next check takes them off the list
   return json({
     now, check: { at: c.at, ok: !!c.ok, running: c.lease > now, note: c.note, auto: !!c.auto },
     found: all.filter((f) => !f.ignored_at && !live.has(f.exam)).map(found).sort((a, b) => b.supported - a.supported), ignored: all.filter((f) => f.ignored_at).map(found),
-    run: await runView(env, run, now), publishing: !!env.NECTA_PUBLISH,
+    run: await runView(env, run, now), publishing: publishing(env),
     history: past.map((r) => ({
-      id: r.id, exam: r.exam, name: nameOf(r.exam), state: r.state, at: r.ended_at ?? r.updated_at, minutes: Math.round(((r.ended_at ?? r.updated_at) - r.created_at) / 60e3), schools: r.total,
+      id: r.id, exam: r.exam, name: nameOf(r.exam), state: r.state, at: r.ended_at ?? r.updated_at, minutes: Math.round(((r.ended_at ?? r.updated_at) - r.created_at) / 60e3), schools: r.total, note: ['taking off', 'taken off', 'cancelled'].includes(r.state) ? r.note : '',
       url: r.state === 'live' ? `${PUBLIC}/post/educational/results/necta-${r.exam.split('-')[0]}-results-${r.exam.split('-')[1]}/` : null,
     })),
   });
@@ -129,13 +138,14 @@ const start = act('started', async ({ request, env, user, now }) => {
   const f = await env.DB.prepare('SELECT * FROM necta_found WHERE exam = ? AND ignored_at IS NULL').bind(exam).first();
   if (!f) throw error(404, 'not_found');
   if (!supported(exam, f.address)) throw error(409, 'not_supported');
+  if (await env.DB.prepare("SELECT 1 AS x FROM necta_runs WHERE exam = ? AND state = 'taking off'").bind(exam).first()) throw error(409, 'taking_off');
   try { await S.startRun(env, { exam, address: f.address, by: user.id }, now); } catch (e) { if (/already active/.test(e.message)) throw error(409, 'run_active'); throw e; }
   return { target: exam };
 });
 const pause = act('paused', ({ env, id, now }) => notNow(S.pauseRun(env, id, now)));
 /** What an earlier stop left behind: a later stop must not show its report. */
 const forget = async (env, id) => { const { objects } = await env.WORK.list({ prefix: `runs/${id}/out/` }); await env.WORK.delete([`runs/${id}/unknown-layout.txt`, ...objects.map((o) => o.key)]); };
-const resume = act('resumed', async ({ env, id, now }) => { await notNow(S.resumeRun(env, id, now)); await forget(env, id); });
+const resume = act('resumed', async ({ env, id, run, now }) => { await notNow(S.resumeRun(env, id, now)); if (!run.step) await forget(env, id); }); // while publishing, that folder IS the result
 const cancel = act('cancelled', ({ env, id, now }) => notNow(S.cancelRun(env, id, now)));
 const accept = act('number_confirmed', async ({ request, env, id, now }) => {
   const { total } = await body(request, { total: (v) => Number.isInteger(v) && v > 0 });
@@ -158,18 +168,17 @@ const preview = act('preview_opened', async ({ env, id, run, now }) => {
   const [cat, year] = run.exam.split('-'), at = `${site(env)}/necta-run/p/${run.preview}`;
   return { answer: { url: `${at}/post/`, school: `${at}/results/${cat}/${r.school}/${year}/`, until: run.preview_until } };
 });
-const publish = act('published', async ({ request, env, run }) => {
+const publish = act('published', async ({ request, env, user, id, run, now }) => {
   const { hash } = await body(request, { hash: (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) });
-  if (!env.NECTA_PUBLISH) throw error(503, 'publish_off'); // Phase 4
+  if (!publishing(env)) throw error(503, 'publish_off');
   if (run?.state !== 'ready to preview') throw error(409, 'not_now');
   if (!run.opened) throw error(409, 'not_opened');
   if ((await resultOf(env, run))?.hash !== hash) throw error(409, 'changed');
-  await env.NECTA_PUBLISH('publish', run);
+  if (!await S.publishRun(env, id, run.result, user.id, now)) throw error(409, 'not_now');
 });
-const takeOff = act('taken_off', async ({ env, run }) => {
-  if (!env.NECTA_PUBLISH) throw error(503, 'publish_off');
-  if (run?.state !== 'live') throw error(409, 'not_now');
-  await env.NECTA_PUBLISH('take off', run);
+const takeOff = act('taken_off', async ({ env, user, id, now }) => {
+  if (!publishing(env)) throw error(503, 'publish_off');
+  if (!await S.takeOffRun(env, id, user.id, now)) throw error(409, 'not_now');
 });
 async function report(request, m, env) {
   await gate(request, env);

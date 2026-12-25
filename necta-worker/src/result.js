@@ -2,7 +2,7 @@
 import { readIndex, indexEnd } from '../../scripts/lib/bundle.mjs';
 
 const memo = new Map(); // the index of a bundle never changes under its name
-async function indexOf(env, key) {
+export async function indexOf(env, key) {
   if (memo.has(key)) return memo.get(key);
   const first = await env.WORK.get(key, { range: { offset: 0, length: 4 } });
   if (!first) return null;

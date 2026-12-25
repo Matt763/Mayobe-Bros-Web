@@ -15,7 +15,7 @@ concurrency:
 jobs:
   prepare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 180 # the older years' pages of the largest exams
     permissions:
       contents: read
       id-token: write # the signed pass

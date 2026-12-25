@@ -33,7 +33,7 @@ const zip = async (buf) => new Uint8Array(await new Response(new Blob([buf]).str
 const unzip = async (buf) => new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
 const json = async (o, d) => (o ? JSON.parse(await o.text()) : d);
 const bytes = async (o) => new Uint8Array(await o.arrayBuffer());
-async function keys(env, prefix) {
+export async function keys(env, prefix) {
   const out = [];
   let cursor;
   do { const r = await env.WORK.list({ prefix, cursor }); out.push(...r.objects.map((o) => o.key)); cursor = r.truncated ? r.cursor : undefined; } while (cursor);

@@ -5,6 +5,7 @@ import { makeD1 } from '../../scripts/lib/d1-shim.mjs';
 // In-memory stand-in for an R2 bucket (only what the Worker uses).
 export function makeR2() {
   const store = new Map();
+  let seq = 0;
   const toBytes = async (v) => {
     if (v == null) return new Uint8Array(0);
     if (typeof v === 'string') return new TextEncoder().encode(v);
@@ -14,8 +15,9 @@ export function makeR2() {
   };
   return {
     async put(key, value, opts = {}) {
-      const bytes = await toBytes(value);
-      store.set(key, { bytes, httpMetadata: { ...(opts.httpMetadata || {}) }, customMetadata: { ...(opts.customMetadata || {}) } });
+      const bytes = await toBytes(value), old = store.get(key);
+      if (opts.onlyIf?.etagMatches && old?.etag !== opts.onlyIf.etagMatches) return null; // like R2: nothing is written
+      store.set(key, { bytes, etag: `e${++seq}`, httpMetadata: { ...(opts.httpMetadata || {}) }, customMetadata: { ...(opts.customMetadata || {}) } });
       return { key, size: bytes.byteLength };
     },
     async get(key, { range } = {}) {
@@ -25,6 +27,7 @@ export function makeR2() {
       return {
         key,
         size: o.bytes.byteLength,
+        etag: o.etag,
         httpMetadata: { ...o.httpMetadata },
         customMetadata: { ...o.customMetadata },
         get body() { return new Response(copy()).body; },
@@ -32,6 +35,7 @@ export function makeR2() {
         text: async () => new TextDecoder().decode(copy()),
       };
     },
+    async head(key) { const o = store.get(key); return o ? { key, size: o.bytes.byteLength, etag: o.etag } : null; },
     async delete(keys) {
       for (const k of [].concat(keys)) store.delete(k);
     },

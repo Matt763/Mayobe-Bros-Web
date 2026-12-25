@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { lostExams } from '../lib/registry-merge.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DATA = path.join(ROOT, 'results-data');
@@ -77,6 +78,9 @@ for (const { id, n } of order) {
 const reg = readJson(path.join(DATA, 'registry.json'), null);
 if (reg && !dry) {
   const filtered = { ...reg, exams: reg.exams.filter((e) => finished.has(e.id)) };
+  // the admin app publishes exams too: a list that would lose one is never sent (scripts/tools/results-bring-down.mjs brings them here)
+  const lost = lostExams(await (await fetch('https://mayobebros.com/results/data/registry.json', { cache: 'no-store' })).json(), filtered);
+  if (lost.length) { log(`REFUSED: ${lost.join(', ')} would disappear from the website. Run: node scripts/tools/results-bring-down.mjs`); process.exit(0); }
   const tmp = path.join(os.tmpdir(), 'registry-upload.json');
   fs.writeFileSync(tmp, JSON.stringify(filtered));
   const r = spawnSync('npx', ['wrangler', 'r2', 'object', 'put', `${BUCKET}/registry.json`, '--remote', '--file', tmp, '--content-type', 'application/json', '--cache-control', 'public, max-age=300'],

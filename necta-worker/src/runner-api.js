@@ -51,7 +51,7 @@ export async function runnerApi(request, env, deps) {
   if (what === 'GET raw' && /^(index|\d{1,5})\.bin$/.test(rest)) return file(env, `${at}/raw/${rest}`);
   if (what === 'GET packed' && /^[a-z]{2,8}-\d{4}\/\d{1,3}\.bin$/.test(rest)) return file(env, `packed/${rest}`);
   if (what === 'POST step' && !rest) return await S.jobStep(env, id, job, deps.now(), (await request.json().catch(() => ({}))).state) ? json({ ok: true }) : no(409);
-  if (what === 'PUT out' && /^(result\.json|unknown-layout\.txt|(files|packed|pages|preview)-\d{1,3}\.bin)$/.test(rest)) {
+  if (what === 'PUT out' && /^(result\.json|unknown-layout\.txt|(files|packed|pages|older|preview)-\d{1,3}\.bin)$/.test(rest)) {
     const size = Number(request.headers.get('content-length'));
     if (!(size > 0 && size <= PART_MAX)) return no(413);
     await env.WORK.put(`${at}/out/${job}/${rest}`, request.body); // under the job's name: what an earlier job left can never be mixed in

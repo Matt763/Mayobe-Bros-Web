@@ -1,0 +1,22 @@
+{
+  // Publishes a prepared NECTA result and takes it off again (CLAUDE.md, "NECTA Results: publishing"). The only program that may write to the
+  // website's results bucket on its own. It has no address: the CMS sets the run's row, the clock below finds it. No key is kept anywhere: the
+  // buckets are bindings, and the commit is made by the CMS. Deploy order: migration 0029, the CMS Worker, then this one.
+  "name": "mayobe-necta-publish",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  // so that a look at our own website goes through its own Workers, as a reader's does
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  // a part is 500 files, an instance copies 15 parts and hands over to a new one
+  "limits": { "cpu_ms": 300000, "subrequests": 10000 },
+  "triggers": { "crons": ["* * * * *"] },
+  "workflows": [{ "name": "necta-publish", "binding": "PUBLISH", "class_name": "Publish" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "mayobe-cms", "database_id": "49e4af1f-5709-4bf7-b958-02ab73491938", "migrations_dir": "../cms-worker/migrations" }],
+  "r2_buckets": [{ "binding": "WORK", "bucket_name": "mayobe-results-work" }, { "binding": "RESULTS", "bucket_name": "mayobe-results-data" }],
+  "services": [{ "binding": "CMS", "service": "mayobe-cms", "entrypoint": "NectaPort" }],
+  // INDEXNOW_KEY is public by design (site.config.json indexNowKey; the file /<key>.txt on the website)
+  "vars": { "SITE": "https://mayobebros.com", "INDEXNOW_KEY": "f2e092d4489603c02141ac4e4ae1fe91" }
+}

@@ -122,7 +122,8 @@ export async function handle(request, env, ctx) {
     const shell = await getShell(env);
     if (!shell) return textResponse('This page is not available right now. Try again in a minute.', 'text/plain; charset=utf-8', 503, 'no-store', 'noindex');
     const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
-    const key = new Request(`${origin}${route.canonical}?__rp=${hash(`${CODE_V}|${shell.v}|${mode}|${from}`)}`);
+    // the object's own etag is part of the key: a page that was replaced is new at once, and one that was taken away is not looked up here at all
+    const key = new Request(`${origin}${route.canonical}?__rp=${hash(`${CODE_V}|${shell.v}|${mode}|${from}|${stored.v}`)}`);
     if (cache) { const hit = await cache.match(key); if (hit) return notModified(request, hit); }
     const res = pageResponse(env, shell, route, stored.page, mode, from, origin, CACHE_STORED);
     if (cache && request.method === 'GET') { const put = cache.put(key, res.clone()); if (ctx && ctx.waitUntil) ctx.waitUntil(put); else await put; }
@@ -174,8 +175,8 @@ async function fromStore(env, route, mode) {
     if (!o || typeof o.arrayBuffer !== 'function') return null;
     const text = await new Response(new Blob([await o.arrayBuffer()]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
     const j = JSON.parse(text);
-    if (j && j.xml) return { kind: 'file', body: j.xml, modified: j.modified };
-    return j && j.page && typeof j.page.main === 'string' ? { kind: 'page', page: j.page } : null;
+    if (j && j.xml) return { kind: 'file', body: j.xml, modified: j.modified, v: o.etag || '' };
+    return j && j.page && typeof j.page.main === 'string' ? { kind: 'page', page: j.page, v: o.etag || '' } : null;
   } catch { return null; }
 }
 

@@ -347,7 +347,7 @@ const NECTA_MAIL = {
   found: (n) => [`NECTA has published ${n} results`, 'New results', `${n} results are on NECTA's website and not yet on mayobebros.com.`, 'Open NECTA Results in the app to create the post or to ignore them. Nothing starts by itself.'],
   unsupported: (n) => [`NECTA has published ${n} results`, 'New results', `${n} results are on NECTA's website. mayobebros.com has no section for this exam yet, so the app cannot create a post for it.`, 'Tell Claude if you want a section for this exam. There is nothing to press in the app.'],
   'ready to preview': (n) => [`${n}: the preview is ready`, 'Preview', `The ${n} results are downloaded, checked and prepared.`, 'Open NECTA Results in the app, look at the live preview, and publish when you are happy with it. Nothing is public yet.'],
-  'needs attention': (n) => [`${n}: the work has stopped`, 'Needs attention', `The work on the ${n} results has stopped and waits for you.`, 'Open NECTA Results in the app to see what to press. Nothing was published.'],
+  'needs attention': (n) => [`${n}: the work has stopped`, 'Needs attention', `The work on the ${n} results has stopped and waits for you.`, 'Open NECTA Results in the app to see how things stand and what to press.'],
   live: (n) => [`${n} results are live`, 'Published', `The ${n} results are live on mayobebros.com.`, 'Open NECTA Results in the app to view the post.'],
 };
 const NECTA_WHY = 'You are getting this email because you are the owner in Mayobe Bros Admin, and NECTA Results has news. Nobody at Mayobe Bros will ever ask you for an OTP.';

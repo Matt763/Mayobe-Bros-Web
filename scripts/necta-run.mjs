@@ -273,6 +273,15 @@ export async function prepare(opts) {
       fs.rmSync(path.join(dir, 'pages'), { recursive: true, force: true });
       await tool('scripts/tools/results-prerender.mjs', '--exam', id, '--out', path.join(dir, 'pages'));
     });
+    // The other years' school pages link to the new year: they are sent after everything else is live. Their sitemaps do not change.
+    fs.rmSync(path.join(dir, 'older'), { recursive: true, force: true }); fs.mkdirSync(path.join(dir, 'older'));
+    const years = live.exams.filter((e) => e.cat === cat && e.id !== id).map((e) => e.id);
+    if (years.length) await step('Making the older years\' pages', async () => {
+      await tool('scripts/tools/results-prerender.mjs', '--exam', years.join(','), '--out', path.join(dir, 'older'));
+      for (const f of fs.readdirSync(path.join(dir, 'older'), { recursive: true })) if (/(^|\/)sitemap[^/]*$/.test(f) || fs.existsSync(path.join(dir, 'pages', f)) && fs.statSync(path.join(dir, 'pages', f)).isFile()) fs.rmSync(path.join(dir, 'older', f));
+    });
+    const count = (r) => fs.readdirSync(path.join(dir, r), { recursive: true }).filter((f) => fs.statSync(path.join(dir, r, f)).isFile()).length;
+    report.size = { now: count('packed') + count('pages'), older: count('older') };
     await step('Privacy', async () => {
       const secrets = new Map(now.files.map(([code, , s]) => [code, s]));
       const made = function* () { for (const f of fs.readdirSync(path.join(dir, 'pages'), { recursive: true })) { const p = path.join(dir, 'pages', f); if (fs.statSync(p).isFile()) { const b = fs.readFileSync(p); const code = /\/([a-z]{1,2}\d{3,9})\//.exec(f)?.[1]; yield [code || '', (b[0] === 0x1f && b[1] === 0x8b ? zlib.gunzipSync(b) : b).toString('utf8'), secrets.get(code)]; report.pages = (report.pages || 0) + 1; } } };
@@ -293,7 +302,7 @@ export async function prepare(opts) {
     });
     const hash = crypto.createHash('sha256');
     hash.update(JSON.stringify(entry));
-    for (const root of ['packed', 'site', 'pages']) for (const f of fs.readdirSync(path.join(dir, root), { recursive: true }).sort()) { const p = path.join(dir, root, f); if (fs.statSync(p).isFile()) hash.update(`${root}/${f}\0`).update(fs.readFileSync(p)); }
+    for (const root of ['packed', 'site', 'pages', 'older']) for (const f of fs.readdirSync(path.join(dir, root), { recursive: true }).sort()) { const p = path.join(dir, root, f); if (fs.statSync(p).isFile()) hash.update(`${root}/${f}\0`).update(fs.readFileSync(p)); }
     report.hash = hash.digest('hex'); // Publish must be given exactly the result that was previewed
     report.ok = true;
   } catch (e) {

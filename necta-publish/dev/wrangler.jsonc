@@ -1,0 +1,12 @@
+{
+  // The local rehearsal only (rehearsal.mjs). Never deployed: buckets and database on this computer, GitHub and the website from rehearsal.mjs.
+  "name": "mayobe-necta-publish",
+  "main": "rehearsal-worker.js",
+  "compatibility_date": "2026-11-01",
+  "triggers": { "crons": ["* * * * *"] },
+  "workflows": [{ "name": "necta-publish", "binding": "PUBLISH", "class_name": "Publish" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "proof", "database_id": "proof", "migrations_dir": "../../cms-worker/migrations" }],
+  "r2_buckets": [{ "binding": "WORK", "bucket_name": "proof-work" }, { "binding": "RESULTS", "bucket_name": "proof-results" }],
+  "services": [{ "binding": "CMS", "service": "rehearsal-cms", "entrypoint": "NectaPort" }, { "binding": "PAGES", "service": "rehearsal-results" }],
+  "vars": { "SITE": "https://mayobebros.com", "LOCAL": "http://127.0.0.1:8793", "HOME": "http://127.0.0.1:8792", "INDEXNOW_KEY": "none" }
+}

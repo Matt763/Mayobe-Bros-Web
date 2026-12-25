@@ -17,6 +17,7 @@ class Gone extends Error {}
 
 /** All files of a folder in bundles of at most `max` bytes, one at a time. */
 export function* bundlesOf(root, max = PART) {
+  if (!fs.existsSync(root)) return; // e.g. no older years
   let entries = [], size = 0;
   for (const f of fs.readdirSync(root, { recursive: true }).sort()) {
     const p = path.join(root, f);
@@ -66,14 +67,17 @@ export async function runJob({ base, run, job, pass, dir, site, live, fetchImpl 
       }
     }
     fs.mkdirSync(others, { recursive: true });
-    for (const f of info.packed) for (const e of unpack(new Uint8Array(await (await call('GET', `packed/${f}`)).arrayBuffer()))) put(path.join(others, f.split('/')[0]), e.name, e.data);
+    for (const f of info.packed) {
+      const id = f.split('/')[0]; // a bundle this program published itself (necta-publish) names its files with the exam's folder, and holds its own exam list
+      for (const e of unpack(new Uint8Array(await (await call('GET', `packed/${f}`)).arrayBuffer()))) if (e.name !== 'registry.json') put(path.join(others, id), e.name.startsWith(`${id}/`) ? e.name.slice(id.length + 1) : e.name, e.data);
+    }
     const report = await prepareImpl({
       index: info.address, run: dir, site, others, live, looks: info.looks, accepted: info.accepted, cover: info.cover, date: new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10), ...more,
       log: (l) => log(String(l).replace(/^(\s*\S+\s+[^:]*):[\s\S]*$/, '$1')), // the name of a check and how it ended, never its figures: they are not published yet
       onStep: async (name) => { state = stateOf(name); if (gone) throw new Gone(); await say('step', { state }); },
     });
     if (gone) throw new Gone();
-    if (report.ok) for (const [root, name] of [['site', 'files'], ['packed', 'packed'], ['pages', 'pages'], ['preview', 'preview']]) { let n = 0; for (const b of bundlesOf(path.join(dir, root))) await call('PUT', `out/${name}-${n++}.bin`, b); }
+    if (report.ok) for (const [root, name] of [['site', 'files'], ['packed', 'packed'], ['pages', 'pages'], ['older', 'older'], ['preview', 'preview']]) { let n = 0; for (const b of bundlesOf(path.join(dir, root))) await call('PUT', `out/${name}-${n++}.bin`, b); }
     const strange = path.join(dir, 'unknown-layout.txt');
     if (fs.existsSync(strange)) await call('PUT', 'out/unknown-layout.txt', fs.readFileSync(strange));
     await call('PUT', 'out/result.json', fs.readFileSync(path.join(dir, 'result.json')));

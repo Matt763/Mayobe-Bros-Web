@@ -562,7 +562,7 @@ function unpublishOf(input) {
 }
 
 // The file with "draft: true" in its front matter and every other byte as it was, or null when there is no front matter (plus the notice keys of `marks`, see above).
-function withDraftTrue(text, marks = null) {
+export function withDraftTrue(text, marks = null) {
   const m = /^(﻿?---[ \t]*(\r?\n))([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))/.exec(text);
   if (!m) return null;
   const nl = m[2];

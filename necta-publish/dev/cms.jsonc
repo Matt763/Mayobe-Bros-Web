@@ -1,0 +1,6 @@
+{
+  "name": "rehearsal-cms", "main": "cms.js", "compatibility_date": "2026-11-01", "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [{ "binding": "DB", "database_name": "proof", "database_id": "proof" }],
+  "r2_buckets": [{ "binding": "WORK", "bucket_name": "proof-work" }],
+  "vars": { "HOME": "http://127.0.0.1:8792", "SITE_ORIGIN": "https://mayobebros.com", "GH_OWNER": "owner", "GH_REPO": "site", "GH_BRANCH": "main" }
+}
