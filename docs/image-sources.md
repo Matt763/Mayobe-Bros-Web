@@ -505,3 +505,6 @@ Not on the website: the pictures are attached to the email (`worker/src/greeting
 
 <!-- cover added by NECTA Results: drawn in code, NECTA logo (owner's exception) -->
 | gatce 2024 | luxe gala-right | emerald-brass (2026-12-25) |
+
+<!-- cover added by NECTA Results: drawn in code, NECTA logo (owner's exception) -->
+| gatce 2025 | luxe salon | burgundy-rose-gold (2026-12-25) |

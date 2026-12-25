@@ -266,7 +266,8 @@
       "ftna-2026": { "official": "https://www.necta.go.tz/results/view/ftna" },
       "sfna-2026": { "official": "https://www.necta.go.tz/results/view/sfna" },
       "gatce-2026": { "official": "https://onlinesys.necta.go.tz/results/2026/gatce/index.htm" },
-      "gatce-2024": { "official": "https://onlinesys.necta.go.tz/results/2024/gatce/index.htm" }
+      "gatce-2024": { "official": "https://onlinesys.necta.go.tz/results/2024/gatce/index.htm" },
+      "gatce-2025": { "official": "https://onlinesys.necta.go.tz/results/2025/gatce/index.htm" }
     }
   }
 }
