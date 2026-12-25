@@ -37,7 +37,7 @@ async function setup() {
   };
   return x;
 }
-const EVERY = [['GET', ''], ['POST', '/check', {}], ['POST', '/auto', { on: true }], ['POST', '/ignore', { exam: 'csee-2026' }], ['POST', '/restore', { exam: 'csee-2026' }], ['POST', '/runs', { exam: 'csee-2026' }],
+const EVERY = [['GET', ''], ['POST', '/check', {}], ['POST', '/auto', { on: true }], ['POST', '/ignore', { exam: 'csee-2026' }], ['POST', '/restore', { exam: 'csee-2026' }], ['POST', '/runs', { exam: 'csee-2026' }], ['POST', '/labels', { exam: 'gatce-2026', name: 'Grade A Teachers Certificate Examination', about: 'Results of the exam from the National Examinations Council of Tanzania.' }],
   ...['pause', 'resume', 'cancel', 'cover', 'preview', 'take-off'].map((w) => ['POST', `/runs/1/${w}`, {}]), ['POST', '/runs/1/accept', { total: 1 }], ['POST', '/runs/1/publish', { hash: HASH }], ['GET', '/runs/1/report'], ['GET', '/runs/1/picture/cover']];
 
 test('every route: an administrator, a publisher, nobody and the other website are refused', async () => {
@@ -64,6 +64,42 @@ test('from found to a run; one at a time; GATCE is shown and refused; strict bod
   assert.deepEqual([r.run.exam, r.run.state, r.run.steps.map((e) => e.state), r.found.map((f) => f.exam)], ['csee-2026', 'downloading', ['downloading'], ['psle-2027', 'gatce-2026']]);
   assert.equal((await x.ask('POST', '/runs', { exam: 'psle-2027' })).json.error, 'run_active');
   assert.deepEqual(await x.audit(), ['necta.started csee-2026']);
+});
+const WORDS = { name: 'The owner\'s name for this exam', about: 'The owner\'s own words about the new label on the website.' };
+test('an exam without a label: the form\'s beginning, one press for the label and the work, the owner\'s words kept after Cancel', async () => {
+  const x = await setup(), add = (b, t) => x.ask('POST', '/labels', b, t), good = { exam: 'gatce-2026', ...WORDS };
+  await x.find('gatce-2026', undefined, 12); await x.find('csee-2026');
+  assert.equal((await add(good)).json.error, 'not_supported'); // the check could not read its pages: no label either
+  await x.env.DB.prepare("UPDATE necta_found SET reads = 'dsee' WHERE exam = 'gatce-2026'").run();
+  const f = (await x.ask('GET', '')).json.found.find((e) => e.exam === 'gatce-2026');
+  assert.deepEqual([f.supported, f.minutes, f.label.name, f.label.title], [false, minutesFor(12), 'Grade A Teachers Certificate Examination', 'NECTA GATCE Results']); // the old app sees supported: false and starts nothing
+  assert.equal((await x.ask('POST', '/runs', { exam: 'gatce-2026' })).json.error, 'not_supported');
+  for (const b of [{}, { exam: 'gatce-2026' }, { ...good, x: 1 }, { ...good, name: 'x' }, { ...good, name: '<img src=x onerror=1>' }, { ...good, about: 'short' }, { ...good, about: 'word '.repeat(60) }, { ...good, exam: '../x' }]) assert.equal((await add(b)).status, 400, JSON.stringify(b).slice(0, 60));
+  assert.equal((await add({ ...good, exam: 'csee-2026' })).json.error, 'not_supported'); assert.equal((await add({ ...good, exam: 'abcde-2026' })).status, 404);
+  assert.equal((await x.env.DB.prepare('SELECT count(*) n FROM necta_labels').first()).n, 0);
+  const both = await Promise.all([add(good), add(good)]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+  const run = await x.env.DB.prepare('SELECT * FROM necta_runs').first();
+  assert.deepEqual([run.exam, run.reads, run.state], ['gatce-2026', 'dsee', 'downloading']);
+  assert.deepEqual((await x.audit()).sort(), ['necta.label_added gatce-2026', 'necta.started gatce-2026']);
+  await x.ask('POST', `/runs/${run.id}/cancel`, {});
+  const again = (await x.ask('GET', '')).json.found.find((e) => e.exam === 'gatce-2026');
+  assert.deepEqual([again.supported, again.label.name, again.label.about], [false, WORDS.name, WORDS.about]);
+  // its post was on the website once: the label is there, and the next year is like any other exam
+  await x.env.DB.prepare("UPDATE necta_runs SET commit_oid = 'a'").run(); await x.find('gatce-2027', undefined, 60); await x.env.DB.prepare("UPDATE necta_found SET reads = 'dsee'").run();
+  const next = (await x.ask('GET', '')).json.found.find((e) => e.exam === 'gatce-2027'); assert.deepEqual([next.supported, next.label], [true, null]);
+  assert.equal((await add({ ...good, exam: 'gatce-2027' })).json.error, 'not_supported');
+  assert.equal((await x.ask('POST', '/runs', { exam: 'gatce-2027' })).json.run.exam, 'gatce-2027');
+});
+test('ready with a new label: its words, its address and its picture; without one there is none', async () => {
+  const x = await setup(), id = await x.ready(), at = `runs/${id}/out/${JOB}`;
+  assert.equal((await x.ask('GET', '')).json.run.result.label, null); assert.equal((await x.ask('GET', `/runs/${id}/picture/label`)).status, 404);
+  const job = '22222222-2222-4222-8222-222222222222', to = at.replace(JOB, job);
+  await x.env.WORK.put(`${to}/result.json`, JSON.stringify({ ...RESULT, files: ['content/categories.json'] })); await x.env.WORK.put(`${to}/files-0.bin`, pack([{ name: 'assets/img/heroes/results-gatce.webp', data: text('HERO') }]));
+  await x.env.DB.prepare("INSERT INTO necta_labels (exam, reads, name, about, updated_at) VALUES ('gatce', 'dsee', ?, ?, 1)").bind(WORDS.name, WORDS.about).run();
+  await x.set({ exam: 'gatce-2026', reads: 'dsee', result: job });
+  assert.deepEqual((await x.ask('GET', '')).json.run.result.label, { title: 'NECTA GATCE Results', ...WORDS, address: 'https://mayobebros.com/category/educational/results/gatce/' });
+  assert.deepEqual((await x.ask('GET', `/runs/${id}/picture/label`)).json, { type: 'image/webp', data: btoa('HERO') });
 });
 test('ignore and bring back; the switch', async () => {
   const x = await setup(); await x.find('csee-2026');
@@ -93,7 +129,7 @@ test('pause, go on, confirm the number, cancel: a press that comes too late chan
 test('ready: what it shows, its pictures, the private address, another cover', async () => {
   const x = await setup(), id = await x.ready();
   const r = (await x.ask('GET', '')).json.run;
-  assert.deepEqual(r.result, { hash: HASH, title: 'CSEE Results 2026', description: 'Search.', address: 'https://mayobebros.com/post/educational/results/necta-csee-results-2026/', checks: RESULT.checks, now: RESULT.now, last: RESULT.last, minutesToLive: null, older: 0, opened: false, preview: null });
+  assert.deepEqual(r.result, { hash: HASH, title: 'CSEE Results 2026', description: 'Search.', address: 'https://mayobebros.com/post/educational/results/necta-csee-results-2026/', checks: RESULT.checks, now: RESULT.now, last: RESULT.last, minutesToLive: null, older: 0, opened: false, preview: null, label: null });
   assert.deepEqual((await x.ask('GET', `/runs/${id}/picture/cover`)).json, { type: 'image/webp', data: btoa('COVER') });
   assert.deepEqual((await x.ask('GET', `/runs/${id}/picture/share`)).json, { type: 'image/jpeg', data: btoa('SHARE') });
   const p = (await x.ask('POST', `/runs/${id}/preview`, {})).json;
@@ -179,7 +215,11 @@ test('the emails: to the owner only, plain words, and an email that fails is rep
   assert.match(out[2].text, /NECTA changed its page layout\./);
   for (const m of out) { assert.match(m.subject, /CSEE 2026/); assert.doesNotMatch(m.text, /!|\bcode\b|sorry|please|sign-in or a security/i); }
   await tellOwner(x.env, { kind: 'found', exam: 'gatce-2026', note: '', at: 6 });
-  assert.match(mail.sent.at(-1).text, /no section for this exam/); assert.doesNotMatch(mail.sent.at(-1).text, /create the post or/);
+  assert.doesNotMatch(mail.sent.at(-1).text, /no label/); // not on the list any more: nothing is claimed about it
+  await x.find('gatce-2026'); await tellOwner(x.env, { kind: 'found', exam: 'gatce-2026', note: '', at: 7 });
+  assert.match(mail.sent.at(-1).text, /cannot read its pages/); assert.doesNotMatch(mail.sent.at(-1).text, /create the post or/);
+  await x.env.DB.prepare("UPDATE necta_found SET reads = 'dsee'").run(); await tellOwner(x.env, { kind: 'found', exam: 'gatce-2026', note: '', at: 8 });
+  assert.match(mail.sent.at(-1).text, /add the label and create the post/); assert.doesNotMatch(mail.sent.at(-1).text, /!|\bcode\b|sorry|please/i);
   const same = () => tellOwner(x.env, { kind: 'live', exam: 'csee-2026', note: '', at: 5 }).then(() => mail.calls.at(-1).init.body); assert.equal(await same(), await same()); // one key, one text
   mail.failWith = 'E_UNKNOWN';
   await assert.rejects(tellOwner(x.env, { kind: 'live', exam: 'csee-2026', note: '' }));

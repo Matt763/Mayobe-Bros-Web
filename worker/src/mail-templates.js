@@ -679,7 +679,7 @@ export function resultsDigestEmail(data, site) {
     const exam = str(x.exam).toLowerCase();
     const year = Number(x.year);
     const url = ownUrl(x.url, origin, '');
-    if (!/^[a-z]{2,6}$/.test(exam) || !Number.isInteger(year) || year < 1990 || year > 2100 || !url || seen.has(url)) continue;
+    if (!/^[a-z]{2,8}$/.test(exam) || !Number.isInteger(year) || year < 1990 || year > 2100 || !url || seen.has(url)) continue;
     seen.add(url);
     all.push({ exam, year, url });
   }

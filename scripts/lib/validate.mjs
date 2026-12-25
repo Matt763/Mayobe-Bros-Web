@@ -101,7 +101,7 @@ export function checkPost(data, body, ctx) {
       if (body.trim()) fail('a past papers post has no body text: the page is made from the papers list');
     }
   } else if (data.app !== undefined) {
-    const m = /^necta-(csee|acsee|psle|ftna|sfna|dsee|dpee|dppee|dspee|dte|qt)-results-(\d{4})$/.exec(slug);
+    const m = /^necta-([a-z]{2,8})-results-(\d{4})$/.exec(slug); // which exams exist: the label's sections say it
     if (String(data.app) !== 'results') fail(`unknown "app: ${data.app}" (only "results" and "papers" exist)`);
     else if (!m || data.label !== 'results' || !sectionSlugs.includes(m[1])) fail('"app: results" is only for necta-<exam>-results-<year> posts with label: results and the matching section');
     else {

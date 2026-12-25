@@ -562,7 +562,7 @@ function pick(name, key, list, base) { var p = new URLSearchParams(location.sear
 
 /* ---------- page ---------- */
 function build(name, pal, lay, uid) {
-  var p = name.split('-'); E = EXAMS[p[0]]; Y = p[1]; uid = uid || name;
+  var p = name.split('-'); E = EXAMS[p[0]] || { abbr: p[0].toUpperCase().replace(/[^A-Z]/g, ''), level: (QS.get('level') || 'EXAMINATION').replace(/[^A-Z ]/g, '') }; Y = p[1]; uid = uid || name; // an exam added in the app brings its words along
   // ids are made unique per scene so that ?scene=sheet can show all nine on one page
   var inner = SCENES[name] ? SCENES[name]() : luxe(name, pal || pick(name, 'palette', LUXE_NAMES, LUXE_BASE), lay || pick(name, 'layout', LAYOUTS, LAYOUTS_BASE));
   return svg(inner).replace(/ id="([^"]+)"/g, ' id="' + uid + '-$1"').replace(/url\(#/g, 'url(#' + uid + '-').replace(/href="#/g, 'href="#' + uid + '-');

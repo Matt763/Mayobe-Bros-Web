@@ -47,7 +47,8 @@ export function eventsOf(data: unknown): NectaEvent[] | null {
   const add = (key: string, kind: NectaEvent['kind'], exam: unknown) => {
     if (typeof exam === 'string' && EXAM.test(exam)) out.push({ key, kind, exam });
   };
-  for (const f of d.found.slice(0, 20) as ({ exam?: unknown; supported?: unknown } | null)[]) if (f?.supported === true) add(`found:${f.exam}`, 'found', f.exam);
+  // an exam that only needs its label first can be created too; one whose pages nobody can read is not told: there is nothing to press
+  for (const f of d.found.slice(0, 20) as ({ exam?: unknown; supported?: unknown; label?: unknown } | null)[]) if (f?.supported === true || (f?.label && typeof f.label === 'object')) add(`found:${f.exam}`, 'found', f.exam);
   const run = d.run as { id?: unknown; exam?: unknown; state?: unknown; steps?: unknown } | null;
   if (run && typeof run === 'object' && whole(run.id)) {
     // the same run can stop twice, or be ready again with another cover: the time of its last step makes each one an event of its own

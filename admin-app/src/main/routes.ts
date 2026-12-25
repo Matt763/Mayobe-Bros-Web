@@ -7,6 +7,7 @@ import { isReservedName } from '../shared/reserved';
 import { VIDEO_MAX_BYTES } from '../shared/media';
 import { VAULT_SECRETS, VAULT_PLAIN, VAULT_KEPT } from '../shared/vault';
 import { AI_CAPS, AI_TONES, AI_REWRITE_MODES, AI_SHAPES, AI_USES } from '../shared/ai';
+import { fitsLabel, type LabelText } from '../shared/nectaLabel';
 import { z } from 'zod';
 
 const MEDIA_MAX = 250 * 1024; // the server's picture limit (drafts.js PICTURE_MAX)
@@ -81,14 +82,15 @@ const P = {
   libraryName: z.strictObject({ name: z.string().min(5).max(100).regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*\.(?:webp|jpg|jpeg|png|avif)$/) }),
   // the first website's pictures (cms-worker/src/library.js): one folder or all of them; and an article picture by its file name
   assetsList: z.strictObject({ folder: z.enum(ASSET_FOLDERS).optional() }),
-  // NECTA Results: a run by its number, and one of its two pictures
+  // NECTA Results: a run by its number, and one of its pictures (label: only of a run that adds one)
   nectaRun: z.strictObject({ id: pid(/^[1-9][0-9]{0,14}$/) }),
-  nectaPicture: z.strictObject({ id: pid(/^[1-9][0-9]{0,14}$/), which: z.enum(['cover', 'share']) }),
+  nectaPicture: z.strictObject({ id: pid(/^[1-9][0-9]{0,14}$/), which: z.enum(['cover', 'share', 'label']) }),
   assetName: z.strictObject({ name: z.string().min(6).max(125).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/).refine((v) => !isReservedName(v), 'reserved_name') }),
 };
 
 /** An exam and its year as the server names it: "csee-2026". */
 const nectaExam = z.strictObject({ exam: z.string().regex(/^[a-z]{2,8}-\d{4}$/) });
+const labelText = (which: LabelText) => z.string().refine((v) => fitsLabel(which, v), 'not a text of a label');
 const key = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 // The second factor of a signed-in check: an authenticator OTP or a backup OTP (internal names, as the server's).
 const codes = { totp: str(16).optional(), backup: str(32).optional() };
@@ -314,6 +316,8 @@ export const ROUTES = Object.freeze({
   'necta.auto': r('POST', '/v1/necta/auto', P.none, { body: z.strictObject({ on: z.boolean() }) }),
   'necta.ignore': r('POST', '/v1/necta/ignore', P.none, { body: nectaExam }),
   'necta.restore': r('POST', '/v1/necta/restore', P.none, { body: nectaExam }),
+  // the label of an exam the website does not know, and with it the work on its post
+  'necta.addLabel': r('POST', '/v1/necta/labels', P.none, { body: nectaExam.extend({ name: labelText('name'), about: labelText('about') }) }),
   'necta.start': r('POST', '/v1/necta/runs', P.none, { body: nectaExam }),
   'necta.pause': r('POST', '/v1/necta/runs/:id/pause', P.nectaRun),
   'necta.resume': r('POST', '/v1/necta/runs/:id/resume', P.nectaRun),

@@ -7,15 +7,16 @@ import { audit } from './audit.js';
 import { b64, textAddition, message, withDraftTrue } from './publish.js';
 import { keySpan } from './guards.js';
 import { parseFrontMatter } from '../../scripts/lib/frontmatter.mjs';
-import { onlyNew, siteFiles } from '../../scripts/lib/results-checks.mjs';
+import { labelFiles, onlyNew, siteFiles } from '../../scripts/lib/results-checks.mjs';
+import { addExam, addSection, CATEGORIES_FILE, EXAMS_FILE, heroRow, labelCard, onlyExam, onlySection } from '../../scripts/lib/results-exams.mjs';
 import { fileOf, resultOf } from '../../necta-worker/src/result.js';
-import { getRun } from '../../necta-worker/src/state.js';
+import { getRun, labelOf } from '../../necta-worker/src/state.js';
 
 const CONFIG = 'site.config.json', DOC = 'docs/image-sources.md', MANIFEST = 'content/results-manifest.json';
 const TRIES = 5;
 const utf8 = (b) => new TextDecoder('utf-8', { fatal: true }).decode(b);
 const slugOf = (exam) => `necta-${exam.replace('-', '-results-')}`;
-const jsonKeys = (exam) => ({ '.share-cards.json': [[`post-${slugOf(exam)}`], 'cards'], '.email-images.json': [[`post:${slugOf(exam)}`], 'images'], [MANIFEST]: [[exam], ''] });
+const jsonKeys = (exam, label) => ({ '.share-cards.json': [[`post-${slugOf(exam)}`, ...(label ? [labelCard(label.cat)] : [])], 'cards'], '.email-images.json': [[`post:${slugOf(exam)}`], 'images'], [MANIFEST]: [[exam], ''] });
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
 
@@ -43,11 +44,11 @@ export function dropDataset(text, exam) {
   return text.slice(0, start) + next + text.slice(end);
 }
 /** The lines about this exam's cover, added to the end when they are not there yet. */
-export function addCover(doc, made, exam) {
+export function addCover(doc, made, exam, label = null) {
   const row = new RegExp(`^\\| ${exam.replace('-', ' ')} \\| [\\w -]+ \\| [\\w -]+ \\(\\d{4}-\\d\\d-\\d\\d\\) \\|$`), line = made.split('\n').filter((l) => row.test(l)).pop();
   if (!line) throw new Error('The cover is missing from the list of pictures');
   if (doc.split('\n').includes(line)) return doc;
-  return `${doc.replace(/\s*$/, '\n')}\n<!-- cover added by NECTA Results: drawn in code, NECTA logo (owner's exception) -->\n${line}\n`;
+  return `${doc.replace(/\s*$/, '\n')}\n<!-- cover added by NECTA Results: drawn in code, NECTA logo (owner's exception) -->\n${line}\n${label && !doc.includes(heroRow(label.cat)) ? `\n${heroRow(label.cat)}\n` : ''}`;
 }
 function dropKey(text, key) {
   const o = JSON.parse(text);
@@ -58,9 +59,9 @@ function dropKey(text, key) {
 
 // ---------- the last look before a commit ----------
 
-/** `before`: the texts of the shared files on the head. Refuses every path and every change that is not this exam's. */
-export function guardNecta(exam, additions, before) {
-  const { left } = siteFiles(exam, additions.map((a) => a.path));
+/** `before`: the texts of the shared files on the head. Refuses every path and every change that is not this exam's. `label`: the one label this run may add. */
+export function guardNecta(exam, additions, before, label = null) {
+  const { left } = siteFiles(exam, additions.map((a) => a.path), !!label);
   if (left.length || new Set(additions.map((a) => a.path)).size !== additions.length) throw new Error(`blocked: ${left[0]}`);
   for (const { path, contents } of additions) {
     const bytes = Uint8Array.from(atob(contents), (c) => c.charCodeAt(0)), bad = new Error(`blocked: ${path}`);
@@ -72,9 +73,13 @@ export function guardNecta(exam, additions, before) {
       const a = JSON.parse(before[path]), b = JSON.parse(text);
       for (const o of [a, b]) { delete o.resultsData.datasets[exam]; o.resultsData.unavailable = (o.resultsData.unavailable || []).filter((x) => x !== exam); }
       if (!same(a, b)) throw bad;
-    } else if (jsonKeys(exam)[path]) {
-      const [[key], inside] = jsonKeys(exam)[path], a = JSON.parse(before[path]), b = JSON.parse(text);
-      for (const o of [a, b]) { delete (inside ? o[inside] : o)[key]; if (inside) o[inside] = sorted(o[inside]); }
+    } else if (label && path === CATEGORIES_FILE) {
+      if (!onlySection(before[path], text, label)) throw bad;
+    } else if (label && path === EXAMS_FILE) {
+      if (!onlyExam(before[path], text, label)) throw bad;
+    } else if (jsonKeys(exam, label)[path]) {
+      const [keys, inside] = jsonKeys(exam, label)[path], a = JSON.parse(before[path]), b = JSON.parse(text);
+      for (const o of [a, b]) { for (const key of keys) delete (inside ? o[inside] : o)[key]; if (inside) o[inside] = sorted(o[inside]); }
       if (!same(inside ? a : sorted(a), inside ? b : sorted(b))) throw bad;
     } else if (path === DOC) {
       if (!text.startsWith(before[path].replace(/\s*$/, ''))) throw bad;
@@ -105,8 +110,10 @@ const need = async (read, path) => { const t = await read(path); if (t === null)
 export async function publishCommit(env, { id }) {
   const run = await getRun(env, id), r = run?.state === 'publishing' && run.step === 'post' ? await resultOf(env, run) : null;
   if (!r?.files) throw new Error('This run is not at its commit');
-  const { exam } = run, post = `content/posts/${slugOf(exam)}.md`, shared = jsonKeys(exam);
-  if (siteFiles(exam, r.files).left.length || !r.files.includes(post)) throw new Error('The result holds a file that may not be published');
+  const { exam } = run, post = `content/posts/${slugOf(exam)}.md`, cat = exam.split('-')[0];
+  // the words of a new label come from what the owner sent (necta_labels), never from the prepared files
+  const label = run.reads && r.files.some((f) => labelFiles(cat).includes(f)) ? await labelOf(env, cat) : null, shared = jsonKeys(exam, label);
+  if (siteFiles(exam, r.files, !!label).left.length || !r.files.includes(post)) throw new Error('The result holds a file that may not be published');
   const made = {};
   for (const f of r.files) { made[f] = await fileOf(env, run, 'files', f); if (!made[f]) throw new Error(`${f} is missing from the result`); }
   const text = utf8(made[post]), title = parseFrontMatter(text).data.title, user = await person(env, run);
@@ -121,12 +128,14 @@ export async function publishCommit(env, { id }) {
         additions.push([f, addDataset(config, exam, datasets(utf8(made[f]))[exam])]);
         const un = JSON.parse(config).resultsData.unavailable || [];
         if (un.includes(exam)) additions[additions.length - 1][1] = additions.at(-1)[1].replace(/"unavailable": \[[^\]]*\]/, `"unavailable": [${un.filter((x) => x !== exam).map((x) => JSON.stringify(x)).join(', ')}]`);
-      } else if (f === DOC) { before[f] = await need(read, f); additions.push([f, addCover(before[f], utf8(made[f]), exam)]); }
+      } else if (f === DOC) { before[f] = await need(read, f); additions.push([f, addCover(before[f], utf8(made[f]), exam, label)]); }
+      else if (label && f === CATEGORIES_FILE) { before[f] = await need(read, f); additions.push([f, addSection(before[f], label)]); }
+      else if (label && f === EXAMS_FILE) { before[f] = await need(read, f); additions.push([f, addExam(before[f], label)]); }
       else if (shared[f]) { before[f] = await need(read, f); additions.push([f, onlyNew(before[f], utf8(made[f]), ...shared[f])]); }
       else additions.push([f, null]);
     }
     const list = additions.filter(([f, t]) => t === null || t !== before[f]).map(([f, t]) => (t === null ? { path: f, contents: b64(made[f]) } : textAddition(f, t)));
-    guardNecta(exam, list, before);
+    guardNecta(exam, list, before, label);
     return { ...message('Publish', title, user), additions: list, deletions: [] };
   });
   if (stop) return { stop };

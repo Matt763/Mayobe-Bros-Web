@@ -109,7 +109,7 @@ export function parsePsle2006School(html, expectCode) {
       const ok = clean.every((g) => GRADE.test(g));
       const subjects = ok ? SUBJECTS.map((s, i) => [s, clean[i]]) : [];
       const subjectsRaw = ok ? subjects.map(([a, b]) => `${a} - ${b}`).join(', ') : grades.map((g) => (/^[A-Za-z0-9 .*-]{1,12}$/.test(g) ? g : '?')).join(', ');
-      candidates.push({ cno, sex: sx ? sx[1] : '', subjectsRaw: subjectsRaw + ' ' + cells[1], subjects });
+      candidates.push({ cno, sex: sx ? sx[1] : '', subjectsRaw, subjects });
     }
   }
   if (!candidates.length) issues.push('no candidates found');
@@ -210,7 +210,7 @@ export function parsePsle2008RegionText(txt, regionName = '') {
       cur.seen.add(cno);
       cur.candidates.push({
         cno, sex: w[1].toUpperCase(),
-        subjectsRaw: (noted ? note : SUBJECTS.map((s, i) => `${s} - ${grades[i]}`).join(', ')) + ' ' + w.slice(2, -10).join(' '),
+        subjectsRaw: (noted ? note : SUBJECTS.map((s, i) => `${s} - ${grades[i]}`).join(', ')),
         subjects: noted ? [] : SUBJECTS.map((s, i) => [s, grades[i]]),
       });
     }

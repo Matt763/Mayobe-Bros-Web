@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Adds a `resultsData.datasets` entry to site.config.json for every exam folder in results-data/ that has no entry yet
 // and that is at least 97% downloaded (the entry is what turns a results post from "being added" into the search app). Existing entries are never changed.
-//   node scripts/tools/sync-results-datasets.mjs [--dry] [--work ~/necta-work]
+//   node scripts/tools/sync-results-datasets.mjs [--dry] [--work ~/necta-work] [--official URL]
 // `official` = NECTA's own results list for that exam (https://www.necta.go.tz/results/view/<exam>), or, for the 2026 diploma exams that
 // only matokeo.necta.go.tz publishes, their index page. Remove an exam from `resultsData.unavailable` if it is there and now has data.
 import fs from 'node:fs';
@@ -13,6 +13,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const dry = process.argv.includes('--dry');
 const wi = process.argv.indexOf('--work');
 const work = wi > 0 ? path.resolve(process.argv[wi + 1]) : path.join(os.homedir(), 'necta-work');
+const oi = process.argv.indexOf('--official'); // the address NECTA itself links, for an exam added in the app
 const cfgFile = path.join(ROOT, 'site.config.json');
 let text = fs.readFileSync(cfgFile, 'utf8');
 const cfg = JSON.parse(text);
@@ -37,7 +38,7 @@ if (!ids.length) { console.log('Nothing to add.'); process.exit(0); }
 
 const lines = ids.map((id) => {
   const [cat, year] = id.split('-');
-  const official = MATOKEO_ONLY.test(id) ? `https://matokeo.necta.go.tz/results/${year}/${cat}/index.htm` : `https://www.necta.go.tz/results/view/${cat}`;
+  const official = oi > 0 && ids.length === 1 ? process.argv[oi + 1] : MATOKEO_ONLY.test(id) ? `https://matokeo.necta.go.tz/results/${year}/${cat}/index.htm` : `https://www.necta.go.tz/results/view/${cat}`;
   return `      "${id}": { "official": "${official}" }`;
 });
 const open = text.indexOf('"datasets": {');

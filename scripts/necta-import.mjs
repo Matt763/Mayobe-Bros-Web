@@ -109,13 +109,13 @@ function lockFile(file) {
 
 /**
  * Run one exam. `opts`: exam, workDir, legacyDir, limit, codes[], workers, delay, dry, reparse, retryFailed,
- * index (the address NECTA links now), indexOnly (read the list of schools, nothing more),
+ * index (the address NECTA links now), reads (the known exam an added one is like), indexOnly (read the list of schools, nothing more),
  * limiter (a RateLimiter shared with other calls and for both NECTA servers),
  * onPage(code, html, file, stop) (every school page as it is read, before it is parsed),
  * and for tests fetchImpl, now, sleep, log, control ({stop}), backoffMs.
  */
 export async function runImport(opts) {
-  const def = examDef(opts.exam, opts.index);
+  const def = examDef(opts.exam, opts.index, opts.reads);
   const log = opts.log || ((m) => console.log(m));
   const work = opts.workDir || DEFAULT_WORK;
   const host = HOSTS[def.host];

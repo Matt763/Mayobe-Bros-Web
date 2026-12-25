@@ -23,6 +23,7 @@ describe('the routes', () => {
       'necta.auto POST /v1/necta/auto',
       'necta.ignore POST /v1/necta/ignore',
       'necta.restore POST /v1/necta/restore',
+      'necta.addLabel POST /v1/necta/labels',
       'necta.start POST /v1/necta/runs',
       'necta.pause POST /v1/necta/runs/:id/pause',
       'necta.resume POST /v1/necta/runs/:id/resume',
@@ -49,7 +50,12 @@ describe('the routes', () => {
       for (const bad of [0, -1, 1.5, '0', 'x', '../1', null, true]) expect(ok(n, { id: bad }), `${n} ${bad}`).toBe(false);
       expect(ok(n, {}), n).toBe(false);
     }
-    expect(ok('necta.picture', { id: 1, which: 'share' })).toBe(true);
+    const label = { exam: 'gatce-2026', name: 'Grade A Teachers Certificate Examination', about: 'Grade A Teachers Certificate Examination (GATCE) results of teachers’ colleges.' };
+    expect(ok('necta.addLabel', {}, label)).toBe(true);
+    for (const bad of [{ exam: 'GATCE' }, { name: 'Gatce' }, { name: '1 Grade Examination' }, { name: ` ${label.name}` }, { name: 'Grade  A Examination' }, { name: 'Grade <A> Examination' }, { name: 5 }, { about: 'Too short.' }, { about: 'x'.repeat(181) }, { about: `${label.about}\n` }, { title: 'x' }])
+      expect(ok('necta.addLabel', {}, { ...label, ...bad }), JSON.stringify(bad)).toBe(false);
+    expect(ok('necta.addLabel', {}, { exam: label.exam, name: label.name })).toBe(false);
+    for (const which of ['share', 'label']) expect(ok('necta.picture', { id: 1, which })).toBe(true);
     expect(ok('necta.picture', { id: 1, which: 'raw' })).toBe(false);
     expect(ok('necta.accept', { id: 1 }, { total: 7900 })).toBe(true);
     for (const total of [0, -4, 1.5, '7900', null]) expect(ok('necta.accept', { id: 1 }, { total })).toBe(false);
@@ -127,6 +133,8 @@ describe('the words of a notice', () => {
     const all = [...eventsOf(st({ found: [found('csee-2026'), found('gatce-2026', false)], run: { ...run('needs attention'), note: 'SECRET' }, history: [past(1, 'live'), past(2, 'cancelled')] }).ok ? { found: [found('csee-2026'), found('gatce-2026', false)], run: { ...run('needs attention'), note: 'SECRET' }, history: [past(1, 'live'), past(2, 'cancelled')] } : null)!];
     expect(all.map(noticeOf)).toEqual(['NECTA has published CSEE 2026 results', 'CSEE 2026 needs your attention', 'FTNA 2026 is live']);
     expect(noticeOf({ key: 'k', kind: 'ready', exam: 'psle-2026' })).toBe('The preview of PSLE 2026 is ready');
+    // an exam that needs its label first is news too: the owner can create it. One nobody can read is not
+    expect(eventsOf({ found: [{ ...found('gatce-2026', false), label: { title: 'NECTA GATCE Results', name: '', about: '' } }, { ...found('regna-2026', false), label: null }], run: null, history: [] })!.map(noticeOf)).toEqual(['NECTA has published GATCE 2026 results']);
     for (const bad of ['../x', 'CSEE', '<b>-2026']) expect(eventsOf({ found: [found(bad)], run: null, history: [] })).toEqual([]);
     expect(eventsOf('nonsense')).toBeNull();
     expect(eventsOf({ found: 3 })).toBeNull();

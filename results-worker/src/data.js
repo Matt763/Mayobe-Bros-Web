@@ -3,6 +3,7 @@
 // never mixed with old data. The registry itself is re-read after REGISTRY_TTL.
 import { decodeCentre, decodeHeader, decodeList, stats } from '../../js/results-codec.js';
 import { letterOf, letterSlug, slug } from './util.js';
+import { learn } from './exams.js';
 
 const REGISTRY_TTL = 300_000;
 let regMemo = null; // { t, reg, dv }
@@ -22,7 +23,7 @@ export async function getRegistry(env, now = Date.now()) {
   if (text) {
     try { const j = JSON.parse(text); if (j && j.v === 1 && Array.isArray(j.exams)) exams = j.exams; } catch { exams = []; }
   }
-  for (const e of exams) e.thinSet = new Set(e.thin ? e.thin.split(',') : []);
+  for (const e of exams) { e.thinSet = new Set(e.thin ? e.thin.split(',') : []); if (e.label) learn(e.cat, e.label); }
   const reg = { exams, byId: new Map(exams.map((e) => [e.id, e])), dv: exams.map((e) => e.id + e.key).join('|') };
   regMemo = { t: now, reg };
   return reg;

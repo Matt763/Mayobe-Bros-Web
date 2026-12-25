@@ -57,7 +57,7 @@ export const MIN_SAT = 20;
  * QT, DSEE and DTE always carry a second word because the bare acronym means something else to other people. NECTA publishes no long form
  * for DPEE, DPPEE, DSPEE or DTE, so none is printed here.
  */
-const TEACHERS = (x) => ({ plain: `Teachers’ Exam (${x})`, h1: `Teachers’ Exam (${x})`, tail: `Teachers’ Exam ${x}`, lite: null, sw: 'matokeo ya ualimu' });
+export const TEACHERS = (x) => ({ plain: `Teachers’ Exam (${x})`, h1: `Teachers’ Exam (${x})`, tail: `Teachers’ Exam ${x}`, lite: null, sw: 'matokeo ya ualimu' });
 export const LEVELS = {
   csee: { plain: 'Form Four (CSEE)', h1: 'Form Four (CSEE)', tail: 'Form Four CSEE', lite: 'Form Four', sw: 'matokeo ya kidato cha nne' },
   acsee: { plain: 'Form Six (ACSEE)', h1: 'Form Six (ACSEE)', tail: 'Form Six ACSEE', lite: 'Form Six', sw: 'matokeo ya kidato cha sita' },

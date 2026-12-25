@@ -2,6 +2,8 @@
 //  - onlinesys.necta.go.tz: NECTA's own server (2022 to 2025; backslashes in the CSEE 2022 index)
 //  - matokeo.necta.go.tz: NECTA's newer server, same layout as onlinesys (2026 only; supported, not run yet)
 //  - maktaba.tetea.org: a non-profit mirror of NECTA's HTML (2020 to 2022); links are flat, in the same folder
+import { READS } from './results-exams.mjs';
+
 const ONLINESYS = 'onlinesys.necta.go.tz';
 const MATOKEO = 'matokeo.necta.go.tz';
 const MAKTABA = 'maktaba.tetea.org';
@@ -42,38 +44,46 @@ export const EXAM_IDS = Object.keys(WHERE);
 export const NECTA_HOSTS = [ONLINESYS, MATOKEO];
 const AT = /^https:\/\/([a-z]+\.necta\.go\.tz)\/results\/(\d{4})\/([a-z]+)\/([A-Za-z0-9_-]+\.html?)$/;
 const NEW_YEARS = ['csee', 'acsee', 'psle', 'ftna', 'sfna', 'dsee', 'dpee', 'dppee', 'dspee'];
-function hostOf(id, at) {
+const OLD_ONLY = ['dte', 'qt']; // on the website from older years; a new year has no tested reader, and it is never read like another exam
+function hostOf(id, at, reads) {
   const m = AT.exec(at);
   if (!m || !NECTA_HOSTS.includes(m[1]) || `${m[3]}-${m[2]}` !== id) throw new Error(`Not a NECTA results address for ${id}`);
-  if (!NEW_YEARS.includes(m[3])) throw new Error(`${m[3].toUpperCase()} is not supported yet`);
+  if (!NEW_YEARS.includes(m[3]) && (OLD_ONLY.includes(m[3]) || !READS.includes(reads))) throw new Error(`${m[3].toUpperCase()} is not supported yet`);
   return { host: m[1], index: m[4] };
 }
 
-/** Everything the importer needs to know about one exam id, or an Error. */
-export function examDef(id, at = '') {
-  const found = at ? hostOf(id, at) : null;
+/** Can this program read a new year of this exam without being told what it is like? */
+export const knownExam = (cat) => NEW_YEARS.includes(cat);
+
+/**
+ * Everything the importer needs to know about one exam id, or an Error. `reads` = the known exam an added one is like (results-exams.mjs); it says
+ * nothing about an exam that is known itself.
+ */
+export function examDef(id, at = '', reads = '') {
+  const found = at ? hostOf(id, at, reads) : null;
   const host = found ? found.host : WHERE[id];
   if (!host) throw new Error(`Unknown exam "${id}". Known: ${EXAM_IDS.join(', ')}`);
   const [cat, y] = id.split('-');
   const year = Number(y);
+  const as = found && !NEW_YEARS.includes(cat) ? reads : cat;
   const primary = cat === 'psle' || cat === 'sfna';
   const kind = primary ? 'primary' : 'secondary';
-  const diploma = ['dsee', 'dpee', 'dppee', 'dspee', 'dte'].includes(cat);
+  const diploma = ['dsee', 'dpee', 'dppee', 'dspee', 'dte'].includes(as);
   const legacy = !primary && !diploma && cat !== 'qt' && host === MAKTABA && year <= 2015;
   const oldDefault = cat === 'csee' ? 'olevel.htm' : 'alevel.htm'; // 2006 to 2012 (CSEE) and 2010 to 2014 (ACSEE) use .htm
-  const family = cat === 'ftna' || cat === 'sfna' || cat === 'qt' ? cat : diploma ? 'diploma' : ''; // own parsers: necta-parse-ftna-sfna.mjs, necta-parse-diploma.mjs (diploma + QT)
+  const family = as === 'ftna' || as === 'sfna' || as === 'qt' ? as : diploma ? 'diploma' : ''; // own parsers: necta-parse-ftna-sfna.mjs, necta-parse-diploma.mjs (diploma + QT)
   const diplomaIndex = host === MAKTABA ? (cat === 'dte' ? (year === 2019 ? 'dte.htm' : 'index.htm') : year <= 2019 ? 'dsee.htm' : 'index.htm') : 'index.htm';
   const oldNational = (cat === 'ftna' || cat === 'sfna') && host === MAKTABA; // 2014 to 2021: own old-layout parsers
   const oldNationalIndex = cat === 'ftna' ? (year === 2014 ? 'formtwo-2014-2.htm' : year === 2015 ? 'formtwo-2015.html' : year === 2016 ? 'index.htm' : 'ftna.htm') : (year <= 2016 ? 'index.htm' : 'sfna.htm');
   const indexName = found ? found.index : oldNational ? oldNationalIndex : cat === 'qt' ? (year === 2016 ? 'QT2016.html' : `qt${year}.htm`) : diploma ? diplomaIndex : family ? `${cat}.htm` : host === MAKTABA ? (MAKTABA_INDEX[id] || (primary ? 'psle.htm' : legacy ? oldDefault : 'index.htm')) : (primary ? 'psle.htm' : 'index.htm');
   const dir = host === MAKTABA ? (cat === 'dte' ? `https://${MAKTABA}/exam-results/DTE/${year}/` : `https://${MAKTABA}/exam-results/${id === 'ftna-2014' ? 'FTSEE2014-2' : cat.toUpperCase() + year}${id === 'csee-2012' ? '-2' : ''}/`) /* 2012: the re-scored results (CSEE2012-2), not the original */ : `https://${host}/results/${year}/${cat}/`;
   return {
-    id, cat, category: cat.toUpperCase(), year, kind, host, source: host === MAKTABA ? 'maktaba' : 'necta',
+    id, cat, as, category: cat.toUpperCase(), year, kind, host, source: host === MAKTABA ? 'maktaba' : 'necta',
     family,
     oldNational,
     legacy, // CSEE 2003 to 2015 and ACSEE 2005 to 2015: parseLegacyIndex / parseLegacyCentre
     oldPsle: primary && year <= 2019, // 2013 to 2019 pages need their own school parser (necta-parse-psle-old.mjs)
-    fullName: FULL[cat], indexUrl: dir + indexName, baseDir: dir, indexName,
+    fullName: FULL[cat] || cat.toUpperCase(), indexUrl: dir + indexName, baseDir: dir, indexName,
   };
 }
 

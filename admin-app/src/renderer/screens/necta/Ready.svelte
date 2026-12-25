@@ -1,6 +1,7 @@
 <script lang="ts">
   // Ready to preview: what the owner needs to decide. The buttons come first (the preview, then Publish), below them the figures
-  // beside last year's, the post as readers will meet it (cover, Google, WhatsApp) and every check in one plain list.
+  // beside last year's, the post as readers will meet it (cover, Google, WhatsApp), the label that comes with it when the website has none
+  // for this exam, and every check in one plain list.
   import { checksLine, figures, googleText, NECTA_TEXT as T, trail, when, type Result, type Run } from '../../lib/nectaResults';
   import Button from '../../ui/Button.svelte';
   import Card from '../../ui/Card.svelte';
@@ -14,7 +15,7 @@
     /** False: the server does not publish yet. */
     publishing: boolean;
     /** null: on its way; false: could not be shown. */
-    pictures: { cover: string | null | false; share: string | null | false };
+    pictures: Record<'cover' | 'share' | 'label', string | null | false>;
     onPreview: () => void;
     onSchool: () => void;
     onPublish: () => void;
@@ -89,6 +90,21 @@
   </div>
 </Card>
 
+{#if result.label}
+  <Card aria-labelledby="{uid}-l" data-testid="necta-label">
+    <h2 class="necta-part" id="{uid}-l">The new label</h2>
+    <p class="quiet">{T.labelToo}</p>
+    <div class="new">
+      {@render picture(pictures.label, `Picture of the label ${result.label.title}`)}
+      <div>
+        <p class="ltitle">{result.label.title}</p>
+        <p class="ltext">{result.label.about}</p>
+        <p class="trail">{trail(result.label.address)}</p>
+      </div>
+    </div>
+  </Card>
+{/if}
+
 <Card aria-labelledby="{uid}-c" data-testid="necta-checks">
   <h2 class="necta-part" id="{uid}-c">{checksLine(result.checks)}</h2>
   <ul class="checks">
@@ -136,6 +152,10 @@
   .wtext { margin-top: 0.125rem; font-size: var(--fs-small); color: var(--t-text-muted); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .whost { margin-top: 0.25rem; font-size: var(--fs-caption); color: var(--t-text-muted); }
 
+  .new { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 1rem 1.5rem; align-items: center; margin-top: 1rem; }
+  .ltitle { font-size: 1.1875rem; font-weight: 600; line-height: var(--lh-snug); }
+  .ltext { margin: 0.375rem 0 0.625rem; color: var(--t-text-muted); }
+
   .checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.875rem 2rem; margin: 0; padding: 0; list-style: none; }
   .checks li { display: flex; gap: 0.625rem; min-width: 0; }
   .checks li > :global(.icon) { margin-top: 0.125rem; }
@@ -144,4 +164,8 @@
   .bad > :global(.icon) { color: var(--t-danger); }
   .cname { font-weight: 500; }
   .ctext { font-size: 0.875rem; color: var(--t-text-muted); overflow-wrap: anywhere; }
+  @media (max-width: 44rem) {
+    .views, .checks { grid-template-columns: minmax(0, 1fr); }
+    .whatsapp { grid-column: 1; grid-row: auto; }
+  }
 </style>

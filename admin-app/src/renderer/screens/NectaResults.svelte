@@ -27,13 +27,14 @@
   let loading = $state(true);
   let failed = $state(''); // the page could not be loaded or refreshed
   let problem = $state(''); // the last press was refused
+  let problemOf = $state(''); // the exam whose label was refused: its card says why, beside what was typed
   let done = $state(''); // the last press, when nothing on the page shows it
   let heard = $state(''); // for screen readers: only what changed and matters (lib announce)
   let busy = $state('');
   let waiting = $state(false); // the press takes longer than a moment: only then do the buttons look off (no flicker for a quick one)
   let ask = $state<'cancel' | 'discard' | 'publish' | PastRun | null>(null);
   let links: (Links & { of: string }) | null = null; // the private addresses of this result's preview, kept only while the screen is open
-  let pictures = $state<{ cover: string | null | false; share: string | null | false }>({ cover: null, share: null });
+  let pictures = $state<Record<'cover' | 'share' | 'label', string | null | false>>({ cover: null, share: null, label: null });
   let celebrated = $state<PastRun | null>(null); // the run that went live while the screen was open
   let main: HTMLDivElement | undefined = $state();
   let gone = false;
@@ -43,7 +44,8 @@
   const ready = $derived(run?.state === 'ready to preview' && run.result ? run.result : null);
   const checking = $derived(busy === 'necta.check' || !!s?.check.running);
   const live = $derived(run?.state === 'live' && s ? (s.history.find((h) => h.id === run.id) ?? { id: run.id, exam: run.exam, name: run.name, state: 'live', at: run.updatedAt, minutes: 0, schools: run.total, url: null, note: '' }) : celebrated);
-  const canStart = $derived(s ? s.found.filter((f) => f.supported) : []);
+  const canStart = $derived(s ? s.found.filter((f) => f.supported || f.label) : []);
+  const atCard = $derived(problemOf && s?.found.some((f) => f.exam === problemOf && f.label) ? problemOf : ''); // the card may be gone: then the page says it
 
   function show(next: NectaState) {
     const words = announce(s, next);
@@ -116,6 +118,7 @@
     busy = name;
     turn += 1;
     problem = '';
+    problemOf = name === 'necta.addLabel' ? (body as { exam: string }).exam : '';
     done = '';
     const slow = setTimeout(() => {
       if (busy !== name || gone) return;
@@ -184,15 +187,15 @@
     });
   }
 
-  // The two pictures of the result: asked once for each result (another cover makes another result).
-  const pictureOf = $derived(ready && run ? `${run.id}:${ready.hash}` : '');
+  // The pictures of the result: asked once for each result (another cover makes another result).
+  const pictureOf = $derived(ready && run ? `${run.id}:${ready.hash}:${ready.label ? 'label' : ''}` : '');
   $effect(() => {
     const key = pictureOf;
-    pictures = { cover: null, share: null };
+    pictures = { cover: null, share: null, label: null };
     if (!key) return;
     let mine = true;
     const id = Number(key.split(':')[0]);
-    for (const which of ['cover', 'share'] as const) {
+    for (const which of ['cover', 'share', ...(key.endsWith(':label') ? ['label' as const] : [])] as const) {
       void safe(() => cms.call('necta.picture', { id, which })).then((r) => {
         if (mine && !gone) pictures[which] = (r.ok && asPicture(r.data)) || false;
       });
@@ -239,7 +242,7 @@
       </label>
     </Card>
 
-    {#if failed || problem}<p class="error" role="alert" data-testid="necta-problem"><Icon name="circle-alert" size={18} />{problem || failed}</p>{/if}
+    {#if failed || (problem && !atCard)}<p class="error" role="alert" data-testid="necta-problem"><Icon name="circle-alert" size={18} />{(!atCard && problem) || failed}</p>{/if}
     <p class="done" class:empty={!done} role="status" data-testid="necta-done">{done}</p>
 
     {#if live}
@@ -264,7 +267,8 @@
 
     {#each s.found as f (f.exam)}
       <Found found={f} main={!run && canStart.length === 1} blockedBy={run && run.state !== 'live' ? run.name : null} busy={waiting}
-        onCreate={() => void act('necta.start', {}, { exam: f.exam })} onIgnore={() => void act('necta.ignore', {}, { exam: f.exam })} />
+        refused={atCard === f.exam ? problem : ''} onCreate={() => void act('necta.start', {}, { exam: f.exam })} onAdd={(texts) => void act('necta.addLabel', {}, { exam: f.exam, ...texts })}
+        onIgnore={() => void act('necta.ignore', {}, { exam: f.exam })} />
     {/each}
 
     <Past history={s.history} ignored={s.ignored} busy={waiting} publishing={s.publishing} onTakeOff={(p) => (ask = p)} onRestore={(f) => void act('necta.restore', {}, { exam: f.exam })} />

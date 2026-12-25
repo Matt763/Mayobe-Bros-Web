@@ -72,7 +72,7 @@ export async function runJob({ base, run, job, pass, dir, site, live, fetchImpl 
       for (const e of unpack(new Uint8Array(await (await call('GET', `packed/${f}`)).arrayBuffer()))) if (e.name !== 'registry.json') put(path.join(others, id), e.name.startsWith(`${id}/`) ? e.name.slice(id.length + 1) : e.name, e.data);
     }
     const report = await prepareImpl({
-      index: info.address, run: dir, site, others, live, looks: info.looks, accepted: info.accepted, cover: info.cover, date: new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10), ...more,
+      index: info.address, run: dir, site, others, live, looks: info.looks, label: info.label ?? null, accepted: info.accepted, cover: info.cover, date: new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10), ...more,
       log: (l) => log(String(l).replace(/^(\s*\S+\s+[^:]*):[\s\S]*$/, '$1')), // the name of a check and how it ended, never its figures: they are not published yet
       onStep: async (name) => { state = stateOf(name); if (gone) throw new Gone(); await say('step', { state }); },
     });

@@ -10,7 +10,7 @@ import { relayed } from '../src/relay.js';
 import { work, tick } from '../src/download.js';
 import { standIn, ADDRESS } from './stand-in.mjs';
 
-const TABLES = ['0027_necta.sql', '0028_necta_check.sql', '0029_necta_publish.sql'].map((f) => fs.readFileSync(new URL(`../../cms-worker/migrations/${f}`, import.meta.url), 'utf8')).join('\n');
+const TABLES = ['0027_necta.sql', '0028_necta_check.sql', '0029_necta_publish.sql', '0030_necta_labels.sql'].map((f) => fs.readFileSync(new URL(`../../cms-worker/migrations/${f}`, import.meta.url), 'utf8')).join('\n');
 const makeD1 = () => { const db = new DatabaseSync(':memory:'); db.exec(TABLES); return wrapD1(db); };
 export function setup(nectaOpts = {}) {
   const env = { DB: makeD1(), WORK: makeR2(), SITE: 'https://mayobebros.com' };

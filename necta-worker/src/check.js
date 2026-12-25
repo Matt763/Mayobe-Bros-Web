@@ -1,7 +1,9 @@
 // The check for new results: reads NECTA's two front pages, compares the exams and years they link to with the live exam list, and looks once at
 // the page of each new one. Asked for by the CMS (the owner's button) or every three hours by tick; it always runs behind
 // mayobebros.com/necta-run/check/<ticket>, because what leaves from there carries the website's name (relay.js). It never starts a run.
-import { examDef, NECTA_HOSTS } from '../../scripts/lib/necta-exams.mjs';
+import { examDef, knownExam, NECTA_HOSTS } from '../../scripts/lib/necta-exams.mjs';
+import { READS } from '../../scripts/lib/results-exams.mjs';
+import { layoutOf } from '../../scripts/lib/results-recheck.mjs';
 import { USER_AGENT } from '../../scripts/lib/necta-fetch.mjs';
 import { decodeBuffer } from '../../scripts/lib/necta-parse.mjs';
 import { readList } from '../../scripts/lib/necta-list.mjs';
@@ -28,6 +30,23 @@ export function newOnes(links, exams, year) {
     const [cat, y] = id.split('-'), have = exams.filter((e) => e.cat === cat).map((e) => e.year);
     return have.length ? Number(y) > Math.max(...have) : Number(y) >= year - 1 && Number(y) <= year + 1;
   }).sort((a, b) => b.slice(-4) - a.slice(-4) || a.localeCompare(b));
+}
+
+/**
+ * Which known exam is an unknown one like? Its list is read with every reader there is, and then its first and last page: what the readers know can
+ * become a label of the website (scripts/lib/results-exams.mjs). { reads: '' } when nothing fits. `page` = the check's own way to NECTA.
+ */
+export async function likeWhat(id, address, html, page) {
+  const seen = new Map();
+  for (const reads of READS) {
+    let list;
+    try { list = (await readList(examDef(id, address, reads), async () => html)).list; } catch { continue; }
+    for (const c of list.length ? new Set([list[0], list.at(-1)]) : []) {
+      if (!seen.has(c.url) && seen.size < 2) seen.set(c.url, await page(c.url));
+      if (seen.get(c.url) && layoutOf(reads, seen.get(c.url), c.code) === 'known') return { reads, schools: list.length };
+    }
+  }
+  return { reads: '', schools: null };
 }
 
 /** Leave to check now: a ticket for one check, or null while another one is running or a download may still have a request open at NECTA. */
@@ -82,8 +101,8 @@ export async function runCheck(env, deps, ticket) {
     for (const id of fresh.sort((a, b) => had.has(a) - had.has(b))) { // the ones not seen before come first
       const [cat] = id.split('-'), before = live.exams.filter((e) => e.cat === cat).sort((a, b) => b.year - a.year)[0];
       const known = had.get(id);
-      let def = null, address = links[id], html = null, schools = null;
-      try { def = examDef(id, address); } catch { /* not supported yet: shown, never started */ }
+      let def = null, address = links[id], html = null, schools = null, reads = knownExam(cat) ? '' : known?.reads || '';
+      try { def = examDef(id, address, reads); } catch { /* an exam nobody knows yet: likeWhat() */ }
       if (known?.ignored_at || looked++ >= NEW_MAX) { if (known) kept.push(id); continue; } // its turn comes at a later check
       {
         const at = new URL(address).hostname;
@@ -95,12 +114,13 @@ export async function runCheck(env, deps, ticket) {
           }
         } catch { unread++; if (known) kept.push(id); continue; }
         if (html === null) continue; // linked, but not there yet
-        if (def && !PRIMARY.includes(cat)) { try { schools = (await readList(examDef(id, address), async () => html)).list.length || null; } catch { /* the download will say what is wrong */ } }
+        if (!def) { try { ({ reads, schools } = await likeWhat(id, address, html, page)); } catch { unread++; } }
+        else if (!PRIMARY.includes(cat)) { try { schools = (await readList(examDef(id, address, reads), async () => html)).list.length || null; } catch { /* the download will say what is wrong */ } }
       }
       kept.push(id);
       const guess = def && !schools && before ? 1 : 0;
-      await env.DB.prepare(`INSERT INTO necta_found (exam, address, schools, guess, first_at, told_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-        ON CONFLICT(exam) DO UPDATE SET address = excluded.address, schools = excluded.schools, guess = excluded.guess`).bind(id, address, guess ? before.total : schools, guess, deps.now(), by ? deps.now() : null).run(); // the owner who pressed the button sees it: no email
+      await env.DB.prepare(`INSERT INTO necta_found (exam, address, schools, guess, first_at, told_at, reads) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        ON CONFLICT(exam) DO UPDATE SET address = excluded.address, schools = excluded.schools, guess = excluded.guess, reads = excluded.reads`).bind(id, address, guess ? before.total : schools, guess, deps.now(), by ? deps.now() : null, reads).run(); // the owner who pressed the button sees it: no email
     }
     const on = new Set(live.exams.map((e) => e.id));
     for (const { exam } of (await env.DB.prepare('SELECT exam FROM necta_found').all()).results) if (on.has(exam) || (!silent && !unread && !kept.includes(exam))) await env.DB.prepare('DELETE FROM necta_found WHERE exam = ? AND (ignored_at IS NULL OR ?)').bind(exam, on.has(exam) ? 1 : 0).run();

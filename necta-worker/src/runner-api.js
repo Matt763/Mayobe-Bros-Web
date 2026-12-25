@@ -44,7 +44,7 @@ export async function runnerApi(request, env, deps) {
   if (what === 'GET info' && !rest) {
     const cat = run.exam.split('-')[0];
     return json({
-      exam: run.exam, address: run.address, accepted: run.accepted, cover: run.cover, looks: [{ at: run.look1_at, total: run.look1_total }, { at: run.look2_at, total: run.look2_total }],
+      exam: run.exam, address: run.address, label: run.reads ? { ...await S.labelOf(env, cat), reads: run.reads } : null, accepted: run.accepted, cover: run.cover, looks: [{ at: run.look1_at, total: run.look1_total }, { at: run.look2_at, total: run.look2_total }],
       raw: await names(env, `${at}/raw/`), packed: await names(env, `packed/${cat}-`).then((l) => l.map((n) => `${cat}-${n}`).filter((n) => !n.startsWith(`${run.exam}/`))),
     });
   }

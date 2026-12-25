@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { levelOf } from '../lib/results-exams.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const dry = process.argv.includes('--dry');
@@ -32,6 +33,8 @@ const EXAMS = {
   acsee: { abbr: 'ACSEE', who: 'Form Six (ACSEE)' },
   psle: { abbr: 'PSLE', who: 'Standard Seven (PSLE)' },
 };
+// exams added in the app (NECTA Results): their names are in content/results-exams.json
+for (const [cat, x] of Object.entries(JSON.parse(fs.readFileSync(path.join(ROOT, 'content/results-exams.json'), 'utf8')))) EXAMS[cat] ??= { abbr: cat.toUpperCase(), who: `${x.name} (${cat.toUpperCase()})`, level: levelOf(x.name) };
 // palette name -> [base colour words, metal words]
 const PALETTES = {
   'midnight-champagne': ['Deep midnight-blue', 'champagne-gold'], 'emerald-brass': ['Deep emerald-green', 'brass-gold'],
@@ -105,7 +108,7 @@ tags: [necta, ${exam}, results]
     const rendered = !fs.existsSync(cover);
     if (rendered) {
       const png = path.join(os.tmpdir(), `${slug}.png`);
-      const url = `http://127.0.0.1:${process.env.ART_PORT || 8011}/results-post-art.html?scene=${exam}-${year}&palette=${palette}&layout=${layout}`;
+      const url = `http://127.0.0.1:${process.env.ART_PORT || 8011}/results-post-art.html?scene=${exam}-${year}&palette=${palette}&layout=${layout}${ex.level ? `&level=${ex.level}` : ''}`;
       execFileSync(chrome(), ['--headless', '--no-sandbox', '--hide-scrollbars', `--screenshot=${png}`, '--window-size=1400,788', '--virtual-time-budget=4000', url], { stdio: 'ignore' });
       execFileSync('cwebp', ['-q', '90', '-m', '6', '-sharp_yuv', '-quiet', png, '-o', cover]);
       fs.unlinkSync(png);

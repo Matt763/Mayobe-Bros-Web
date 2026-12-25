@@ -1,10 +1,14 @@
 // NECTA Results (screens/NectaResults.svelte): what the server answers, read defensively, and the sentences of the screen. Pure, so
 // the tests run in Node. Times are counted from the answer's own `now`, never from this computer's clock, which can be wrong.
 import { formatNumber, plainText, plural } from './format';
+import { LABEL_RULES, type LabelText } from '../../shared/nectaLabel';
 
 export const RUN_STATES = ['downloading', 'checking', 'preparing', 'making the post', 'ready to preview', 'publishing', 'live', 'paused', 'needs attention'] as const;
 export type RunState = (typeof RUN_STATES)[number];
-export type Found = { exam: string; name: string; schools: number | null; guess: boolean; minutes: number | null; supported: boolean };
+/** What the form of a new label begins with: its title is fixed; an empty name = the server does not know the exam's full name. */
+export type NewLabel = { title: string; name: string; about: string };
+/** `label`: the website has no label for this exam yet; with one it can be created. Null beside `supported: false`: nobody can read its pages. */
+export type Found = { exam: string; name: string; schools: number | null; guess: boolean; minutes: number | null; supported: boolean; label: NewLabel | null };
 export type Figures = { schools: number; pupils: number; pass: number | null };
 export type Check = { name: string; ok: boolean; warn: boolean; text: string };
 export type Result = {
@@ -12,6 +16,8 @@ export type Result = {
   now: Figures; last: (Figures & { year: number }) | null; opened: boolean; preview: { until: number } | null;
   /** From Publish to live, as the server expects it. */
   minutesToLive: number | null; older: number;
+  /** The label Publish adds with the post; null when the website has it. */
+  label: { title: string; about: string; address: string } | null;
 };
 export type Publishing = { step: 'files' | 'post' | 'site' | 'check'; done: number; total: number; trying: boolean };
 export type Run = {
@@ -36,10 +42,14 @@ const text = (v: unknown, max: number): string => (typeof v === 'string' ? plain
 const list = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
 const nameOf = (exam: string, name: unknown): string => text(name, 40) || exam.replace('-', ' ').toUpperCase();
 
+function asLabel(v: unknown): NewLabel | null {
+  const o = obj(v), title = text(o.title, 80);
+  return title ? { title, name: text(o.name, 90), about: text(o.about, 180) } : null;
+}
 function asFound(v: unknown): Found | null {
   const o = obj(v);
   if (typeof o.exam !== 'string' || !EXAM.test(o.exam)) return null;
-  return { exam: o.exam, name: nameOf(o.exam, o.name), schools: whole(o.schools) ? o.schools : null, guess: o.guess === true, minutes: minutes(o.minutes), supported: o.supported === true };
+  return { exam: o.exam, name: nameOf(o.exam, o.name), schools: whole(o.schools) ? o.schools : null, guess: o.guess === true, minutes: minutes(o.minutes), supported: o.supported === true, label: o.supported === true ? null : asLabel(o.label) };
 }
 function asFigures(v: unknown): Figures | null {
   const o = obj(v);
@@ -53,11 +63,12 @@ function asResult(v: unknown): Result | null {
   const last = asFigures(o.last);
   const year = obj(o.last).year;
   const until = obj(o.preview).until;
+  const label = asLabel(o.label);
   return {
     hash: o.hash.slice(0, 200), title: text(o.title, 300), description: text(o.description, 600), address: text(o.address, 300),
     checks: list(o.checks, 40).map(obj).filter((c) => typeof c.name === 'string').map((c) => ({ name: text(c.name, 80), ok: c.ok === true, warn: c.warn === true, text: text(c.text, 400) })),
     now, last: last && whole(year) ? { ...last, year } : null, opened: o.opened === true, preview: whole(until) ? { until } : null,
-    minutesToLive: minutes(o.minutesToLive), older: count(o.older),
+    minutesToLive: minutes(o.minutesToLive), older: count(o.older), label: label && { title: label.title, about: label.about, address: text(obj(o.label).address, 300) },
   };
 }
 function asPublishing(v: unknown): Publishing | null {
@@ -147,11 +158,27 @@ export function checkLine(s: NectaState, timeZone?: string): string {
 export const foundTitle = (f: Found): string => `NECTA has published ${f.name} results`;
 /** How big the work is: "About 6,700 schools, as last year. The work takes about 2 h." */
 export function foundLine(f: Found): string {
-  if (!f.supported) return 'Not supported yet. The website has no section for this exam.';
+  if (!f.supported && !f.label) return 'Not supported yet. The app cannot read this exam’s pages.';
   const n = f.schools === null ? '' : f.guess ? `About ${schoolsText(f.schools)}, as last year.` : `${schoolsText(f.schools)}.`;
   const t = f.minutes === null ? '' : `The work takes about ${lasts(f.minutes)}.`;
   return [n, t].filter(Boolean).join(' ') || 'The number of schools is not known yet.';
 }
+
+// ---------- the form of a new label ----------
+/** What is sent: spaces in a row, line breaks and signs nobody sees are put right without a word. */
+export const tidyLabel = (v: string): string => plainText(v).replace(/\s+/g, ' ').trim();
+function labelProblem(which: LabelText, value: string): string {
+  const v = tidyLabel(value);
+  const r = LABEL_RULES[which];
+  const odd = r.other.exec(v)?.[0];
+  if (!v) return which === 'name' ? 'Write the full name of the exam.' : 'Write what readers find under this label.';
+  if (odd) return `“${odd}” cannot be used here. Letters, digits, spaces and ${which === 'name' ? '( ) , . & / - ’' : '( ) , . : ; & / - ’'} can.`;
+  if (!r.first.test(v)) return which === 'name' ? 'Begin with a letter.' : 'Begin with a letter or a digit.';
+  if (v.length < r.min) return `Write at least ${r.min} characters.`;
+  return v.length > r.max ? `Use at most ${r.max} characters. This has ${v.length}.` : '';
+}
+/** What is wrong with each text, '' when the server will take it (it checks again). */
+export const labelProblems = (name: string, about: string) => ({ name: labelProblem('name', name), about: labelProblem('about', about) });
 
 const STAGES = [
   { state: 'downloading', now: 'Downloading', done: 'Downloaded', next: 'Download' },
@@ -313,6 +340,15 @@ export const NECTA_TEXT = Object.freeze({
   autoNote: 'It only tells you. It never starts the work.',
   create: 'Create the post',
   ignore: 'Ignore',
+  noLabel: (f: Found) => `The website has no ${f.exam.split('-')[0].toUpperCase()} label under Results yet.`,
+  openLabel: 'Add the label',
+  addLabel: 'Add the label and create the post',
+  labelTitle: 'Title of the label',
+  labelName: 'Full name of the exam',
+  labelNameHint: 'The full name is written on NECTA’s website.',
+  labelAbout: 'Description of the label',
+  labelLater: 'Nothing is on the website until you press Publish.',
+  labelToo: 'Publish also adds this label under Results.',
   busyRun: (name: string) => `One exam at a time: ${name} comes first.`,
   goesOn: 'You can close the app. The work goes on.',
   pausedNote: 'Paused. Everything downloaded so far is kept.',
@@ -343,6 +379,7 @@ export const NECTA_TEXT = Object.freeze({
   publishText: (r: Result) => [
     `${schoolsText(r.now.schools)} ${r.now.schools === 1 ? 'goes' : 'go'} live on mayobebros.com.`,
     r.minutesToLive === null ? '' : `This takes about ${lasts(r.minutesToLive)}.`,
+    r.label ? `The label ${r.label.title} is added under Results.` : '',
     r.older ? 'The pages of the older years follow afterwards.' : '',
   ].filter(Boolean).join(' '),
   publishNo: 'Not yet',
@@ -367,7 +404,7 @@ const ERRORS: Record<string, string> = {
   check_running: 'A check is already running.',
   run_active: 'Another exam is being worked on. Finish or cancel it first.',
   taking_off: 'These results are being taken off the site. Try again in a few minutes.',
-  not_supported: 'The website has no section for this exam yet.',
+  not_supported: 'The app cannot read this exam’s pages yet.',
   not_found: 'That is not on the list any more.',
   not_now: 'It changed in the meantime. This is how it stands now.',
   publish_off: 'Publishing is switched on in the next step. Until then nothing can go live.',
@@ -381,6 +418,10 @@ export function errorLine(r: { status: number; error: string; retryAfter?: unkno
   if (r.status === 429) {
     const s = typeof r.retryAfter === 'number' && r.retryAfter > 0 ? r.retryAfter : 0;
     return `Checked too often. Try again ${s ? `in ${lasts(Math.max(1, Math.ceil(s / 60)))}` : 'in a few minutes'}.`;
+  }
+  if (name === 'necta.addLabel') {
+    if (r.status === 400) return 'The server did not take the name or the description. Change them and try again.';
+    if (r.error === 'not_supported') return ERRORS.not_now; // it needs no label any more, or can no longer be read: the list shows which
   }
   if (Object.hasOwn(ERRORS, r.error)) return ERRORS[r.error];
   if (r.status === 403) return 'Only the owner can use NECTA Results.';

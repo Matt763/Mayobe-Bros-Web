@@ -7,7 +7,8 @@ import { audit } from './audit.js';
 import { limit } from './limits.js';
 import { ghFetch, installationToken } from './github.js';
 import { sendMail, nectaEmail } from './mail.js';
-import { examDef } from '../../scripts/lib/necta-exams.mjs';
+import { examDef, knownExam } from '../../scripts/lib/necta-exams.mjs';
+import { CATEGORIES_FILE, heroOf, labelPage, okAbout, okLabel, okName, sectionOf, suggestLabel } from '../../scripts/lib/results-exams.mjs';
 import * as S from '../../necta-worker/src/state.js';
 import { askCheck, checkFailed } from '../../necta-worker/src/check.js';
 import { fileOf, resultOf } from '../../necta-worker/src/result.js';
@@ -28,7 +29,19 @@ async function progress(env, run) {
   return { step: { files: 'files', list: 'files', post: 'post', site: 'site', check: 'check' }[run.step] ?? 'files', done: c.done, total: c.total, trying: run.step_tries > 0 };
 }
 export const nameOf = (exam) => exam.toUpperCase().replace('-', ' ');
-const supported = (exam, address) => { try { examDef(exam, address); return true; } catch { return false; } };
+const supported = (exam, address, reads = '') => { try { examDef(exam, address, reads); return true; } catch { return false; } };
+/**
+ * May this exam be created? An exam the website does not know (scripts/lib/results-exams.mjs) needs its label first: `needs` = what the form begins
+ * with. Once a post of the exam has been on the website its label is there, and the next year is like any other exam.
+ */
+async function standing(env, f) {
+  const cat = f.exam.split('-')[0], can = supported(f.exam, f.address, f.reads);
+  if (!can || knownExam(cat)) return { can, needs: null };
+  const label = await S.labelOf(env, cat);
+  if (label && await env.DB.prepare("SELECT 1 AS x FROM necta_runs WHERE exam LIKE ? AND commit_oid IS NOT NULL").bind(`${cat}-%`).first()) return { can, needs: null };
+  const { name, about } = label ?? suggestLabel(cat, f.reads);
+  return { can: false, needs: { name, about, title: sectionOf({ cat }).name } };
+}
 /** Minutes for a whole run: a second for a page, the ten minutes between the two looks, and making the post. */
 export const minutesFor = (schools) => (schools ? Math.ceil(schools / 60) + 25 + Math.ceil(schools / 1500) : null);
 
@@ -46,14 +59,15 @@ export async function startPreparation(env, { id, job }) {
 export async function tellOwner(env, { kind, exam, note, at }) {
   if (!EXAM.test(exam)) throw new Error('bad request');
   const owners = (await env.DB.prepare("SELECT id, email FROM users WHERE role = 'owner' AND active = 1").all()).results;
-  const [cat, year] = exam.split('-'), known = kind !== 'found' || supported(exam, `https://matokeo.necta.go.tz/results/${year}/${cat}/index.htm`);
-  const mail = nectaEmail({ kind: known ? kind : 'unsupported', name: nameOf(exam), note, at });
+  const f = kind === 'found' ? await env.DB.prepare('SELECT * FROM necta_found WHERE exam = ?').bind(exam).first() : null, { can, needs } = f ? await standing(env, f) : { can: true };
+  const mail = nectaEmail({ kind: can ? kind : needs ? 'new label' : 'unsupported', name: nameOf(exam), note, at });
   for (const { id, email } of owners) { const r = await sendMail(env, { to: email, ...mail, once: `necta/${id}/${kind.replace(/ /g, '-')}/${exam}/${at}` }); if (!r.ok) throw new Error(r.code); }
 }
 
 // ---------- the state the screen shows ----------
 
-const found = (f) => ({ exam: f.exam, name: nameOf(f.exam), schools: f.schools, guess: !!f.guess, minutes: supported(f.exam, f.address) ? minutesFor(f.schools) : null, supported: supported(f.exam, f.address) });
+const found = async (env, f) => { const { can, needs } = await standing(env, f); return { exam: f.exam, name: nameOf(f.exam), schools: f.schools, guess: !!f.guess, minutes: can || needs ? minutesFor(f.schools) : null, supported: can, label: needs }; };
+const rank = (f) => (f.supported ? 2 : f.label ? 1 : 0);
 function minutesLeft(run, now) {
   if (run.state !== 'downloading' || !run.total) return null;
   const look = run.look2_at ? 0 : Math.max(0, (run.look1_at || now) + LOOK_MS - now), pages = (run.total - run.done) * 1000;
@@ -62,6 +76,7 @@ function minutesLeft(run, now) {
 async function runView(env, run, now) {
   if (!run) return null;
   const r = run.state === 'ready to preview' || run.state === 'publishing' ? await resultOf(env, run) : null;
+  const label = r?.files?.includes(CATEGORIES_FILE) ? await S.labelOf(env, run.exam.split('-')[0]) : null; // this run adds the label, too
   return {
     id: run.id, exam: run.exam, name: nameOf(run.exam), state: run.state, note: run.note, ask: run.ask,
     total: run.total, done: run.done, missing: run.missing, minutesLeft: minutesLeft(run, now),
@@ -70,6 +85,7 @@ async function runView(env, run, now) {
     report: run.state === 'needs attention' && !run.step && !!(await reportOf(env, run)), publish: await progress(env, run),
     result: r?.page ? {
       hash: r.hash, title: r.page.title, description: r.page.description, address: `${PUBLIC}${r.page.address}`, checks: r.checks, now: r.now, last: r.last, minutesToLive: r.size ? minutesToLive(r.size.now) : null, older: r.size?.older ?? 0,
+      label: label && { title: sectionOf(label).name, name: label.name, about: label.about, address: `${PUBLIC}${labelPage(label.cat)}` },
       opened: !!run.opened, preview: run.preview && run.preview_until > now ? { until: run.preview_until } : null,
     } : null,
   };
@@ -81,7 +97,7 @@ async function state(env) {
   const live = new Set(past.filter((r) => ['live', 'taking off'].includes(r.state)).map((r) => r.exam)); // the next check takes them off the list
   return json({
     now, check: { at: c.at, ok: !!c.ok, running: c.lease > now, note: c.note, auto: !!c.auto },
-    found: all.filter((f) => !f.ignored_at && !live.has(f.exam)).map(found).sort((a, b) => b.supported - a.supported), ignored: all.filter((f) => f.ignored_at).map(found),
+    found: (await Promise.all(all.filter((f) => !f.ignored_at && !live.has(f.exam)).map((f) => found(env, f)))).sort((a, b) => rank(b) - rank(a)), ignored: await Promise.all(all.filter((f) => f.ignored_at).map((f) => found(env, f))),
     run: await runView(env, run, now), publishing: publishing(env),
     history: past.map((r) => ({
       id: r.id, exam: r.exam, name: nameOf(r.exam), state: r.state, at: r.ended_at ?? r.updated_at, minutes: Math.round(((r.ended_at ?? r.updated_at) - r.created_at) / 60e3), schools: r.total, note: ['taking off', 'taken off', 'cancelled'].includes(r.state) ? r.note : '',
@@ -137,10 +153,26 @@ const start = act('started', async ({ request, env, user, now }) => {
   const { exam } = await body(request, { exam: isExam });
   const f = await env.DB.prepare('SELECT * FROM necta_found WHERE exam = ? AND ignored_at IS NULL').bind(exam).first();
   if (!f) throw error(404, 'not_found');
-  if (!supported(exam, f.address)) throw error(409, 'not_supported');
-  if (await env.DB.prepare("SELECT 1 AS x FROM necta_runs WHERE exam = ? AND state = 'taking off'").bind(exam).first()) throw error(409, 'taking_off');
-  try { await S.startRun(env, { exam, address: f.address, by: user.id }, now); } catch (e) { if (/already active/.test(e.message)) throw error(409, 'run_active'); throw e; }
+  if (!(await standing(env, f)).can) throw error(409, 'not_supported');
+  await begin(env, f, user, now);
   return { target: exam };
+});
+async function begin(env, { exam, address, reads }, user, now) {
+  if (await env.DB.prepare("SELECT 1 AS x FROM necta_runs WHERE exam = ? AND state = 'taking off'").bind(exam).first()) throw error(409, 'taking_off');
+  try { await S.startRun(env, { exam, address, by: user.id, reads }, now); } catch (e) { if (/already active/.test(e.message)) throw error(409, 'run_active'); throw e; }
+}
+/** The label of an exam the website does not know, and with it the work on its post. Nothing is on the website before Publish. */
+const addLabel = act('label_added', async ({ request, env, user, now }) => {
+  const { exam, name, about } = await body(request, { exam: isExam, name: okName, about: okAbout });
+  const f = await env.DB.prepare('SELECT * FROM necta_found WHERE exam = ? AND ignored_at IS NULL').bind(exam).first(), [cat] = exam.split('-');
+  if (!f) throw error(404, 'not_found');
+  if (!(await standing(env, f)).needs) throw error(409, 'not_supported');
+  if (await S.activeRun(env)) throw error(409, 'run_active');
+  okLabel({ cat, reads: f.reads, name, about });
+  await env.DB.prepare('INSERT INTO necta_labels (exam, reads, name, about, created_by, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (exam) DO UPDATE SET reads = ?2, name = ?3, about = ?4, updated_at = ?6').bind(cat, f.reads, name, about, user.id, now).run();
+  await begin(env, f, user, now);
+  await audit(env, user.id, 'necta.started', exam, {});
+  return { target: exam, detail: { label: sectionOf({ cat }).name } };
 });
 const pause = act('paused', ({ env, id, now }) => notNow(S.pauseRun(env, id, now)));
 /** What an earlier stop left behind: a later stop must not show its report. */
@@ -188,11 +220,11 @@ async function report(request, m, env) {
 async function picture(request, m, env) {
   await gate(request, env);
   const run = await S.getRun(env, Number(m[1])), slug = run && `necta-${run.exam.replace('-', '-results-')}`;
-  const b = run?.result ? await fileOf(env, run, 'files', m[2] === 'cover' ? `assets/posts/${slug}.webp` : `assets/share/post-${slug}.jpg`) : null;
+  const b = run?.result ? await fileOf(env, run, 'files', { cover: `assets/posts/${slug}.webp`, share: `assets/share/post-${slug}.jpg`, label: heroOf(run.exam.split('-')[0]) }[m[2]]) : null;
   if (!b) return error(404, 'not_found');
   let s = '';
   for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
-  return json({ type: m[2] === 'cover' ? 'image/webp' : 'image/jpeg', data: btoa(s) });
+  return json({ type: m[2] === 'share' ? 'image/jpeg' : 'image/webp', data: btoa(s) });
 }
 
 const one = (rest) => new RegExp(`^/v1/necta/runs/([1-9][0-9]{0,8})/${rest}$`);
@@ -202,6 +234,7 @@ export const NECTA_ROUTES = [
   ['POST', /^\/v1\/necta\/auto$/, auto],
   ['POST', /^\/v1\/necta\/ignore$/, ignore],
   ['POST', /^\/v1\/necta\/restore$/, restore],
+  ['POST', /^\/v1\/necta\/labels$/, addLabel],
   ['POST', /^\/v1\/necta\/runs$/, start],
   ['POST', one('pause'), pause],
   ['POST', one('resume'), resume],
@@ -212,5 +245,5 @@ export const NECTA_ROUTES = [
   ['POST', one('publish'), publish],
   ['POST', one('take-off'), takeOff],
   ['GET', one('report'), report],
-  ['GET', one('picture/(cover|share)'), picture],
+  ['GET', one('picture/(cover|share|label)'), picture],
 ];

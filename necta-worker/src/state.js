@@ -16,6 +16,8 @@ export const RESUMABLE = ['paused', 'needs attention'];
 const inList = (list) => `(${list.map((s) => `'${s}'`).join(', ')})`;
 
 export const getRun = (env, id) => env.DB.prepare('SELECT * FROM necta_runs WHERE id = ?').bind(id).first();
+/** The label the owner gave an exam the website did not know, as scripts/lib/results-exams.mjs wants it, or null. */
+export const labelOf = async (env, cat) => { const l = await env.DB.prepare('SELECT * FROM necta_labels WHERE exam = ?').bind(cat).first(); return l && { cat, reads: l.reads, name: l.name, about: l.about }; };
 export const activeRun = (env) => env.DB.prepare('SELECT * FROM necta_runs WHERE active = 1').first();
 export const events = async (env, id) => (await env.DB.prepare('SELECT at, state, note FROM necta_events WHERE run_id = ? ORDER BY id').bind(id).all()).results;
 const note = (env, id, at, state, text = '') => env.DB.prepare('INSERT INTO necta_events (run_id, at, state, note) VALUES (?, ?, ?, ?)').bind(id, at, state, text).run();
@@ -31,12 +33,12 @@ export async function move(env, id, from, to, now, text = '', set = {}) {
 }
 const must = async (ok, what) => { if (!(await ok)) throw new Error(`This run cannot be ${what} now`); };
 
-export async function startRun(env, { exam, address, by }, now) {
-  const def = examDef(exam, String(address || '-')); // refuses anything but NECTA's own results address of this exam and year
+export async function startRun(env, { exam, address, by, reads = '' }, now) {
+  const def = examDef(exam, String(address || '-'), reads); // refuses anything but NECTA's own results address of this exam and year
   let r;
   try {
-    r = await env.DB.prepare('INSERT INTO necta_runs (exam, address, home, state, active, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?)')
-      .bind(exam, def.indexUrl, def.host, 'downloading', by ?? null, now, now).run();
+    r = await env.DB.prepare('INSERT INTO necta_runs (exam, address, home, reads, state, active, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)')
+      .bind(exam, def.indexUrl, def.host, def.as === def.cat ? '' : def.as, 'downloading', by ?? null, now, now).run();
   } catch (e) { if (/UNIQUE/i.test(String(e.message))) throw new Error('Another run is already active'); throw e; }
   const id = Number(r.meta.last_row_id);
   await note(env, id, now, 'downloading');

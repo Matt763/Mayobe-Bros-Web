@@ -14,7 +14,7 @@ const CACHE_OK = 'public, max-age=3600, s-maxage=2592000, stale-while-revalidate
 const CACHE_404 = 'public, max-age=60, s-maxage=600';
 const CACHE_REDIRECT = 'public, max-age=3600, s-maxage=86400';
 const CODE_RE = /^[a-z]{1,2}\d{3,9}$/;
-const DATA_RE = /^(?:registry\.json|(?:csee|acsee|psle|ftna|sfna|dsee|dpee|dppee|dspee|dte|qt)-\d{4}\/(?:meta\.json|list\.json|[a-z0-9]+\.(?:txt|pm)))$/;
+const DATA_RE = /^(?:registry\.json|[a-z]{2,8}-\d{4}\/(?:meta\.json|list\.json|[a-z0-9]+\.(?:txt|pm)))$/;
 // Bump when a title, description or page template changes in a way the cached pages (kept 30 days at the edge) must not hide.
 const CODE_V = '4';
 
@@ -67,7 +67,7 @@ export function parse(pathname) {
   if (n === 1 && a === 'sitemap.xml') return { type: 'sitemap-index', group: 'all', canonical: '/results/sitemap.xml', file: true };
   // the school sitemap (every single school page) and the hub sitemap (year index, A to Z and region lists) are separate, so each is reported on its own
   if (n === 1 && (a === 'sitemap-schools.xml' || a === 'sitemap-hubs.xml')) return { type: 'sitemap-index', group: a.slice(8, -4), canonical: '/results/' + a, file: true };
-  if (n === 1) { const m = /^sitemap-(?:(schools|hubs)-)?(csee|acsee|psle|ftna|sfna|dsee|dpee|dppee|dspee|dte|qt)-(\d{4})-(\d+)\.xml$/.exec(a); if (m) return { type: 'sitemap-part', group: m[1] || 'all', id: `${m[2]}-${m[3]}`, part: Number(m[4]), canonical: '/results/' + a, file: true }; }
+  if (n === 1) { const m = /^sitemap-(?:(schools|hubs)-)?([a-z]{2,8})-(\d{4})-(\d+)\.xml$/.exec(a); if (m && EXAMS[m[2]]) return { type: 'sitemap-part', group: m[1] || 'all', id: `${m[2]}-${m[3]}`, part: Number(m[4]), canonical: '/results/' + a, file: true }; }
   if (a === 'data') return { type: 'data', key: segs.slice(1).join('/'), file: true, canonical: pathname };
   if (!EXAMS[a]) return null;
   if (n === 2 && /^\d{4}$/.test(b)) return { type: 'yearindex', cat: a, year: Number(b), canonical: slash(segs) };
@@ -92,13 +92,21 @@ export function parse(pathname) {
   return null;
 }
 
+/** parse(), and once more after the exam list was read when the address names an exam this program does not know (exams.js). */
+async function routeOf(env, pathname) {
+  const route = parse(pathname), cat = route ? null : /^\/results\/(?:sitemap-(?:schools-|hubs-)?)?([a-z]{2,8})[/-]/i.exec(pathname)?.[1].toLowerCase();
+  if (!cat || EXAMS[cat]) return route;
+  await getRegistry(env);
+  return parse(pathname);
+}
+
 export async function handle(request, env, ctx) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
   const url = new URL(request.url);
   const mode = normMode(env.RESULTS_INDEX);
   const from = normFrom(env.RESULTS_INDEX_FROM);
   const origin = String(env.ORIGIN || 'https://mayobebros.com').replace(/\/$/, '');
-  const route = parse(url.pathname);
+  const route = await routeOf(env, url.pathname);
 
   if (!route) return notFound(env, mode, origin, ctx);
   if (route.type === 'home') return redirect(P.results(), 302);
@@ -182,7 +190,7 @@ async function fromStore(env, route, mode) {
 
 /** The page object of an address (what is stored ahead of time), or null. Used by scripts/tools/results-prerender.mjs. */
 export async function buildPage(env, pathname) {
-  const route = parse(pathname);
+  const route = await routeOf(env, pathname);
   if (!route || route.file || route.type === 'home' || pathname !== route.canonical) return null;
   const reg = await getRegistry(env);
   const origin = String(env.ORIGIN || 'https://mayobebros.com').replace(/\/$/, '');

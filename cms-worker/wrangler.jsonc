@@ -39,6 +39,8 @@
     // so the counter was switched off again; the level is now the most the guard accepts, which leaves only the counter's own
     // share. Lower it (never below 85,000) if the plan ever goes back to Free.
     "STATS_ACCOUNT_OFF": "100000000",
+    // NECTA Results: "on" lets the owner publish a prepared result from the app (src/necta.js). Any other value, or no line, refuses it.
+    "NECTA_PUBLISH": "on",
     // The other websites this CMS writes for (src/sites.js). A plain list, never a secret.
     "SITES": "[{\"id\":\"wildlife\",\"name\":\"Wildlife Universe\",\"origin\":\"https://www.wildlifeuniverse.org\",\"kind\":\"wildlife\",\"ghOwner\":\"Matt763\",\"ghRepo\":\"Wildlife-Universe-Static\",\"ghBranch\":\"main\",\"engageOrigin\":\"https://api-engage.wildlifeuniverse.org\",\"newsOrigin\":\"https://api-news.wildlifeuniverse.org\"}]"
   },

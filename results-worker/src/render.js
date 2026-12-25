@@ -7,6 +7,7 @@ import { centreSectionHtml, statCardsHtml, centreRowHtml } from '../../scripts/l
 import { EXAMS, LEVELS, MIN_SAT, PER_PAGE, TITLE_PX, esc, fmt, hash, letterSlug, pct, pct1, titleWidth } from './util.js';
 import { stats } from '../../js/results-codec.js';
 import { PROFILES, profileOf, subjectLabel } from '../../js/results-app.js';
+import { readsLike } from './exams.js';
 import { displayName } from './names.js';
 
 export const SITE = 'Mayobe Bros';
@@ -325,7 +326,7 @@ ${hasLetter ? `<li><a href="${esc(P.list(cat, year, hasLetter, 1))}">${esc(CAT)}
 </ul>
 </div></section>`;
 
-  const main = `<div class="rs" data-rs data-mode="centre" data-state="ready" data-exam="${esc(exam.id)}" data-cat="${esc(cat)}" data-year="${year}" data-kind="${kind}" data-base="/results/data" data-path="${esc(P.post(cat, year))}" data-verified="${esc(verified)}" data-v="${esc(exam.key)}" data-centre="${esc(CODE)}">
+  const main = `<div class="rs" data-rs data-mode="centre" data-state="ready" data-exam="${esc(exam.id)}" data-cat="${esc(cat)}"${readsLike(cat) ? ` data-reads="${readsLike(cat)}"` : ''} data-year="${year}" data-kind="${kind}" data-base="/results/data" data-path="${esc(P.post(cat, year))}" data-verified="${esc(verified)}" data-v="${esc(exam.key)}" data-centre="${esc(CODE)}">
 ${hero({ crumbs, eyebrow: `${EXAMS[cat].name} ${year}`, h1, lead, stats: [[`${cap(people)} listed`, fmt(st.n)], ['Sat', fmt(sat)], [pi.label, p === null ? '-' : p + '%'], ['Last verified', verified]] })}
 <div class="rs-stage" data-rs-stage>
 ${data}

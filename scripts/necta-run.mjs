@@ -26,6 +26,7 @@ import { decodeBuffer } from './lib/necta-parse.mjs';
 import { mergeRegistry } from './lib/results-registry.mjs';
 import { layoutOf, layoutReport, readRaw, comparePupils } from './lib/results-recheck.mjs';
 import * as C from './lib/results-checks.mjs';
+import { addExam, addSection, CATEGORIES_FILE, EXAMS_FILE, heroOf, labelCard, okLabel } from './lib/results-exams.mjs';
 import { decodeCentre, decodeHeader, stats } from '../js/results-codec.js';
 
 const run = promisify(execFile);
@@ -123,7 +124,8 @@ export async function prepare(opts) {
   const m = /\/results\/(\d{4})\/([a-z]+)\//.exec(opts.index || '');
   if (!m) throw new Error('--index needs a NECTA results address');
   const id = `${m[2]}-${m[1]}`, cat = m[2], year = Number(m[1]);
-  const def = examDef(id, opts.index);
+  const label = opts.label ? okLabel({ ...opts.label, cat }) : null; // an exam the website did not know: scripts/lib/results-exams.mjs
+  const def = examDef(id, opts.index, label?.reads);
   const log = opts.log || console.log;
   const dir = path.resolve(opts.run), site = path.resolve(opts.site || ROOT), out = path.join(dir, 'packed');
   // opts.looks: everything was downloaded before (scripts/necta-runner.mjs): the pages are in DIR/source and nothing is asked of NECTA
@@ -144,7 +146,7 @@ export async function prepare(opts) {
 
   try {
     // ---- 1. download, one request a second, one at a time ----
-    const common = { exam: id, index: opts.index, legacyDir: null, workers: 1, limiter: new RateLimiter(1000, from), now: from.now, sleep: from.sleep, fetchImpl: from.fetchImpl, log: () => {} };
+    const common = { exam: id, index: opts.index, reads: label?.reads, legacyDir: null, workers: 1, limiter: new RateLimiter(1000, from), now: from.now, sleep: from.sleep, fetchImpl: from.fetchImpl, log: () => {} };
     // The second look is always a new one. When it finds another number of schools, its list becomes the first look of the next run, so that run
     // downloads only what is new; every school page that was saved stays.
     const look2 = path.join(dir, 'look2');
@@ -163,7 +165,7 @@ export async function prepare(opts) {
       const r = await runImport({
         ...common, workDir: dir, reparse: true, retryFailed: true,
         onPage: (code, html, file, stop) => {
-          const layout = layoutOf(cat, html, code);
+          const layout = layoutOf(def.as, html, code);
           pages.set(code, { file, layout });
           if (layout === 'unknown') { unknown.push(code); if (strange.length < 5) strange.push(html); }
           if (unknown.length === 5) stop(); // NECTA changed its pages: asking for thousands more would be of no use
@@ -219,6 +221,8 @@ export async function prepare(opts) {
 
     // ---- 3. the live exam list with this exam added ----
     const entry = readJson(path.join(out, 'registry.json')).exams.find((e) => e.id === id);
+    const siteText = (f) => fs.readFileSync(path.join(site, f), 'utf8'), texts = label && [[EXAMS_FILE, addExam(siteText(EXAMS_FILE), label)], [CATEGORIES_FILE, addSection(siteText(CATEGORIES_FILE), label)]];
+    if (label) entry.label = JSON.parse(texts[0][1])[cat]; // from here the results pages and the preview learn the exam
     const registry = mergeRegistry(live, entry);
     fs.writeFileSync(path.join(dir, 'registry.json'), JSON.stringify(registry));
 
@@ -233,7 +237,14 @@ export async function prepare(opts) {
       const put = (name, from) => { const to = path.join(data, name); fs.rmSync(to, { force: true }); fs.symlinkSync(from, to); };
       put(id, packed); put('registry.json', path.join(dir, 'registry.json'));
       for (const e of live.exams) if (e.cat === cat && e.id !== id) { const other = path.join(path.resolve(opts.others || ''), e.id); if (!fs.existsSync(path.join(other, 'meta.json'))) throw new Error(`The packed files of ${e.id} are needed (--others)`); put(e.id, other); }
-      await tool('scripts/tools/sync-results-datasets.mjs', '--work', dir);
+      // the label's own files that are not on the website yet: all four for a new label, none when it is there
+      const lacks = !label ? [] : C.labelFiles(cat).filter((f) => { const t = texts.find(([x]) => x === f); return t ? t[1] !== siteText(f) : !fs.existsSync(path.join(site, f)); });
+      // taken off before: the post is still there as a draft, and is made anew
+      const old = path.join(site, 'content/posts', `${slug}.md`);
+      if (fs.existsSync(old) && /^draft:\s*true\s*$/m.test(fs.readFileSync(old, 'utf8').split(/^---\s*$/m)[1] || '')) for (const f of [old, path.join(site, 'assets/posts', `${slug}.webp`)]) fs.rmSync(f, { force: true });
+      for (const [f, t] of texts || []) fs.writeFileSync(path.join(site, f), t);
+      if (label && !fs.existsSync(path.join(site, heroOf(cat)))) await tool({ HERO_PREVIEW: path.join(dir, 'hero') }, 'scripts/tools/hero-res-make.mjs', `added:${cat}`);
+      await tool('scripts/tools/sync-results-datasets.mjs', '--work', dir, ...(label ? ['--official', opts.index] : []));
       const added = Object.keys(cfg().datasets).filter((x) => !(x in had.datasets));
       if (added.join() !== id || Object.keys(cfg().datasets).length !== Object.keys(had.datasets).length + 1) throw new Error(`The site's list of exams changed by ${added.join(', ') || 'nothing'}, not by ${id}`);
       const src = fs.readFileSync(path.join(site, 'scripts/tools/make-results-posts.mjs'), 'utf8');
@@ -247,12 +258,12 @@ export async function prepare(opts) {
       if (!art.sent.includes('/results-post-art.html') || art.missing.length) throw new Error(`The cover was not drawn from its own page (${art.missing.join(', ') || 'never asked for'})`);
       await tool('scripts/build.mjs');
       const all = (await git('status', '--porcelain', '-uall', '-z')).split('\0').filter(Boolean).map((l) => l.slice(3)).filter((f) => !f.startsWith('results-data'));
-      const { send, left } = C.siteFiles(id, all);
-      for (const [f, keys, inside] of [['.share-cards.json', [`post-${slug}`], 'cards'], ['.email-images.json', [`post:${slug}`], 'images'], ['content/results-manifest.json', [id]]]) {
+      const { send, left } = C.siteFiles(id, all, !!label), card = label ? [labelCard(cat)] : [];
+      for (const [f, keys, inside] of [['.share-cards.json', [`post-${slug}`, ...card], 'cards'], ['.email-images.json', [`post:${slug}`], 'images'], ['content/results-manifest.json', [id]]]) {
         fs.writeFileSync(path.join(site, f), C.onlyNew(await git('show', `HEAD:${f}`), fs.readFileSync(path.join(site, f), 'utf8'), keys, inside));
       }
       report.left = left;
-      for (const f of [`content/posts/${slug}.md`, `assets/posts/${slug}.webp`, `assets/share/post-${slug}.jpg`, `assets/email/post-${slug}.jpg`, 'site.config.json', 'content/results-manifest.json']) if (!send.includes(f)) throw new Error(`${f} was not made: is ${id} on the site already?`);
+      for (const f of [`content/posts/${slug}.md`, `assets/posts/${slug}.webp`, `assets/share/post-${slug}.jpg`, `assets/email/post-${slug}.jpg`, 'site.config.json', 'content/results-manifest.json', ...lacks]) if (!send.includes(f)) throw new Error(`${f} was not made: is ${id} on the site already?`);
       for (const f of send) { const to = path.join(dir, 'site', f); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(path.join(site, f), to); }
       return send;
     });

@@ -345,7 +345,8 @@ export function keyTestEmail({ at }) {
 // NECTA Results: one email to the owner for each thing worth knowing. name: "CSEE 2026"; note: the sentence the app shows after a stop.
 const NECTA_MAIL = {
   found: (n) => [`NECTA has published ${n} results`, 'New results', `${n} results are on NECTA's website and not yet on mayobebros.com.`, 'Open NECTA Results in the app to create the post or to ignore them. Nothing starts by itself.'],
-  unsupported: (n) => [`NECTA has published ${n} results`, 'New results', `${n} results are on NECTA's website. mayobebros.com has no section for this exam yet, so the app cannot create a post for it.`, 'Tell Claude if you want a section for this exam. There is nothing to press in the app.'],
+  'new label': (n) => [`NECTA has published ${n} results`, 'New results', `${n} results are on NECTA's website. mayobebros.com has no label for this exam yet.`, 'Open NECTA Results in the app to add the label and create the post, or to ignore the results. Nothing starts by itself.'],
+  unsupported: (n) => [`NECTA has published ${n} results`, 'New results', `${n} results are on NECTA's website. mayobebros.com has no label for this exam yet, and the app cannot read its pages.`, 'Tell Claude if you want this exam on the website. There is nothing to press in the app.'],
   'ready to preview': (n) => [`${n}: the preview is ready`, 'Preview', `The ${n} results are downloaded, checked and prepared.`, 'Open NECTA Results in the app, look at the live preview, and publish when you are happy with it. Nothing is public yet.'],
   'needs attention': (n) => [`${n}: the work has stopped`, 'Needs attention', `The work on the ${n} results has stopped and waits for you.`, 'Open NECTA Results in the app to see how things stand and what to press.'],
   live: (n) => [`${n} results are live`, 'Published', `The ${n} results are live on mayobebros.com.`, 'Open NECTA Results in the app to view the post.'],

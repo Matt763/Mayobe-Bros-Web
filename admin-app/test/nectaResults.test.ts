@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { asLinks, asNecta, asPicture, announce, attention, checkLine, checksLine, errorLine, figures, foundLine, googleText, lasts, missingLine, NECTA_TEXT, pastState, share, stageLine, stages, trail, when, working, type NectaState, moving } from '../src/renderer/lib/nectaResults';
+import { asLinks, asNecta, asPicture, announce, attention, checkLine, checksLine, errorLine, figures, foundLine, googleText, labelProblems, lasts, missingLine, NECTA_TEXT, pastState, share, stageLine, stages, tidyLabel, trail, when, working, type NectaState, moving } from '../src/renderer/lib/nectaResults';
+import { fitsLabel, LABEL_RULES } from '../src/shared/nectaLabel';
+import { LIMITS, okAbout, okName, suggestLabel } from '@site/results-exams.mjs';
+import { render } from 'svelte/server';
+import FoundCard from '../src/renderer/screens/necta/Found.svelte';
 
 const TZ = 'Africa/Dar_es_Salaam';
 const NOW = Date.parse('2026-12-25T12:00:00Z'); // 15:00 there
@@ -13,7 +17,8 @@ const RUN = { id: 4, exam: 'csee-2026', name: 'CSEE 2026', state: 'downloading',
 const raw = (o: object = {}) => ({ now: NOW, check: { at: NOW - 5 * MIN, ok: true, running: false, note: '', auto: true }, found: [], ignored: [], run: null, history: [], publishing: false, ...o });
 const st = (o: object = {}) => asNecta(raw(o)) as NectaState;
 const run = (o: object = {}) => st({ run: { ...RUN, ...o } }).run!;
-const FOUND = { exam: 'csee-2026', name: 'CSEE 2026', schools: 6700, guess: true, minutes: 125, supported: true };
+const FOUND = { exam: 'csee-2026', name: 'CSEE 2026', schools: 6700, guess: true, minutes: 125, supported: true, label: null };
+const NEW = { exam: 'gatce-2026', name: 'GATCE 2026', schools: 64, guess: false, minutes: 28, supported: false, label: { title: 'NECTA GATCE Results', ...suggestLabel('gatce', 'dsee') } };
 
 describe('reading the answer', () => {
   it('takes what was agreed', () => {
@@ -27,6 +32,19 @@ describe('reading the answer', () => {
     expect(s.found.map((f) => f.name)).toEqual(['CSEE 2026', 'GATCE 2026']);
     expect(s.found[1]).toMatchObject({ schools: null, minutes: null, supported: false });
     expect(s.history).toEqual([{ id: 1, exam: 'ftna-2026', name: 'FTNA 2026', at: NOW, state: 'live', url: null, minutes: 0, schools: 0, note: '' }]);
+  });
+  it('the label an exam still needs: read when it is there, null from an older server and beside a supported exam', () => {
+    const label = (f: object) => st({ found: [{ ...NEW, ...f }] }).found[0].label;
+    expect(label({})).toEqual(NEW.label);
+    expect(label({ label: { ...NEW.label, name: '' } })).toMatchObject({ name: '' }); // the server does not know the exam's name
+    for (const none of [undefined, null, 'x', {}, { name: 'x', about: 'y' }]) expect(label({ label: none })).toBeNull();
+    expect(label({ supported: true })).toBeNull();
+    expect(st({ ignored: [NEW] }).ignored[0].label).toEqual(NEW.label);
+  });
+  it('the label a run will add', () => {
+    const label = (l: unknown) => run({ state: 'ready to preview', result: { ...RESULT, label: l } }).result!.label;
+    expect(label({ title: 'NECTA GATCE Results', name: 'Grade A', about: 'Results of colleges.', address: 'https://mayobebros.com/category/educational/results/gatce/' })).toEqual({ title: 'NECTA GATCE Results', about: 'Results of colleges.', address: 'https://mayobebros.com/category/educational/results/gatce/' });
+    for (const none of [undefined, null, 5, {}]) expect(label(none)).toBeNull();
   });
   it('pictures are WebP, JPEG or PNG as base64 and nothing else', () => {
     expect(asPicture({ type: 'image/webp', data: 'AAAA' })).toBe('data:image/webp;base64,AAAA');
@@ -64,7 +82,66 @@ describe('the line of the check', () => {
     expect(f({})).toBe('About 6,700 schools, as last year. The work takes about 2 h 5 min.');
     expect(f({ guess: false, minutes: null })).toBe('6,700 schools.');
     expect(f({ schools: null, minutes: null })).toBe('The number of schools is not known yet.');
-    expect(f({ supported: false })).toMatch(/^Not supported yet/);
+    expect(f({ supported: false })).toBe('Not supported yet. The app cannot read this exam’s pages.');
+    expect(foundLine(st({ found: [NEW] }).found[0])).toBe('64 schools. The work takes about 28 min.');
+  });
+});
+
+describe('the form of a new label', () => {
+  const NAMES = ['Grade A Teachers Certificate Examination', 'Teachers’ Exam (A), No. 2 & 3/4 - B', "Teacher's exam", 'Gatce', 'Eight ab', 'a'.repeat(90), 'a'.repeat(91), '1 Grade Examination', '(Grade) Examination', 'Grade: Examination', 'Grade <b> Examination', 'Grade – Examination', 'Shule ya Mtihani é', ''];
+  const ABOUTS = [NEW.label.about, 'x'.repeat(39), 'x'.repeat(40), 'x'.repeat(180), 'x'.repeat(181), `2026: results; of ${'x'.repeat(40)}`, `(results) ${'x'.repeat(40)}`, `“results” ${'x'.repeat(40)}`, ''];
+  it('takes exactly what the server takes', () => {
+    expect([LABEL_RULES.name.min, LABEL_RULES.name.max, LABEL_RULES.about.min, LABEL_RULES.about.max]).toEqual([...LIMITS.name, ...LIMITS.about]);
+    const spaced = (l: string[]) => [...l, ...l.flatMap((v) => [` ${v}`, `${v} `, v.replace(' ', '  '), v.replace(' ', '\n')])];
+    for (const v of spaced(NAMES)) expect(fitsLabel('name', v), v).toBe(okName(v));
+    for (const v of spaced(ABOUTS)) expect(fitsLabel('about', v), v).toBe(okAbout(v));
+    // every sign of a keyboard, in the middle and at the start
+    for (let c = 32; c < 127; c++) for (const v of [`Grade ${String.fromCharCode(c)}x Examination of the teachers in colleges`, `${String.fromCharCode(c)}Grade Examination of the teachers in colleges`]) expect([fitsLabel('name', v), fitsLabel('about', v)], v).toEqual([okName(v), okAbout(v)]);
+  });
+  it('says at the field what is wrong, and nothing when the server will take it', () => {
+    for (const v of NAMES) expect(labelProblems(v, NEW.label.about).name === '', v).toBe(okName(tidyLabel(v)));
+    for (const v of ABOUTS) expect(labelProblems(NEW.label.name, v).about === '', v).toBe(okAbout(tidyLabel(v)));
+    const name = (v: string) => labelProblems(v, NEW.label.about).name;
+    expect(name('  ')).toBe('Write the full name of the exam.');
+    expect(name('Gatce')).toBe('Write at least 8 characters.');
+    expect(name('a'.repeat(95))).toBe('Use at most 90 characters. This has 95.');
+    expect(name('1 Grade Examination')).toBe('Begin with a letter.');
+    expect(name('Grade 😀 Examination')).toMatch(/^“😀” cannot be used here\./);
+    expect(labelProblems('Grade A Examination', '').about).toBe('Write what readers find under this label.');
+  });
+  it('double spaces, line breaks and spaces at the ends are put right without a word', () => {
+    expect(tidyLabel('  Grade A \n Teachers\u00a0 Examination\u200b ')).toBe('Grade A Teachers Examination');
+  });
+
+  const card = (found: object, props: object = {}) => (render as unknown as (c: unknown, o: object) => { body: string })(FoundCard, { props: { found: st({ found: [found] }).found[0], main: true, blockedBy: null, refused: '', busy: false, onCreate() {}, onAdd() {}, onIgnore() {}, ...props } }).body;
+  it('is open and filled in on the main card, and one press away on the others', () => {
+    const main = card(NEW);
+    expect(main).toContain('The website has no GATCE label under Results yet.');
+    expect(main).toContain('NECTA GATCE Results');
+    expect(main).toContain('value="Grade A Teachers Certificate Examination"');
+    expect(main).toMatch(/<textarea[^>]*>Grade A Teachers Certificate Examination \(GATCE\) results of teachers’ colleges/);
+    expect(main).toContain('Add the label and create the post');
+    expect(main).not.toContain('is written on NECTA');
+    const other = card(NEW, { main: false });
+    expect(other).not.toContain('<form');
+    expect(other).toContain('aria-label="Add the label: GATCE 2026"');
+  });
+  it('an exam whose name the server does not know: an empty field that says where the name is', () => {
+    const out = card({ ...NEW, label: { ...NEW.label, name: '' } });
+    expect(out).toContain('The full name is written on NECTA’s website.');
+    expect(out).toMatch(/<input[^>]*value=""[^>]*aria-describedby="[^"]+-name-hint"/);
+  });
+  it('waits for another exam as Create the post does', () => {
+    for (const main of [true, false]) {
+      const out = card(NEW, { main, blockedBy: 'CSEE 2026' });
+      expect(out).toContain('One exam at a time: CSEE 2026 comes first.');
+      expect(out).toMatch(/<button[^>]*class="[^"]*\boff\b[^"]*"[^>]*aria-disabled="true"[^>]*aria-describedby="[^"]+-why"/);
+    }
+  });
+  it('an exam that cannot be read has no form and no button but Ignore', () => {
+    const out = card({ ...NEW, label: null });
+    expect(out.match(/<button/g)).toHaveLength(1);
+    expect(out).toContain('Not supported yet.');
   });
 });
 
@@ -171,9 +248,12 @@ describe('refusals', () => {
     expect(say(500, 'constructor')).toBe(NECTA_TEXT.loadFailed);
     expect(say(0, 'timeout', 'necta.check')).toContain('slowly');
     expect(errorLine({ status: 429, error: 'rate_limited', retryAfter: 600 })).toBe('Checked too often. Try again in 10 min.');
+    // a refused label: its texts, or an exam that got its label from another computer meanwhile
+    expect(say(400, 'bad_request', 'necta.addLabel')).toBe('The server did not take the name or the description. Change them and try again.');
+    expect(say(409, 'not_supported', 'necta.addLabel')).toBe(say(409, 'not_now'));
   });
   it('the words of the screen keep the app\'s rules (test/wording.test.ts reads them for the word it forbids)', () => {
-    for (const f of ['lib/nectaResults.ts', 'screens/NectaResults.svelte', 'screens/necta/Found.svelte', 'screens/necta/Working.svelte', 'screens/necta/Ready.svelte', 'screens/necta/Past.svelte']) {
+    for (const f of ['lib/nectaResults.ts', 'screens/NectaResults.svelte', 'screens/necta/Found.svelte', 'screens/necta/LabelForm.svelte', 'screens/necta/Working.svelte', 'screens/necta/Ready.svelte', 'screens/necta/Past.svelte']) {
       const src = readFileSync(new URL(`../src/renderer/${f}`, import.meta.url), 'utf8').replace(/<style>[\s\S]*<\/style>|<!--[\s\S]*?-->|^\s*\/\/.*$/gm, '');
       expect(src, f).not.toMatch(/\b(?:sorry|please|official|partner|approved by|on behalf)\b|[a-z]!['"`<]/i);
     }
@@ -216,6 +296,7 @@ describe('publishing', () => {
     const r = st({ run: { ...RUN, state: 'ready to preview', result: { ...RESULT, minutesToLive: 8, older: 40000 } } }).run!.result!;
     expect(NECTA_TEXT.publishText({ ...r, now: { ...r.now, schools: 6700 } })).toBe('6,700 schools go live on mayobebros.com. This takes about 8 min. The pages of the older years follow afterwards.');
     expect(NECTA_TEXT.publishText({ ...r, now: { ...r.now, schools: 1 }, minutesToLive: null, older: 0 })).toBe('1 school goes live on mayobebros.com.');
+    expect(NECTA_TEXT.publishText({ ...r, minutesToLive: null, older: 0, label: { title: 'NECTA GATCE Results', about: '', address: '' } })).toBe('6,700 schools go live on mayobebros.com. The label NECTA GATCE Results is added under Results.');
   });
   it('taking off is followed closely and told at its end', () => {
     const h = (state: string) => st({ history: [{ id: 4, exam: 'csee-2026', at: NOW, state }] });

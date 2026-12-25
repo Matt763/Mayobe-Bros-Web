@@ -24,6 +24,9 @@ import { createRenderer, newsletterOn, newsletterSetting, statsSetting } from '.
 import { lintPost } from './lib/lint.mjs';
 import { checkPost, checkAuthor, SLUG_RE, bodyFacts, excerptOf, tagsOf } from './lib/validate.mjs';
 import { decodeList } from '../js/results-codec.js';
+import { learn } from '../results-worker/src/exams.js';
+import { EXAMS } from '../results-worker/src/util.js';
+import { READS } from './lib/results-exams.mjs';
 import { letterOf } from '../js/results-app.js';
 import { buildIndex as buildPapersIndex } from '../js/papers-core.js';
 import { EXAMS as PAPER_EXAMS, GROUPS as PAPER_GROUPS, SEARCH_ORDER as PAPER_ORDER } from './lib/papers-app.mjs';
@@ -143,13 +146,16 @@ if (config.adsense.sidebarSlot && !/^\d{6,20}$/.test(String(config.adsense.sideb
    kept in content/results-manifest.json so a build without the data folder prints the same numbers. */
 {
   const rd = config.resultsData;
+  // exams added in the app (NECTA Results), after this program was written
+  for (const [cat, x] of Object.entries(readJson('content/results-exams.json'))) if (!learn(cat, x)) fail('content/results-exams.json', `"${cat}" needs "reads" (${READS.join(', ')}) and NECTA's name of the exam, and must not be an exam this site knows already`);
+  const isExam = (id) => { const m = /^([a-z]{2,8})-\d{4}$/.exec(String(id)); return !!m && Object.hasOwn(EXAMS, m[1]); };
   const b = String(rd.base || '');
   if (!/^\/[a-z0-9/_-]*[a-z0-9_-]$|^https:\/\/[^\s/]+(\/[^\s]*[^\s/])?$/i.test(b)) fail('site.config.json', '"resultsData.base" must be a path such as "/results-data" or an https address without a trailing slash');
   if (typeof rd.pages !== 'boolean') fail('site.config.json', '"resultsData.pages" must be true or false (true = the results Worker\'s pages exist and the exam pages link to them)');
   if (!/^(off|hubs|hubs\+20\d\d|all)$/.test(rd.index || '')) fail('site.config.json', '"resultsData.index" must be "off", "hubs", "hubs+YYYY" or "all" (it is also the Worker variable RESULTS_INDEX; see results-worker/README.md)');
-  for (const id of rd.unavailable || []) if (!/^(csee|acsee|psle|ftna|sfna|dsee|dpee|dppee|dspee|dte|qt)-\d{4}$/.test(String(id))) fail('site.config.json', `"resultsData.unavailable" entry "${id}" must look like csee-2004`);
+  for (const id of rd.unavailable || []) if (!isExam(id)) fail('site.config.json', `"resultsData.unavailable" entry "${id}" must look like csee-2004`);
   for (const [id, d] of Object.entries(rd.datasets || {})) {
-    if (!/^(csee|acsee|psle|ftna|sfna|dsee|dpee|dppee|dspee|dte|qt)-\d{4}$/.test(id)) fail('site.config.json', `"resultsData.datasets" key "${id}" must look like csee-2024`);
+    if (!isExam(id)) fail('site.config.json', `"resultsData.datasets" key "${id}" must look like csee-2024`);
     // a year NECTA no longer serves (ACSEE 2004) links the Internet Archive's saved copy of the NECTA page: https://web.archive.org/web/<timestamp>/http://www.necta.go.tz/...
     if (!d || !/^https:\/\/([a-z0-9-]+\.)?necta\.go\.tz\/|^https:\/\/web\.archive\.org\/web\/\d{4,14}\/https?:\/\/([a-z0-9-]+\.)?necta\.go\.tz[:\d]*\//.test(d.official || '')) fail('site.config.json', `"resultsData.datasets.${id}.official" must be a NECTA results page (https://...necta.go.tz/...) or the Internet Archive copy of one`);
   }

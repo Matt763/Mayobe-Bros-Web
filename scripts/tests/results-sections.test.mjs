@@ -15,9 +15,12 @@ const PAGER = read('js/pager.js');
 const NAMES = ['All', 'NECTA CSEE Results', 'NECTA ACSEE Results', 'NECTA PSLE Results', 'NECTA FTNA Results', 'NECTA SFNA Results', 'NECTA DSEE Results', 'NECTA DPEE Results', 'NECTA DPPEE Results', 'NECTA DSPEE Results', 'NECTA DTE Results', 'NECTA QT Results', 'Results Guides'];
 const SECTIONS = ['csee', 'acsee', 'psle', 'ftna', 'sfna', 'dsee', 'dpee', 'dppee', 'dspee', 'dte', 'qt', 'guides'];
 const EXAMS = ['csee', 'acsee', 'psle'];
+// labels added in the app (NECTA Results) stand before the guides; one whose posts are all drafts is not shown on the website
+const ADDED_EXAMS = JSON.parse(read('content/results-exams.json'));
 
 const categories = JSON.parse(read('content/categories.json'));
 const results = categories.find((c) => c.slug === 'educational').labels.find((l) => l.slug === 'results');
+const ADDED = results.sections.map((s) => s.slug).filter((s) => Object.hasOwn(ADDED_EXAMS, s)); // in the order they were added
 const portals = JSON.parse(read('content/portals.json'));
 
 // the front matter of every post, read straight from the source files
@@ -30,9 +33,16 @@ const posts = fs.readdirSync(path.join(ROOT, 'content/posts')).filter((f) => f.e
 const cardLinks = (html) => [...html.matchAll(/<a class="card-link" href="[^"]*\/([a-z0-9-]+)\/">/g)].map((m) => m[1]);
 const wrapOf = (html) => /<section class="section"><div class="wrap">([\s\S]*?)<\/div><\/section>/.exec(html)[1];
 
-test('the sections are the thirteen items (All, eight NECTA exams, Guides), in that order', () => {
-  assert.deepEqual(['All', ...results.sections.map((s) => s.name)], NAMES);
-  assert.deepEqual(results.sections.map((s) => s.slug), SECTIONS);
+const nameOf = (s) => results.sections.find((x) => x.slug === s)?.name;
+for (const s of ADDED.filter((a) => posts.some((p) => p.sections.includes(a)))) { NAMES.splice(-1, 0, nameOf(s)); SECTIONS.splice(-1, 0, s); }
+
+test('the sections are the known exams, the labels added in the app, and the guides last', () => {
+  const known = results.sections.filter((s) => SECTIONS.includes(s.slug));
+  assert.deepEqual(['All', ...known.map((s) => s.name)], NAMES);
+  assert.deepEqual(known.map((s) => s.slug), SECTIONS);
+  assert.deepEqual(results.sections.map((s) => s.slug).filter((s) => !SECTIONS.includes(s) && !ADDED.includes(s)), []);
+  assert.deepEqual([...ADDED].sort(), Object.keys(ADDED_EXAMS).sort());
+  for (const s of ADDED) assert.equal(nameOf(s), `NECTA ${s.toUpperCase()} Results`);
 });
 
 test('the sub-menu sits right after the hero, in the body, centred, on the Results page and on every section page', () => {
@@ -41,7 +51,7 @@ test('the sub-menu sits right after the hero, in the body, centred, on the Resul
     assert.match(html, /<\/section><section class="section"><div class="wrap"><nav class="subnav" aria-label="Results sections">/, `${slug || 'results'}: the sub-menu must be the first thing in the body after the hero`);
     const nav = /<nav class="subnav"[\s\S]*?<\/nav>/.exec(html)[0];
     const items = [...nav.matchAll(/<a class="subnav-link[^"]*" href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
-    assert.equal(items.length, 13, `${slug || 'results'}: thirteen items`);
+    assert.equal(items.length, NAMES.length, `${slug || 'results'}: every item`);
     // the exam letters sit in their own span (.sn-key) inside the long name: read the text with the tags taken out
     const names = items.map((m) => (/<span class="sn-full">((?:(?!<\/span><span class="sn-short").)*)<\/span>/.exec(m[2]) || /<span>([^<]*)<\/span>/.exec(m[2]))[1].replace(/<[^>]*>/g, '').replace(/&amp;/g, '&'));
     assert.deepEqual(names, NAMES, `${slug || 'results'}: names and order`);
@@ -49,7 +59,7 @@ test('the sub-menu sits right after the hero, in the body, centred, on the Resul
     assert.equal((nav.match(/aria-current="page"/g) || []).length, 1, `${slug || 'results'}: exactly one open item`);
     const open = /<a class="subnav-link is-active" href="([^"]+)" aria-current="page">/.exec(nav)[1];
     assert.equal(open, slug ? `/category/educational/results/${slug}/` : '/category/educational/results/', `${slug || 'results'}: the open item is this page`);
-    // phones: every long name has a short one, so thirteen items wrap in a few rows
+    // phones: every long name has a short one, so the items wrap in a few rows
     for (const m of items.slice(1)) {
       assert.match(m[2], /<span class="sn-short"><span class="sn-key">[^<]+<\/span><\/span>/, `short name for ${m[1]}`);
       assert.match(m[2], /<span class="sn-aux">NECTA<\/span> <span class="sn-key">[^<]+<\/span>|<span class="sn-aux">Results<\/span> <span class="sn-key">Guides<\/span>/, `the exam letters are marked for ${m[1]}`);
@@ -64,7 +74,7 @@ test('the sub-menu is plain navigation, not a tab widget (each item is another p
   }
 });
 
-test('every one of the thirteen pages has its own hero picture, and the pictures differ', () => {
+test('every one of the pages has its own hero picture, and the pictures differ', () => {
   const srcs = new Set();
   for (const slug of ['', ...SECTIONS]) {
     const hero = /<section class="hero hero-listing[^"]*">([\s\S]*?)<\/section>/.exec(page(slug))[1];
@@ -73,7 +83,7 @@ test('every one of the thirteen pages has its own hero picture, and the pictures
     if (slug) assert.match(src, /\/assets\/img\/heroes\/results-[a-z]+\.webp/, `${slug}: a drawn picture made for this section`);
     assert.ok(fs.existsSync(path.join(ROOT, src.replace(/^\//, '').replace(/\?.*$/, ''))), `${slug}: ${src} exists`);
   }
-  assert.equal(srcs.size, 13, 'thirteen different pictures');
+  assert.equal(srcs.size, NAMES.length, 'as many different pictures as pages');
   for (const s of results.sections) {
     const kb = fs.statSync(path.join(ROOT, s.image)).size / 1024;
     assert.ok(kb < 130, `${s.image} is ${Math.round(kb)} KB; keep a hero light for slow phones`);

@@ -16,21 +16,9 @@
 //     path         the page's own address (data-path); defaults to /post/educational/results/<slug>/
 
 import { profileOf } from '../../js/results-app.js';
-import { LEVELS } from '../../results-worker/src/util.js';
+import { EXAMS, LEVELS } from '../../results-worker/src/util.js';
+import { readsLike } from '../../results-worker/src/exams.js';
 
-const EXAMS = {
-  csee: { name: 'Certificate of Secondary Education Examination', kind: 'secondary' },
-  acsee: { name: 'Advanced Certificate of Secondary Education Examination', kind: 'secondary' },
-  psle: { name: 'Primary School Leaving Examination', kind: 'primary' },
-  ftna: { name: 'Form Two National Assessment', kind: 'secondary' },
-  sfna: { name: 'Standard Four National Assessment', kind: 'primary' },
-  dsee: { name: 'Diploma in Secondary Education Examinations', kind: 'secondary' },
-  dpee: { name: 'Teachers college diploma examination (DPEE)', kind: 'secondary' },
-  dppee: { name: 'Teachers college diploma examination (DPPEE)', kind: 'secondary' },
-  dspee: { name: 'Teachers college diploma examination (DSPEE)', kind: 'secondary' },
-  dte: { name: 'Diploma in Technical Education', kind: 'secondary' },
-  qt: { name: 'Qualifying Test', kind: 'secondary' },
-};
 const OFFICIAL_FALLBACK = 'https://onlinesys.necta.go.tz/';
 
 const svg = (inner, cls = 'rs-ico') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${inner}</svg>`;
@@ -78,8 +66,8 @@ export function centreRowHtml({ href, code, name, meta, muted, attrs = '' }, e) 
 }
 
 export function examFromPost(post) {
-  const m = /necta-(csee|acsee|psle|ftna|sfna|dsee|dpee|dppee|dspee|dte|qt)-results-(\d{4})/.exec(String(post && post.slug));
-  if (!m) throw new Error(`resultsAppHtml: not a results post: ${post && post.slug}`);
+  const m = /necta-([a-z]{2,8})-results-(\d{4})/.exec(String(post && post.slug));
+  if (!m || !EXAMS[m[1]]) throw new Error(`resultsAppHtml: not a results post: ${post && post.slug}`);
   const cat = m[1];
   return { cat, year: Number(m[2]), id: `${cat}-${m[2]}`, kind: EXAMS[cat].kind, name: EXAMS[cat].name, CAT: cat.toUpperCase() };
 }
@@ -119,8 +107,8 @@ export function resultsPostTitle(post, ds) {
   const unit = profileFor(x, null).unit, Unit = unit[0].toUpperCase() + unit.slice(1);
   if (SW_HEAD[x.cat]) return `Matokeo ya ${SW_HEAD[x.cat]} ${x.year}: ${x.CAT} Results by School`; // NECTA says "centre"; people search for "school"
   if (x.cat === 'qt') return `NECTA QT Results ${x.year}: Qualifying Test by ${Unit}`;
-  if (x.cat === 'dte') return `NECTA DTE Results ${x.year}: Search by ${Unit}`;
-  return `Matokeo ya Ualimu ${x.year}: ${x.CAT} Results by ${Unit}`; // DSEE, DPEE, DPPEE, DSPEE
+  if (x.cat === 'dte' || Unit !== 'College') return `NECTA ${x.CAT} Results ${x.year}: Search by ${Unit}`;
+  return `Matokeo ya Ualimu ${x.year}: ${x.CAT} Results by ${Unit}`; // DSEE, DPEE, DPPEE, DSPEE and colleges' exams added later
 }
 
 /** The reading of the exam (words, columns, examples); `meta` is meta.json or any object with gs / dw / dp / subjects. */
@@ -253,7 +241,7 @@ ${yearsHtml}
 </div></section>`;
 
 
-  const root = (inner, state) => `<div class="rs" data-rs data-state="${state}" data-exam="${e(x.id)}" data-cat="${e(x.cat)}" data-year="${x.year}" data-kind="${x.kind}" data-base="${e(ctx.dataBase || u('/results-data'))}" data-path="${e(path)}" data-verified="${e(verified)}" data-v="${e(ctx.cacheKey || '')}"${ctx.pagesBase ? ` data-pages="${e(ctx.pagesBase)}"` : ''}>
+  const root = (inner, state) => `<div class="rs" data-rs data-state="${state}" data-exam="${e(x.id)}" data-cat="${e(x.cat)}"${readsLike(x.cat) ? ` data-reads="${readsLike(x.cat)}"` : ''} data-year="${x.year}" data-kind="${x.kind}" data-base="${e(ctx.dataBase || u('/results-data'))}" data-path="${e(path)}" data-verified="${e(verified)}" data-v="${e(ctx.cacheKey || '')}"${ctx.pagesBase ? ` data-pages="${e(ctx.pagesBase)}"` : ''}>
 ${inner}
 </div>`;
 

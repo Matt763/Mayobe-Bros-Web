@@ -4,7 +4,8 @@
 //   CSEE 2026   the number of schools is too low: "The number is right, go on"
 //   ACSEE 2027  some pages are blank at first: "Try again" finds them
 //   FTNA 2027   NECTA changed its page layout: "Copy report for Claude"
-//   GATCE 2026  not supported yet
+//   GATCE 2026  an exam the website has no label for, with invented teachers' colleges: its label is added first, then it goes well
+//   REGNA 2026  not supported yet: an invented exam arranged by region
 // POST /__dev/necta { silent?: bool, publishing?: bool, fails?: bool (the website's build), rate?: 1..200 } changes the situation. Never deployed.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,6 +18,7 @@ import { tellOwner } from '../necta-worker/src/tell.js';
 import { lead, help, tick as publishTick } from '../necta-publish/src/steps.js';
 import { quietCheck } from '../necta-worker/src/check.js';
 import * as S from '../necta-worker/src/state.js';
+import { CATEGORIES_FILE, heroOf, labelPage } from '../scripts/lib/results-exams.mjs';
 import { standIn } from '../necta-worker/dev/stand-in.mjs';
 import { tellOwner as email } from './src/necta.js';
 import { bundlesOf } from '../scripts/necta-runner.mjs';
@@ -26,6 +28,15 @@ const TYPES = { html: 'text/html; charset=utf-8', css: 'text/css', js: 'text/jav
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 const bytes = (s) => new TextEncoder().encode(s);
 const EXAMS = { 'csee-2027': { schools: 54 }, 'csee-2026': { schools: 48 }, 'acsee-2027': { schools: 45, blank: 6 }, 'ftna-2027': { schools: 40, layout: 'new' } };
+// GATCE: a list of colleges and their pages as NECTA writes DSEE's, which likeWhat() (necta-worker/src/check.js) has to find out by itself
+const COLLEGES = ['MFANO', 'JARIBIO', 'KIELELEZO', 'ZOEZI', 'MAONYESHO'].map((name, i) => ({ no: 901 + i, name: `${name} TEACHERS' COLLEGE` }));
+const PUPILS = [['F', '3.4', 'CREDIT', 'B'], ['M', '2.9', 'PASS', 'C'], ['F', '2.6', 'PASS', 'D']];
+const row = (cells) => `<TR>${cells.map((c) => `<TD><FONT FACE="Arial" SIZE=1><P>${c}</FONT></TD>`).join('')}</TR>`;
+function college(file) {
+  if (file === 'index.htm') return `<HTML><H3>GATCE 2026 EXAMINATION RESULTS ENQUIRIES</H3><TABLE><TR>${COLLEGES.map((c) => `<TD><A HREF="results/${c.no}.htm">${c.no} ${c.name}</A></TD>`).join('')}</TR></TABLE></HTML>`;
+  const c = COLLEGES.find((x) => file === `results/${x.no}.htm`);
+  return c && `<HTML><H1>GATCE 2026 EXAMINATION RESULTS</H1><H3>${c.no} ${c.name}<H3>DISTINCTION = 0; CREDITS = 1; PASS = 2; SUPP = 0; FLD = 0; </H3><TABLE>${row(['CNO', 'SEX', 'AGGT', 'DIV', 'DETAILED SUBJECTS'])}${PUPILS.map(([sex, gpa, div, g], i) => row([`E0${c.no}/000${i + 1}`, sex, gpa, div, `COMM SKILLS - '${g}'   KISWAHILI - '${g}'`])).join('')}</TABLE></HTML>`;
+}
 const LIVE = [['dsee', 2026, 62], ['csee', 2025, 6712], ['acsee', 2026, 1105], ['ftna', 2026, 7212], ['psle', 2026, 20131], ['sfna', 2026, 20977]].map(([cat, year, total]) => ({ id: `${cat}-${year}`, cat, year, total, key: `dev${year}`, kind: cat === 'psle' || cat === 'sfna' ? 'primary' : 'secondary' }));
 
 export async function nectaDev(env, { origin, data, pages, site }) {
@@ -40,11 +51,12 @@ export async function nectaDev(env, { origin, data, pages, site }) {
     if (silent) throw new Error('no line');
     const url = new URL(u), m = /^\/results\/(\d{4})\/([a-z]+)\/(.+)$/.exec(url.pathname);
     log.push(url.href);
-    if (!m) return new Response([real ? 'dpee-2026' : 'csee-2027', 'csee-2026', 'gatce-2026', 'dsee-2026', 'psle-2026'].concat(url.hostname.startsWith('www') ? ['acsee-2027', 'ftna-2027'] : []).map((id) => { const [c, y] = id.split('-'); return `<a href="https://matokeo.necta.go.tz/results/${y}/${c}/index.htm">${id}</a>`; }).join('\n'));
+    if (!m) return new Response([real ? 'dpee-2026' : 'csee-2027', 'csee-2026', 'gatce-2026', 'regna-2026', 'dsee-2026', 'psle-2026'].concat(url.hostname.startsWith('www') ? ['acsee-2027', 'ftna-2027'] : []).map((id) => { const [c, y] = id.split('-'); return `<a href="https://matokeo.necta.go.tz/results/${y}/${c}/index.htm">${id}</a>`; }).join('\n'));
     const id = `${m[2]}-${m[1]}`;
     if (url.hostname !== 'matokeo.necta.go.tz') return new Response('', { status: 404 });
     if (id === 'dpee-2026' && pages) { const b = saved(m[3]); return b ? new Response(b) : new Response('', { status: 404 }); }
-    if (id === 'gatce-2026') return new Response('<h1>GATCE 2026</h1>');
+    if (id === 'gatce-2026') { const page = college(m[3]); return page ? new Response(page) : new Response('', { status: 404 }); }
+    if (id === 'regna-2026') return new Response('<H1>REGNA 2026</H1><A HREF="regions/reg_01.htm">ARUSHA</A> <A HREF="regions/reg_02.htm">DODOMA</A>');
     if (!necta[id]) return new Response('', { status: 404 });
     return necta[id].fetch(u, { headers: {} });
   };
@@ -87,14 +99,17 @@ export async function nectaDev(env, { origin, data, pages, site }) {
       await env.WORK.put(`${at}/result.json`, JSON.stringify({ size: { now: 188, older: 0 }, ...JSON.parse(fs.readFileSync(path.join(data, 'result.json'), 'utf8')) }));
     } else {
       const some = (dir, i) => { const d = path.join(site || path.resolve(import.meta.dirname, '..'), dir), l = fs.existsSync(d) ? files(d).filter((f) => /necta-.*results-\d{4}\.(webp|jpg)$/.test(f)).sort() : []; return l.length ? fs.readFileSync(path.join(d, l[i % l.length])) : bytes('no picture'); };
-      const title = `${cat.toUpperCase()} Results ${year} (invented, for testing)`;
-      await env.WORK.put(`${at}/files-0.bin`, pack([{ name: `assets/posts/${slug}.webp`, data: some('assets/posts', run.cover) }, { name: `assets/share/post-${slug}.jpg`, data: some('assets/share', run.cover) }]));
-      await env.WORK.put(`${at}/packed-0.bin`, pack(['meta.json', 'list.json', 's1001.txt'].map((f) => ({ name: `${run.exam}/${f}`, data: bytes('{}') }))));
-      await env.WORK.put(`${at}/pages-0.bin`, pack([{ name: `pages/results/${cat}/s1001/${year}/index.json.gz`, data: zlib.gzipSync(JSON.stringify({ page: { main: 'S1001' } })) }]));
+      const title = `${cat.toUpperCase()} Results ${year} (invented, for testing)`, school = run.reads ? `e0${COLLEGES[0].no}` : 's1001';
+      // an exam the website does not know brings its label along, until one of its posts has been on the website
+      const adds = run.reads && !await env.DB.prepare('SELECT 1 AS x FROM necta_runs WHERE exam LIKE ? AND commit_oid IS NOT NULL').bind(`${cat}-%`).first();
+      const label = adds ? [{ name: CATEGORIES_FILE, data: bytes('[]') }, { name: heroOf(cat), data: fs.readFileSync(path.resolve(import.meta.dirname, '..', heroOf('dsee'))) }] : [];
+      await env.WORK.put(`${at}/files-0.bin`, pack([{ name: `assets/posts/${slug}.webp`, data: some('assets/posts', run.cover) }, { name: `assets/share/post-${slug}.jpg`, data: some('assets/share', run.cover) }, ...label]));
+      await env.WORK.put(`${at}/packed-0.bin`, pack(['meta.json', 'list.json', `${school}.txt`].map((f) => ({ name: `${run.exam}/${f}`, data: bytes('{}') }))));
+      await env.WORK.put(`${at}/pages-0.bin`, pack([{ name: `pages/results/${cat}/${school}/${year}/index.json.gz`, data: zlib.gzipSync(JSON.stringify({ page: { main: school.toUpperCase() } })) }]));
       await env.WORK.put(`${at}/preview-0.bin`, pack([{ name: 'registry.json', data: bytes(JSON.stringify({ v: 1, exams: [...live, { id: run.exam, cat, year: Number(year), total: run.total, key: job }] })) }, { name: 'post.html', data: bytes(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body><h1>${title}</h1><img alt="" src="/assets/posts/${slug}.webp"></body></html>`) }]));
       const checks = [['Number of schools', `${run.total} schools.`], ['Schools downloaded', `All ${run.total} schools.`], ['Compared with NECTA\'s pages', '2,310 pupils from 45 schools are the same as on NECTA\'s pages.'], ['Divisions and subjects', 'Every division and every subject has results.'], ['Pass rate', '91.4%. Last year it was 84.9%, so look at this one yourself.', true], ['Cover and post', `NECTA ${cat.toUpperCase()} RESULTS ${year}, cover 121 KB.`], ['Privacy', 'No names or PREM numbers in the results files.'], ['Site tests', '228 tests passed.']];
-      await env.WORK.put(`${at}/result.json`, JSON.stringify({ ok: true, size: { now: 188, older: 0 }, exam: run.exam, hash: (job.replace(/-/g, '') + job.replace(/-/g, '')).slice(0, 64), checks: checks.map(([name, text, warn = false]) => ({ name, ok: true, warn, text })), files: [`assets/posts/${slug}.webp`, `assets/share/post-${slug}.jpg`],
-        page: { title, description: 'Search results by school name, school number or candidate number. Invented figures for testing.', address: `/post/educational/results/${slug}/` }, now: { schools: run.total, pupils: 2310, pass: 0.914 }, last: { year: Number(year) - 1, schools: run.total - 2, pupils: 2240, pass: 0.849 }, school: 's1001' }));
+      await env.WORK.put(`${at}/result.json`, JSON.stringify({ ok: true, size: { now: 188, older: 0 }, exam: run.exam, hash: (job.replace(/-/g, '') + job.replace(/-/g, '')).slice(0, 64), checks: checks.map(([name, text, warn = false]) => ({ name, ok: true, warn, text })), files: [`assets/posts/${slug}.webp`, `assets/share/post-${slug}.jpg`, ...label.map((f) => f.name)],
+        page: { title, description: 'Search results by school name, school number or candidate number. Invented figures for testing.', address: `/post/educational/results/${slug}/` }, now: { schools: run.total, pupils: 2310, pass: 0.914 }, last: run.reads ? null : { year: Number(year) - 1, schools: run.total - 2, pupils: 2240, pass: 0.849 }, school }));
     }
     await S.jobReady(env, id, job, now());
   }
@@ -103,16 +118,19 @@ export async function nectaDev(env, { origin, data, pages, site }) {
   // Publishing is the real code too (necta-publish/), into a bucket in memory; made up are the commit and the website's build.
   await env.RESULTS.put('registry.json', JSON.stringify({ v: 1, exams: live }));
   let built = 0;
+  const labels = {}; // the label pages of the stand-in website, each with the post it lists
   const pub = {
     now, sleep: (ms) => nap(Math.min(ms, 1500)), killed: () => false,
     start: async ({ id, helper }) => { void (async () => { const me = crypto.randomUUID(); while (!(await (helper ? help : lead)(env, pub, id, me)).end) await nap(400); })().catch((e) => console.error(`[necta] ${e.stack}`)); },
     cms: {
-      publishCommit: async () => { built = Date.now() + 2500; return { oid: 'a'.repeat(40) }; }, takeOffCommit: async () => { built = Date.now() + 2500; return { oid: 'b'.repeat(40) }; },
+      publishCommit: async ({ id }) => { const [cat, year] = (await S.getRun(env, id)).exam.split('-'); labels[labelPage(cat)] = `/post/educational/results/necta-${cat}-results-${year}/`; built = Date.now() + 2500; return { oid: 'a'.repeat(40) }; },
+      takeOffCommit: async () => { built = Date.now() + 2500; return { oid: 'b'.repeat(40) }; },
       siteStage: async () => ({ stage: fails ? 'failed' : Date.now() > built ? 'live' : 'waiting' }),
     },
     fetchImpl: async (u) => {
       const p = new URL(u).pathname, o = p.startsWith('/results/data/') ? await env.RESULTS.get(p.slice(14)) : p.startsWith('/results/') ? await env.RESULTS.get(`pages${p}index.json.gz`) : null;
       if (p.startsWith('/post/')) return new Response(`data-exam="${/necta-([a-z]+)-results-(\d{4})/.exec(p).slice(1).join('-')}"`);
+      if (labels[p]) return new Response(`<a href="${labels[p]}">The post</a>`);
       if (!o) return new Response('', { status: 404 });
       const b = Buffer.from(await o.arrayBuffer());
       return new Response(p.startsWith('/results/data/') ? b : JSON.stringify(JSON.parse(zlib.gunzipSync(b))));

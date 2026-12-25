@@ -192,7 +192,7 @@ export function cleanTerm(raw) {
 export const EVENTS = Object.freeze(['pdf_open', 'results_centre', 'results_cand', 'search', 'search_none', 'alive']);
 const PDF_ID = /^[0-9a-f]{16}$/;
 const PDF_FILE = /^\/?(assets\/pdf\/[a-z0-9][a-z0-9_-]{0,99}\.pdf)$/;
-const EXAM_YEAR = /^[a-z]{2,6}-(?:19|20)\d{2}$/;
+const EXAM_YEAR = /^[a-z]{2,8}-(?:19|20)\d{2}$/;
 // The one key an event is counted under, or null when the value is not acceptable. A results event keeps only <exam>-<year>,
 // never a centre or candidate number.
 export function eventKey(kind, raw) {

@@ -1,8 +1,9 @@
 // The steps of publishing and of taking off, in small pieces that can be repeated. The order is the brief's: data and pages, then the exam list,
 // then the post, then the website's own build, then a look at the live pages as a reader sees them. The older years' pages follow when it is live.
+import { examEntry, labelPage } from '../../scripts/lib/results-exams.mjs';
 import { mergeRegistry, removeExam, lostExams, addToIndex, dropFromIndex } from '../../scripts/lib/registry-merge.mjs';
 import { indexOf, fileOf, resultOf } from '../../necta-worker/src/result.js';
-import { getRun, move } from '../../necta-worker/src/state.js';
+import { getRun, labelOf, move } from '../../necta-worker/src/state.js';
 import { empty, keys } from '../../necta-worker/src/download.js';
 
 export const STALE_MS = 5 * 60e3, LEASE_MS = 6 * 60e3, FILES = 500, BYTES = 6e6, TRIES = 8, HELPERS = 4;
@@ -142,7 +143,10 @@ const STEPS = {
     return 'list';
   },
   async list(env, deps, run) {
-    const prep = await prepared(env, run), ours = prep.exams.find((e) => e.id === run.exam);
+    const prep = await prepared(env, run), cat = run.exam.split('-')[0], words = run.reads ? await labelOf(env, cat) : null;
+    if (run.reads && !words) throw new Stop('The words of the new label are missing. Take back what was sent, then add the label again.');
+    // which exam it is and its label's words come from our own database, never from the prepared file
+    const { label: _, ...rest } = prep.exams.find((e) => e.id === run.exam), ours = { ...rest, cat, ...(words && { label: examEntry(words) }) };
     await env.DB.prepare('UPDATE necta_runs SET listed = 1 WHERE id = ? AND step = ?').bind(run.id, 'list').run();
     await setList(env, (live) => {
       const there = live.exams.find((e) => e.id === run.exam);
@@ -240,6 +244,7 @@ async function looksRight(env, deps, run) {
   if (await get(`/results/data/${data}`) !== new TextDecoder().decode(await fileOf(env, run, 'packed', data))) return bad('A school\'s results file');
   if (!(await get(`/results/${cat}/${r.school}/${year}/`)).includes(r.school.toUpperCase())) return bad('A school page');
   if (!(await get(r.page.address)).includes(`data-exam="${run.exam}"`)) return bad('The post');
+  if (run.reads && !(await get(labelPage(cat))).includes(r.page.address)) return bad(`The ${cat.toUpperCase()} label`);
   return '';
 }
 

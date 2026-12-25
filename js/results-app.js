@@ -667,6 +667,7 @@ function start(root, opts = {}) {
   };
   const primary = cfg.kind === 'primary';
   const CAT = cfg.cat.toUpperCase();
+  if (!PROFILES[cfg.cat] && PROFILES[root.dataset.reads]) PROFILES[cfg.cat] = PROFILES[root.dataset.reads]; // an exam added later: it is like this one
   // the visitor counter's events (js/stats.js, deferred, so it may not be there yet): only "<exam>-<year>", never a name, a typed search or a
   // candidate number; js/stats.js sends at most one per kind and key in a page view
   const examYear = `${cfg.cat}-${cfg.year}`;

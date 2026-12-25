@@ -132,7 +132,7 @@ async function part(env, deps, run, holder, def, ask, at, list, have) {
     if (buf) await env.WORK.put(key(c), await zip(buf)); else await env.WORK.put(key(c, true), '');
     saved.add(key(c, !buf));
     done++;
-    if (buf && layoutOf(def.cat, decodeBuffer(buf), c.code) === 'unknown') {
+    if (buf && layoutOf(def.as, decodeBuffer(buf), c.code) === 'unknown') {
       await env.WORK.put(`${at}/strange/${strange}`, buf);
       strange++;
       odd.push(key(c));
@@ -153,7 +153,7 @@ async function part(env, deps, run, holder, def, ask, at, list, have) {
     else if (saved.has(key(c, true))) files.push({ name: name(c), data: new Uint8Array(0), extra: 404 });
     else continue;
     const f = files.at(-1);
-if (!f.extra) { const layout = layoutOf(def.cat, decodeBuffer(await unzip(f.data)), c.code); f.extra = layout === 'blank' ? 204 : layout === 'unknown' ? 299 : 200; }
+if (!f.extra) { const layout = layoutOf(def.as, decodeBuffer(await unzip(f.data)), c.code); f.extra = layout === 'blank' ? 204 : layout === 'unknown' ? 299 : 200; }
     codes[c.code] = f.extra;
   }
   const still = async () => { if (!(await S.mine(env, run.id, holder))) throw new Gone(); }; // a worker that slept while another took over writes nothing
@@ -169,7 +169,7 @@ if (!f.extra) { const layout = layoutOf(def.cat, decodeBuffer(await unzip(f.data
 }
 
 async function piece(env, deps, run, holder) {
-  const def = examDef(run.exam, run.address), at = `runs/${run.id}`, ask = asker(env, deps, run, holder);
+  const def = examDef(run.exam, run.address, run.reads), at = `runs/${run.id}`, ask = asker(env, deps, run, holder);
   let stored = await json(await env.WORK.get(`${at}/list.json`), null);
   if (!stored) {
     const list = await look(env, run, holder, ask, def, `${at}/look/1`);

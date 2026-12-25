@@ -240,7 +240,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // kept in newsletter_deliveries under results-digest-<queued_at of the first page of the batch>, so it goes out once to each reader
 // whatever happens to the daily budget. A page added while the batch is still going out joins it for the readers not yet served; a page
 // added after it is finished starts the next batch. A page older than its batch window (BATCHES, days) when first seen is recorded and not announced.
-export const RESULTS_SLUG_RE = /^necta-([a-z]{2,6})-results-(\d{4})$/;
+export const RESULTS_SLUG_RE = /^necta-([a-z]{2,8})-results-(\d{4})$/;
 // The A-Level combination guides (jobs-for-<code>-combination) are the second kind of batch: the same rules, one email
 // (guidesDigestEmail) under guides-digest-<queued_at of the first open guide>, 14 days to be announced. The two kinds never share a row:
 // every query below names its own kind with inBatch() and the ordinary queue excludes all kinds with inNoBatch().

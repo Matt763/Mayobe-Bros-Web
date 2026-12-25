@@ -2,6 +2,8 @@
 // live website without that exam. Nothing is written outside --work; the live website is only read (the exam list, the sitemaps, the pages to compare).
 //   node necta-publish/dev/rehearsal.mjs --wrangler FILE --exam dpee-2026 --repo CHECKOUT --data results-data --work DIR [--result DIR]
 // --result: a prepared result (packed, pages, site, preview, result.json). Without it one is made from --data and the post that is on main.
+// An exam the live website does not have yet works too (with --result): its pages are then compared with the prepared ones. --label dsee: it also brings
+// its own label, read like that exam.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -14,6 +16,7 @@ import { FakeGitHub } from '../../cms-worker/test/fake-github.mjs';
 import { bundlesOf } from '../../scripts/necta-runner.mjs';
 import { dropFromIndex, removeExam } from '../../scripts/lib/registry-merge.mjs';
 import { dropDataset } from '../../cms-worker/src/necta-commit.js';
+import { suggestLabel, resultsLabel } from '../../scripts/lib/results-exams.mjs';
 
 const o = {}; for (let i = 2; i < process.argv.length; i += 2) o[process.argv[i].slice(2)] = process.argv[i + 1];
 const HERE = path.dirname(fileURLToPath(import.meta.url)), BASE = 'http://127.0.0.1:8793', LIVE = 'https://mayobebros.com', JOB = '44444444-4444-4444-8444-444444444444';
@@ -44,21 +47,23 @@ else {
   fs.unlinkSync(path.join(main, 'results-data'));
   fs.cpSync(path.join(o.data, o.exam), path.join(final, 'packed', o.exam), { recursive: true });
 }
-const registry = JSON.parse((await live('/results/data/registry.json')).text), before = removeExam(registry, o.exam);
+const registry = JSON.parse((await live('/results/data/registry.json')).text), fresh = !registry.exams.some((e) => e.id === o.exam), before = fresh ? registry : removeExam(registry, o.exam);
+if (fresh && !o.result) throw new Error('An exam that is not live yet needs --result');
+const LABEL = o.label ? ['content/categories.json', 'content/results-exams.json'] : [], words = o.label && suggestLabel(cat, o.label);
 const list = (root) => (fs.existsSync(path.join(final, root)) ? fs.readdirSync(path.join(final, root), { recursive: true }).filter((f) => fs.statSync(path.join(final, root, f)).isFile()) : []);
 const ours = o.result ? JSON.parse(fs.readFileSync(path.join(final, 'preview/registry.json'), 'utf8')).exams.find((e) => e.id === o.exam) : registry.exams.find((e) => e.id === o.exam);
 fs.mkdirSync(path.join(final, 'preview'), { recursive: true }); fs.writeFileSync(path.join(final, 'preview/registry.json'), JSON.stringify({ ...before, exams: [...before.exams, ours] }));
 const school = list('packed').find((f) => /\/[a-z]+\d+\.txt$/.test(f)).split('/')[1].replace('.txt', '');
 fs.writeFileSync(path.join(final, 'result.json'), JSON.stringify({ ok: true, hash: 'a'.repeat(64), files: list('site'), school, page: { title: 'x', address: `/post/educational/results/${slug}/` }, size: { now: list('packed').length + list('pages').length, older: list('older').length } }));
 for (const f of mine) fs.rmSync(path.join(main, f));
-write('site.config.json', dropDataset(read('site.config.json'), o.exam));
+if (JSON.parse(read('site.config.json')).resultsData.datasets[o.exam]) write('site.config.json', dropDataset(read('site.config.json'), o.exam));
 write('docs/image-sources.md', read('docs/image-sources.md').split('\n').filter((l) => !l.startsWith(`| ${cat} ${year} |`)).join('\n'));
 for (const [f, [key, inside]] of Object.entries(KEYS)) { const t = read(f), j = JSON.parse(t); delete (inside ? j[inside] : j)[key]; write(f, JSON.stringify(j, null, /^\{\r?\n( +)/.exec(t)[1].length) + (t.endsWith('\n') ? '\n' : '')); }
-git('add', '-A'); git('commit', '-qm', 'the start: without the exam'); build();
+git('add', '-A'); git('commit', '--allow-empty', '-qm', 'the start: without the exam'); build();
 say(`the prepared result: ${list('packed').length} data files, ${list('pages').length} pages, ${list('older').length} older pages, ${list('site').length} files for the website`);
 
 // ---------- GitHub: one branch, and a build a few seconds after every commit ----------
-const tracked = ['site.config.json', 'docs/image-sources.md', ...Object.keys(KEYS)], files = new Map(tracked.map((f) => [f, read(f)]));
+const tracked = ['site.config.json', 'docs/image-sources.md', ...Object.keys(KEYS), ...LABEL], files = new Map(tracked.map((f) => [f, read(f)]));
 files.set('build.json', JSON.stringify({ commit: '0'.repeat(40) }));
 const gh = new FakeGitHub({ files }), pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' });
 const commits = [];
@@ -105,7 +110,7 @@ await up(); say('the servers are up');
 for (const e of before.exams.filter((x) => x.cat === cat)) await many(fs.readdirSync(path.join(o.data, e.id)), (f) => put('r', `${e.id}/${f}`, fs.readFileSync(path.join(o.data, e.id, f))), 24);
 await put('r', 'registry.json', JSON.stringify(before));
 const INDEX = { 'sitemap-hubs.xml': 'pages/results/sitemap-hubs.xml.json.gz', 'sitemap-schools.xml': 'pages/schools-from-2026/results/sitemap-schools.xml.json.gz', 'sitemap.xml': 'pages/schools-from-2026/results/sitemap.xml.json.gz' }, liveIndex = {};
-for (const [f, k] of Object.entries(INDEX)) { liveIndex[f] = (await live(`/results/${f}`)).text; await put('r', k, zlib.gzipSync(JSON.stringify({ xml: dropFromIndex(liveIndex[f], o.exam), modified: '2026-11-20' }))); }
+for (const [f, k] of Object.entries(INDEX)) { liveIndex[f] = (await live(`/results/${f}`)).text; await put('r', k, zlib.gzipSync(JSON.stringify({ xml: fresh ? liveIndex[f] : dropFromIndex(liveIndex[f], o.exam), modified: '2026-11-20' }))); }
 for (const [root, name] of [['site', 'files'], ['packed', 'packed'], ['pages', 'pages'], ['older', 'older'], ['preview', 'preview']]) { let n = 0; for (const b of bundlesOf(path.join(final, root))) await put('w', `runs/1/out/${JOB}/${name}-${n++}.bin`, b); }
 await put('w', `runs/1/out/${JOB}/result.json`, fs.readFileSync(path.join(final, 'result.json')));
 const start = await bucket('r'), page = async (p) => { const r = await fetch(BASE + p, { redirect: 'manual' }); return { status: r.status, text: await r.text() }; };
@@ -119,6 +124,7 @@ check('before: the exam is not there', (await page(`/results/${cat}/${school}/${
 const now = Date.now(), wait = async (until, minutes = 12) => { let last = ''; for (let i = 0; i < minutes * 20; i++) { const r = run(), s = `${r.state} / ${r.step}`; if (s !== last) { say(s, r.note); last = s; } if (until(r)) return r; if (i % 7 === 0) await minute(); await nap(3000); } throw new Error(`stuck: ${JSON.stringify(run())}`); };
 const later = () => { sql('UPDATE necta_publisher SET beat = beat - 600000'); sql('UPDATE necta_parts SET lease = 0'); sql('UPDATE necta_runs SET step_next = 0'); };
 sql("INSERT INTO necta_runs (id, exam, address, home, state, active, opened, result, step, step_at, created_at, updated_at) VALUES (1, ?, 'x', 'x', 'publishing', 1, 1, ?, 'files', ?, ?, ?)", o.exam, JOB, now, now, now);
+if (o.label) { sql("UPDATE necta_runs SET reads = ? WHERE id = 1", o.label); sql('INSERT INTO necta_labels (exam, reads, name, about, updated_at) VALUES (?, ?, ?, ?, ?)', cat, o.label, words.name, words.about, now); }
 const pressed = Date.now(); void minute();
 for (;;) { await nap(40); if ((await bucket('r')).size > start.size + 5 || !['files'].includes(run().step)) break; }
 await down(); say(`killed (SIGKILL) while ${run().step}; ${sql('SELECT count(*) AS n FROM necta_parts WHERE done = 1')[0].n} of ${sql('SELECT count(*) AS n FROM necta_parts')[0].n} parts were done`);
@@ -128,22 +134,26 @@ const end = await wait((r) => r.step === 'done' || r.state === 'needs attention'
 check('published', end.state === 'live', `${Math.round((Date.now() - pressed) / 1000)} s with two kills`);
 check('one commit, only the closed list', commits.length === 1 && commits[0].changed.length === list('site').length && commits[0].changed.every((f) => list('site').includes(f)), `${commits[0]?.changed.length} files`);
 
-// ---------- the same as the live website? ----------
-const regNow = JSON.parse((await page('/results/data/registry.json')).text);
-check('the exam list is the live one', JSON.stringify(regNow.exams.map((e) => e.id).sort()) === JSON.stringify(registry.exams.map((e) => e.id).sort()), `${regNow.exams.length} exams`);
-for (const f of Object.keys(INDEX)) { const l = (x) => [...x.matchAll(/<loc>([^<]+)/g)].map((m) => m[1]).sort().join(), t = (await page(`/results/${f}`)).text; check(`${f} names the same files as the live one`, l(t) === l(liveIndex[f]), `${l(t).split(',').length} files`); }
+// ---------- the same as the live website (or, for an exam it does not have, as the prepared pages)? ----------
+const regNow = JSON.parse((await page('/results/data/registry.json')).text), ids = (l) => JSON.stringify(l.map((e) => e.id).sort());
+check(fresh ? 'the exam list is the live one and this exam' : 'the exam list is the live one', ids(regNow.exams) === ids(fresh ? [...registry.exams, ours] : registry.exams), `${regNow.exams.length} exams`);
+for (const f of Object.keys(INDEX)) { const l = (x) => [...x.matchAll(/<loc>([^<]+)/g)].map((m) => m[1]).sort().join(), t = (await page(`/results/${f}`)).text, rest = fresh ? t.replace(new RegExp(`<loc>[^<]*-${o.exam}-\\d+\\.xml</loc>`, 'g'), '') : t; check(`${f} names the same files as the live one`, l(rest) === l(liveIndex[f]) && (!fresh || rest !== t || f === 'sitemap-schools.xml'), `${l(t).split(',').length} files`); }
 const addresses = [...list('packed').filter((f) => f !== 'registry.json').map((f) => `/results/data/${f}`), ...list('pages').filter((f) => f.endsWith('/index.json.gz')).map((f) => `/${f.replace(/^pages\//, '').replace(/index\.json\.gz$/, '')}`)];
 const some = addresses.length > 300 ? addresses.filter((_, i) => i % Math.ceil(addresses.length / 300) === 0) : addresses, diff = [], bare = (t) => { const m = /<main id="main">[\s\S]*<\/main>/.exec(t); return m ? m[0] : t; };
-const keyLive = registry.exams.find((e) => e.id === o.exam).key, plain = (t) => t.replaceAll(ours.key, 'KEY').replaceAll(keyLive, 'KEY').replace(/\b20\d\d-\d\d-\d\d\b/g, 'DATE'); // the day the results were checked is a fact of the run
+const keyLive = (registry.exams.find((e) => e.id === o.exam) ?? ours).key, plain = (t) => t.replaceAll(ours.key, 'KEY').replaceAll(keyLive, 'KEY').replace(/\b20\d\d-\d\d-\d\d\b/g, 'DATE'); // the day the results were checked is a fact of the run
 let dated = 0;
-await many(some, async (p) => { const [a, b] = await Promise.all([page(p), live(p)]), x = bare(a.text), y = bare(b.text); if (a.status === b.status && x === y) return; if (a.status === b.status && plain(x) === plain(y)) dated++; else diff.push([p, a.status, b.status, x.length, y.length]); }, 6);
+/** What the website must answer: the live website's own page, or the prepared one. */
+const wanted = async (p) => { if (!fresh) return live(p); const data = p.startsWith('/results/data/'), f = path.join(final, data ? `packed/${p.slice(14)}` : `pages/pages${p}index.json.gz`); return { status: 200, text: data ? fs.readFileSync(f, 'utf8') : JSON.parse(zlib.gunzipSync(fs.readFileSync(f))).page.main }; };
+const same = (a, b) => a === b || (fresh && !!b && a.includes(b.trim()));
+await many(some, async (p) => { const [a, b] = await Promise.all([page(p), wanted(p)]), x = bare(a.text), y = bare(b.text); if (a.status === b.status && same(x, y)) return; if (a.status === b.status && plain(x) === plain(y)) dated++; else diff.push([p, a.status, b.status, x.length, y.length]); }, 6);
 fs.writeFileSync(path.join(o.work, 'diff.json'), JSON.stringify(diff, null, 1));
-check('the same as the live website', !diff.length, `${some.length} addresses (of ${addresses.length}): ${some.length - diff.length - dated} the same, ${dated} but for the day of the check, ${diff.length} different ${diff.slice(0, 3).map((d) => d.join(' ')).join(' | ')}`);
-const wantPost = await live(`/post/educational/results/${slug}/`), gotPost = await page(`/post/educational/results/${slug}/`);
+check(fresh ? 'every page and file is the prepared one' : 'the same as the live website', !diff.length, `${some.length} addresses (of ${addresses.length}): ${some.length - diff.length - dated} the same, ${dated} but for the day of the check, ${diff.length} different ${diff.slice(0, 3).map((d) => d.join(' ')).join(' | ')}`);
+const wantPost = fresh ? { status: 200, text: '' } : await live(`/post/educational/results/${slug}/`), gotPost = await page(`/post/educational/results/${slug}/`);
 check('the post is there, with the search app', gotPost.status === 200 && wantPost.status === 200 && gotPost.text.includes(`data-exam="${o.exam}"`), bare(gotPost.text) === bare(wantPost.text) ? 'its text is the live one' : 'its text differs from the live one');
 const after = await bucket('r'), older = new Set(list('older'));
 check('nothing of another exam changed', [...start].every(([k, e]) => after.get(k) === e || k === 'registry.json' || Object.values(INDEX).includes(k) || older.has(k)));
 check('the website\'s results pages list it', (await homes()).every((h) => h.status === 200 && h.text.includes(slug)));
+if (o.label) { const l = resultsLabel(JSON.parse(read(LABEL[0]))).sections.find((s) => s.slug === cat); check('the new label is on main, in the stored words', l?.description === words.about && JSON.parse(read(LABEL[1]))[cat]?.name === words.name, l?.name); }
 check('packed files are kept for next year', [...await bucket('w')].some(([k]) => k.startsWith(`packed/${o.exam}/`)));
 
 // ---------- the undo, killed in the middle too ----------

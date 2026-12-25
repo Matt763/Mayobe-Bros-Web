@@ -47,7 +47,7 @@
     <ul>
       {#each ignored as f (f.exam)}
         <li>
-          <div class="who"><p class="name">{f.name}</p>{#if !f.supported}<p class="facts">Not supported yet</p>{/if}</div>
+          <div class="who"><p class="name">{f.name}</p>{#if !f.supported}<p class="facts">{f.label ? T.noLabel(f) : 'Not supported yet'}</p>{/if}</div>
           <div class="acts"><Button size="sm" variant="ghost" aria-disabled={busy} aria-label="{T.restore} {f.name}" onclick={() => onRestore(f)}>{T.restore}</Button></div>
         </li>
       {/each}

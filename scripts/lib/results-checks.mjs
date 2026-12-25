@@ -1,5 +1,7 @@
 // The checks one exam must pass before anybody may see a preview of it (scripts/necta-run.mjs), and the closed list of files its post may
 // change. Pure functions: { name, ok, warn, text }, with one plain sentence. No text ever holds a name, a PREM number or a candidate number.
+import { CATEGORIES_FILE, EXAMS_FILE, heroOf, labelCard } from './results-exams.mjs';
+
 const n = (x) => Number(x).toLocaleString('en');
 const check = (name, ok, text, warn = false) => ({ name, ok, warn, text });
 export const LOOK_GAP_MS = 10 * 60e3;
@@ -98,12 +100,14 @@ export function checkCover(webp, post, cat, year) {
 export const checkTests = ({ pass, fail, skipped }) => check('Site tests', pass > 0 && fail === 0, pass > 0 && fail === 0 ? `${n(pass)} tests passed.${skipped > 0 ? ` ${n(skipped)} did not apply on this machine.` : ''}` : pass > 0 ? `${n(fail)} tests failed.` : 'The tests did not run.');
 
 // ---- the post's files ----
-/** Splits what a site build changed into what this exam's commit may hold and what it must leave behind. */
-export function siteFiles(id, changed) {
+/** The files of a label the website did not have (scripts/lib/results-exams.mjs). */
+export const labelFiles = (cat) => [CATEGORIES_FILE, EXAMS_FILE, heroOf(cat), `assets/share/${labelCard(cat)}.jpg`];
+/** Splits what a site build changed into what this exam's commit may hold and what it must leave behind. `label` = this run adds the exam's label. */
+export function siteFiles(id, changed, label = false) {
   const [cat, year] = id.split('-');
   const slug = `necta-${cat}-results-${year}`;
   const may = new Set([`content/posts/${slug}.md`, `assets/posts/${slug}.webp`, `assets/share/post-${slug}.jpg`, `assets/email/post-${slug}.jpg`, `assets/email/thumb-${slug}.jpg`,
-    '.share-cards.json', '.email-images.json', 'content/results-manifest.json', 'site.config.json', 'docs/image-sources.md']);
+    '.share-cards.json', '.email-images.json', 'content/results-manifest.json', 'site.config.json', 'docs/image-sources.md', ...(label ? labelFiles(cat) : [])]);
   return { send: changed.filter((f) => may.has(f)), left: changed.filter((f) => !may.has(f)) };
 }
 
