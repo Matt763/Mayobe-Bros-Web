@@ -82,7 +82,7 @@ test('a hand-over: every page arrives as it was, the steps are told, the result 
       assert.ok(fs.existsSync(path.join(o.others, 'csee-2030/meta.json')));
       assert.equal(o.looks[1].at - o.looks[0].at >= 600e3, true);
       for (const s of ['Downloading', 'Packing', 'Making the post', 'Privacy']) { await o.onStep(s); seen.push((await S.getRun(x.env, x.id)).state); }
-      for (const [f, t] of [['site/content/posts/a.md', 'post'], ['packed/registry.json', '{}'], ['pages/pages/x', 'page'], ['result.json', '{"ok":true}']]) { fs.mkdirSync(path.dirname(path.join(o.run, f)), { recursive: true }); fs.writeFileSync(path.join(o.run, f), t); }
+      for (const [f, t] of [['site/content/posts/a.md', 'post'], ['packed/registry.json', '{}'], ['pages/pages/x', 'page'], ['preview/post.html', '<p>'], ['result.json', '{"ok":true}']]) { fs.mkdirSync(path.dirname(path.join(o.run, f)), { recursive: true }); fs.writeFileSync(path.join(o.run, f), t); }
       return { ok: true };
     },
   });

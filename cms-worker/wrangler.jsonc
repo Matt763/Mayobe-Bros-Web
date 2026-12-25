@@ -62,11 +62,15 @@
   // SITE_WILDLIFE_ENGAGE and SITE_WILDLIFE_NEWS: Wildlife Universe's own readers' Workers (comments; newsletter), called by name like
   // ENGAGE (src/upstream.js). Their tokens are the secrets SITE_WILDLIFE_ENGAGE_TOKEN and SITE_WILDLIFE_NEWS_TOKEN.
   "services": [
+    // the NECTA downloader: only "do this check now" (src/necta.js)
+    { "binding": "NECTA", "service": "mayobe-necta" },
     { "binding": "ENGAGE", "service": "mayobe-engage" },
     { "binding": "SITE_WILDLIFE_ENGAGE", "service": "wildlife-engage" },
     { "binding": "SITE_WILDLIFE_NEWS", "service": "wildlife-news" }
   ],
   "r2_buckets": [
+    // NECTA Results: the prepared result and its report (src/necta.js). Private; the downloader (necta-worker/) fills it.
+    { "binding": "WORK", "bucket_name": "mayobe-results-work" },
     {
       "binding": "MEDIA",
       // The owner creates it with `npx wrangler r2 bucket create cms-media`.

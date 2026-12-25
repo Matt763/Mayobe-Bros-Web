@@ -49,7 +49,7 @@ export function when(ms) {
 
 // One email from structured parts: the HTML (layout) and a plain-text twin written from the same parts, in the same
 // order: intro, OTP, OTP note, rows, tail, the "not you" panel. Every value is plain text here; mail-layout escapes it.
-function compose({ subject, kick, title, preheader, intro = [], otp = null, otpNote = null, secret = false, rows = [], tail = [], notYou = null }) {
+function compose({ subject, kick, title, preheader, intro = [], otp = null, otpNote = null, secret = false, rows = [], tail = [], notYou = null, why = WHY }) {
   const bodyHtml = kicker(kick) + heading(title) + intro.map((t) => para(t)).join('')
     + (otp ? (secret ? secretBlock : otpBlock)(otp) + para(otpNote, { muted: true, size: 14, mb: 20 }) : '')
     + (rows.length ? details(rows) : '') + tail.map((t) => para(t)).join('')
@@ -57,8 +57,8 @@ function compose({ subject, kick, title, preheader, intro = [], otp = null, otpN
   const out = [...intro, ...(otp ? [otp, otpNote] : []), ...(rows.length ? [rows.map(([k, v]) => `${k}: ${v}`).join('\n')] : []), ...tail, ...(notYou ? notYou.slice(1) : [])];
   return {
     subject,
-    text: `${out.join('\n\n')}\n\n--\nMayobe Bros Admin\n${WHY}\n`,
-    html: shell({ title: subject, preheader: oneLine(preheader, 120), bodyHtml, why: WHY }),
+    text: `${out.join('\n\n')}\n\n--\nMayobe Bros Admin\n${why}\n`,
+    html: shell({ title: subject, preheader: oneLine(preheader, 120), bodyHtml, why }),
   };
 }
 
@@ -342,6 +342,20 @@ export function keyTestEmail({ at }) {
   });
 }
 
+// NECTA Results: one email to the owner for each thing worth knowing. name: "CSEE 2026"; note: the sentence the app shows after a stop.
+const NECTA_MAIL = {
+  found: (n) => [`NECTA has published ${n} results`, 'New results', `${n} results are on NECTA's website and not yet on mayobebros.com.`, 'Open NECTA Results in the app to create the post or to ignore them. Nothing starts by itself.'],
+  unsupported: (n) => [`NECTA has published ${n} results`, 'New results', `${n} results are on NECTA's website. mayobebros.com has no section for this exam yet, so the app cannot create a post for it.`, 'Tell Claude if you want a section for this exam. There is nothing to press in the app.'],
+  'ready to preview': (n) => [`${n}: the preview is ready`, 'Preview', `The ${n} results are downloaded, checked and prepared.`, 'Open NECTA Results in the app, look at the live preview, and publish when you are happy with it. Nothing is public yet.'],
+  'needs attention': (n) => [`${n}: the work has stopped`, 'Needs attention', `The work on the ${n} results has stopped and waits for you.`, 'Open NECTA Results in the app to see what to press. Nothing was published.'],
+  live: (n) => [`${n} results are live`, 'Published', `The ${n} results are live on mayobebros.com.`, 'Open NECTA Results in the app to view the post.'],
+};
+const NECTA_WHY = 'You are getting this email because you are the owner in Mayobe Bros Admin, and NECTA Results has news. Nobody at Mayobe Bros will ever ask you for an OTP.';
+export function nectaEmail({ kind, name, note = '', at }) {
+  const [subject, kick, intro, tail] = NECTA_MAIL[kind](oneLine(name, 20));
+  return compose({ subject, kick, title: subject, preheader: intro, intro: [intro], rows: [...(note ? [['Reason', oneLine(note, 300)]] : []), ['Time', when(at)]], tail: [tail], why: NECTA_WHY });
+}
+
 // MAIL_FROM "Name <address>" or "address" -> the header value Resend takes ("Name <address>" or "address"), or null.
 export function fromOf(v) {
   const m = /^\s*(.*?)\s*<([^<>\s]+@[^<>\s]+)>\s*$/.exec(String(v || ''));
@@ -370,7 +384,7 @@ function codeOfFailure(status, name) {
 // The key and the sender are the vault's (the owner's change in Settings > Connections, src/vault.js) or else the Worker's own
 // RESEND_API_KEY and MAIL_FROM. `use` ({ apiKey, from }) stands in for them: the test of a NEW key sends with that key
 // without saving it.
-export async function sendMail(env, { to, subject, text, html: body }, use = {}) {
+export async function sendMail(env, { to, subject, text, html: body, once }, use = {}) {
   const e = use.apiKey !== undefined && use.from !== undefined ? env : await withVault(env);
   const apiKey = use.apiKey !== undefined ? use.apiKey : e.RESEND_API_KEY;
   const from = fromOf(use.from !== undefined ? use.from : e.MAIL_FROM);
@@ -383,7 +397,7 @@ export async function sendMail(env, { to, subject, text, html: body }, use = {})
   try {
     const res = await doFetch(RESEND_URL, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'User-Agent': 'mayobe-cms/1.0' },
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'User-Agent': 'mayobe-cms/1.0', ...(once ? { 'Idempotency-Key': once } : {}) }, // the same key within a day is the same email: Resend sends it once
       body: JSON.stringify({ from, to: [oneLine(to, 254)], subject: oneLine(subject, 200), text, html: body }),
       redirect: 'manual', // never follow a redirect with the key in the header
       signal: ctl.signal,

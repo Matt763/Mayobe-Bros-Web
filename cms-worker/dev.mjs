@@ -12,6 +12,9 @@
 // --comments (development only): the engage Worker's comment admin routes are a fake held in memory (cms-worker/test/fake-engage.mjs: six
 //   comments, three of them waiting, one question without a Team reply), reached through env.ENGAGE with a made-up token, so the app's
 //   Comments screen, bell and notice can be tried. No cache for the feed, so a new comment shows at the next ask. Nothing leaves this computer.
+// --necta (development only): NECTA Results with a stand-in NECTA, a stand-in preparation and a fast clock (cms-worker/dev-necta.mjs): the CMS's and the
+//   downloader's own code, five made-up situations. --necta-data DIR (a finished run's folder of scripts/necta-run.mjs), --necta-pages DIR (its saved raw
+//   pages) and --necta-site DIR (a built site) make one of them real, with a working preview. Nothing is asked of NECTA and nothing is published.
 // --seed-stats (development only): fills the stats tables of migration 0014 with 400 made-up days ending yesterday
 //   (Dar es Salaam days; three sampled days, one failed rollup day = a gap, one day with consent-accept and Do Not
 //   Track readers) and answers Analytics Engine with a fake (cms-worker/test/fake-ae.mjs) holding today's views and
@@ -59,6 +62,7 @@ import { parseFrontMatter } from '../scripts/lib/frontmatter.mjs';
 import { postRefs } from '../scripts/lib/post-index.mjs';
 import { wildlifeHub, audienceFake, redListFake } from './dev-wildlife.mjs';
 import { devAiAnswer } from './dev-ai.mjs';
+import { nectaDev } from './dev-necta.mjs';
 import { fakeAe, point, ACCOUNT } from './test/fake-ae.mjs';
 import { createFakeEngage, DEV_ENGAGE_TOKEN } from './test/fake-engage.mjs';
 import { ownerInviteSql, ownerFirstRunSql } from './scripts/owner-invite.mjs';
@@ -88,6 +92,10 @@ function args() {
         'first-run': { type: 'boolean', default: false },
         passkeys: { type: 'boolean', default: false },
         comments: { type: 'boolean', default: false },
+        necta: { type: 'boolean', default: false },
+        'necta-data': { type: 'string' },
+        'necta-pages': { type: 'string' },
+        'necta-site': { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -1023,6 +1031,8 @@ async function main() {
     }
   }
 
+  const necta = opt.necta ? await nectaDev(env, { origin: `http://${HOST}:${port}`, data: opt['necta-data'], pages: opt['necta-pages'], site: opt['necta-site'] }) : null;
+
   const server = http.createServer(async (req, res) => {
     try {
       const method = req.method || 'GET';
@@ -1044,6 +1054,7 @@ async function main() {
           const ofSite = /^\/__dev\/sites\/([a-z0-9-]+)\/(commits|move-head)$/.exec(new URL(req.url, 'http://dev').pathname);
           if (input === null) out = { status: 400, json: { error: 'bad_json' } };
           else if (ofSite) out = wild?.fakes.has(ofSite[1]) ? await devControl(wild.fakes.get(ofSite[1]).fake, method, `/__dev/github/${ofSite[2]}`, input) : { status: 404, json: { error: 'not_found' } };
+          else if (necta && new URL(req.url, 'http://dev').pathname === '/__dev/necta') out = { status: 200, json: await necta.control(input) };
           else out = await devControl(fake, method, req.url, input, failing, slow, stats, fail, gsc, cwa, engage);
         }
         res.writeHead(out.status, { 'content-type': 'application/json; charset=utf-8' });
@@ -1071,6 +1082,12 @@ async function main() {
       }
       headers.set('CF-Connecting-IP', req.socket.remoteAddress || HOST);
       const request = new Request(`http://${HOST}:${port}${req.url}`, { method, headers, body });
+      const own = necta && await necta.answer(request);
+      if (own) {
+        res.writeHead(own.status, Object.fromEntries(own.headers));
+        res.end(Buffer.from(await own.arrayBuffer()));
+        return;
+      }
       const pending = [];
       const ctx = { waitUntil: (p) => { pending.push(Promise.resolve(p).catch(() => {})); }, passThroughOnException() {} };
       const response = await worker.fetch(request, env, ctx);

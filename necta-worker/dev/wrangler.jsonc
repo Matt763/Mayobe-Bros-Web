@@ -8,5 +8,5 @@
   "d1_databases": [{ "binding": "DB", "database_name": "proof", "database_id": "proof", "migrations_dir": "../../cms-worker/migrations" }],
   "r2_buckets": [{ "binding": "WORK", "bucket_name": "proof-work" }],
   "services": [{ "binding": "CMS", "service": "necta-stand-in", "entrypoint": "NectaPort" }, { "binding": "STAND_IN", "service": "necta-stand-in" }],
-  "vars": { "GH_OWNER": "owner", "GH_REPO": "site", "GH_REPO_ID": "4242" }
+  "vars": { "SITE": "http://127.0.0.1:8791", "GH_OWNER": "owner", "GH_REPO": "site", "GH_REPO_ID": "4242" }
 }

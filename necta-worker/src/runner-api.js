@@ -7,6 +7,9 @@
 //   PUT  out/<file>           a part of the result (at most 60 MB each)
 //   POST end {ok, text, ask}  finished
 import { checkPass } from './oidc.js';
+import { relay } from './relay.js';
+import { preview } from './preview.js';
+import { runCheck } from './check.js';
 import * as S from './state.js';
 
 const PART_MAX = 60e6;
@@ -21,8 +24,17 @@ async function names(env, prefix) {
 const file = async (env, key) => { const o = await env.WORK.get(key); return o ? new Response(o.body, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' } }) : no(404); };
 
 export async function runnerApi(request, env, deps) {
-  const m = /^\/necta-run\/(\d{1,9})\/([a-z]+)(?:\/([a-z0-9/.-]{1,80}))?$/.exec(new URL(request.url).pathname);
+  const path = new URL(request.url).pathname;
+  const p = /^\/necta-run\/p\/([A-Za-z0-9_-]{43})\/([A-Za-z0-9/._-]{1,200})$/.exec(path);
+  if (p) return preview(request, env, deps, p[1], p[2]); // the owner's private preview
+  const c = /^\/necta-run\/check\/([0-9a-f-]{36})$/.exec(path);
+  if (c) return request.method === 'POST' && await runCheck(env, deps, c[1]) ? json({ ok: true }) : no(404);
+  // the CMS asks over its service binding; the check itself must come in through mayobebros.com, so this one only sends it there
+  const g = /^\/necta-run\/check\/([0-9a-f-]{36})\/go$/.exec(path);
+  if (g) { if (request.method !== 'POST') return no(404); try { await deps.check(g[1]); return json({ ok: true }); } catch { return no(502); } }
+  const m = /^\/necta-run\/(\d{1,9})\/([a-z]+)(?:\/([a-z0-9/.-]{1,80}))?$/.exec(path);
   if (!m) return no(404);
+  if (m[2] === 'ask' && !m[3]) return relay(request, env, deps, Number(m[1])); // the download's own way to NECTA
   const token = /^Bearer (.+)$/.exec(request.headers.get('authorization') || '')?.[1];
   if (!token || !await checkPass(token, env, { fetchImpl: deps.fetchImpl, now: deps.now() })) return no(404); // the same answer as for an address that is not there
   const id = Number(m[1]), what = `${request.method} ${m[2]}`, rest = m[3] || '', job = request.headers.get('x-job') || '';
@@ -32,14 +44,14 @@ export async function runnerApi(request, env, deps) {
   if (what === 'GET info' && !rest) {
     const cat = run.exam.split('-')[0];
     return json({
-      exam: run.exam, address: run.address, accepted: run.accepted, looks: [{ at: run.look1_at, total: run.look1_total }, { at: run.look2_at, total: run.look2_total }],
+      exam: run.exam, address: run.address, accepted: run.accepted, cover: run.cover, looks: [{ at: run.look1_at, total: run.look1_total }, { at: run.look2_at, total: run.look2_total }],
       raw: await names(env, `${at}/raw/`), packed: await names(env, `packed/${cat}-`).then((l) => l.map((n) => `${cat}-${n}`).filter((n) => !n.startsWith(`${run.exam}/`))),
     });
   }
   if (what === 'GET raw' && /^(index|\d{1,5})\.bin$/.test(rest)) return file(env, `${at}/raw/${rest}`);
   if (what === 'GET packed' && /^[a-z]{2,8}-\d{4}\/\d{1,3}\.bin$/.test(rest)) return file(env, `packed/${rest}`);
   if (what === 'POST step' && !rest) return await S.jobStep(env, id, job, deps.now(), (await request.json().catch(() => ({}))).state) ? json({ ok: true }) : no(409);
-  if (what === 'PUT out' && /^(result\.json|unknown-layout\.txt|(files|packed|pages)-\d{1,3}\.bin)$/.test(rest)) {
+  if (what === 'PUT out' && /^(result\.json|unknown-layout\.txt|(files|packed|pages|preview)-\d{1,3}\.bin)$/.test(rest)) {
     const size = Number(request.headers.get('content-length'));
     if (!(size > 0 && size <= PART_MAX)) return no(413);
     await env.WORK.put(`${at}/out/${job}/${rest}`, request.body); // under the job's name: what an earlier job left can never be mixed in

@@ -18,10 +18,10 @@ export function makeR2() {
       store.set(key, { bytes, httpMetadata: { ...(opts.httpMetadata || {}) }, customMetadata: { ...(opts.customMetadata || {}) } });
       return { key, size: bytes.byteLength };
     },
-    async get(key) {
+    async get(key, { range } = {}) {
       const o = store.get(key);
       if (!o) return null;
-      const copy = () => o.bytes.slice();
+      const copy = () => (range ? o.bytes.slice(range.offset ?? 0, (range.offset ?? 0) + (range.length ?? o.bytes.length)) : o.bytes.slice());
       return {
         key,
         size: o.bytes.byteLength,
@@ -29,7 +29,7 @@ export function makeR2() {
         customMetadata: { ...o.customMetadata },
         get body() { return new Response(copy()).body; },
         arrayBuffer: async () => copy().buffer,
-        text: async () => new TextDecoder().decode(o.bytes),
+        text: async () => new TextDecoder().decode(copy()),
       };
     },
     async delete(keys) {

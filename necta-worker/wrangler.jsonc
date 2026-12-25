@@ -1,13 +1,15 @@
 {
   // The NECTA downloader (CLAUDE.md, "NECTA Results: the server side"). It can reach the private bucket and the CMS database's run tables, not
-  // the website's bucket. Deploy order: migration 0027, then the CMS Worker (it must export NectaPort), then this one.
+  // the website's bucket. Deploy order: migrations 0027 and 0028, then the CMS Worker (it must export NectaPort), then this one.
   "name": "mayobe-necta",
   "main": "src/index.js",
   "compatibility_date": "2026-11-01",
+  // so that a request to our own address reaches this Worker (relay.js)
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "workers_dev": false,
   "preview_urls": false,
-  // The route is for the GitHub job. It is also what NECTA sees: Cloudflare names the Worker's zone in a CF-Worker header, and without a route on
-  // mayobebros.com that would be the account's name.
+  // The route is for the GitHub job and for the download itself: what leaves through it carries mayobebros.com in Cloudflare's CF-Worker header,
+  // what a Workflow sends directly carries the account's name (relay.js).
   "routes": [{ "pattern": "mayobebros.com/necta-run/*", "zone_name": "mayobebros.com" }],
   "observability": { "enabled": true },
   // One page is 5 requests (row, NECTA, row, bucket, row) an instance does 200 of them; reading the list of the largest exam takes CPU.
@@ -18,5 +20,5 @@
   "r2_buckets": [{ "binding": "WORK", "bucket_name": "mayobe-results-work" }],
   "services": [{ "binding": "CMS", "service": "mayobe-cms", "entrypoint": "NectaPort" }],
   // GH_REPO_ID is the number GitHub gives the repository: it stays the same when a name is given up and taken by somebody else.
-  "vars": { "GH_OWNER": "Matt763", "GH_REPO": "Mayobe-Bros-Web", "GH_REPO_ID": "1446086297" }
+  "vars": { "SITE": "https://mayobebros.com", "GH_OWNER": "Matt763", "GH_REPO": "Mayobe-Bros-Web", "GH_REPO_ID": "1446086297" }
 }

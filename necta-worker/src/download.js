@@ -48,12 +48,13 @@ function asker(env, deps, run, holder) {
   const hosts = Object.fromEntries(NECTA_HOSTS.map((h) => [h, HOSTS[h]]));
   // leave is asked for at the last moment, after the limiter's wait, and the next second is counted from there: also between two workers. The
   // fetcher takes every error of a request for a network error, so an error that is not one is kept and thrown again below.
+  const send = deps.via(run.id, holder); // through our own address, see relay.js
   let stop = null;
   const leave = async () => { if (!(await S.beat(env, run.id, holder, deps.now()))) throw new Gone(); };
   const fetchImpl = async (...a) => {
     try { await leave(); } catch (e) { stop = e; throw e; }
     limiter.pauseUntil(deps.now() + GAP_MS);
-    return deps.fetchImpl(...a);
+    return send(...a);
   };
   const fetcher = createFetcher({ hosts, fetchImpl, now: deps.now, sleep: deps.sleep, limiter, maxRetries: 0 });
   let home = run.home;

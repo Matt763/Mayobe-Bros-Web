@@ -68,12 +68,12 @@ export async function runJob({ base, run, job, pass, dir, site, live, fetchImpl 
     fs.mkdirSync(others, { recursive: true });
     for (const f of info.packed) for (const e of unpack(new Uint8Array(await (await call('GET', `packed/${f}`)).arrayBuffer()))) put(path.join(others, f.split('/')[0]), e.name, e.data);
     const report = await prepareImpl({
-      index: info.address, run: dir, site, others, live, looks: info.looks, accepted: info.accepted, date: new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10), ...more,
+      index: info.address, run: dir, site, others, live, looks: info.looks, accepted: info.accepted, cover: info.cover, date: new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10), ...more,
       log: (l) => log(String(l).replace(/^(\s*\S+\s+[^:]*):[\s\S]*$/, '$1')), // the name of a check and how it ended, never its figures: they are not published yet
       onStep: async (name) => { state = stateOf(name); if (gone) throw new Gone(); await say('step', { state }); },
     });
     if (gone) throw new Gone();
-    if (report.ok) for (const [root, name] of [['site', 'files'], ['packed', 'packed'], ['pages', 'pages']]) { let n = 0; for (const b of bundlesOf(path.join(dir, root))) await call('PUT', `out/${name}-${n++}.bin`, b); }
+    if (report.ok) for (const [root, name] of [['site', 'files'], ['packed', 'packed'], ['pages', 'pages'], ['preview', 'preview']]) { let n = 0; for (const b of bundlesOf(path.join(dir, root))) await call('PUT', `out/${name}-${n++}.bin`, b); }
     const strange = path.join(dir, 'unknown-layout.txt');
     if (fs.existsSync(strange)) await call('PUT', 'out/unknown-layout.txt', fs.readFileSync(strange));
     await call('PUT', 'out/result.json', fs.readFileSync(path.join(dir, 'result.json')));

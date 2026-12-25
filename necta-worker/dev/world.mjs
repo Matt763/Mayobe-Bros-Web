@@ -5,17 +5,20 @@ import { DatabaseSync } from 'node:sqlite';
 import { wrapD1 } from '../../scripts/lib/d1-shim.mjs';
 import { makeR2 } from '../../cms-worker/test/helpers.mjs';
 import * as S from '../src/state.js';
+import { runnerApi } from '../src/runner-api.js';
+import { relayed } from '../src/relay.js';
 import { work, tick } from '../src/download.js';
 import { standIn, ADDRESS } from './stand-in.mjs';
 
-const TABLES = fs.readFileSync(new URL('../../cms-worker/migrations/0027_necta.sql', import.meta.url), 'utf8');
+const TABLES = ['0027_necta.sql', '0028_necta_check.sql'].map((f) => fs.readFileSync(new URL(`../../cms-worker/migrations/${f}`, import.meta.url), 'utf8')).join('\n');
 const makeD1 = () => { const db = new DatabaseSync(':memory:'); db.exec(TABLES); return wrapD1(db); };
 export function setup(nectaOpts = {}) {
-  const env = { DB: makeD1(), WORK: makeR2() };
+  const env = { DB: makeD1(), WORK: makeR2(), SITE: 'https://mayobebros.com' };
   const clock = { t: Date.parse('2031-01-10T08:00:00Z') };
   const necta = standIn({ schools: 100, ...nectaOpts, now: () => clock.t });
   const prepared = [];
   const deps = { now: () => clock.t, sleep: async (ms) => { clock.t += ms; }, fetchImpl: necta.fetch, prepare: async (r) => { prepared.push(r); } };
+  deps.via = (id, holder) => relayed('https://mayobebros.com', id, holder, (url, init) => runnerApi(new Request(url, init), env, deps));
   return { env, clock, necta, deps, prepared };
 }
 /** Lives like Cloudflare: tick() once a minute, and the workers it starts, until the run leaves the download or `until` says stop. */

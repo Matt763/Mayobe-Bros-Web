@@ -51,6 +51,7 @@ import {
   removeRoute as passkeyRemoveRoute, teamListRoute as passkeyTeamListRoute, teamRemoveRoute as passkeyTeamRemoveRoute, purgePairings,
 } from './passkey-routes.js';
 import { runCron, JOBS } from './stats/cron.js';
+import { NECTA_ROUTES } from './necta.js';
 import { withRollupJobs } from './stats/rollup.js';
 import { withGscJobs } from './stats/gsc.js';
 import { withCwaJobs } from './stats/cwa.js';
@@ -207,6 +208,8 @@ const ROUTES = [
   ['GET', /^\/v1\/readiness$/, readinessRoute],
   ...READER_ROUTES,
   ...AI_ROUTES,
+  // NECTA Results (the owner only, src/necta.js); this website only: the other one has no such routes.
+  ...NECTA_ROUTES,
   // Settings > Connections (owner only, enforced in settings.js): the key vault.
   ['GET', /^\/v1\/settings\/connections$/, connectionsRoute],
   ['POST', /^\/v1\/settings\/step-up$/, stepUpRoute],

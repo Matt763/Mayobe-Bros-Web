@@ -1,6 +1,29 @@
-// NECTA Results, the CMS Worker's side. The downloader (necta-worker/) has no GitHub key: it asks this Worker, by service binding only, to start
-// the preparation job (.github/workflows/necta-prepare.yml) with the App the CMS already publishes with.
+// NECTA Results, the CMS Worker's side: the app's screen (/v1/necta…, the owner only, mayobebros.com only) and what the downloader
+// (necta-worker/) asks of this Worker by service binding: start the preparation on GitHub, tell the owner. The run is changed only through
+// necta-worker/src/state.js. Nothing here asks NECTA: the downloader does a check, through mayobebros.com (necta-worker/src/check.js).
+import { json, error, readJson } from './http.js';
+import { requireSession } from './session.js';
+import { audit } from './audit.js';
+import { limit } from './limits.js';
 import { ghFetch, installationToken } from './github.js';
+import { sendMail, nectaEmail } from './mail.js';
+import { examDef } from '../../scripts/lib/necta-exams.mjs';
+import * as S from '../../necta-worker/src/state.js';
+import { askCheck, checkFailed } from '../../necta-worker/src/check.js';
+import { fileOf, resultOf } from '../../necta-worker/src/result.js';
+import { newToken, PREVIEW_MS } from '../../necta-worker/src/preview.js';
+
+const OWNER = { roles: ['owner'] }, EXAM = /^[a-z]{2,8}-\d{4}$/;
+const LOOK_MS = 10 * 60e3, MAKE_MS = 15 * 60e3;
+const clock = (env) => (env.NECTA_NOW || Date.now)(); // the test copy's clock runs faster
+const site = (env) => String(env.NECTA_SITE || 'https://mayobebros.com').replace(/\/$/, '');
+const PUBLIC = 'https://mayobebros.com'; // where a published post is
+export const nameOf = (exam) => exam.toUpperCase().replace('-', ' ');
+const supported = (exam, address) => { try { examDef(exam, address); return true; } catch { return false; } };
+/** Minutes for a whole run: a second for a page, the ten minutes between the two looks, and making the post. */
+export const minutesFor = (schools) => (schools ? Math.ceil(schools / 60) + 25 + Math.ceil(schools / 1500) : null);
+
+// ---------- what the downloader asks ----------
 
 export async function startPreparation(env, { id, job }) {
   if (!Number.isInteger(id) || !/^[0-9a-f-]{36}$/.test(job)) throw new Error('bad request');
@@ -11,3 +34,174 @@ export async function startPreparation(env, { id, job }) {
   });
   if (res.status !== 204) throw new Error(`GitHub answered ${res.status}.`);
 }
+export async function tellOwner(env, { kind, exam, note, at }) {
+  if (!EXAM.test(exam)) throw new Error('bad request');
+  const owners = (await env.DB.prepare("SELECT id, email FROM users WHERE role = 'owner' AND active = 1").all()).results;
+  const [cat, year] = exam.split('-'), known = kind !== 'found' || supported(exam, `https://matokeo.necta.go.tz/results/${year}/${cat}/index.htm`);
+  const mail = nectaEmail({ kind: known ? kind : 'unsupported', name: nameOf(exam), note, at });
+  for (const { id, email } of owners) { const r = await sendMail(env, { to: email, ...mail, once: `necta/${id}/${kind.replace(/ /g, '-')}/${exam}/${at}` }); if (!r.ok) throw new Error(r.code); }
+}
+
+// ---------- the state the screen shows ----------
+
+const found = (f) => ({ exam: f.exam, name: nameOf(f.exam), schools: f.schools, guess: !!f.guess, minutes: supported(f.exam, f.address) ? minutesFor(f.schools) : null, supported: supported(f.exam, f.address) });
+function minutesLeft(run, now) {
+  if (run.state !== 'downloading' || !run.total) return null;
+  const look = run.look2_at ? 0 : Math.max(0, (run.look1_at || now) + LOOK_MS - now), pages = (run.total - run.done) * 1000;
+  return Math.max(1, Math.ceil((Math.max(look, pages) + MAKE_MS) / 60e3));
+}
+async function runView(env, run, now) {
+  if (!run) return null;
+  const r = run.state === 'ready to preview' || run.state === 'publishing' ? await resultOf(env, run) : null;
+  return {
+    id: run.id, exam: run.exam, name: nameOf(run.exam), state: run.state, note: run.note, ask: run.ask,
+    total: run.total, done: run.done, missing: run.missing, minutesLeft: minutesLeft(run, now),
+    waiting: run.state === 'downloading' && run.total > 0 && run.done >= run.total && !run.look2_at,
+    startedAt: run.created_at, updatedAt: run.updated_at, steps: (await S.events(env, run.id)).map(({ state, at }) => ({ state, at })),
+    report: run.state === 'needs attention' && !!(await reportOf(env, run)),
+    result: r?.page ? {
+      hash: r.hash, title: r.page.title, description: r.page.description, address: `${PUBLIC}${r.page.address}`, checks: r.checks, now: r.now, last: r.last,
+      opened: !!run.opened, preview: run.preview && run.preview_until > now ? { until: run.preview_until } : null,
+    } : null,
+  };
+}
+async function state(env) {
+  const now = clock(env), c = await env.DB.prepare('SELECT * FROM necta_check WHERE id = 1').first(), run = await S.activeRun(env);
+  const all = (await env.DB.prepare('SELECT * FROM necta_found ORDER BY first_at DESC, exam LIMIT 20').all()).results.filter((f) => f.exam !== run?.exam);
+  const past = (await env.DB.prepare('SELECT * FROM necta_runs WHERE active IS NULL ORDER BY id DESC LIMIT 50').all()).results;
+  const live = new Set(past.filter((r) => r.state === 'live').map((r) => r.exam)); // the next check takes them off the list
+  return json({
+    now, check: { at: c.at, ok: !!c.ok, running: c.lease > now, note: c.note, auto: !!c.auto },
+    found: all.filter((f) => !f.ignored_at && !live.has(f.exam)).map(found).sort((a, b) => b.supported - a.supported), ignored: all.filter((f) => f.ignored_at).map(found),
+    run: await runView(env, run, now), publishing: !!env.NECTA_PUBLISH,
+    history: past.map((r) => ({
+      id: r.id, exam: r.exam, name: nameOf(r.exam), state: r.state, at: r.ended_at ?? r.updated_at, minutes: Math.round(((r.ended_at ?? r.updated_at) - r.created_at) / 60e3), schools: r.total,
+      url: r.state === 'live' ? `${PUBLIC}/post/educational/results/necta-${r.exam.split('-')[0]}-results-${r.exam.split('-')[1]}/` : null,
+    })),
+  });
+}
+/** What "Copy report for Claude" copies: the page structure without pupil data, or the program's own fault. Null when there is neither. */
+async function reportOf(env, run) {
+  const at = `runs/${run.id}`, list = (await env.WORK.list({ prefix: `${at}/out/` })).objects.map((o) => o.key);
+  for (const key of [`${at}/unknown-layout.txt`, ...list.filter((k) => k.endsWith('/unknown-layout.txt'))]) { const o = await env.WORK.get(key); if (o) return (await o.text()).slice(0, 60000); }
+  for (const key of list.filter((k) => k.endsWith('/result.json'))) { const f = JSON.parse(await (await env.WORK.get(key)).text()).fault; if (f) return `NECTA Results, ${nameOf(run.exam)}, run ${run.id}\n${String(f).slice(0, 20000)}`; }
+  return /fault in the program/.test(run.note) ? `NECTA Results, ${nameOf(run.exam)}, run ${run.id}\n${run.note}` : null;
+}
+
+// ---------- the app's routes ----------
+
+const gate = async (request, env, bucket = 'necta') => { const { user } = await requireSession(env, request, OWNER); await limit(env, user, bucket); return user; };
+/** The body, which may hold exactly these keys. */
+async function body(request, keys) {
+  const b = await readJson(request, 1024);
+  if (!b || typeof b !== 'object' || Array.isArray(b) || Object.keys(b).sort().join() !== Object.keys(keys).sort().join() || !Object.entries(keys).every(([k, ok]) => ok(b[k]))) throw error(400, 'bad_request');
+  return b;
+}
+const isExam = (v) => typeof v === 'string' && EXAM.test(v);
+const act = (action, change, bucket) => async (request, m, env) => {
+  const user = await gate(request, env, bucket), id = m[1] ? Number(m[1]) : null;
+  const about = await change({ request, env, user, id, run: id ? await S.getRun(env, id) : null, now: clock(env) });
+  await audit(env, user.id, `necta.${action}`, about?.target ?? (id ? (await S.getRun(env, id))?.exam : null), about?.detail ?? (id ? { run: id } : {}));
+  return about?.answer ? json(about.answer) : state(env);
+};
+const notNow = async (p) => { try { await p; } catch { throw error(409, 'not_now'); } };
+
+export const nectaRoute = async (request, _m, env) => { await gate(request, env); return state(env); };
+const check = act('checked', async ({ env, user, now }) => {
+  const ticket = await askCheck(env, now, user.id);
+  if (!ticket) throw error(409, await S.downloads(env, now) ? 'download_running' : 'check_running');
+  try { const r = await env.NECTA.fetch(`${site(env)}/necta-run/check/${ticket}/go`, { method: 'POST', signal: AbortSignal.timeout(22e3) }); if (!r.ok) throw new Error(String(r.status)); await r.arrayBuffer(); } catch { await checkFailed(env, ticket, clock(env)); }
+}, 'nectacheck');
+const auto = act('quiet_check', async ({ request, env }) => {
+  const { on } = await body(request, { on: (v) => typeof v === 'boolean' });
+  await env.DB.prepare('UPDATE necta_check SET auto = ? WHERE id = 1').bind(on ? 1 : 0).run();
+  return { detail: { on } };
+});
+const put = (action, sql) => act(action, async ({ request, env, now }) => {
+  const { exam } = await body(request, { exam: isExam });
+  if (!(await env.DB.prepare(sql).bind(...(sql.includes('?2') ? [exam, now] : [exam])).run()).meta.changes) throw error(404, 'not_found');
+  return { target: exam };
+});
+const ignore = put('ignored', 'UPDATE necta_found SET ignored_at = ?2 WHERE exam = ?1');
+const restore = put('restored', 'UPDATE necta_found SET ignored_at = NULL WHERE exam = ?1');
+const start = act('started', async ({ request, env, user, now }) => {
+  const { exam } = await body(request, { exam: isExam });
+  const f = await env.DB.prepare('SELECT * FROM necta_found WHERE exam = ? AND ignored_at IS NULL').bind(exam).first();
+  if (!f) throw error(404, 'not_found');
+  if (!supported(exam, f.address)) throw error(409, 'not_supported');
+  try { await S.startRun(env, { exam, address: f.address, by: user.id }, now); } catch (e) { if (/already active/.test(e.message)) throw error(409, 'run_active'); throw e; }
+  return { target: exam };
+});
+const pause = act('paused', ({ env, id, now }) => notNow(S.pauseRun(env, id, now)));
+/** What an earlier stop left behind: a later stop must not show its report. */
+const forget = async (env, id) => { const { objects } = await env.WORK.list({ prefix: `runs/${id}/out/` }); await env.WORK.delete([`runs/${id}/unknown-layout.txt`, ...objects.map((o) => o.key)]); };
+const resume = act('resumed', async ({ env, id, now }) => { await notNow(S.resumeRun(env, id, now)); await forget(env, id); });
+const cancel = act('cancelled', ({ env, id, now }) => notNow(S.cancelRun(env, id, now)));
+const accept = act('number_confirmed', async ({ request, env, id, now }) => {
+  const { total } = await body(request, { total: (v) => Number.isInteger(v) && v > 0 });
+  await notNow(S.acceptNumber(env, id, total, now));
+  await forget(env, id);
+  return { detail: { run: id, schools: total } };
+});
+const cover = act('another_cover', async ({ env, id, now }) => {
+  const job = await S.nextCover(env, id, now);
+  if (!job) throw error(409, 'not_now');
+  try { await (env.NECTA_PREPARE || startPreparation)(env, { id, job }); } catch { /* the downloader asks again when the preparation stays silent */ }
+});
+const preview = act('preview_opened', async ({ env, id, run, now }) => {
+  const r = run?.state === 'ready to preview' ? await resultOf(env, run) : null;
+  if (!r) throw error(409, 'not_now');
+  if (!run.preview || run.preview_until < now + 3600e3) await env.DB.prepare('UPDATE necta_runs SET preview = ?, preview_until = ? WHERE id = ? AND preview IS ?').bind(newToken(), now + PREVIEW_MS, id, run.preview).run();
+  // read again: of two presses at once only one made the address, and both must hand out that one
+  run = await env.DB.prepare("UPDATE necta_runs SET opened = 1 WHERE id = ? AND state = 'ready to preview' AND result = ? AND preview IS NOT NULL RETURNING *").bind(id, run.result).first();
+  if (!run) throw error(409, 'not_now');
+  const [cat, year] = run.exam.split('-'), at = `${site(env)}/necta-run/p/${run.preview}`;
+  return { answer: { url: `${at}/post/`, school: `${at}/results/${cat}/${r.school}/${year}/`, until: run.preview_until } };
+});
+const publish = act('published', async ({ request, env, run }) => {
+  const { hash } = await body(request, { hash: (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) });
+  if (!env.NECTA_PUBLISH) throw error(503, 'publish_off'); // Phase 4
+  if (run?.state !== 'ready to preview') throw error(409, 'not_now');
+  if (!run.opened) throw error(409, 'not_opened');
+  if ((await resultOf(env, run))?.hash !== hash) throw error(409, 'changed');
+  await env.NECTA_PUBLISH('publish', run);
+});
+const takeOff = act('taken_off', async ({ env, run }) => {
+  if (!env.NECTA_PUBLISH) throw error(503, 'publish_off');
+  if (run?.state !== 'live') throw error(409, 'not_now');
+  await env.NECTA_PUBLISH('take off', run);
+});
+async function report(request, m, env) {
+  await gate(request, env);
+  const run = await S.getRun(env, Number(m[1])), text = run && await reportOf(env, run);
+  return text ? json({ text }) : error(404, 'not_found');
+}
+async function picture(request, m, env) {
+  await gate(request, env);
+  const run = await S.getRun(env, Number(m[1])), slug = run && `necta-${run.exam.replace('-', '-results-')}`;
+  const b = run?.result ? await fileOf(env, run, 'files', m[2] === 'cover' ? `assets/posts/${slug}.webp` : `assets/share/post-${slug}.jpg`) : null;
+  if (!b) return error(404, 'not_found');
+  let s = '';
+  for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
+  return json({ type: m[2] === 'cover' ? 'image/webp' : 'image/jpeg', data: btoa(s) });
+}
+
+const one = (rest) => new RegExp(`^/v1/necta/runs/([1-9][0-9]{0,8})/${rest}$`);
+export const NECTA_ROUTES = [
+  ['GET', /^\/v1\/necta$/, nectaRoute],
+  ['POST', /^\/v1\/necta\/check$/, check],
+  ['POST', /^\/v1\/necta\/auto$/, auto],
+  ['POST', /^\/v1\/necta\/ignore$/, ignore],
+  ['POST', /^\/v1\/necta\/restore$/, restore],
+  ['POST', /^\/v1\/necta\/runs$/, start],
+  ['POST', one('pause'), pause],
+  ['POST', one('resume'), resume],
+  ['POST', one('cancel'), cancel],
+  ['POST', one('accept'), accept],
+  ['POST', one('cover'), cover],
+  ['POST', one('preview'), preview],
+  ['POST', one('publish'), publish],
+  ['POST', one('take-off'), takeOff],
+  ['GET', one('report'), report],
+  ['GET', one('picture/(cover|share)'), picture],
+];

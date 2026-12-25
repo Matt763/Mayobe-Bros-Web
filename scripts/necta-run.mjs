@@ -257,6 +257,17 @@ export async function prepare(opts) {
       return send;
     });
     report.files = changed;
+    // what the private preview and the app show (necta-worker/src/preview.js, cms-worker/src/necta.js)
+    fs.rmSync(path.join(dir, 'preview'), { recursive: true, force: true }); fs.mkdirSync(path.join(dir, 'preview'));
+    const made = [`post/educational/results/${slug}/index.html`].find((f) => fs.existsSync(path.join(site, f)));
+    if (!made) throw new Error('The finished page was not made');
+    const html = fs.readFileSync(path.join(site, made), 'utf8'), plain = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    fs.writeFileSync(path.join(dir, 'preview', 'post.html'), html); fs.copyFileSync(path.join(dir, 'registry.json'), path.join(dir, 'preview', 'registry.json'));
+    report.page = { title: plain(/<title>([^<]*)<\/title>/.exec(html)[1]), description: plain(/<meta name="description" content="([^"]*)"/.exec(html)[1]), address: `/${made.replace(/index\.html$/, '')}` };
+    const sum = (x) => Object.values(x.columns).reduce((a, b) => a + b, 0);
+    report.now = { schools: got.done, pupils: report.compared.pupils, pass: now.pass };
+    report.last = before ? { year: last.year, schools: last.total, pupils: sum(before), pass: before.pass } : null;
+    report.school = [...now.files].sort((a, b) => b[1].length - a[1].length)[0][0]; // the largest one, for the preview's school page
     add(C.checkCover(fs.readFileSync(path.join(dir, 'site/assets/posts', `${slug}.webp`)), fs.readFileSync(path.join(dir, 'site/content/posts', `${slug}.md`), 'utf8'), cat, year)) || (() => { throw new Attention(checks.at(-1).text); })();
     await step('Making the school pages', async () => {
       fs.rmSync(path.join(dir, 'pages'), { recursive: true, force: true });
