@@ -100,7 +100,7 @@
   },
 
   "ads": {
-    "on": false,
+    "on": true,
     "layout": "auto",
     "amount": "balanced",
     "pages": {
