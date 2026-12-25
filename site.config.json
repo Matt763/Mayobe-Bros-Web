@@ -103,43 +103,184 @@
     "on": false,
     "layout": "auto",
     "amount": "balanced",
-    "pages": { "post": false, "home": false, "listing": false, "page": false, "papers": false, "legal": false },
+    "pages": {
+      "post": true,
+      "home": false,
+      "listing": false,
+      "page": false,
+      "papers": false,
+      "legal": false
+    },
     "pool": [
-      {"network": "adsterra", "format": "banner", "key": "9236d1df32b47537f925c72a11e95aec", "host": "bauval.org", "path": "22/9236d1df32b47537f925c72a11e95aec", "width": 320, "height": 50},
-      {"network": "adsterra", "format": "banner", "key": "bc95af13799e8379fdf4075ac95c8e91", "host": "bauval.org", "path": "22/bc95af13799e8379fdf4075ac95c8e91", "width": 728, "height": 90},
-      {"network": "adcash", "format": "banner", "zone": "12594042", "width": 300, "height": 250},
-      {"network": "adcash", "format": "banner", "zone": "12594050", "width": 300, "height": 250},
-      {"network": "adsterra", "format": "banner", "key": "a41500eb3e096b2444cb6de2f25a6046", "host": "bauval.org", "path": "22/a41500eb3e096b2444cb6de2f25a6046", "width": 300, "height": 250},
-      {"network": "adcash", "format": "banner", "zone": "12594054", "width": 300, "height": 250},
-      {"network": "adcash", "format": "banner", "zone": "12594058", "width": 300, "height": 250},
-      {"network": "adsterra", "format": "native", "key": "4d1ca0bdcf798efba716d7491b1a3cc6", "host": "bauval.org", "path": "21/4d1ca0bdcf798efba716d7491b1a3cc6"},
-      {"network": "adsterra", "format": "banner", "key": "78962b765908956837bb0a297a8fb002", "host": "bauval.org", "path": "22/78962b765908956837bb0a297a8fb002", "width": 160, "height": 600}
+      {
+        "network": "adsterra",
+        "format": "banner",
+        "key": "9236d1df32b47537f925c72a11e95aec",
+        "host": "bauval.org",
+        "path": "22/9236d1df32b47537f925c72a11e95aec",
+        "width": 320,
+        "height": 50
+      },
+      {
+        "network": "adsterra",
+        "format": "banner",
+        "key": "bc95af13799e8379fdf4075ac95c8e91",
+        "host": "bauval.org",
+        "path": "22/bc95af13799e8379fdf4075ac95c8e91",
+        "width": 728,
+        "height": 90
+      },
+      {
+        "network": "adcash",
+        "format": "banner",
+        "zone": "12594042",
+        "width": 300,
+        "height": 250
+      },
+      {
+        "network": "adcash",
+        "format": "banner",
+        "zone": "12594050",
+        "width": 300,
+        "height": 250
+      },
+      {
+        "network": "adsterra",
+        "format": "banner",
+        "key": "a41500eb3e096b2444cb6de2f25a6046",
+        "host": "bauval.org",
+        "path": "22/a41500eb3e096b2444cb6de2f25a6046",
+        "width": 300,
+        "height": 250
+      },
+      {
+        "network": "adcash",
+        "format": "banner",
+        "zone": "12594054",
+        "width": 300,
+        "height": 250
+      },
+      {
+        "network": "adcash",
+        "format": "banner",
+        "zone": "12594058",
+        "width": 300,
+        "height": 250
+      },
+      {
+        "network": "adsterra",
+        "format": "native",
+        "key": "4d1ca0bdcf798efba716d7491b1a3cc6",
+        "host": "bauval.org",
+        "path": "21/4d1ca0bdcf798efba716d7491b1a3cc6"
+      },
+      {
+        "network": "adsterra",
+        "format": "banner",
+        "key": "78962b765908956837bb0a297a8fb002",
+        "host": "bauval.org",
+        "path": "22/78962b765908956837bb0a297a8fb002",
+        "width": 160,
+        "height": 600
+      }
     ],
     "units": {
-      "postTop": { "phone": null, "desktop": null },
-      "postText": { "phone": null, "desktop": null },
-      "postEnd": { "phone": null, "desktop": null },
-      "sideTop": { "phone": null, "desktop": null },
-      "sideMiddle": { "phone": null, "desktop": null },
-      "sideLow": { "phone": null, "desktop": null },
-      "sideEnd": { "phone": null, "desktop": null },
-      "homeTop": { "phone": null, "desktop": null },
-      "homeMid": { "phone": null, "desktop": null },
-      "listTop": { "phone": null, "desktop": null },
-      "listEnd": { "phone": null, "desktop": null },
-      "pageEnd": { "phone": null, "desktop": null },
-      "papersTop": { "phone": null, "desktop": null },
-      "papersEnd": { "phone": null, "desktop": null },
-      "legalEnd": { "phone": null, "desktop": null }
+      "postTop": {
+        "phone": null,
+        "desktop": null
+      },
+      "postText": {
+        "phone": null,
+        "desktop": null
+      },
+      "postEnd": {
+        "phone": null,
+        "desktop": null
+      },
+      "sideTop": {
+        "phone": null,
+        "desktop": null
+      },
+      "sideMiddle": {
+        "phone": null,
+        "desktop": null
+      },
+      "sideLow": {
+        "phone": null,
+        "desktop": null
+      },
+      "sideEnd": {
+        "phone": null,
+        "desktop": null
+      },
+      "homeTop": {
+        "phone": null,
+        "desktop": null
+      },
+      "homeMid": {
+        "phone": null,
+        "desktop": null
+      },
+      "listTop": {
+        "phone": null,
+        "desktop": null
+      },
+      "listEnd": {
+        "phone": null,
+        "desktop": null
+      },
+      "pageEnd": {
+        "phone": null,
+        "desktop": null
+      },
+      "papersTop": {
+        "phone": null,
+        "desktop": null
+      },
+      "papersEnd": {
+        "phone": null,
+        "desktop": null
+      },
+      "legalEnd": {
+        "phone": null,
+        "desktop": null
+      }
     },
-    "side": { "phone": ["middle"], "desktop": ["top", "end"] },
+    "side": {
+      "phone": [
+        "middle"
+      ],
+      "desktop": [
+        "top",
+        "end"
+      ]
+    },
     "auto": {
-      "socialBar": { "on": false, "tag": null },
-      "popunder": { "on": false, "tag": null },
-      "autotag": { "on": false, "tag": null },
-      "other": { "on": false, "tag": null }
+      "socialBar": {
+        "on": false,
+        "tag": null
+      },
+      "popunder": {
+        "on": false,
+        "tag": null
+      },
+      "autotag": {
+        "on": false,
+        "tag": null
+      },
+      "other": {
+        "on": false,
+        "tag": null
+      }
     },
-    "video": { "on": false, "tag": null, "skipAfter": 5, "everyMinutes": 10, "perVisit": 3, "minSeconds": 60 },
+    "video": {
+      "on": false,
+      "tag": null,
+      "skipAfter": 5,
+      "everyMinutes": 10,
+      "perVisit": 3,
+      "minSeconds": 60
+    },
     "verify": []
   },
 
