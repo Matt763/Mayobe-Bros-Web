@@ -72,29 +72,24 @@ export function buildPaperPages(manifest) {
 /* ---------------------------------------------------------------- facts read from the papers */
 const times = (page) => [...new Set(page.papers.map((p) => p.facts?.time).filter(Boolean))];
 const insOf = (p) => (p.facts?.ins || []).filter((x) => typeof x === 'string' && x.length >= 12);
-/** How many different things a row tells us: the paper itself (pages, language, time, date, code, sections, question count, marks, printed instructions), and its solution. */
-export const factCount = (p) => {
-  const f = p.facts || {};
-  return [p.pages, f.lang, f.time, f.date, f.code, f.sections && f.sections.length, f.questions, f.marks, insOf(p).length >= 2, p.sol].filter(Boolean).length;
-};
 /**
- * A subject-year page is worth indexing when its best paper gives at least four facts, one of them the time or the printed instructions (SEO research
- * 2026-11-29: a page that only repeats its siblings is a thin page; it stays noindex, follow and out of the sitemap until the facts arrive). The facts of a row
- * without a paper were read from the solution's own copy of the paper's heading and count the same way. `indexFrom`
- * (site.config.json pastPapers.indexFrom) lets the owner start with the newest years: older years are noindex until it is lowered.
+ * Every subject-year page may be indexed, with or without a solution (owner, 2026-12-25; before that a page whose paper gave fewer than four facts stayed
+ * noindex: 15 of 1,473 pages). `indexFrom` (site.config.json pastPapers.indexFrom) can still hold older years back.
  */
-export const isRich = (page, indexFrom = 0) => page.year >= (Number(indexFrom) || 0) && page.papers.some((p) => factCount(p) >= 4 && (p.facts?.time || insOf(p).length >= 2));
+export const isOpen = (page, indexFrom = 0) => page.year >= (Number(indexFrom) || 0);
 
 /* ---------------------------------------------------------------- titles and descriptions
    Patterns from the SEO research (docs/past-papers-publishing.md, "Search engines"): the subject leads on a subject page, the exam leads on a hub or a year,
    the year comes last, the level is said in words (Form Four). A page without a solution says "no answers". A page with solutions says so in English and Swahili
    ("solutions", "majibu": people search "csee 2023 physics past paper with solutions"): "with Solutions" when every paper has one, else the number of solutions. */
-// Swahili words people search with (owner's request 2026-11-29: Swahili and English keywords in the titles)
+// Swahili words people search with (owner's request 2026-11-29: Swahili and English keywords in the titles; 2026-12-25: in EVERY title of a subject page,
+// always with the subject and, on a subject-year page, the year). So each list of title forms below holds only mixed titles, longest first; a long subject
+// name takes the last (shortest) one even when it passes 60 characters.
 export const SW = { csee: 'Kidato cha Nne', acsee: 'Kidato cha Sita', ftna: 'Kidato cha Pili', psle: 'Darasa la Saba', qt: 'Qualifying Test', gatce: 'Ualimu', dsee: 'Ualimu', dtee: 'Ualimu' };
 export const SOURCE_LINE = 'Source: examination paper set by the National Examinations Council of Tanzania (NECTA), retyped by Mayobe Bros. Copyright NECTA.';
 const firstFit = (cands, max) => cands.find((c) => c.length <= max) || cands[cands.length - 1];
 /** The first form of the name whose title fits in 60 characters; the shortest title of the last form is used even when longer (head() then drops the brand). */
-const titleFor = (forms, make, shortest) => { for (const f of forms) for (const c of make(f)) if (c.length <= 60) return c; const last = make(forms[forms.length - 1]); return last[shortest ?? last.length - 1]; };
+const titleFor = (forms, make) => { for (const f of forms) for (const c of make(f)) if (c.length <= 60) return c; return make(forms[forms.length - 1]).at(-1); };
 const fits = (tries) => tries.find((d) => d.length >= 70 && d.length <= 160);
 const PRIORITY = ['Physics', 'Chemistry', 'Biology', 'Basic Mathematics', 'Mathematics', 'English', 'Kiswahili', 'History', 'Geography'];
 
@@ -131,8 +126,8 @@ export function subjectYearMeta(page, opts = {}) {
   const ex = EXAMS[page.exam];
   const forms = nameForms(page.name);
   if (page.count.solutions) return solvedYearMeta(page, ex, forms, opts);
-  const make = (name) => [`${name} ${page.year} Past Paper | Mtihani wa Zamani ${ex.abbr} ${SW[page.exam]}`, `${name} ${page.year} Past Paper | Mtihani ${ex.abbr} ${SW[page.exam]}`, `${name} ${page.year} Past Paper: ${ex.abbr} ${ex.who} (NECTA)`, `${name} ${page.year} Past Paper: ${ex.abbr} ${ex.who}`, `${name} ${page.year} Past Paper: ${ex.abbr}`, `${name} ${page.year} Past Paper`];
-  const title = titleFor(forms, make, 3);
+  const make = (name) => [`${name} ${page.year} Past Paper | Mtihani wa Zamani ${ex.abbr} ${SW[page.exam]}`, `${name} ${page.year} Past Paper | Mtihani ${ex.abbr} ${SW[page.exam]}`, `${name} ${page.year} Past Paper | Mtihani wa Zamani ${ex.abbr}`, `${name} ${page.year} Past Paper | Mtihani ${ex.abbr}`];
+  const title = titleFor(forms, make);
   const shown = forms[forms.length - 1];
   const h1 = `${page.name} ${page.year} Past Paper (${ex.abbr}, ${ex.who}) | Mtihani wa Zamani ${SW[page.exam]}`;
   const one = page.papers.length === 1 ? page.papers[0] : null;
@@ -145,7 +140,7 @@ export function subjectYearMeta(page, opts = {}) {
     `Read the ${page.year} ${ex.abbr} ${shown} paper online. ${tail}`,
   ];
   const description = fits(tries) || tries[2].slice(0, 160);
-  return { title, h1, description, indexable: isRich(page, opts.indexFrom) };
+  return { title, h1, description, indexable: isOpen(page, opts.indexFrom) };
 }
 // what a description says after the colon: the time, then the questions (one row) or the pages of the papers
 function factBits(page, withPages = true) {
@@ -162,8 +157,8 @@ function solvedYearMeta(page, ex, forms, opts) {
   const chipsOf = (rows) => (rows.length === 1 && rows[0].chip === 'Paper' ? '' : ` (${rows.map((p) => p.chip).join(', ')})`);
   const phrase = kind === 'full' ? ['with Solutions', '& Solutions'] : [`and ${S}`, `& ${S}`];
   const title = titleFor(forms, kind === 'solutions'
-    ? (n) => [`${n} ${y} Past Paper Solutions | Majibu ${A} ${sw}`, `${n} ${y} Past Paper Solutions | Majibu ya Mtihani ${A}`, `${n} ${y} Past Paper Solutions | Majibu ${A}`, `${n} ${y} Past Paper Solutions: ${A}`, `${A} ${n} ${y} Paper Solutions`, `${A} ${n} ${y} Solutions`]
-    : (n) => [...phrase.map((w) => `${n} ${y} ${PP} ${w} | Majibu ${A}`), ...phrase.map((w) => `${n} ${y} ${PP} ${w}: ${A}`), `${A} ${n} ${y} ${papers === 1 ? 'Paper' : 'Papers'} ${phrase[1]}`, `${A} ${n} ${y} ${phrase[0]}`]);
+    ? (n) => [`${n} ${y} Past Paper Solutions | Majibu ${A} ${sw}`, `${n} ${y} Past Paper Solutions | Majibu ya Mtihani ${A}`, `${n} ${y} Past Paper Solutions | Majibu ${A}`]
+    : (n) => phrase.map((w) => `${n} ${y} ${PP} ${w} | Majibu ${A}`));
   const h1 = kind === 'solutions' ? `${page.name} ${y} Past Paper Solutions (${A}, ${ex.who}) | Majibu ya Mtihani ${sw}`
     : `${page.name} ${y} ${PP} ${phrase[0]} (${A}, ${ex.who}) | ${papers === 1 ? 'Mtihani' : 'Mitihani'} na Majibu ${sw}`;
   const bits = factBits(page, false), more = bits.length ? `: ${bits.join(', ')}` : '';
@@ -180,15 +175,15 @@ function solvedYearMeta(page, ex, forms, opts) {
     const counts = `${plural(papers, 'question paper', 'question papers')} and ${sols} by Mayobe Bros`;
     tries = [`Read the ${y} ${A} ${shown} past ${noun} online: ${counts}${bits.length && times(page).length === 1 ? `, ${bits[0]}` : ''}. ${read}`, `Read the ${y} ${A} ${shown} past ${noun} online: ${counts}. ${read}`];
   }
-  return { title, h1, description: fits(tries) || tries[tries.length - 1].slice(0, 160), indexable: isRich(page, opts.indexFrom) };
+  return { title, h1, description: fits(tries) || tries[tries.length - 1].slice(0, 160), indexable: isOpen(page, opts.indexFrom) };
 }
 export function subjectHubMeta(hub) {
   const ex = EXAMS[hub.exam];
   const forms = nameForms(hub.name);
   const span = hub.first === hub.last ? `${hub.first}` : `${hub.first} to ${hub.last}`;
   if (hub.count.solutions) return solvedHubMeta(hub, ex, forms, span);
-  const make = (name) => [`${ex.abbr} ${name} Past Papers ${span} | Mitihani ya Zamani ${SW[hub.exam]}`, `${ex.abbr} ${name} Past Papers | Mitihani ya Zamani ${SW[hub.exam]}`, `${ex.abbr} ${name} Past Papers ${span} (${ex.who}, NECTA)`, `${ex.abbr} ${name} Past Papers ${span} (${ex.who})`, `${ex.abbr} ${name} Past Papers ${span}`, `${ex.abbr} ${name} Past Papers`];
-  const title = titleFor(forms, make, 3);
+  const make = (name) => [`${ex.abbr} ${name} Past Papers ${span} | Mitihani ya Zamani ${SW[hub.exam]}`, `${ex.abbr} ${name} Past Papers | Mitihani ya Zamani ${SW[hub.exam]}`, `${ex.abbr} ${name} Past Papers ${span} | Mitihani ya Zamani`, `${ex.abbr} ${name} Past Papers ${span} | Mitihani`, `${ex.abbr} ${name} Past Papers | Mitihani ya Zamani`, `${ex.abbr} ${name} Past Papers | Mitihani`];
+  const title = titleFor(forms, make);
   const shown = forms[forms.length - 1];
   const h1 = `${ex.abbr} ${hub.name} Past Papers, ${span} | Mitihani ya Zamani ${SW[hub.exam]}`;
   const tries = [
@@ -204,11 +199,11 @@ function solvedHubMeta(hub, ex, forms, span) {
   const A = ex.abbr, sw = SW[hub.exam], shown = forms[forms.length - 1], sols = plural(hub.count.solutions, 'solution', 'solutions'), solved = yearsText(hub.solutionYears);
   const indexable = hub.years.length >= 3, apart = hub.years.length > 1 ? ', each year on its own page' : '';
   if (!hub.count.papers) {
-    const title = titleFor(forms, (n) => [`${A} ${n} Past Paper Solutions ${span} | Majibu ${sw}`, `${A} ${n} Past Paper Solutions | Majibu ${sw}`, `${A} ${n} Past Paper Solutions ${span}`, `${A} ${n} Past Paper Solutions`, `${A} ${n} Solutions`]);
+    const title = titleFor(forms, (n) => [`${A} ${n} Past Paper Solutions ${span} | Majibu ${sw}`, `${A} ${n} Past Paper Solutions | Majibu ${sw}`, `${A} ${n} Past Paper Solutions ${span} | Majibu`, `${A} ${n} Past Paper Solutions | Majibu`]);
     const tries = [`${sols} by Mayobe Bros to the ${A} ${shown} papers of ${solved}, question by question${apart}. Soma majibu mtandaoni.`, `${sols} by Mayobe Bros to the ${A} ${shown} papers of ${solved}, question by question. Soma majibu mtandaoni.`];
     return { title, h1: `${A} ${hub.name} Past Paper Solutions, ${span} | Majibu ya Mitihani ${sw}`, description: fits(tries) || tries[1], indexable };
   }
-  const title = titleFor(forms, (n) => [`${A} ${n} Past Papers and Solutions | Majibu ${sw}`, `${A} ${n} Past Papers & Solutions | Majibu ${sw}`, `${A} ${n} Past Papers and Solutions | Majibu`, `${A} ${n} Past Papers & Solutions | Majibu`, `${A} ${n} Past Papers & Solutions`, `${A} ${n} Papers & Solutions`]);
+  const title = titleFor(forms, (n) => [`${A} ${n} Past Papers and Solutions | Majibu ${sw}`, `${A} ${n} Past Papers & Solutions | Majibu ${sw}`, `${A} ${n} Past Papers and Solutions | Majibu`, `${A} ${n} Past Papers & Solutions | Majibu`]);
   const from = `${hub.paperYears.length > 1 ? 'from' : 'of'} ${spanOf(hub.paperYears)}`, papers = plural(hub.papers, 'paper', 'papers');
   const tries = [
     `${A} ${shown} past papers ${from} (${papers}) and solutions for ${solved}${apart}. Soma mitihani na majibu mtandaoni.`,

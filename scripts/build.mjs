@@ -165,7 +165,7 @@ function resultsDataset(id) {
   try {
     const j = JSON.parse(fs.readFileSync(path.join(ROOT, 'results-data', id, 'meta.json'), 'utf8'));
     if (Number.isInteger(j.total) && Number.isInteger(j.online) && /^\d{4}-\d{2}-\d{2}$/.test(j.verified || '')) {
-      live = { total: j.total, online: j.online, verified: j.verified, ...(/maktaba\.tetea\.org/.test(j.ut || '') ? { mirror: true } : {}), ...(/web\.archive\.org/.test(j.ut || '') ? { archive: true } : {}), ...(/^[0-9a-f]{6,16}$/.test(j.key || '') ? { key: j.key } : {}) };
+      live = { total: j.total, online: j.online, verified: j.verified, ...(/maktaba\.tetea\.org/.test(j.ut || '') ? { mirror: true } : {}), ...(/web\.archive\.org/.test(j.ut || '') ? { archive: true } : {}), ...(/^[0-9a-f]{6,16}$/.test(j.key || '') ? { key: j.key + (j.pm ? '1' : '') } : {}) }; // the PREM switch is part of the ?v= tag: turning it on must not wait for a cached meta.json
       // centres with results here, per first letter (the "Browse A to Z" links); the same rule as the Worker's lists
       const letters = {};
       for (const r of decodeList(JSON.parse(fs.readFileSync(path.join(ROOT, 'results-data', id, 'list.json'), 'utf8')), j.kind)) if (r[2]) { const L = letterOf(r[1]); letters[L] = (letters[L] || 0) + 1; }

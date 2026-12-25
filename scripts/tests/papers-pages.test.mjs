@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildPaperPages, subjectYearMeta, subjectHubMeta, yearPostMeta, isRich, factCount, yearsText } from '../lib/papers-pages.mjs';
+import { buildPaperPages, subjectYearMeta, subjectHubMeta, yearPostMeta, isOpen, yearsText } from '../lib/papers-pages.mjs';
 import { SOLUTIONS_LINE } from '../lib/papers-app.mjs';
 import { papersDataset } from '../lib/papers-count.mjs';
 
@@ -72,7 +72,7 @@ test('a subject-year page: one h1, its own canonical, title and description in r
     assert.match(html, /<ol>.*Past papers.*<\/ol>/s, 'visible breadcrumb');
     assert.ok(!/Original scan|data-kind=/i.test(html));
     assert.ok(!/href="[^"]*\.pdf/i.test(html) && !/\sstyle="/.test(html));
-    assert.equal(/<meta name="robots" content="noindex/.test(html), !meta.indexable, `${pg.path} (${kind}): robots follows the facts rule`);
+    assert.equal(/<meta name="robots" content="noindex/.test(html), !meta.indexable, `${pg.path} (${kind}): robots follows the index rule`);
     const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((x) => x[1]);
     assert.equal(new Set(ids).size, ids.length, `${pg.path} ids unique`);
     assert.match(html, /"@type":"BreadcrumbList"/);
@@ -168,20 +168,22 @@ test('/past-papers/ and /past-papers/<exam>/ are stubs to the label and section 
   assert.match(read('past-papers/dsee/index.html'), /examination-past-papers\/teachers-education\//);
 });
 
-test('the index rule: a page needs four facts, one of them the time or the instructions; indexFrom can hold back older years', () => {
-  const p = (facts, pages = 3) => ({ year: 2010, papers: [{ pages, facts }] });
-  assert.equal(isRich(p({ lang: 'en', time: '3 Hours', code: '031' })), true);
-  assert.equal(isRich(p({ lang: 'en', code: '031' })), false, 'no time and no instructions');
-  assert.equal(isRich(p({ time: '3 Hours' }, 0)), false, 'three facts');
-  assert.equal(isRich(p({ lang: 'en', time: '3 Hours', code: '031' }), 2015), false, 'older than indexFrom');
-  assert.equal(factCount({ pages: 4, facts: { lang: 'en', time: '2 Hours', sections: ['A', 'B'], ins: ['Answer all questions.', 'Write clearly on every page.'] } }), 5);
-  // a solution is one more fact; the time or the instructions are still needed, whether they were read from the paper or from its solution's own copy
-  const sol = { file: 'x', pages: 9 };
-  const only = (facts) => ({ year: 2024, papers: [{ pages: 0, sol, ...(facts ? { facts } : {}) }] });
-  assert.equal(factCount({ pages: 4, facts: { time: '2 Hours' }, sol }), 3);
-  assert.equal(isRich(only()), false, 'a solution alone, with no facts read from it');
-  assert.equal(isRich(only({ lang: 'en', time: '3 Hours', code: '031' })), true, 'facts read from the solution count the same way');
-  assert.equal(isRich(only({ lang: 'en', code: '031', questions: 14 })), false, 'no time and no instructions');
+test('the index rule (owner, 2026-12-25): every subject-year page may be indexed; only indexFrom can hold back older years', () => {
+  assert.equal(isOpen({ year: 2010 }), true);
+  assert.equal(isOpen({ year: 2010 }, 2015), false, 'older than indexFrom');
+  assert.equal(isOpen({ year: 2015 }, 2015), true);
+  assert.deepEqual(built.pages.filter((p) => p.year >= (Number(indexFrom) || 0) && /<meta name="robots" content="noindex/.test(read(file(p.path)))).map((p) => p.path), []);
+});
+
+test('every title of a subject page mixes English and Swahili and names the exam; a subject-year title also has the year', () => {
+  const sw = /Mtihani|Mitihani|Majibu/;
+  for (const pg of built.pages) {
+    const m = subjectYearMeta(pg);
+    assert.match(m.title, sw, `${pg.path}: ${m.title}`); assert.match(m.title, /Past Paper/, m.title);
+    assert.ok(m.title.includes(String(pg.year)) && m.title.includes(pg.exam.toUpperCase()), `${pg.path}: ${m.title}`);
+    if (solsOf(pg.papers).length) assert.match(m.title, /Solution.*\| Majibu/, `${pg.path}: ${m.title}`);
+  }
+  for (const h of built.hubs) { const m = subjectHubMeta(h); assert.match(m.title, sw, `${h.path}: ${m.title}`); }
 });
 
 test('QR codes: the address on every stamped paper and solution is the page that lists exactly that file', (t) => {
