@@ -1,0 +1,12 @@
+{
+  // The local proof only (necta-worker/dev/proof.mjs). Never deployed: STAND_IN takes every request that would go to NECTA or GitHub.
+  "name": "mayobe-necta",
+  "main": "../src/index.js",
+  "compatibility_date": "2026-11-01",
+  "triggers": { "crons": ["* * * * *"] },
+  "workflows": [{ "name": "necta-download", "binding": "DOWNLOAD", "class_name": "Download" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "proof", "database_id": "proof", "migrations_dir": "../../cms-worker/migrations" }],
+  "r2_buckets": [{ "binding": "WORK", "bucket_name": "proof-work" }],
+  "services": [{ "binding": "CMS", "service": "necta-stand-in", "entrypoint": "NectaPort" }, { "binding": "STAND_IN", "service": "necta-stand-in" }],
+  "vars": { "GH_OWNER": "owner", "GH_REPO": "site", "GH_REPO_ID": "4242" }
+}

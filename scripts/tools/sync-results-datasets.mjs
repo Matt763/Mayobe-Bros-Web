@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Adds a `resultsData.datasets` entry to site.config.json for every exam folder in results-data/ that has no entry yet
 // and that is at least 97% downloaded (the entry is what turns a results post from "being added" into the search app). Existing entries are never changed.
-//   node scripts/tools/sync-results-datasets.mjs [--dry]
+//   node scripts/tools/sync-results-datasets.mjs [--dry] [--work ~/necta-work]
 // `official` = NECTA's own results list for that exam (https://www.necta.go.tz/results/view/<exam>), or, for the 2026 diploma exams that
 // only matokeo.necta.go.tz publishes, their index page. Remove an exam from `resultsData.unavailable` if it is there and now has data.
 import fs from 'node:fs';
@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const dry = process.argv.includes('--dry');
+const wi = process.argv.indexOf('--work');
+const work = wi > 0 ? path.resolve(process.argv[wi + 1]) : path.join(os.homedir(), 'necta-work');
 const cfgFile = path.join(ROOT, 'site.config.json');
 let text = fs.readFileSync(cfgFile, 'utf8');
 const cfg = JSON.parse(text);
@@ -25,7 +27,7 @@ const ids = fs.readdirSync(path.join(ROOT, 'results-data'))
     // a centre whose page is blank at the source ("no candidates found") has nothing to download, so it counts as accounted for
     // (same rule as results-refresh.mjs; CSEE 2003 has 1,253 pages with results and 41 blank ones)
     let empty = 0;
-    try { empty = Object.values(JSON.parse(fs.readFileSync(path.join(os.homedir(), 'necta-work', 'status', `${d}.json`), 'utf8')).failedList || {}).filter((v) => v && v.reason === 'no candidates found').length; } catch { /* no status file: no blank pages counted */ }
+    try { empty = Object.values(JSON.parse(fs.readFileSync(path.join(work, 'status', `${d}.json`), 'utf8')).failedList || {}).filter((v) => v && v.reason === 'no candidates found').length; } catch { /* no status file: no blank pages counted */ }
     const ok = m.total > 0 && (m.online + empty) / m.total >= 0.97;
     if (!ok) console.log(`skipped ${d}: ${m.online} of ${m.total} centres have results so far`);
     return ok;

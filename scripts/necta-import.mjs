@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Polite, resumable importer of NECTA exam results (onlinesys / matokeo / the maktaba.tetea.org mirror).
 //   node scripts/necta-import.mjs --exam csee-2025 [--limit N] [--codes S0195,S5405] [--workers N] [--delay MS]
+//                                  [--index URL]   (the address NECTA links now: a new exam-year, or one that has moved)
 //                                  [--dry] [--reparse] [--retry-failed] [--work DIR] [--legacy DIR]
 //   node scripts/necta-import.mjs --status [--exam csee-2025]
 // Work folder (default ~/necta-work):
@@ -13,14 +14,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { decodeBuffer, parseExamIndex, parseRegions, parseDistricts, parseSchools, parseSecondaryCentre, parsePsleSchool } from './lib/necta-parse.mjs';
-import { parseFtnaIndex, parseFtnaCentre, parseSfnaRegions, parseSfnaDistricts, parseSfnaSchools, parseSfnaSchool } from './lib/necta-parse-ftna-sfna.mjs';
-import { parseFtnaOldIndex, parseFtnaOldCentre, parseSfnaOldRegions, parseSfnaOldDistricts, parseSfnaOldSchools, parseSfnaOldSchool } from './lib/necta-parse-ftna-sfna-old.mjs';
-import { parseDiplomaIndex, parseDiplomaCentre, parseQtPage } from './lib/necta-parse-diploma.mjs';
-import { parseLegacyIndex, parseLegacyCentre } from './lib/necta-parse-legacy.mjs';
-import { parsePsleOldSchools, parsePsleOldSchool } from './lib/necta-parse-psle-old.mjs';
+import { decodeBuffer, parseSecondaryCentre, parsePsleSchool } from './lib/necta-parse.mjs';
+import { parseFtnaCentre, parseSfnaSchool } from './lib/necta-parse-ftna-sfna.mjs';
+import { parseFtnaOldCentre, parseSfnaOldSchool } from './lib/necta-parse-ftna-sfna-old.mjs';
+import { parseDiplomaCentre } from './lib/necta-parse-diploma.mjs';
+import { parseLegacyCentre } from './lib/necta-parse-legacy.mjs';
+import { parsePsleOldSchool } from './lib/necta-parse-psle-old.mjs';
+import { readList, relOf } from './lib/necta-list.mjs';
 import { createFetcher, FetchError, StopError, HOSTS, cachePathFor, writeFileAtomic } from './lib/necta-fetch.mjs';
-import { examDef, EXAM_IDS, cnoPrefix } from './lib/necta-exams.mjs';
+import { examDef, EXAM_IDS, NECTA_HOSTS, cnoPrefix } from './lib/necta-exams.mjs';
 
 export const DEFAULT_WORK = path.join(os.homedir(), 'necta-work');
 export const DEFAULT_LEGACY = '/run/media/mclean/New Volume/MY WEBSITE PROJECTS/Mayobe Results Website/source';
@@ -107,10 +109,13 @@ function lockFile(file) {
 
 /**
  * Run one exam. `opts`: exam, workDir, legacyDir, limit, codes[], workers, delay, dry, reparse, retryFailed,
+ * index (the address NECTA links now), indexOnly (read the list of schools, nothing more),
+ * limiter (a RateLimiter shared with other calls and for both NECTA servers),
+ * onPage(code, html, file, stop) (every school page as it is read, before it is parsed),
  * and for tests fetchImpl, now, sleep, log, control ({stop}), backoffMs.
  */
 export async function runImport(opts) {
-  const def = examDef(opts.exam);
+  const def = examDef(opts.exam, opts.index);
   const log = opts.log || ((m) => console.log(m));
   const work = opts.workDir || DEFAULT_WORK;
   const host = HOSTS[def.host];
@@ -124,19 +129,30 @@ export async function runImport(opts) {
   const startedIso = new Date().toISOString();
 
   const fetcher = createFetcher({
-    fetchImpl: opts.fetchImpl, now: opts.now, sleep: opts.sleep, spacing, backoffMs: opts.backoffMs,
+    fetchImpl: opts.fetchImpl, now: opts.now, sleep: opts.sleep, spacing, limiter: opts.limiter, backoffMs: opts.backoffMs,
     offline: !!opts.dry, fallback: legacyReader(def, opts.legacyDir === undefined ? DEFAULT_LEGACY : opts.legacyDir),
     onRetry: (r) => log(`  retry ${r.attempt} in ${Math.round(r.delayMs / 1000)}s (${r.reason}): ${r.url}`),
   });
   if (opts.control) opts.control.stop = () => fetcher.stop();
 
-  const relOf = (url) => {
-    const u = new URL(url);
-    const base = new URL(def.indexUrl).pathname.replace(/[^/]*$/, '');
-    return u.pathname.startsWith(base) ? u.pathname.slice(base.length) : '_other' + u.pathname;
+  const cacheFile = (url) => cachePathFor(srcDir, relOf(def, url));
+  // With --index: a page that answers 404 is asked for once at NECTA's other server, in case the exam is being moved while we read it; the
+  // pages after it are then asked for where the last one was found. Without --index nothing changes.
+  let home = def.host;
+  const at = (url, h) => { const u = new URL(url); u.hostname = h; return u.href; };
+  const getPage = async (url) => {
+    if (!opts.index) return (await fetcher.get(url, cacheFile(url))).buf;
+    try { return (await fetcher.get(at(url, home), cacheFile(url))).buf; } catch (e) {
+      const other = NECTA_HOSTS.find((h) => h !== home);
+      if (!(e instanceof FetchError) || e.status !== 404 || !NECTA_HOSTS.includes(home)) throw e;
+      let buf;
+      try { buf = (await fetcher.get(at(url, other), cacheFile(url))).buf; } catch (e2) { if (e2 instanceof FetchError && e2.status === 404) throw e; throw e2; }
+      log(`  ${def.id} is on ${other} now`);
+      home = other;
+      return buf;
+    }
   };
-  const cacheFile = (url) => cachePathFor(srcDir, relOf(url));
-  const page = async (url) => decodeBuffer((await fetcher.get(url, cacheFile(url))).buf);
+  const page = async (url) => decodeBuffer(await getPage(url));
 
   if (!opts.dry) lockFile(lock);
   const release = () => { if (!opts.dry) try { fs.unlinkSync(lock); } catch { /* gone */ } };
@@ -146,32 +162,9 @@ export async function runImport(opts) {
     const issues = [];
     let list = [];
     try {
-      if (def.family === 'qt') {
-        // the whole year is one page: parse every centre now; the loop below only writes them (no further requests)
-        const q = parseQtPage(await page(def.indexUrl));
-        issues.push(...q.issues);
-        list = q.centres.map((c) => ({ code: c.code, name: c.name, region: '', district: '', url: def.indexUrl, rec: c }));
-      } else if (def.kind === 'secondary') {
-        const r = (def.family === 'ftna' ? (def.oldNational ? parseFtnaOldIndex : parseFtnaIndex) : def.family === 'diploma' ? parseDiplomaIndex : def.legacy ? parseLegacyIndex : parseExamIndex)(await page(def.indexUrl));
-        issues.push(...r.issues);
-        list = r.centres.map((c) => ({ code: c.code, name: c.name, region: '', district: '', url: new URL(c.href, def.indexUrl).href }));
-      } else {
-        const seen = new Set();
-        const root = await page(def.indexUrl);
-        const [regionsOf, districtsOf, schoolsOf] = def.family === 'sfna' ? (def.oldNational ? [parseSfnaOldRegions, parseSfnaOldDistricts, parseSfnaOldSchools] : [parseSfnaRegions, parseSfnaDistricts, parseSfnaSchools]) : [parseRegions, parseDistricts, def.oldPsle ? parsePsleOldSchools : parseSchools];
-        for (const reg of regionsOf(root)) {
-          const regUrl = new URL(reg.href, def.indexUrl).href;
-          for (const d of districtsOf(await page(regUrl))) {
-            const dUrl = new URL(d.href, regUrl).href;
-            for (const s of schoolsOf(await page(dUrl))) {
-              if (seen.has(s.code)) { issues.push(`duplicate school ${s.code}`); continue; }
-              seen.add(s.code);
-              list.push({ code: s.code, name: s.name, region: reg.name, district: d.name, url: new URL(s.href, dUrl).href });
-            }
-          }
-          if (opts.progressRegions) log(`  region ${reg.name}: ${list.length} schools so far`);
-        }
-      }
+      const r = await readList(def, page, opts.progressRegions ? (m) => log(`  ${m}`) : undefined);
+      issues.push(...r.issues);
+      list = r.list;
     } catch (e) {
       if (e instanceof StopError) { log('Stopped while reading the index; run again to resume.'); return { stopped: true, def }; }
       if (opts.dry && e instanceof FetchError) { log(`Index is not cached yet; a real run would request ${def.indexUrl} first.`); return { dry: true, def, indexCached: false }; }
@@ -179,6 +172,7 @@ export async function runImport(opts) {
     }
     if (!list.length) throw new Error(`${def.id}: the index produced 0 centres`);
     log(`  ${list.length} centres in the index${issues.length ? ` (${issues.length} index notes)` : ''}`);
+    if (opts.indexOnly) return { def, total: list.length, movedTo: home === def.host ? '' : home };
 
     const prior = readJson(statusFile, {});
     const failedMap = { ...(prior.failedList || {}) };
@@ -210,7 +204,9 @@ export async function runImport(opts) {
       while (next < todo.length && !fetcher.stopped) {
         const c = todo[next++];
         try {
-          const rec = c.rec || parse(decodeBuffer((await fetcher.get(c.url, cacheFile(c.url))).buf), c.code);
+          const html = c.rec ? '' : decodeBuffer(await getPage(c.url));
+          if (html && opts.onPage) opts.onPage(c.code, html, cacheFile(c.url), () => fetcher.stop());
+          const rec = c.rec || parse(html, c.code);
           dropForeignTail(def, c.code, rec);
           const bad = validateCentre(def, c.code, rec);
           if (bad) throw new FetchError(bad, { url: c.url });
@@ -276,7 +272,7 @@ export async function runImport(opts) {
     log(`  done: ${run.ok} written, ${run.failed} failed, ${run.notes} with parse notes; ${done}/${list.length} centres have data`);
     log(`  requests ${fetcher.stats.requests} (${(fetcher.stats.requests / secs).toFixed(2)}/s), from cache ${fetcher.stats.cached}, retries ${fetcher.stats.retries}, ${(fetcher.stats.bytes / 1048576).toFixed(1)} MB`);
     if (fetcher.stopped) log('  stopped early: run the same command again to resume');
-    return { def, ok: run.ok, failed: run.failed, done, total: list.length, stopped: fetcher.stopped, stats: fetcher.stats, seconds: secs };
+    return { def, ok: run.ok, failed: run.failed, done, total: list.length, movedTo: home === def.host ? '' : home, stopped: fetcher.stopped, stats: fetcher.stats, seconds: secs };
   } finally { release(); }
 }
 
@@ -300,6 +296,7 @@ export function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--exam') o.exam = need(++i, a);
+    else if (a === '--index') o.index = need(++i, a);
     else if (a === '--limit') o.limit = num(need(++i, a), a);
     else if (a === '--workers') o.workers = num(need(++i, a), a);
     else if (a === '--delay') o.delay = num(need(++i, a), a);
@@ -320,7 +317,7 @@ async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (o.status) { for (const l of statusLines(o.workDir, o.exam)) console.log(l); return 0; }
   if (!o.exam) throw new Error(`--exam is required. Known: ${EXAM_IDS.join(', ')}`);
-  examDef(o.exam);
+  examDef(o.exam, o.index);
   const control = {};
   let signals = 0;
   const onSignal = (name) => {

@@ -1,0 +1,40 @@
+# Prepares one exam's results that the downloader (necta-worker/) has already fetched, and sends them to a private bucket. Started only by the
+# CMS (repository_dispatch). It publishes nothing, commits nothing and holds no secret: the downloader accepts GitHub's own signed pass.
+name: Prepare NECTA results
+
+on:
+  repository_dispatch:
+    types: [necta-prepare]
+
+permissions: {}
+
+concurrency:
+  group: necta-prepare
+  cancel-in-progress: true # a second try means the first one is no longer listened to
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write # the signed pass
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install picture tools and fonts
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg webp fonts-lato fonts-liberation fonts-liberation-sans-narrow fonts-noto-core
+
+      - name: Prepare
+        env:
+          TZ: Africa/Dar_es_Salaam
+          CHROME_BIN: /usr/bin/google-chrome
+        run: node scripts/necta-runner.mjs

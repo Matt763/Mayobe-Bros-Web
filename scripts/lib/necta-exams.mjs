@@ -37,9 +37,22 @@ const FULL = { dsee: 'Diploma in Secondary Education Examinations', dpee: 'DPEE'
 
 export const EXAM_IDS = Object.keys(WHERE);
 
+// An exam-year is known by its exam and year, never by its address: NECTA moves results between its two servers. `at` is the index address the
+// check found on NECTA's own pages; it must be a results page of exactly this exam and year on one of those servers.
+export const NECTA_HOSTS = [ONLINESYS, MATOKEO];
+const AT = /^https:\/\/([a-z]+\.necta\.go\.tz)\/results\/(\d{4})\/([a-z]+)\/([A-Za-z0-9_-]+\.html?)$/;
+const NEW_YEARS = ['csee', 'acsee', 'psle', 'ftna', 'sfna', 'dsee', 'dpee', 'dppee', 'dspee'];
+function hostOf(id, at) {
+  const m = AT.exec(at);
+  if (!m || !NECTA_HOSTS.includes(m[1]) || `${m[3]}-${m[2]}` !== id) throw new Error(`Not a NECTA results address for ${id}`);
+  if (!NEW_YEARS.includes(m[3])) throw new Error(`${m[3].toUpperCase()} is not supported yet`);
+  return { host: m[1], index: m[4] };
+}
+
 /** Everything the importer needs to know about one exam id, or an Error. */
-export function examDef(id) {
-  const host = WHERE[id];
+export function examDef(id, at = '') {
+  const found = at ? hostOf(id, at) : null;
+  const host = found ? found.host : WHERE[id];
   if (!host) throw new Error(`Unknown exam "${id}". Known: ${EXAM_IDS.join(', ')}`);
   const [cat, y] = id.split('-');
   const year = Number(y);
@@ -52,7 +65,7 @@ export function examDef(id) {
   const diplomaIndex = host === MAKTABA ? (cat === 'dte' ? (year === 2019 ? 'dte.htm' : 'index.htm') : year <= 2019 ? 'dsee.htm' : 'index.htm') : 'index.htm';
   const oldNational = (cat === 'ftna' || cat === 'sfna') && host === MAKTABA; // 2014 to 2021: own old-layout parsers
   const oldNationalIndex = cat === 'ftna' ? (year === 2014 ? 'formtwo-2014-2.htm' : year === 2015 ? 'formtwo-2015.html' : year === 2016 ? 'index.htm' : 'ftna.htm') : (year <= 2016 ? 'index.htm' : 'sfna.htm');
-  const indexName = oldNational ? oldNationalIndex : cat === 'qt' ? (year === 2016 ? 'QT2016.html' : `qt${year}.htm`) : diploma ? diplomaIndex : family ? `${cat}.htm` : host === MAKTABA ? (MAKTABA_INDEX[id] || (primary ? 'psle.htm' : legacy ? oldDefault : 'index.htm')) : (primary ? 'psle.htm' : 'index.htm');
+  const indexName = found ? found.index : oldNational ? oldNationalIndex : cat === 'qt' ? (year === 2016 ? 'QT2016.html' : `qt${year}.htm`) : diploma ? diplomaIndex : family ? `${cat}.htm` : host === MAKTABA ? (MAKTABA_INDEX[id] || (primary ? 'psle.htm' : legacy ? oldDefault : 'index.htm')) : (primary ? 'psle.htm' : 'index.htm');
   const dir = host === MAKTABA ? (cat === 'dte' ? `https://${MAKTABA}/exam-results/DTE/${year}/` : `https://${MAKTABA}/exam-results/${id === 'ftna-2014' ? 'FTSEE2014-2' : cat.toUpperCase() + year}${id === 'csee-2012' ? '-2' : ''}/`) /* 2012: the re-scored results (CSEE2012-2), not the original */ : `https://${host}/results/${year}/${cat}/`;
   return {
     id, cat, category: cat.toUpperCase(), year, kind, host, source: host === MAKTABA ? 'maktaba' : 'necta',

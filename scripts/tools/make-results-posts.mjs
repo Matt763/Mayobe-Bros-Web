@@ -105,7 +105,7 @@ tags: [necta, ${exam}, results]
     const rendered = !fs.existsSync(cover);
     if (rendered) {
       const png = path.join(os.tmpdir(), `${slug}.png`);
-      const url = `http://127.0.0.1:8011/results-post-art.html?scene=${exam}-${year}&palette=${palette}&layout=${layout}`;
+      const url = `http://127.0.0.1:${process.env.ART_PORT || 8011}/results-post-art.html?scene=${exam}-${year}&palette=${palette}&layout=${layout}`;
       execFileSync(chrome(), ['--headless', '--no-sandbox', '--hide-scrollbars', `--screenshot=${png}`, '--window-size=1400,788', '--virtual-time-budget=4000', url], { stdio: 'ignore' });
       execFileSync('cwebp', ['-q', '90', '-m', '6', '-sharp_yuv', '-quiet', png, '-o', cover]);
       fs.unlinkSync(png);

@@ -113,7 +113,7 @@ async function readCapped(res, maxBytes, url) {
 
 export function createFetcher({
   userAgent = USER_AGENT, hosts = HOSTS, fetchImpl = globalThis.fetch, now = Date.now, sleep,
-  maxBytes = MAX_BYTES, timeoutMs = TIMEOUT_MS, maxRetries = MAX_RETRIES, backoffMs = BACKOFF_MS, spacing, onRetry, offline = false, fallback = null,
+  maxBytes = MAX_BYTES, timeoutMs = TIMEOUT_MS, maxRetries = MAX_RETRIES, backoffMs = BACKOFF_MS, spacing, limiter: shared = null, onRetry, offline = false, fallback = null,
 } = {}) {
   let stopped = false;
   const timers = new Set();
@@ -125,6 +125,7 @@ export function createFetcher({
   const doSleep = sleep || realSleep;
   const limiters = new Map();
   const limiterFor = (host) => {
+    if (shared) return shared; // one limit for every server and every fetcher that is given it
     if (!limiters.has(host)) limiters.set(host, new RateLimiter(spacing ?? hosts[host].spacingMs, { now, sleep: doSleep }));
     return limiters.get(host);
   };

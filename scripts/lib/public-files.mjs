@@ -6,7 +6,7 @@ import path from 'node:path';
 
 // Folders that are sources, tools or private data (matched from the repository root only).
 export const EXCLUDED_PREFIXES = [
-  'content/', 'scripts/', 'worker/', 'results-worker/', 'papers-worker/', 'cms-worker/', 'admin-app/',
+  'content/', 'scripts/', 'worker/', 'results-worker/', 'papers-worker/', 'cms-worker/', 'necta-worker/', 'admin-app/',
   'docs/', 'results-data/', 'node_modules/', '.github/', '.claude/', '.wrangler/',
 ];
 

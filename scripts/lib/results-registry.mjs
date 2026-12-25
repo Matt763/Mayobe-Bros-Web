@@ -36,3 +36,21 @@ export function writeRegistry(dir) {
   if (old !== text) fs.writeFileSync(file, text);
   return text.length;
 }
+
+const okList = (r) => !!r && r.v === 1 && Array.isArray(r.exams) && r.exams.length > 0 && r.exams.every((e) => e && /^[a-z]+-\d{4}$/.test(e.id) && e.key);
+
+/** The exams of `before` that `after` does not hold. Nothing may be uploaded while this is not empty. */
+export const lostExams = (before, after) => before.exams.map((e) => e.id).filter((id) => !after.exams.some((e) => e.id === id));
+
+/**
+ * The LIVE exam list with one exam added (or replaced). buildRegistry() lists only the folders on this computer; on a new machine that is one
+ * exam, and uploading that list would take every other exam off the site. So a run always starts from the live list.
+ */
+export function mergeRegistry(live, entry) {
+  if (!okList(live)) throw new Error('The live exam list could not be read');
+  if (!okList({ v: 1, exams: [entry] })) throw new Error('The new entry of the exam list is not complete');
+  const next = { ...live, exams: [...live.exams.filter((e) => e.id !== entry.id), entry].sort((a, b) => (a.id < b.id ? -1 : 1)) };
+  const lost = lostExams(live, next);
+  if (lost.length) throw new Error(`The new exam list would lose ${lost.join(', ')}`);
+  return next;
+}

@@ -1,7 +1,7 @@
 {
   // Mayobe Bros CMS API (Cloudflare Worker + D1 + R2), called only by the desktop admin app.
   "name": "mayobe-cms",
-  "main": "src/index.js",
+  "main": "src/worker.js",
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
   "preview_urls": false,
