@@ -226,7 +226,15 @@ test('policy: with ads off, and on every page without a slot, it is today\'s pol
   }
 });
 
-test('policy: a page with slots names the hosts of its own tags and opens pictures, frames and connections to https; nothing else changes', () => {
+// A network's advert may be a page of its own in a srcdoc or blank frame, and such a frame lives under THIS page's policy: its scripts
+// (written in it, or from hosts nobody publishes) run only when the page allows them. A hash beside 'unsafe-inline' would switch it off.
+const openedTo = (csp, k) => {
+  const s = directive(csp, 'script-src');
+  assert.ok(s.includes('https:') && s.includes("'unsafe-inline'"), `${k}: an advert's own scripts may run`);
+  assert.ok(!s.some((x) => /^'(sha\d+|nonce)-/.test(x)), `${k}: no hash, which would switch 'unsafe-inline' off`);
+  assert.ok(!s.includes("'unsafe-eval'"), k);
+};
+test('policy: a page with slots names the hosts of its own tags and lets an advert in a frame run; nothing else changes', () => {
   const ads = fullSetting();
   for (const a of Object.values(ads.auto)) { a.on = false; }
   const got = sample({ ads });
@@ -234,27 +242,26 @@ test('policy: a page with slots names the hosts of its own tags and opens pictur
     const before = cspOf(OFF[k]), after = cspOf(got[k]);
     const added = (d) => directive(after, d).filter((x) => !directive(before, d).includes(x));
     const hosts = k === 'home' || KIND[k] === 'page' || KIND[k] === 'legal' ? [`https://${HOST}`] : k === 'shortPost' ? [`https://${HOST}`, 'https://native.example.com'] : KIND[k] === 'post' ? [`https://${HOST}`, 'https://native.example.com', 'https://acscdn.com'] : [`https://${HOST}`, 'https://acscdn.com'];
-    assert.deepEqual(added('script-src').sort(), hosts.sort(), `${k}: script-src gets only the hosts of the page's own units`);
-    assert.ok(!directive(after, 'script-src').includes('https:'), `${k}: banner slots alone do not open script-src to every https host`);
-    for (const d of ['img-src', 'connect-src', 'frame-src']) assert.deepEqual(added(d), ['https:'], `${k} ${d}`);
-    for (const d of ['default-src', 'style-src', 'media-src', 'font-src', 'object-src', 'base-uri', 'form-action']) assert.deepEqual(directive(after, d), directive(before, d), `${k} ${d} is unchanged`);
-    for (const x of directive(before, 'script-src')) assert.ok(directive(after, 'script-src').includes(x), `${k}: keeps ${x}`);
+    assert.deepEqual(added('script-src').sort(), [...hosts, 'https:', "'unsafe-inline'"].sort(), `${k}: script-src`);
+    openedTo(after, k);
+    for (const d of ['img-src', 'connect-src', 'frame-src', 'media-src']) assert.deepEqual(added(d), ['https:'], `${k} ${d}`);
+    for (const d of ['default-src', 'style-src', 'font-src', 'object-src', 'base-uri', 'form-action']) assert.deepEqual(directive(after, d), directive(before, d), `${k} ${d} is unchanged`);
+    for (const x of directive(before, 'script-src')) if (!x.startsWith("'sha256-")) assert.ok(directive(after, 'script-src').includes(x), `${k}: keeps ${x}`);
     assert.deepEqual(directive(after, 'object-src'), ["'none'"]);
     assert.deepEqual(directive(after, 'base-uri'), ["'self'"]);
     assert.deepEqual(directive(after, 'form-action'), ["'self'"]);
     assert.doesNotMatch(after, /'unsafe-eval'/, k);
-    assert.ok(!directive(after, 'script-src').includes("'unsafe-inline'"), k);
     assert.ok(!/\*\s|\s\*(;|$)/.test(after.replace(/https:\/\/\*\./g, '')), `${k}: no bare wildcard`);
     assert.ok(got[k].indexOf('http-equiv="Content-Security-Policy"') < got[k].indexOf('<script'), `${k}: the policy comes before every script`);
   }
 });
 
-test('policy: a page that runs an automatic format also allows any https script (its loader pulls scripts from unpublished hosts); a policy page never does', () => {
+test('policy: a page that runs an automatic format names its hosts too; a policy page runs none', () => {
   for (const k of Object.keys(KIND)) {
     const script = directive(cspOf(ON[k]), 'script-src');
-    assert.equal(script.includes('https:'), KIND[k] !== 'legal', k);
-    assert.ok(!script.includes("'unsafe-inline'") && !script.includes("'unsafe-eval'"), k);
-    if (KIND[k] !== 'legal') for (const h of ['https://bar.example.com', 'https://pop.example.com', 'https://acscdn.com']) assert.ok(script.includes(h), `${k}: ${h}`);
+    openedTo(cspOf(ON[k]), k);
+    if (KIND[k] === 'legal') assert.ok(!script.includes('https://pop.example.com'), k);
+    else for (const h of ['https://bar.example.com', 'https://pop.example.com', 'https://acscdn.com']) assert.ok(script.includes(h), `${k}: ${h}`);
   }
   // automatic formats alone (no banner anywhere) still make the page an ad page
   const ads = adsDefaults();
@@ -275,7 +282,7 @@ test('AdSense is a separate system: its markup and hosts are the same with the a
   const ins = (h) => h.match(/<section class="rail-mod rail-ad"[\s\S]*?<\/section>/)[0];
   assert.equal(ins(b.post), ins(a.post));
   assert.match(b.post, /<body class="page-post" data-ads="1">/);
-  for (const x of directive(cspOf(a.post), 'script-src')) assert.ok(directive(cspOf(b.post), 'script-src').includes(x), x);
+  for (const x of directive(cspOf(a.post), 'script-src')) if (!x.startsWith("'sha256-")) assert.ok(directive(cspOf(b.post), 'script-src').includes(x), x);
   assert.equal(b.search, a.search);
   assert.equal(b.notFound, a.notFound);
   assert.equal(fs.readFileSync(path.join(ROOT, 'js', 'site.js'), 'utf8').includes('adsbygoogle.js?client='), true, 'js/site.js still loads AdSense its own way');
@@ -299,7 +306,6 @@ test('the owner\'s real units: printed as fields, the same unit repeating in the
   assert.match(h, /data-ads-slot="sideTop" data-desktop="adsterra:banner:bauval\.org:22\/271d3414ae1f5debc2d8acc348c22534:271d3414ae1f5debc2d8acc348c22534:160x600"/);
   assert.ok(scriptSrc(h).includes('https://bauval.org') && scriptSrc(h).includes('https://acscdn.com'));
   assert.equal(scriptSrc(h).includes('https://abscloud.org'), false, 'a host no unit of this page uses is not named');
-  assert.equal(scriptSrc(h).includes('https:'), false, 'no automatic format: script-src stays a list of names');
   s.auto.popunder = { on: true, tag: parseTag(REAL.popunder, 'popunder').tag };
   s.auto.socialBar = { on: true, tag: parseTag(REAL.socialBar, 'socialbar').tag };
   assert.deepEqual(checkAds(s), { ok: true, errors: {} });
@@ -307,7 +313,7 @@ test('the owner\'s real units: printed as fields, the same unit repeating in the
   assert.match(h, /data-auto-socialbar="adsterra:socialbar:bauval\.org:14\/ece6a49dfc1438335764d75a9b67c3e1" data-auto-popunder="adsterra:popunder:abscloud\.org:1\/43145ed464cbf26e18acc56c40cd5238"/);
   assert.ok(scriptSrc(h).includes('https://abscloud.org'), 'the Popunder comes from its own host');
   assert.doesNotMatch(h, /<script[^>]+src="[^"]*(?:bauval|abscloud|acscdn)/, 'no network script is printed: js/ads.js adds them after Accept');
-  assert.doesNotMatch(scriptSrc(h).join(' '), /unsafe-inline|unsafe-eval/);
+  openedTo(cspOf(h), 'the real units');
 });
 
 /* ------------------------------------------------------------------ video adverts */
@@ -361,9 +367,9 @@ test('policy for video adverts: only that article opens connections, media and p
   for (const d of ['default-src', 'style-src', 'font-src', 'object-src', 'base-uri', 'form-action']) assert.deepEqual(on[d], plain[d], d);
   assert.doesNotMatch(on['script-src'].join(' '), /unsafe-inline|unsafe-eval|^https:$/);
   assert.equal(on['script-src'].includes('https:'), false);
-  // every other page of a site with video adverts on keeps media-src 'self'
+  // a page without a slot keeps media-src 'self'; a page with one opens it, for an advert that is a video
   const all = sample({ ads: fullSetting() });
-  for (const k of Object.keys(all)) { const m = /media-src ([^;"]*)/.exec(all[k]); if (m) assert.equal(m[1], "'self'", k); }
+  for (const k of Object.keys(all)) { const m = /media-src ([^;"]*)/.exec(all[k]); if (m) assert.equal(m[1], k in KIND ? "'self' https:" : "'self'", k); }
   assert.deepEqual(policyOf(postWith(TUBE_HTML, videoOnly()))['media-src'], ["'self'"], 'a YouTube article too');
   // banners and video together: both scripts, both widenings
   const both = postWith(VIDEO_HTML, fullSetting());
@@ -448,8 +454,7 @@ test('another platform: the page that shows its ad names its script host and all
   const got = sample({ ads: pooled({ pool: [OTHER()] }) });
   const csp = cspOf(got.about);
   assert.ok(directive(csp, 'script-src').includes('https://a.example.net'));
-  assert.ok(directive(csp, 'script-src').includes('https:'));
-  assert.ok(!directive(csp, 'script-src').some((x) => /unsafe-(inline|eval)/.test(x)));
+  openedTo(csp, 'another platform');
 });
 
 test('a slot written into a post or a page is not a slot: only the build prints them', () => {

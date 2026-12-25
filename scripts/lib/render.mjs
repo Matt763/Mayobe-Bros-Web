@@ -267,11 +267,11 @@ export function createRenderer(ctx) {
         frame.push('https://googleads.g.doubleclick.net', 'https://tpc.googlesyndication.com', 'https://*.googlesyndication.com', 'https://*.doubleclick.net', 'https://*.adtrafficquality.google', 'https://www.google.com');
       }
       /* The ads manager (Adsterra, Adcash): only on a page that really holds a slot or runs an automatic format; every other page keeps the
-         policy above unchanged. script-src names the hosts of the page's own tags. Neither network publishes where its creatives, frames and
-         trackers come from, and the hosts change, so pictures, frames and connections are opened to any https address on these pages.
-         An automatic format (Social Bar, Popunder, AutoTag) is a loader that runs in the page itself and pulls further scripts from such
-         hosts, so a page that runs one also allows any https script; a page with banner slots only does not. Never 'unsafe-inline' and
-         never 'unsafe-eval': if a network needs either, its ads will not show and the browser console says so (see CLAUDE.md, "Ads manager"). */
+         policy above unchanged. Neither network publishes where its creatives, frames and trackers come from, and the hosts change, so
+         pictures, media, frames, connections and scripts are opened to any https address on these pages. An advert is often a small page of
+         its own in a srcdoc frame (Adcash's banner.js builds one, sandboxed to "allow-scripts") or a blank frame, and such a frame lives under
+         THIS page's policy: without 'unsafe-inline' its own scripts are stopped and the ad stays blank (found on 2026-12-25). A hash beside
+         'unsafe-inline' switches it off, so the hashes of the page's own inline scripts are left out here. Never 'unsafe-eval'. */
       /* Video adverts before the site's own videos (js/ads-video.js, the site's own file: script-src does not change for them). Only an
          article that holds such a video, with video adverts on, gets this: the VAST tag is fetched from its host, and what it answers with
          (further tags, the advert's video file, the tracking pixels) comes from hosts nobody can list in advance, so connections, media
@@ -282,9 +282,10 @@ export function createRenderer(ctx) {
         img.push('https:');
       }
       if (adPlan && adPlan.active) {
-        script.push(...adPlan.scriptHosts().map((h) => `https://${h}`));
-        if (adPlan.loadsUnknownScripts) script.push('https:');
+        for (const h of hashes) script.splice(script.indexOf(h), 1);
+        script.push("'unsafe-inline'", ...adPlan.scriptHosts().map((h) => `https://${h}`), 'https:');
         img.push('https:');
+        media.push('https:');
         connect.push('https:');
         frame.push('https:');
       }
