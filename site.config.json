@@ -105,10 +105,10 @@
     "amount": "balanced",
     "pages": {
       "post": true,
-      "home": false,
+      "home": true,
       "listing": false,
       "page": false,
-      "papers": false,
+      "papers": true,
       "legal": false
     },
     "pool": [
@@ -248,7 +248,8 @@
     },
     "side": {
       "phone": [
-        "middle"
+        "middle",
+        "end"
       ],
       "desktop": [
         "top",
@@ -257,8 +258,13 @@
     },
     "auto": {
       "socialBar": {
-        "on": false,
-        "tag": null
+        "on": true,
+        "tag": {
+          "network": "adsterra",
+          "format": "socialbar",
+          "host": "bauval.org",
+          "path": "14/8ff40d38c456f511af5fab444d8ac6bf"
+        }
       },
       "popunder": {
         "on": false,
@@ -274,8 +280,12 @@
       }
     },
     "video": {
-      "on": false,
-      "tag": null,
+      "on": true,
+      "tag": {
+        "network": "adcash",
+        "format": "vast",
+        "zone": "12594734"
+      },
       "skipAfter": 5,
       "everyMinutes": 10,
       "perVisit": 3,
