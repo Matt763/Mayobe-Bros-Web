@@ -89,6 +89,11 @@ async function reader(env, request) {
 
 export async function feedRoute(request, _m, env) {
   await reader(env, request);
+  return commentFeed(request, env);
+}
+
+// The feed itself, for a caller that was already checked (this route, and notices.js).
+export async function commentFeed(request, env) {
   const raw = new URL(request.url).searchParams.get('since');
   let q = '';
   if (raw !== null && raw !== '') {

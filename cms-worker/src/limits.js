@@ -24,6 +24,8 @@ export const BUDGETS = {
   comments: [200, 10 * 60 * 1000], // the Comments screen and the app's 60-second feed (a signed-in app asks about 10 times in 10 minutes)
   commentact: [60, 10 * 60 * 1000], // approve, spam, delete and reply together
   subscribers: [300, 10 * 60 * 1000], // the Subscribers screen, its export (100 a page) and the app's 60-second feed
+  notices: [120, 10 * 60 * 1000], // a locked phone's questions (src/notices.js): three every 5 minutes
+  noticekey: [30, 10 * 60 * 1000],
   subscriberact: [240, 10 * 60 * 1000], // adding (a list goes in requests of 5 or 50), unsubscribing and removing together
   vaulttest: [5, 10 * 60 * 1000],
   vaultday: [30, 24 * 60 * 60 * 1000],

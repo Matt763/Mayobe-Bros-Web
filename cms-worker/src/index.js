@@ -28,6 +28,7 @@ import {
   meStepUpRoute, myUsernameRoute, myEmailRoute, myEmailConfirmRoute, myAuthenticatorResetRoute, myAuthenticatorConfirmRoute, endOthersRoute,
   teamIdentityRoute, teamEmailConfirmRoute, teamAuthenticatorResetRoute, teamDeleteRoute, purgeAccount,
 } from './account.js';
+import { noticeKeyRoute, noticesRoute } from './notices.js';
 import { withVault } from './vault.js';
 import { sitesRoute, routeSite, guardFirstSite } from './sites.js';
 import { WILDLIFE_ROUTES } from './wildlife.js';
@@ -120,6 +121,9 @@ const ROUTES = [
   ['DELETE', /^\/v1\/me\/sessions\/([A-Za-z0-9_-]{1,64})$/, endSessionRoute],
   ['POST', /^\/v1\/me\/sessions\/end-others$/, endOthersRoute],
   ['POST', /^\/v1\/me\/step-up$/, meStepUpRoute],
+  // The Android app's notices while it is locked: a key that opens these questions only (src/notices.js).
+  ['POST', /^\/v1\/me\/notice-key$/, noticeKeyRoute],
+  ['GET', /^\/v1\/notices\/(me|comments|subscribers|necta)$/, noticesRoute],
   ['PUT', /^\/v1\/me\/username$/, myUsernameRoute],
   ['POST', /^\/v1\/me\/email$/, myEmailRoute],
   ['POST', /^\/v1\/me\/email\/confirm$/, myEmailConfirmRoute],

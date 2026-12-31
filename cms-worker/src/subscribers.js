@@ -69,6 +69,11 @@ export async function listRoute(request, _m, env) {
 
 export async function feedRoute(request, _m, env) {
   await owner(env, request, 'subscribers');
+  return subscriberFeed(request, env);
+}
+
+// The feed itself, for a caller that was already checked (this route, and notices.js).
+export async function subscriberFeed(request, env) {
   const raw = new URL(request.url).searchParams.get('since');
   let q = '';
   if (raw !== null && raw !== '') {

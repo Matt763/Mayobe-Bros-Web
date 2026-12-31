@@ -73,6 +73,7 @@ const P = {
   audit: z.strictObject({ before: pid(/^[1-9][0-9]{0,15}$/).optional(), limit: pid(/^[1-9][0-9]{0,2}$/).optional() }),
   status: z.strictObject({ oid: pid(/^[0-9a-f]{40}$/), slug: SLUG.optional() }),
   commentId: z.strictObject({ id: pid(/^[0-9]{1,15}$/) }),
+  notices: z.strictObject({ kind: z.enum(['me', 'comments', 'subscribers', 'necta']), site: z.string().regex(/^[a-z0-9-]{1,40}$/).optional(), since: pid(/^[0-9]{1,15}$/).optional() }),
   commentFeed: z.strictObject({ since: pid(/^[0-9]{1,15}$/).optional() }),
   subscriberList: z.strictObject({ status: z.enum(['active', 'pending', 'unsubscribed']).optional(), cursor: pid(/^[0-9]{1,15}$/).optional(), limit: pid(/^(?:[1-9][0-9]?|100)$/).optional(), q: z.string().max(100).regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u).optional() }),
   commentList: z.strictObject({ status: z.enum(['pending', 'needs_reply', 'all']).optional(), cursor: pid(/^[0-9]{1,15}$/).optional() }),
@@ -233,6 +234,10 @@ export const ROUTES = Object.freeze({
   'sites.list': r('GET', '/v1/sites', P.none, { internal: true }),
   // me
   'me.get': r('GET', '/v1/me', P.none),
+  // The Android app only: a key for its notices while it is locked, and what that key may ask (cms-worker/src/notices.js).
+  // `notices.get` is sent with the key, never with the session's token.
+  'notices.key': r('POST', '/v1/me/notice-key', P.none, { internal: true }),
+  'notices.get': r('GET', '/v1/notices/:kind', P.notices, { internal: true }),
   'me.sessions': r('GET', '/v1/me/sessions', P.none),
   'me.endSession': r('DELETE', '/v1/me/sessions/:sessionId', P.sessionId),
   'me.devices': r('GET', '/v1/me/devices', P.none),

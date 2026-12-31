@@ -78,6 +78,8 @@ and every refusal answers the same `401 sign_in_failed` after the same statement
 10 minutes per network (`429 locked`, `login_fails` key `salt:<network>`), and a made-up salt has the same length and alphabet as a
 real one. The owner's Unlock (and a reset) clear `acct:<email>`.
 
+**Notices of a locked Android app** (`src/notices.js`, migration `0031_notice_key.sql`: one nullable column and an index on `sessions`). Apply the migration BEFORE the Worker is deployed. To undo, deploy the Worker before it; the column may stay. Tests: `scripts/tests/cms-notices.test.mjs`.
+
 **The owner's first run (no invitation key).** The first owner gets in with an initial password they choose, **typed
 only into the environment, never as an argument** (an argument stays in the shell history and the process list). The real
 value is never written in the repository, a test, a document or a log.

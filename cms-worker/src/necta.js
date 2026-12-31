@@ -131,6 +131,8 @@ const act = (action, change, bucket) => async (request, m, env) => {
 };
 const notNow = async (p) => { try { await p; } catch { throw error(409, 'not_now'); } };
 
+/** The same answer for a caller that was already checked (notices.js, which hands on names and states only). */
+export const nectaState = (env) => state(env);
 export const nectaRoute = async (request, _m, env) => { await gate(request, env); return state(env); };
 const check = act('checked', async ({ env, user, now }) => {
   const ticket = await askCheck(env, now, user.id);

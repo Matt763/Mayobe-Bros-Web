@@ -51,7 +51,7 @@ describe('ROUTES matches the server route table', () => {
   const nectaList = nectaSrc.slice(nectaSrc.indexOf('export const NECTA_ROUTES = ['));
   const necta = [...nectaList.matchAll(/\['(GET|POST)',\s*(?:\/(.+?)\/|one\('([^']+)'\)),\s*\w+\]/g)].map(([, method, re, rest]) => ({ method, re: new RegExp(re ?? `^/v1/necta/runs/([1-9][0-9]{0,8})/${rest}$`) }));
   const SAMPLE: Record<string, string> = {
-    userId: '12', deviceId: '7', draftId: 'abcDEF_-12', sessionId: 'sess_ID-1', slug: 'my-post', name: 'cover.webp', n: '3', oid: 'a'.repeat(40), dim: 'country', secret: 'RESEND_API_KEY', plain: 'MAIL_FROM', passkeyId: '5', group: 'details', id: '12', which: 'cover',
+    userId: '12', deviceId: '7', draftId: 'abcDEF_-12', sessionId: 'sess_ID-1', slug: 'my-post', name: 'cover.webp', n: '3', oid: 'a'.repeat(40), dim: 'country', secret: 'RESEND_API_KEY', plain: 'MAIL_FROM', passkeyId: '5', group: 'details', id: '12', which: 'cover', kind: 'comments',
   };
   // routes only a website of another kind has (its own table: site/cms-worker/src/wildlife.js), reached as /v1/sites/<site>/...
   const ONLY_OTHER_KIND = new Set(['audience', 'library.list', 'library.put', 'library.delete']);
