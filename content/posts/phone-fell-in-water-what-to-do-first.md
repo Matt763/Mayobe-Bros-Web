@@ -2,6 +2,7 @@
 title: Phone Fell in Water? What to Do in the First Hour
 metaTitle: Phone Fell in Water? What to Do in the First Hour
 date: 2026-12-27
+updated: 2027-01-01
 author: Mclean Mbaga
 category: technology-solutions
 label: smartphones
